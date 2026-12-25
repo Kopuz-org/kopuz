@@ -7,20 +7,44 @@ use tokio::process::Command;
 
 /// How to invoke the browser. The two shapes must not be conflated: a `Path`
 /// may contain spaces (macOS app bundles, Windows Program Files) and is never
-/// split, while a `CommandLine` is multi-token by construction (`flatpak run
-/// <id>`, `$KOPUZ_BROWSER_COMMAND`) and is split on whitespace. Guessing the
-/// shape from the string is exactly what broke spawning `/Applications/Google
-/// Chrome.app/...` (#513) and `C:\Program Files\...` before it (#435).
-#[derive(Debug, Clone)]
+/// split, while `Args` holds an explicit argv vector (`["flatpak", "run",
+/// "--filesystem=/path/with spaces", "<id>"]` or tokenized
+/// `$KOPUZ_BROWSER_COMMAND`) so spaces inside individual arguments survive
+/// intact.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BrowserBin {
     Path(String),
-    CommandLine(String),
+    Args(Vec<String>),
+}
+
+impl BrowserBin {
+    /// Split a user-supplied `$KOPUZ_BROWSER_COMMAND` into argv tokens.
+    pub(crate) fn from_command_line(cmd: &str) -> Self {
+        let tokens: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();
+        if tokens.is_empty() {
+            Self::Path(cmd.to_owned())
+        } else {
+            Self::Args(tokens)
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn flatpak(id: &str, profile: Option<&Path>) -> Self {
+        let mut args = vec!["flatpak".to_string(), "run".to_string()];
+        if let Some(p) = profile {
+            args.push(format!("--filesystem={}", p.display()));
+        }
+        args.push(id.to_string());
+        Self::Args(args)
+    }
 }
 
 impl std::fmt::Display for BrowserBin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::Path(s) | Self::CommandLine(s)) = self;
-        f.write_str(s)
+        match self {
+            Self::Path(s) => f.write_str(s),
+            Self::Args(args) => f.write_str(&args.join(" ")),
+        }
     }
 }
 
@@ -44,7 +68,8 @@ pub(crate) fn browser_candidates(browser: Browser) -> &'static [&'static str] {
     }
 }
 
-pub(crate) fn browser_flatpak_ids(browser: Browser) -> &'static [&'static str] {
+#[cfg(target_os = "linux")]
+fn browser_flatpak_ids(browser: Browser) -> &'static [&'static str] {
     match browser {
         Browser::Brave => &["com.brave.Browser"],
         Browser::Chrome => &["com.google.Chrome", "com.google.ChromeDev"],
@@ -150,25 +175,30 @@ fn windows_install_paths(browser: Browser) -> Vec<PathBuf> {
 /// True inside a flatpak sandbox, where the host browser is only reachable via
 /// `flatpak-spawn --host`.
 pub(crate) fn in_flatpak() -> bool {
-    std::path::Path::new("/.flatpak-info").exists()
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new("/.flatpak-info").exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
-/// True if the command does not error, uses `sh -c` for executing in shell
-/// If running in flatpak container uses `flatpak-spawn --host`.
-pub(crate) async fn check_browser_command(arg: String) -> bool {
+/// True if running `program` with `args` exits successfully, going through
+/// `flatpak-spawn --host` when sandboxed.
+#[cfg(target_os = "linux")]
+async fn check_host_command(program: &str, args: &[&str]) -> bool {
     let mut command = if in_flatpak() {
         let mut c = Command::new("flatpak-spawn");
-        c.args(["--host", "sh", "-c"]);
+        c.arg("--host").arg(program);
         c
     } else {
-        let mut c = Command::new("sh");
-        c.arg("-c");
-        c
+        Command::new(program)
     };
 
-    command.arg(arg);
-
     command
+        .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -181,7 +211,9 @@ pub(crate) async fn check_browser_command(arg: String) -> bool {
 /// caller that just wants the user's own browser opened passes `None`.
 pub(crate) async fn find_browser_bin(
     browser: Browser,
-    profile: Option<&std::path::Path>,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] profile: Option<
+        &std::path::Path,
+    >,
 ) -> Option<BrowserBin> {
     let env_key = format!(
         "KOPUZ_{}_BIN",
@@ -193,43 +225,47 @@ pub(crate) async fn find_browser_bin(
         return Some(BrowserBin::Path(v.to_string_lossy().into_owned()));
     }
 
+    #[cfg(target_os = "linux")]
     if in_flatpak() {
         for cand in browser_candidates(browser) {
-            if check_browser_command(format!("command -v {cand}")).await {
+            if check_host_command("sh", &["-c", "command -v \"$1\"", "_", cand]).await {
                 return Some(BrowserBin::Path(cand.to_string()));
             }
         }
-    } else {
+    }
+
+    if !in_flatpak() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
         for candidate in browser_candidates(browser) {
+            #[cfg(target_os = "windows")]
+            let owned = format!("{candidate}.exe");
+            #[cfg(target_os = "windows")]
+            let filename: &str = &owned;
+            #[cfg(not(target_os = "windows"))]
+            let filename: &str = candidate;
             for dir in &dirs {
-                let p = dir.join(candidate);
+                let p = dir.join(filename);
                 if p.is_file() {
-                    return Some(BrowserBin::Path(candidate.to_string()));
+                    return Some(BrowserBin::Path(filename.to_string()));
                 }
             }
         }
     }
 
-    let export = profile
-        .map(|p| format!(" --filesystem={}", p.display()))
-        .unwrap_or_default();
-
-    if let Ok(v) = std::env::var("KOPUZ_BROWSER_FLATPAK_ID")
-        && !v.trim().is_empty()
+    #[cfg(target_os = "linux")]
     {
-        let id = v.to_string().to_owned();
-        if check_browser_command(format!("flatpak info {id}")).await {
-            return Some(BrowserBin::CommandLine(format!("flatpak run{export} {id}")));
+        if let Ok(v) = std::env::var("KOPUZ_BROWSER_FLATPAK_ID") {
+            let id = v.trim();
+            if !id.is_empty() && check_host_command("flatpak", &["info", id]).await {
+                return Some(BrowserBin::flatpak(id, profile));
+            }
         }
-    }
 
-    for cand in browser_flatpak_ids(browser) {
-        if check_browser_command(format!("flatpak info {cand}")).await {
-            return Some(BrowserBin::CommandLine(format!(
-                "flatpak run{export} {cand}"
-            )));
+        for cand in browser_flatpak_ids(browser) {
+            if check_host_command("flatpak", &["info", cand]).await {
+                return Some(BrowserBin::flatpak(cand, profile));
+            }
         }
     }
 
@@ -261,14 +297,7 @@ pub(crate) fn browser_command(bin: &BrowserBin) -> Command {
 pub(crate) fn browser_command_with(bin: &BrowserBin, watch_bus: bool) -> Command {
     let tokens: Vec<&str> = match bin {
         BrowserBin::Path(p) => vec![p.as_str()],
-        BrowserBin::CommandLine(c) => {
-            let split: Vec<&str> = c.split_whitespace().collect();
-            if split.is_empty() {
-                vec![c.as_str()]
-            } else {
-                split
-            }
-        }
+        BrowserBin::Args(args) => args.iter().map(String::as_str).collect(),
     };
     if in_flatpak() {
         let mut c = Command::new("flatpak-spawn");
@@ -278,10 +307,12 @@ pub(crate) fn browser_command_with(bin: &BrowserBin, watch_bus: bool) -> Command
         }
         c.args(&tokens);
         c
-    } else {
-        let mut c = Command::new(tokens[0]);
-        c.args(&tokens[1..]);
+    } else if let Some((program, rest)) = tokens.split_first() {
+        let mut c = Command::new(program);
+        c.args(rest);
         c
+    } else {
+        Command::new("")
     }
 }
 
@@ -567,7 +598,7 @@ mod tests {
 
     #[test]
     fn a_command_line_is_split_into_tokens() {
-        let bin = BrowserBin::CommandLine("flatpak run com.google.Chrome".to_string());
+        let bin = BrowserBin::from_command_line("flatpak run com.google.Chrome");
         let cmd = browser_command(&bin);
         assert_eq!(cmd.as_std().get_program().to_string_lossy(), "flatpak");
         let args: Vec<String> = cmd
@@ -576,6 +607,27 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert_eq!(args, ["run", "com.google.Chrome"]);
+    }
+
+    #[test]
+    fn flatpak_filesystem_flag_preserves_spaces_in_profile_path() {
+        let profile = Path::new("/home/alice/My Profile Dir/am-profile");
+        let bin = BrowserBin::flatpak("com.google.Chrome", Some(profile));
+        let cmd = browser_command(&bin);
+        assert_eq!(cmd.as_std().get_program().to_string_lossy(), "flatpak");
+        let args: Vec<String> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            [
+                "run",
+                "--filesystem=/home/alice/My Profile Dir/am-profile",
+                "com.google.Chrome",
+            ]
+        );
     }
 
     fn signin_args(browser: Browser) -> Vec<String> {

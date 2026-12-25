@@ -10,11 +10,11 @@
 //! stash it DPAPI-wrapped in the profile; if a `v20` cookie ever appears we
 //! decrypt it with that key. No admin, no process injection, no read-time COM.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use config::Browser;
-use windows::Win32::Foundation::{SysAllocStringByteLen, SysStringByteLen};
+use windows::Win32::Foundation::{HLOCAL, LocalFree, SysAllocStringByteLen, SysStringByteLen};
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CryptProtectData, CryptUnprotectData,
 };
@@ -146,7 +146,15 @@ fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
                 if protect { "protect" } else { "unprotect" }
             )
         })?;
-        Ok(std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec())
+        let bytes = if out.pbData.is_null() || out.cbData == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec()
+        };
+        if !out.pbData.is_null() {
+            let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+        }
+        Ok(bytes)
     }
 }
 
@@ -273,6 +281,17 @@ fn decrypt_value(enc: &[u8], dpapi: Option<&[u8]>, app_bound: Option<&[u8]>) -> 
     Some(String::from_utf8_lossy(pt.get(32..).unwrap_or(&pt)).into_owned())
 }
 
+/// Seconds between Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01).
+const CHROME_EPOCH_OFFSET_SECS: i64 = 11_644_473_600;
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Copy the (possibly browser-locked) cookie store to a temp file and read every
 /// cookie whose host is scoped to `domain`, decrypting v10/v20 values.
 pub(crate) async fn read_cookies(
@@ -302,6 +321,7 @@ pub(crate) async fn read_cookies(
         SNAPSHOT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let _tmp_guard = TempDirGuard(tmp.clone());
     let db = tmp.join("Cookies");
     for ext in ["", "-wal", "-shm", "-journal"] {
         let s = src.with_file_name(format!("Cookies{ext}"));
@@ -312,17 +332,26 @@ pub(crate) async fn read_cookies(
 
     let dpapi = load_v10_key(user_data);
     let app_bound = load_v20_key(user_data);
+    let now_chrome_us = utils::unix_now()
+        .saturating_add(CHROME_EPOCH_OFFSET_SECS)
+        .saturating_mul(1_000_000);
 
-    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(&db)
-        .create_if_missing(false)
-        .connect()
-        .await
-        .map_err(|e| format!("open Cookies: {e}"))?;
-    let rows = sqlx::query("SELECT host_key, name, value, encrypted_value FROM cookies")
+    let rows = {
+        let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&db)
+            .create_if_missing(false)
+            .connect()
+            .await
+            .map_err(|e| format!("open Cookies: {e}"))?;
+        sqlx::query(
+            "SELECT host_key, name, value, encrypted_value FROM cookies \
+             WHERE expires_utc = 0 OR expires_utc > ?1",
+        )
+        .bind(now_chrome_us)
         .fetch_all(&mut conn)
         .await
-        .map_err(|e| format!("query cookies: {e}"))?;
+        .map_err(|e| format!("query cookies: {e}"))?
+    };
 
     let mut out = Vec::new();
     for row in rows {
@@ -347,6 +376,5 @@ pub(crate) async fn read_cookies(
             value,
         });
     }
-    let _ = std::fs::remove_dir_all(&tmp);
     Ok(out)
 }
