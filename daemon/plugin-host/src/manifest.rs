@@ -691,7 +691,7 @@ impl Integration {
 }
 
 /// The one `$` entry a network list may hold.
-const SERVER_HOST: &str = "$server";
+pub(crate) const SERVER_HOST: &str = "$server";
 
 /// `$server` names the configured server, whatever its address. A host the
 /// manifest lists is checked where it resolves; an address is not resolved, so

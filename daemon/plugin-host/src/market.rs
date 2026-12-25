@@ -135,6 +135,18 @@ pub fn verify(download: &Download, bytes: &[u8]) -> Result<(), MarketError> {
     }
 }
 
+fn check_listing_network(network: &[String]) -> Result<(), MarketError> {
+    for host in network {
+        let trimmed = host.trim();
+        if trimmed.starts_with('$') && trimmed != crate::manifest::SERVER_HOST {
+            return Err(MarketError::Manifest(ManifestError::ReservedHost(
+                host.clone(),
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn check_listing(listing: &Listing, official_ids: &[String]) -> Result<(), MarketError> {
     if !crate::manifest::is_valid_id(&listing.id) {
         return Err(MarketError::Manifest(ManifestError::BadId(
@@ -149,6 +161,7 @@ pub fn check_listing(listing: &Listing, official_ids: &[String]) -> Result<(), M
             listing.api.clone(),
         )));
     }
+    check_listing_network(&listing.network)?;
     Ok(())
 }
 
@@ -177,6 +190,7 @@ pub fn check_manifest(
     manifest_text: &str,
     built_in_services: &[&str],
 ) -> Result<Manifest, MarketError> {
+    check_listing_network(&listing.network)?;
     let manifest = Manifest::parse(manifest_text)?;
     if manifest.id != listing.id {
         return Err(MarketError::WrongPlugin {
@@ -467,6 +481,24 @@ mod tests {
             check_manifest(&listing, MANIFEST, &[]),
             Err(MarketError::PermissionsDiffer)
         ));
+    }
+
+    #[test]
+    fn listing_network_rejects_capability_grant_markers() {
+        let mut listing = listing();
+        listing.network = vec!["$library:read".to_string()];
+        assert!(matches!(
+            check_listing(&listing, &[]),
+            Err(MarketError::Manifest(ManifestError::ReservedHost(_)))
+        ));
+        assert!(matches!(
+            check_manifest(&listing, MANIFEST, &[]),
+            Err(MarketError::Manifest(ManifestError::ReservedHost(_)))
+        ));
+        assert!(
+            !crate::listing_grants(&listing).contains("$library:read"),
+            "capability markers in listing.network must never promote to grants"
+        );
     }
 
     #[test]

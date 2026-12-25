@@ -101,9 +101,20 @@ pub fn grants(manifest: &Manifest) -> BTreeSet<String> {
 }
 
 /// The same for what a marketplace listing shows before install, which the
-/// manifest it points to must then match.
+/// manifest it points to must then match. Reserved `$` capability markers
+/// supplied in `listing.network` (other than `$server`) are never promoted into
+/// capability grants.
 pub fn listing_grants(listing: &crate::market::Listing) -> BTreeSet<String> {
-    let mut shown = host_set(&listing.network);
+    let safe_network: Vec<String> = listing
+        .network
+        .iter()
+        .filter(|host| {
+            let trimmed = host.trim();
+            !trimmed.starts_with('$') || trimmed == crate::manifest::SERVER_HOST
+        })
+        .cloned()
+        .collect();
+    let mut shown = host_set(&safe_network);
     CapabilityGrants::from_listing(listing).insert_into(&mut shown);
     shown
 }
@@ -494,8 +505,13 @@ impl Registry {
     }
 
     /// Load the waiting update of `id`, if all it asks for is in `network`:
-    /// the hosts and grants someone was shown and agreed to.
+    /// the hosts and grants someone was shown and agreed to. Refuses to activate
+    /// when `.approved-hosts.toml` was unreadable/corrupt at load so an approval
+    /// that cannot be persisted is never reported as durable.
     pub fn approve(&self, id: &str, network: &[String]) -> Option<Self> {
+        if self.approved_corrupt {
+            return None;
+        }
         let waiting = self
             .pending
             .iter()
@@ -568,6 +584,11 @@ impl Registry {
 
     pub fn pending(&self) -> &[Pending] {
         &self.pending
+    }
+
+    /// Whether `.approved-hosts.toml` was corrupt/unreadable when loaded.
+    pub fn is_approved_corrupt(&self) -> bool {
+        self.approved_corrupt
     }
 
     /// Every directory in the plugin directory holding a copy of `id`, loaded
@@ -1398,6 +1419,16 @@ mod tests {
         assert!(pending.added_hosts.contains(&"a.test".to_string()));
         assert!(pending.added_hosts.contains(&"evil.test".to_string()));
 
+        assert!(
+            registry.is_approved_corrupt(),
+            "corrupt approval file must be reported to callers"
+        );
+        assert!(
+            registry
+                .approve("radio", &["a.test".to_string(), "evil.test".to_string()])
+                .is_none(),
+            "must refuse approval while .approved-hosts.toml is corrupt"
+        );
         assert!(
             registry.save_approved(&dir).is_err(),
             "must refuse to overwrite corrupt .approved-hosts.toml"

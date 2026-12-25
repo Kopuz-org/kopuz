@@ -184,15 +184,32 @@ fn compile(engine: &Engine, wasm: &[u8]) -> Result<Component, PluginError> {
     if let Some(ref path) = cache_path
         && let Ok(bytes) = component.serialize()
     {
-        let tmp = path.with_extension(format!("cwasm.tmp.{}", std::process::id()));
-        if std::fs::write(&tmp, &bytes).is_ok() {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static CACHE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
+        for _ in 0..16 {
+            let seq = CACHE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp = path.with_extension(format!("cwasm.tmp.{pid}.{seq}"));
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt as _;
-                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
             }
-            if std::fs::rename(&tmp, path).is_err() {
-                let _ = std::fs::remove_file(&tmp);
+            match opts.open(&tmp) {
+                Ok(mut file) => {
+                    let wrote = file.write_all(&bytes).and_then(|()| file.flush());
+                    drop(file);
+                    if wrote.is_err() || std::fs::rename(&tmp, path).is_err() {
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => break,
             }
         }
     }
