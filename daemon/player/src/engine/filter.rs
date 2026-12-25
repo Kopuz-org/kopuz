@@ -141,11 +141,20 @@ impl Default for Biquad {
 
 impl Biquad {
     pub(crate) fn process(&mut self, sample: f32) -> f32 {
+        let sample = if sample.is_finite() { sample } else { 0.0 };
         let c = self.coeffs;
         let output = c.b0 * sample + self.z1;
-        self.z1 = c.b1 * sample - c.a1 * output + self.z2;
-        self.z2 = c.b2 * sample - c.a2 * output;
-        output
+        let z1 = c.b1 * sample - c.a1 * output + self.z2;
+        let z2 = c.b2 * sample - c.a2 * output;
+        if output.is_finite() && z1.is_finite() && z2.is_finite() {
+            self.z1 = z1;
+            self.z2 = z2;
+            output
+        } else {
+            self.z1 = 0.0;
+            self.z2 = 0.0;
+            0.0
+        }
     }
 }
 
@@ -281,5 +290,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn biquad_recovers_from_non_finite_samples() {
+        let mut filter = Biquad {
+            coeffs: low_shelf(RATE, 180.0, 6.0),
+            ..Biquad::default()
+        };
+        assert!(filter.process(f32::NAN).is_finite());
+        assert!(filter.process(f32::INFINITY).is_finite());
+        let recovered = filter.process(0.5);
+        assert!(
+            recovered.is_finite() && recovered.abs() > 0.1,
+            "{recovered}"
+        );
     }
 }

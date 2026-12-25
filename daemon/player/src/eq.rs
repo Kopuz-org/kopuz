@@ -47,10 +47,19 @@ impl Biquad {
     }
 
     fn process(&mut self, sample: f32) -> f32 {
+        let sample = if sample.is_finite() { sample } else { 0.0 };
         let output = self.coeffs.b0 * sample + self.z1;
-        self.z1 = self.coeffs.b1 * sample - self.coeffs.a1 * output + self.z2;
-        self.z2 = self.coeffs.b2 * sample - self.coeffs.a2 * output;
-        output
+        let z1 = self.coeffs.b1 * sample - self.coeffs.a1 * output + self.z2;
+        let z2 = self.coeffs.b2 * sample - self.coeffs.a2 * output;
+        if output.is_finite() && z1.is_finite() && z2.is_finite() {
+            self.z1 = z1;
+            self.z2 = z2;
+            output
+        } else {
+            self.z1 = 0.0;
+            self.z2 = 0.0;
+            0.0
+        }
     }
 }
 
@@ -122,11 +131,15 @@ impl Equalizer {
 
         for frame in samples.chunks_exact_mut(self.channels.max(1)) {
             for (channel, sample) in frame.iter_mut().enumerate() {
-                let mut value = *sample * self.output_gain;
+                let mut value = if sample.is_finite() {
+                    *sample * self.output_gain
+                } else {
+                    0.0
+                };
                 for band in &mut self.bands {
                     value = band.process(channel, value);
                 }
-                if value.is_nan() {
+                if !value.is_finite() {
                     value = 0.0;
                 }
                 *sample = value.clamp(-1.0, 1.0);
@@ -225,5 +238,27 @@ mod tests {
         equalizer.process_in_place(&mut samples);
 
         assert_ne!(samples, original);
+    }
+
+    #[test]
+    fn non_finite_input_does_not_latch_biquad_state() {
+        let mut equalizer = Equalizer::new(48_000, 2);
+        equalizer.set_settings(EqualizerSettings {
+            enabled: true,
+            preset: EqPreset::BassBoost,
+            ..Default::default()
+        });
+
+        let mut bad = vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.2];
+        equalizer.process_in_place(&mut bad);
+        assert!(bad.iter().all(|s| s.is_finite()));
+
+        let mut next = vec![0.3, -0.3, 0.25, -0.25, 0.2, -0.2, 0.15, -0.15];
+        equalizer.process_in_place(&mut next);
+        assert!(next.iter().all(|s| s.is_finite()));
+        assert!(
+            next.iter().any(|s| s.abs() > 0.01),
+            "subsequent audio must not be muted after a non-finite sample: {next:?}"
+        );
     }
 }
