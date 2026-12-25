@@ -496,19 +496,6 @@ pub trait MediaSource: Send + Sync {
         Err(SourceError::unsupported("album by ref"))
     }
 
-    /// One page of a remote playlist: `cursor = None` for the first page, then
-    /// the returned cursor for each next (`None` once exhausted). Lets a UI loop
-    /// stream a long playlist (play page 1 instantly, queue the rest) without a
-    /// non-`Send` callback. Default unsupported; only catalog remotes (YT)
-    /// override. Cross-page dedup is the caller's job.
-    async fn fetch_playlist_page(
-        &self,
-        _playlist_id: &str,
-        _cursor: Option<String>,
-    ) -> Result<(Vec<reader::Track>, Option<String>), SourceError> {
-        Err(SourceError::unsupported("playlist paging"))
-    }
-
     /// A remote artist profile (banner, top songs, albums, related) by channel
     /// id. Default unsupported; only catalog remotes (YT) override.
     async fn fetch_artist(

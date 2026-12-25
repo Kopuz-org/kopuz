@@ -569,18 +569,6 @@ impl MediaSource for YtSource {
             .filter(|a| !a.tracks.is_empty()))
     }
 
-    async fn fetch_playlist_page(
-        &self,
-        playlist_id: &str,
-        cursor: Option<String>,
-    ) -> Result<(Vec<reader::Track>, Option<String>), SourceError> {
-        let (tracks, next, _) = self
-            .client
-            .playlist_page(playlist_id, cursor.as_deref())
-            .await?;
-        Ok((tracks, next))
-    }
-
     async fn fetch_artist(
         &self,
         channel_id: &str,
