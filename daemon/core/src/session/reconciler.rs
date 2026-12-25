@@ -220,6 +220,12 @@ impl Session {
                 self.arm_transition();
                 self.publish(state_tx, false);
             }
+            EngineEvent::Seeked { token, position } if token == self.visible_token() => {
+                #[cfg(target_os = "linux")]
+                player::systemint::notify_seeked(position.as_secs_f64());
+                #[cfg(not(target_os = "linux"))]
+                let _ = (token, position);
+            }
             EngineEvent::OutputChanged => {
                 self.publish(state_tx, false);
             }

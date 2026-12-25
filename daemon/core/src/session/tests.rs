@@ -1748,11 +1748,12 @@ impl crate::persistence::QueueStore for MemoryStore {
             .unwrap_or_default())
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
         self.saved
             .lock()
             .expect("store lock")
             .push((source.clone(), snapshot));
+        true
     }
 
     async fn forget(&self, source: &config::Source) {
@@ -2868,8 +2869,8 @@ impl crate::persistence::QueueStore for UnreadableStore {
         self.inner.load(source).await
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
-        self.inner.save(source, snapshot).await;
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
+        self.inner.save(source, snapshot).await
     }
 
     async fn forget(&self, source: &config::Source) {

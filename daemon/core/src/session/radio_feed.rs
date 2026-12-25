@@ -18,7 +18,7 @@ pub(super) struct RadioFeed {
     resume: bool,
     /// Consecutive transient failures, driving retry backoff without wiping the cursor.
     failures: u32,
-    retry_after: Option<Instant>,
+    pub(super) retry_after: Option<Instant>,
 }
 
 impl RadioFeed {
@@ -143,7 +143,6 @@ impl Session {
                     feed.failures = feed.failures.saturating_add(1);
                     let backoff_secs = (5u64 << feed.failures.saturating_sub(1).min(4)).min(60);
                     feed.retry_after = Some(Instant::now() + Duration::from_secs(backoff_secs));
-                    feed.resume = false;
                     tracing::warn!(
                         %error,
                         backoff_secs,
@@ -155,16 +154,28 @@ impl Session {
         };
         feed.spent.insert(cursor);
         let mut fresh = fresh_tracks(self.model.items(), page.tracks);
+        let had_unfiltered_new = !fresh.is_empty();
         if self.settings.playback.skip_explicit {
             fresh.retain(|track| !track.explicit);
         }
         let next = page.more.filter(|more| !feed.spent.contains(more));
-        let resume = std::mem::take(&mut feed.resume);
         tracing::debug!(
             added = fresh.len(),
             more = next.is_some(),
             "radio topped up the queue"
         );
+        // If explicit filtering removed every new track on this page, keep paging
+        // to the unseen cursor (and keep `feed.resume` intact) instead of ending
+        // the radio prematurely.
+        if fresh.is_empty()
+            && had_unfiltered_new
+            && let Some(next) = next
+        {
+            feed.cursor = next;
+            self.top_up_radio();
+            return;
+        }
+        let resume = std::mem::take(&mut feed.resume);
         // A page with nothing new is a source going round in circles.
         match (next, fresh.is_empty()) {
             (Some(next), false) => feed.cursor = next,

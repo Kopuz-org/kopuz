@@ -67,6 +67,7 @@ impl LocalApi {
     }
 
     pub fn new(session: SessionHandle) -> Self {
+        let device_pick = session.device_pick_counter();
         Self {
             session,
             started: std::time::Instant::now(),
@@ -86,7 +87,7 @@ impl LocalApi {
             hub: None,
             hub_remote: None,
             targets: crate::targets::Targets::default(),
-            device_pick: Arc::default(),
+            device_pick,
             hub_jam: None,
             hub_sync: None,
             downloader: None,

@@ -230,7 +230,14 @@ impl Session {
 
     /// The plugins changed: drop what they planned and ask the next pair afresh.
     pub(super) fn plugins_changed(&mut self) {
+        let cancelled = self.mixes.loading.map(|(_, from)| from);
+        if let Some(from_token) = cancelled {
+            self.player.cancel_plan(from_token);
+        }
         self.mixes.invalidate();
+        if let Some(from_token) = cancelled {
+            self.mixes.missed = Some(from_token);
+        }
         self.prefetch_mix();
     }
 

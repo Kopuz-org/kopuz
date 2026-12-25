@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use api::{
@@ -309,6 +310,7 @@ enum SessionCmd {
     Edit {
         edit: QueueEdit,
         materialized: Option<Vec<Track>>,
+        source_epoch: Option<u64>,
         reply: oneshot::Sender<Result<CommandAck, ApiError>>,
     },
     RadioMetadata {
@@ -324,6 +326,8 @@ enum SessionCmd {
     SetQueue {
         request: SetQueueRequest,
         page: RadioPage,
+        source_epoch: u64,
+        replace_gen: Option<u64>,
         reply: oneshot::Sender<Result<CommandAck, ApiError>>,
     },
     Window(Page, oneshot::Sender<Result<QueueWindow, ApiError>>),
@@ -356,7 +360,10 @@ enum SessionCmd {
     PreviewEqualizer(config::EqualizerSettings),
     PreviewReplayGain(config::ReplayGainSettings),
     Emit(Box<ApiEvent>),
-    AttachExternal(crate::external::SharedExternalPlayer),
+    AttachExternal {
+        player: crate::external::SharedExternalPlayer,
+        expected_pick: Option<u64>,
+    },
     /// The integration that can play what the engine cannot, offered
     /// once at boot and consulted on every load.
     SetExternalSink(crate::external::SharedExternalPlayer),
@@ -372,7 +379,11 @@ enum SessionCmd {
     ),
     PlayHere,
     ExternalReport(Box<crate::external::ExternalReport>),
-    ExternalLoadFailed(String),
+    ExternalLoadFailed {
+        player: crate::external::SharedExternalPlayer,
+        generation: u64,
+        message: String,
+    },
     ExternalArtworkFetched {
         token: u64,
         path: String,
@@ -432,6 +443,15 @@ pub struct SessionHandle {
     materializer: Arc<dyn QueueMaterializer>,
     offline: crate::offline::OfflineIndex,
     meter: Arc<player::meter::AudioMeter>,
+    /// Tracks the latest requested active source and its monotonic epoch so
+    /// off-actor materialized queue commands cannot land on the wrong source,
+    /// while back-to-back `set_sources` + `set_queue` calls stay ordered.
+    source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
+    /// Incremented on every Replace / Stop / Restore so superseded off-actor
+    /// replacement materializations cannot overwrite newer playback.
+    replace_gen: Arc<AtomicU64>,
+    /// Shared output-device selection counter enforced at external attach time.
+    device_pick: Arc<AtomicU64>,
 }
 
 impl SessionHandle {
@@ -484,6 +504,13 @@ impl SessionHandle {
             tx
         });
 
+        let source_state = Arc::new(std::sync::Mutex::new((
+            services.sources.active.clone(),
+            0u64,
+        )));
+        let replace_gen = Arc::new(AtomicU64::new(0));
+        let device_pick = Arc::new(AtomicU64::new(0));
+
         let mut session = Session {
             model: QueueModel::default(),
             player,
@@ -491,6 +518,7 @@ impl SessionHandle {
             next_token: 0,
             current_token: 0,
             pending_resume: None,
+            pending_seek: None,
             replaced: None,
             engine_released: false,
             target_route: target_route::TargetRoute::default(),
@@ -529,6 +557,7 @@ impl SessionHandle {
             scrobbler: services.scrobbler,
             last_recent_key: None,
             external: None,
+            external_load_gen: 0,
             sink: None,
             settings_tx,
             settings: services.settings,
@@ -545,6 +574,9 @@ impl SessionHandle {
             mixes: mix_plan::MixPlans::default(),
             mix_ahead_playing_tried: None,
             rounds_seen: 0,
+            source_state: Arc::clone(&source_state),
+            replace_gen: Arc::clone(&replace_gen),
+            device_pick: Arc::clone(&device_pick),
         };
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
         session.remote_loaded = Some(session.remote_mark());
@@ -561,6 +593,9 @@ impl SessionHandle {
             materializer,
             offline: services.offline,
             meter,
+            source_state,
+            replace_gen,
+            device_pick,
         }
     }
 
@@ -640,6 +675,25 @@ impl SessionHandle {
         self.request(|tx| SessionCmd::Player(command, tx)).await
     }
 
+    fn current_source_epoch(&self) -> u64 {
+        self.source_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1
+    }
+
+    fn record_source_switch(&self, active: &config::Source) {
+        let mut state = self
+            .source_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.0 != *active {
+            state.0 = active.clone();
+            state.1 = state.1.wrapping_add(1);
+            self.replace_gen.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
     pub async fn set_queue(&self, request: SetQueueRequest) -> Result<CommandAck, ApiError> {
         if request.mode != QueueMode::Replace
             && (request.start_index.is_some() || request.shuffle.is_some())
@@ -648,6 +702,9 @@ impl SessionHandle {
                 "start_index and shuffle apply to mode \"replace\" only",
             ));
         }
+        let source_epoch = self.current_source_epoch();
+        let replace_gen = (request.mode == QueueMode::Replace)
+            .then(|| self.replace_gen.fetch_add(1, Ordering::AcqRel) + 1);
         // Materialize off-actor so slow remote fetches never wedge transport
         // commands, sleep timers, or engine events in `Session::run`.
         let page = tokio::time::timeout(
@@ -664,6 +721,8 @@ impl SessionHandle {
         self.request(|reply| SessionCmd::SetQueue {
             request,
             page,
+            source_epoch,
+            replace_gen,
             reply,
         })
         .await
@@ -674,21 +733,25 @@ impl SessionHandle {
     }
 
     pub async fn queue_edit(&self, edit: QueueEdit) -> Result<CommandAck, ApiError> {
-        // Materialize track keys off-actor before entering `Session::run`.
-        let materialized = match &edit {
+        // Capture source epoch before off-actor materialization so a concurrent
+        // source switch cannot apply source A's tracks onto source B's queue.
+        let (materialized, source_epoch) = match &edit {
             QueueEdit::Insert { keys, .. } => {
+                let epoch = self.current_source_epoch();
                 let tracks = self.materialize_keys_off_actor(keys.clone()).await?;
-                Some(tracks)
+                (Some(tracks), Some(epoch))
             }
             QueueEdit::ReplaceUpcoming { keys } if !keys.is_empty() => {
+                let epoch = self.current_source_epoch();
                 let tracks = self.materialize_keys_off_actor(keys.clone()).await?;
-                Some(tracks)
+                (Some(tracks), Some(epoch))
             }
-            _ => None,
+            _ => (None, None),
         };
         self.request(|reply| SessionCmd::Edit {
             edit,
             materialized,
+            source_epoch,
             reply,
         })
         .await
@@ -716,10 +779,34 @@ impl SessionHandle {
         Ok(tracks)
     }
 
+    pub(crate) fn device_pick_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.device_pick)
+    }
+
+    pub(crate) fn current_device_pick(&self) -> u64 {
+        self.device_pick.load(Ordering::SeqCst)
+    }
+
     /// Hand playback to an integration the engine cannot drive. The engine is
     /// stopped and transport commands route to it until [`Self::detach_external`].
     pub fn attach_external(&self, player: crate::external::SharedExternalPlayer) {
-        let _ = self.cmd_tx.send(SessionCmd::AttachExternal(player));
+        let _ = self.cmd_tx.send(SessionCmd::AttachExternal {
+            player,
+            expected_pick: None,
+        });
+    }
+
+    /// Hand playback to an integration only if no newer output pick has
+    /// overtaken `expected_pick` while the integration was transferring.
+    pub fn attach_external_for_pick(
+        &self,
+        player: crate::external::SharedExternalPlayer,
+        expected_pick: u64,
+    ) {
+        let _ = self.cmd_tx.send(SessionCmd::AttachExternal {
+            player,
+            expected_pick: Some(expected_pick),
+        });
     }
 
     pub fn detach_external(&self) {
@@ -925,6 +1012,7 @@ impl SessionHandle {
         &self,
         sources: Arc<server::sources::Sources>,
     ) -> oneshot::Receiver<()> {
+        self.record_source_switch(&sources.active);
         let (adopted, done) = oneshot::channel();
         let _ = self.cmd_tx.send(SessionCmd::SetSources {
             sources,
@@ -935,6 +1023,7 @@ impl SessionHandle {
 
     #[cfg(test)]
     pub(crate) fn set_sources(&self, sources: Arc<server::sources::Sources>) {
+        self.record_source_switch(&sources.active);
         let _ = self.cmd_tx.send(SessionCmd::SetSources {
             sources,
             adopted: None,
@@ -1036,6 +1125,9 @@ struct Session {
     next_token: u64,
     current_token: u64,
     pending_resume: Option<PendingResumeState>,
+    /// A seek issued while an immediate load was still resolving, scoped to
+    /// that load token so it is applied once and never leaks to later loads.
+    pending_seek: Option<(u64, u64)>,
     /// One slot: a newer replace overwrites it, an undo or a source switch empties it.
     replaced: Option<Box<Replaced>>,
     /// A paused version switch stopped the engine for good: whatever session
@@ -1085,6 +1177,8 @@ struct Session {
     last_recent_key: Option<String>,
     /// Set while an integration the engine cannot drive owns playback.
     external: Option<ExternalState>,
+    /// Monotonic generation scoping asynchronous `ExternalLoadFailed` errors.
+    external_load_gen: u64,
     /// The integration that can play tracks the engine cannot, whether or
     /// not it currently owns playback.
     sink: Option<crate::external::SharedExternalPlayer>,
@@ -1108,6 +1202,9 @@ struct Session {
     /// The model's shuffle round last published; a peek that deals a new round
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
+    source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
+    replace_gen: Arc<AtomicU64>,
+    device_pick: Arc<AtomicU64>,
 }
 
 impl Session {
@@ -1135,6 +1232,7 @@ impl Session {
                 }
                 _ => None,
             };
+            let radio_retry = self.radio_feed.as_ref().and_then(|feed| feed.retry_after);
             // The correction branch is disabled while nothing plays, so an
             // idle daemon takes zero timer wakeups and this task parks until
             // a command or engine event arrives.
@@ -1142,6 +1240,12 @@ impl Session {
                 _ = tokio::time::sleep_until(deadline.unwrap_or(self.epoch).into()), if deadline.is_some() => {
                     self.sleep = None;
                     let _ = self.handle_player_command(PlayerCommand::Pause, &state_tx);
+                }
+                _ = tokio::time::sleep_until(radio_retry.unwrap_or(self.epoch).into()), if radio_retry.is_some() => {
+                    if let Some(feed) = self.radio_feed.as_mut() {
+                        feed.retry_after = None;
+                    }
+                    self.top_up_radio();
                 }
                 command = cmd_rx.recv() => {
                     let Some(command) = command else { break };
@@ -1175,9 +1279,29 @@ impl Session {
             SessionCmd::SetQueue {
                 request,
                 page,
+                source_epoch,
+                replace_gen,
                 reply,
             } => {
-                let result = self.handle_set_queue(request, page, state_tx);
+                let current_epoch = self
+                    .source_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .1;
+                let result = if source_epoch != current_epoch {
+                    Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "source changed while preparing queue",
+                    ))
+                } else if replace_gen.is_some_and(|g| g != self.replace_gen.load(Ordering::Acquire))
+                {
+                    Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "queue replacement was superseded by a newer command",
+                    ))
+                } else {
+                    self.handle_set_queue(request, page, state_tx)
+                };
                 let _ = reply.send(result);
             }
             SessionCmd::Window(page, reply) => {
@@ -1186,9 +1310,22 @@ impl Session {
             SessionCmd::Edit {
                 edit,
                 materialized,
+                source_epoch,
                 reply,
             } => {
-                let result = self.handle_queue_edit(edit, materialized, state_tx);
+                let current_epoch = self
+                    .source_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .1;
+                let result = if source_epoch.is_some_and(|epoch| epoch != current_epoch) {
+                    Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "source changed while preparing queue edit",
+                    ))
+                } else {
+                    self.handle_queue_edit(edit, materialized, state_tx)
+                };
                 let _ = reply.send(result);
             }
             SessionCmd::RadioMetadata {
@@ -1202,6 +1339,7 @@ impl Session {
                 result,
             } => self.apply_radio_page(feed, cursor, *result, state_tx),
             SessionCmd::RestoreQueue(snapshot, reply) => {
+                self.replace_gen.fetch_add(1, Ordering::AcqRel);
                 self.replaced = None;
                 let result = self.handle_restore(*snapshot, state_tx);
                 let _ = reply.send(result);
@@ -1215,12 +1353,33 @@ impl Session {
                 let current = self.queue_rev == queue_rev && self.sources.active == source;
                 let result = match current {
                     true => {
+                        self.replace_gen.fetch_add(1, Ordering::AcqRel);
                         self.replaced = None;
-                        self.handle_restore(*snapshot, state_tx).map(|ack| {
-                            // Unlike a restore from disk, nothing has stored this queue here yet.
-                            self.queue_dirty = true;
-                            Some(ack)
-                        })
+                        match self.handle_restore(*snapshot, state_tx) {
+                            Ok(ack) => {
+                                // Persist the adopted snapshot durably BEFORE the caller
+                                // records its synced-remote fingerprint so a crash or DB
+                                // write error never leaves the new fingerprint beside the
+                                // old local snapshot.
+                                if let Some(store) = self.queue_store.clone() {
+                                    self.settle_persists().await;
+                                    let saved = store.save(&source, self.snapshot()).await;
+                                    if saved {
+                                        self.queue_dirty = false;
+                                        Ok(Some(ack))
+                                    } else {
+                                        self.queue_dirty = true;
+                                        Err(ApiError::internal(
+                                            "adopted queue snapshot could not be persisted",
+                                        ))
+                                    }
+                                } else {
+                                    self.queue_dirty = true;
+                                    Ok(Some(ack))
+                                }
+                            }
+                            Err(error) => Err(error),
+                        }
                     }
                     false => Ok(None),
                 };
@@ -1251,9 +1410,17 @@ impl Session {
             SessionCmd::PreviewEqualizer(equalizer) => self.player.set_equalizer(equalizer),
             SessionCmd::PreviewReplayGain(replay_gain) => self.player.set_replay_gain(replay_gain),
             SessionCmd::Emit(event) => self.relay(*event),
-            SessionCmd::AttachExternal(player) => {
-                self.attach_external_now(player);
-                self.publish(state_tx, false);
+            SessionCmd::AttachExternal {
+                player,
+                expected_pick,
+            } => {
+                if expected_pick.is_some_and(|pick| pick != self.device_pick.load(Ordering::SeqCst))
+                {
+                    tracing::debug!("a newer output pick overtook this external attach; dropping");
+                } else {
+                    self.attach_external_now(player);
+                    self.publish(state_tx, false);
+                }
             }
             SessionCmd::SetExternalSink(player) => self.sink = Some(player),
             SessionCmd::TargetLink { pick, reply } => {
@@ -1274,6 +1441,7 @@ impl Session {
             }
             SessionCmd::DetachExternal => {
                 if self.external.take().is_some() {
+                    self.external_load_gen = self.external_load_gen.wrapping_add(1);
                     self.stop_playback();
                     self.last_recent_key = None;
                     self.push_external_now_playing();
@@ -1287,6 +1455,7 @@ impl Session {
                     .is_some_and(|attached| Arc::ptr_eq(&attached.player, &player))
                 {
                     self.external = None;
+                    self.external_load_gen = self.external_load_gen.wrapping_add(1);
                     self.stop_playback();
                     self.last_recent_key = None;
                     self.push_external_now_playing();
@@ -1294,8 +1463,17 @@ impl Session {
                 }
             }
             SessionCmd::ExternalReport(report) => self.apply_external_report(*report, state_tx),
-            SessionCmd::ExternalLoadFailed(message) => {
-                if self.external.is_some() {
+            SessionCmd::ExternalLoadFailed {
+                player,
+                generation,
+                message,
+            } => {
+                let matches = generation == self.external_load_gen
+                    && self
+                        .external
+                        .as_ref()
+                        .is_some_and(|ext| Arc::ptr_eq(&ext.player, &player));
+                if matches {
                     self.error = Some(api::ErrorBody {
                         code: api::ErrorCode::SourceUnreachable,
                         message: format!("couldn't load this track: {message}"),
@@ -1524,6 +1702,14 @@ impl Session {
             {
                 return Ok(self.publish(state_tx, false));
             }
+            if matches!(command, PlayerCommand::Stop) {
+                self.replace_gen.fetch_add(1, Ordering::AcqRel);
+            }
+            if let PlayerCommand::Seek { position_ms, .. } = &command
+                && let Some(external) = self.external.as_mut()
+            {
+                external.seek_pending = Some(*position_ms);
+            }
             let command = match command {
                 PlayerCommand::SetVolume { volume } => {
                     self.set_volume(volume);
@@ -1555,7 +1741,10 @@ impl Session {
             }
             PlayerCommand::Next => self.play_next(false, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
-            PlayerCommand::Stop => self.stop(state_tx),
+            PlayerCommand::Stop => {
+                self.replace_gen.fetch_add(1, Ordering::AcqRel);
+                self.stop(state_tx);
+            }
             PlayerCommand::Seek { position_ms, .. } => self.seek(position_ms, state_tx)?,
             PlayerCommand::SetVolume { volume } => {
                 self.set_volume(volume);
@@ -2272,9 +2461,22 @@ impl Session {
             .as_ref()
             .is_some_and(|pending| pending.stage == TransitionStage::Queued);
         if (self.intent.is_loading() || queued) && self.revert_transition().is_none() {
+            let loading_token = self.intent.token();
             self.cancel_load_task();
             if !is_radio {
-                self.store_pending_resume();
+                if let Some((tok, seek_ms)) = self.pending_seek.take()
+                    && tok == loading_token
+                    && let Some(track) = self.model.current_track()
+                {
+                    self.pending_resume = Some(PendingResumeState {
+                        track_key: track.id.uid(),
+                        position_ms: seek_ms,
+                    });
+                } else {
+                    self.store_pending_resume();
+                }
+            } else {
+                self.pending_seek = None;
             }
             self.set_intent(PlaybackIntent::Stopped);
         }
@@ -2342,12 +2544,14 @@ impl Session {
     /// starts, and what it plays arrives on its report stream.
     fn attach_external_now(&mut self, player: crate::external::SharedExternalPlayer) {
         self.stop_playback();
+        self.external_load_gen = self.external_load_gen.wrapping_add(1);
         self.external = Some(ExternalState {
             player,
             device: None,
             track: None,
             artwork: None,
             completed_key: None,
+            seek_pending: None,
         });
         // An integration starts at its own level, so it learns ours (and a mute) as it takes over.
         self.dispatch_external(PlayerCommand::SetVolume {
@@ -2361,6 +2565,7 @@ impl Session {
         let Some(external) = self.external.take() else {
             return;
         };
+        self.external_load_gen = self.external_load_gen.wrapping_add(1);
         self.last_recent_key = None;
         let player = external.player;
         tokio::spawn(async move {
@@ -2381,8 +2586,10 @@ impl Session {
         }
         self.mixes.reset_transient();
         self.pending_transition = None;
+        self.model.clear_transition_round();
         self.armed_transition = None;
         self.pending_resume = None;
+        self.pending_seek = None;
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
@@ -2405,7 +2612,20 @@ impl Session {
         if self.current_track_is_radio() {
             return Err(ApiError::invalid_input("radio tracks are not seekable"));
         }
-        if self.player.can_resume() && !self.engine_released && !self.player.is_seekable() {
+
+        let immediate_loading_token = match self.intent {
+            PlaybackIntent::Loading {
+                token,
+                deferred: false,
+                ..
+            } => Some(token),
+            _ => None,
+        };
+        if immediate_loading_token.is_none()
+            && self.player.can_resume()
+            && !self.engine_released
+            && !self.player.is_seekable()
+        {
             return Err(ApiError::unsupported("this stream is not seekable"));
         }
 
@@ -2422,16 +2642,22 @@ impl Session {
         };
         let position = Duration::from_millis(clamped_ms);
 
-        let deferred_or_idle = !self.player.can_resume()
-            || self.engine_released
-            || matches!(
-                self.intent,
-                PlaybackIntent::Loading {
-                    deferred: false,
-                    ..
-                }
+        // If an immediate load is in flight, defer the seek to that load token
+        // without seeking the outgoing engine session or polluting `pending_resume`.
+        if let Some(loading_token) = immediate_loading_token {
+            self.pending_seek = Some((loading_token, clamped_ms));
+            self.publish_position_anchor(
+                state_tx,
+                Some(loading_token),
+                Some(position),
+                self.phase == ApiPhase::Playing,
             );
-        if deferred_or_idle && let Some(track) = self.model.current_track() {
+            return Ok(());
+        }
+
+        if (!self.player.can_resume() || self.engine_released)
+            && let Some(track) = self.model.current_track()
+        {
             self.pending_resume = Some(PendingResumeState {
                 track_key: track.id.uid(),
                 position_ms: clamped_ms,
@@ -2541,11 +2767,14 @@ impl Session {
         let changed = reported.as_ref().map(|track| track.id.uid())
             != external.track.as_ref().map(|track| track.id.uid());
         let mut committed = None;
+        let mut seek_confirmed = false;
         if changed {
             external.completed_key = None;
             external.artwork = None;
+            external.seek_pending = None;
             external.track = reported;
             self.last_recent_key = None;
+            self.external_load_gen = self.external_load_gen.wrapping_add(1);
             match self.external.as_ref().and_then(|it| it.track.clone()) {
                 Some(track) => {
                     let token = self.allocate_token();
@@ -2556,6 +2785,9 @@ impl Session {
                 None => self.set_intent(PlaybackIntent::Stopped),
             }
             self.fetch_external_artwork(report.cover_url);
+        } else if external.seek_pending.is_some() {
+            external.seek_pending = None;
+            seek_confirmed = true;
         }
 
         let playing_track = self.external.as_ref().and_then(|it| it.track.clone());
@@ -2592,6 +2824,10 @@ impl Session {
             }
         }
         self.push_external_now_playing();
+        if seek_confirmed {
+            #[cfg(target_os = "linux")]
+            player::systemint::notify_seeked(report.position_ms as f64 / 1000.0);
+        }
         self.publish(state_tx, false);
         if let Some((track, token)) = committed {
             self.track_committed(track, token);
@@ -2961,6 +3197,9 @@ impl Session {
                 "the crossfade target left the queue; keeping the current pointer"
             );
         }
+        // Drop the outgoing track's buffered ranges once the incoming track
+        // becomes visible so local/cached transitions do not keep stale bars.
+        self.buffered.clear();
         true
     }
 
@@ -3051,6 +3290,7 @@ impl Session {
     /// whole undo.
     fn revert_transition(&mut self) -> Option<u64> {
         let pending = self.pending_transition.take()?;
+        self.model.clear_transition_round();
         if pending.stage != TransitionStage::Fading {
             self.cancel_load_task();
         }
@@ -3255,6 +3495,7 @@ struct ExternalState {
     track: Option<Track>,
     artwork: Option<String>,
     completed_key: Option<String>,
+    seek_pending: Option<u64>,
 }
 
 pub(crate) fn offline_refusal() -> ApiError {

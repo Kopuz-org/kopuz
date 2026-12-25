@@ -259,7 +259,10 @@ impl Session {
         self.cancel_radio_task();
         if !deferred {
             self.pending_transition = None;
+            self.model.clear_transition_round();
             self.buffered.clear();
+        } else {
+            self.model.lock_transition_round();
         }
         let from_token = self.intent.token();
         let token = self.allocate_token();
@@ -351,6 +354,7 @@ impl Session {
             use_icy,
             factory_override,
             offline_path,
+            mix_ahead: self.offline.mix_ahead().clone(),
             local_path,
             remote_ref,
             capture,
@@ -503,6 +507,18 @@ impl Session {
                 if finished.clear_pending_resume {
                     self.pending_resume = None;
                 }
+                if let Some((seek_token, seek_ms)) = self.pending_seek.take()
+                    && seek_token == finished.token
+                    && self.player.is_seekable()
+                {
+                    let pos = Duration::from_millis(seek_ms);
+                    self.player.seek_for_session(pos, finished.token);
+                    self.position = Some(PositionAnchor {
+                        ms: seek_ms,
+                        at_ms: self.now_ms(),
+                        playing: self.phase == ApiPhase::Playing,
+                    });
+                }
                 // A queued gapless track is not heard yet; it scrobbles from the switch.
                 if !outcome.gapless {
                     let committed_track = self
@@ -613,9 +629,12 @@ impl Session {
     ) -> bool {
         self.cancel_load_task();
         self.pending_transition = None;
+        self.model.clear_transition_round();
         if self.external.is_none() {
             self.attach_external_now(sink.clone());
         }
+        self.external_load_gen = self.external_load_gen.wrapping_add(1);
+        let load_gen = self.external_load_gen;
         // The same track may play again, and its next end counts too.
         if let Some(external) = self.external.as_mut() {
             external.completed_key = None;
@@ -626,7 +645,11 @@ impl Session {
         tokio::spawn(async move {
             if let Err(error) = sink.load(&track, artwork).await {
                 tracing::warn!(%error, "external playback could not start");
-                let _ = tx.send(SessionCmd::ExternalLoadFailed(error.to_string()));
+                let _ = tx.send(SessionCmd::ExternalLoadFailed {
+                    player: sink,
+                    generation: load_gen,
+                    message: error.to_string(),
+                });
             }
         });
         true
@@ -786,6 +809,7 @@ pub(super) struct ClassifiedLoad {
     use_icy: bool,
     factory_override: Option<SourceFactory>,
     offline_path: Option<PathBuf>,
+    mix_ahead: crate::mix_ahead::MixAhead,
     local_path: Option<PathBuf>,
     remote_ref: Option<(String, String)>,
     /// Keeps the stream's whole file in the offline cache once it has arrived.
@@ -904,10 +928,14 @@ impl ClassifiedLoad {
                 let rt_handle = tokio::runtime::Handle::current();
                 let quality = self.stream_quality;
                 let offline_mode = self.offline_mode;
+                let mix_ahead = self.mix_ahead;
                 Box::new(move || match player::decoder::open_file(&path) {
                     Ok(parts) => Ok(parts),
                     Err(error) => {
                         tracing::warn!(error = %error, "cached file failed to open; falling back to stream");
+                        if mix_ahead.path(&item_id).as_deref() == Some(path.as_path()) {
+                            mix_ahead.invalidate(&item_id);
+                        }
                         if offline_mode {
                             return Err(std::io::Error::other(
                                 "cached file unreadable while offline mode is enabled",
