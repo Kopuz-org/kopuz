@@ -1977,27 +1977,24 @@ impl Kopuz for KopuzGrpc {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
         self.uploads_to(&header.source_id).await?;
-        let content = {
-            let _buffering = upload_buffer().await?;
-            let mut content = Vec::new();
-            while let Some(chunk) = next_upload_message(&mut stream).await? {
-                if !chunk.source_id.is_empty()
-                    || !chunk.filename.is_empty()
-                    || chunk.total_bytes != 0
-                    || chunk.album.is_some()
-                    || chunk.content.is_empty()
-                    || chunk.content.len() > 256 * 1024
-                    || content.len() as u64 + chunk.content.len() as u64 > header.total_bytes
-                {
-                    return Err(Status::invalid_argument("invalid upload chunk"));
-                }
-                content.extend(chunk.content);
+        let _buffering = upload_buffer().await?;
+        let mut content = Vec::new();
+        while let Some(chunk) = next_upload_message(&mut stream).await? {
+            if !chunk.source_id.is_empty()
+                || !chunk.filename.is_empty()
+                || chunk.total_bytes != 0
+                || chunk.album.is_some()
+                || chunk.content.is_empty()
+                || chunk.content.len() > 256 * 1024
+                || content.len() as u64 + chunk.content.len() as u64 > header.total_bytes
+            {
+                return Err(Status::invalid_argument("invalid upload chunk"));
             }
-            if content.len() as u64 != header.total_bytes {
-                return Err(Status::invalid_argument("incomplete upload"));
-            }
-            content
-        };
+            content.extend(chunk.content);
+        }
+        if content.len() as u64 != header.total_bytes {
+            return Err(Status::invalid_argument("incomplete upload"));
+        }
         self.0
             .api
             .upload_track(api::TrackUpload {
@@ -2029,57 +2026,53 @@ impl Kopuz for KopuzGrpc {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
         self.uploads_to(&header.source_id).await?;
-        let files = {
-            let _buffering = upload_buffer().await?;
-            // Each file's declared size, checked against what arrives for it.
-            let mut declared: Vec<u64> = Vec::new();
-            let mut files: Vec<api::UploadFile> = Vec::new();
-            let mut received: u64 = 0;
-            while let Some(chunk) = next_upload_message(&mut stream).await? {
-                if !chunk.source_id.is_empty() || !chunk.title.is_empty() || chunk.artist.is_some()
+        let _buffering = upload_buffer().await?;
+        // Each file's declared size, checked against what arrives for it.
+        let mut declared: Vec<u64> = Vec::new();
+        let mut files: Vec<api::UploadFile> = Vec::new();
+        let mut received: u64 = 0;
+        while let Some(chunk) = next_upload_message(&mut stream).await? {
+            if !chunk.source_id.is_empty() || !chunk.title.is_empty() || chunk.artist.is_some() {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            }
+            if !chunk.filename.is_empty() {
+                let complete = files
+                    .last()
+                    .zip(declared.last())
+                    .is_none_or(|(file, size)| file.content.len() as u64 == *size);
+                if !complete
+                    || files.len() >= MAX_ALBUM_FILES
+                    || chunk.filename.len() > MAX_UPLOAD_FILENAME_BYTES
+                    || chunk.total_bytes == 0
+                    || !chunk.content.is_empty()
+                    || received.saturating_add(chunk.total_bytes) > header.total_bytes
                 {
                     return Err(Status::invalid_argument("invalid upload chunk"));
                 }
-                if !chunk.filename.is_empty() {
-                    let complete = files
-                        .last()
-                        .zip(declared.last())
-                        .is_none_or(|(file, size)| file.content.len() as u64 == *size);
-                    if !complete
-                        || files.len() >= MAX_ALBUM_FILES
-                        || chunk.filename.len() > MAX_UPLOAD_FILENAME_BYTES
-                        || chunk.total_bytes == 0
-                        || !chunk.content.is_empty()
-                        || received.saturating_add(chunk.total_bytes) > header.total_bytes
-                    {
-                        return Err(Status::invalid_argument("invalid upload chunk"));
-                    }
-                    received += chunk.total_bytes;
-                    declared.push(chunk.total_bytes);
-                    files.push(api::UploadFile {
-                        filename: chunk.filename,
-                        content: Vec::new(),
-                    });
-                    continue;
-                }
-                let Some((file, size)) = files.last_mut().zip(declared.last()) else {
-                    return Err(Status::invalid_argument("invalid upload chunk"));
-                };
-                if chunk.total_bytes != 0
-                    || chunk.content.is_empty()
-                    || chunk.content.len() > 256 * 1024
-                    || file.content.len() as u64 + chunk.content.len() as u64 > *size
-                {
-                    return Err(Status::invalid_argument("invalid upload chunk"));
-                }
-                file.content.extend(chunk.content);
+                received += chunk.total_bytes;
+                declared.push(chunk.total_bytes);
+                files.push(api::UploadFile {
+                    filename: chunk.filename,
+                    content: Vec::new(),
+                });
+                continue;
             }
-            let held: u64 = files.iter().map(|file| file.content.len() as u64).sum();
-            if held != header.total_bytes || received != header.total_bytes {
-                return Err(Status::invalid_argument("incomplete upload"));
+            let Some((file, size)) = files.last_mut().zip(declared.last()) else {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            };
+            if chunk.total_bytes != 0
+                || chunk.content.is_empty()
+                || chunk.content.len() > 256 * 1024
+                || file.content.len() as u64 + chunk.content.len() as u64 > *size
+            {
+                return Err(Status::invalid_argument("invalid upload chunk"));
             }
-            files
-        };
+            file.content.extend(chunk.content);
+        }
+        let held: u64 = files.iter().map(|file| file.content.len() as u64).sum();
+        if held != header.total_bytes || received != header.total_bytes {
+            return Err(Status::invalid_argument("incomplete upload"));
+        }
         self.0
             .api
             .upload_album(api::AlbumUpload {
@@ -2967,19 +2960,36 @@ fn bind_private_unix_socket(
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
+    const MAX_STAGE_ATTEMPTS: usize = 64;
+
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     if let Some(parent) = parent {
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let stage_dir = parent.join(format!(".k-{}-{seq}", std::process::id()));
-        let stage_sock = stage_dir.join("s");
-        if stage_sock.as_os_str().len() <= sun_path_max {
-            let mut builder = std::fs::DirBuilder::new();
-            builder.mode(0o700);
-            builder.create(&stage_dir)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        let mut created_stage = None;
+        for _ in 0..MAX_STAGE_ATTEMPTS {
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let stage_dir = parent.join(format!(".k-{}-{seq}", std::process::id()));
+            let stage_sock = stage_dir.join("s");
+            if stage_sock.as_os_str().len() > sun_path_max {
+                break;
+            }
+            match builder.create(&stage_dir) {
+                Ok(()) => {
+                    created_stage = Some((stage_dir, stage_sock));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some((stage_dir, stage_sock)) = created_stage {
             let outcome = (|| -> std::io::Result<tokio::net::UnixListener> {
                 let listener = tokio::net::UnixListener::bind(&stage_sock)?;
                 std::fs::set_permissions(&stage_sock, std::fs::Permissions::from_mode(0o600))?;
-                std::fs::rename(&stage_sock, path)?;
+                // Publish with hard_link so a concurrent daemon gets EEXIST instead of
+                // silently replacing another live daemon's socket path.
+                std::fs::hard_link(&stage_sock, path)?;
                 Ok(listener)
             })();
             let _ = std::fs::remove_file(&stage_sock);
@@ -3108,6 +3118,20 @@ mod tests {
             std::fs::read(&path).expect("still there"),
             b"not a socket",
             "a failed connect is not licence to unlink a file"
+        );
+    }
+
+    #[tokio::test]
+    async fn private_socket_publish_does_not_replace_existing_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("kopuzd.sock");
+        let _first = super::bind_private_unix_socket(&path, 100).expect("first bind");
+        let err = super::bind_private_unix_socket(&path, 100)
+            .expect_err("second publish must fail with AlreadyExists");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(
+            std::os::unix::net::UnixStream::connect(&path).is_ok(),
+            "first listener must remain reachable"
         );
     }
 }

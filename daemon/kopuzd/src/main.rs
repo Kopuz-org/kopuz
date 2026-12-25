@@ -150,8 +150,8 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(message) => {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr(), "{message}");
+            let _log_guard = kopuzd::init_logging();
+            tracing::error!("{message}");
             return ExitCode::FAILURE;
         }
     };

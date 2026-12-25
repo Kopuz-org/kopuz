@@ -8,9 +8,11 @@
 //! The socket path is the whole rendezvous: a frontend opens it or it does
 //! not exist. Its 0600 mode is the access control, so the channel carries no
 //! credentials; the pipe carries a DACL that draws the same line (see
-//! `proto::pipe`). A daemon started with `--listen` also serves plain
-//! HTTP/2 on whatever address it is given, with no credentials either, so
-//! installing or removing a plugin is refused there.
+//! `proto::pipe`). A daemon started with `--listen` also serves plain HTTP/2
+//! on whatever address it is given, with no credentials either, so privileged
+//! host-mutating operations (plugin management, daemon updates, configuration
+//! and credential writes, disk deletions, and Hub authentication/key
+//! management) are refused over TCP and require the local socket or pipe.
 //! Reflection is on:
 //!
 //! ```sh
