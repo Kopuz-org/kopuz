@@ -50,25 +50,44 @@ object MediaSessionHelper {
     private var resumeOnFocusGain = false
     private var ducking = false
 
+    /** Optional host-registered cold-start transport dispatcher. */
+    @Volatile var transportDispatcher: ((Context, String) -> Unit)? = null
+
     /**
-     * Route transport actions through KopuzCore.dispatch so cold-start MediaSession
-     * events (e.g. Android Auto / Bluetooth before MainActivity loads the .so) boot
-     * the native library safely instead of crashing with UnsatisfiedLinkError.
+     * Deliver transport actions directly when the native library is already
+     * loaded (so running sessions with empty metadata never drop pause/stop).
+     * Only on a cold-start UnsatisfiedLinkError delegate to the registered
+     * host dispatcher or reflectively boot KopuzCore without adding a
+     * compile-time dependency from daemon/ to apps/android/.
      */
     private fun dispatchAction(action: String) {
-        val ctx = appContext
-        if (ctx != null) {
+        try {
+            MediaReceiver.nativeOnAction(action)
+            return
+        } catch (_: UnsatisfiedLinkError) {
+            // Native library not loaded yet — cold-start path below.
+        }
+        val ctx = appContext ?: return
+        transportDispatcher?.let { dispatcher ->
             try {
-                moe.kopuz.kopuz.compose.KopuzCore.dispatch(ctx, action) {}
+                dispatcher(ctx, action)
                 return
             } catch (_: Throwable) {
-                // Fall through if KopuzCore is unavailable.
+                return
             }
         }
         try {
-            MediaReceiver.nativeOnAction(action)
-        } catch (_: UnsatisfiedLinkError) {
-            // Native library not loaded yet.
+            val clazz = Class.forName("moe.kopuz.kopuz.compose.KopuzCore")
+            val instance = clazz.getField("INSTANCE").get(null)
+            val method = clazz.getMethod(
+                "dispatch",
+                Context::class.java,
+                String::class.java,
+                Function0::class.java,
+            )
+            method.invoke(instance, ctx, action, { Unit })
+        } catch (_: Throwable) {
+            // Host app dispatcher unavailable.
         }
     }
 
@@ -243,10 +262,9 @@ object MediaSessionHelper {
     private var cachedArtBitmap: Bitmap? = null
     private var inFlightArtPath: String? = null
 
-    // One lock for the generation check, the publish and teardown, so a stop cannot land between them.
+    // One lock for the latest-render check, publish, and teardown, so a stop cannot land between them.
     private val renderLock = Any()
 
-    @Volatile private var generation = 0L
     @Volatile private var playbackSpeed = 1f
 
     private fun cachedArt(path: String?): Bitmap? = synchronized(artLock) {
@@ -407,7 +425,6 @@ object MediaSessionHelper {
         }
         wasPlaying = playing
 
-        val gen = ++generation
         val cached = cachedArt(artworkPath)
         render(context, title, artist, album, durationMs, positionMs, playing, cached)
         if (artworkPath != null && shouldFetchArt(artworkPath)) {
@@ -415,24 +432,30 @@ object MediaSessionHelper {
             artExecutor.execute {
                 val art = loadArt(artworkPath)
                 if (art != null) {
-                    renderIfCurrent(gen, app, title, artist, album, durationMs, positionMs, playing, art)
+                    renderIfCurrent(artworkPath, app, art)
                 }
             }
         }
     }
 
     private fun renderIfCurrent(
-        gen: Long,
+        artworkPath: String,
         context: Context,
-        title: String,
-        artist: String,
-        album: String,
-        durationMs: Long,
-        positionMs: Long,
-        playing: Boolean,
         art: Bitmap?,
     ): Unit = synchronized(renderLock) {
-        if (gen == generation) render(context, title, artist, album, durationMs, positionMs, playing, art)
+        val last = lastRender ?: return
+        if (last.artworkPath == artworkPath) {
+            render(
+                context,
+                last.title,
+                last.artist,
+                last.album,
+                last.durationMs,
+                last.positionMs,
+                last.playing,
+                art,
+            )
+        }
     }
 
     private fun repeatIcon() = when (repeatMode) {
@@ -589,7 +612,6 @@ object MediaSessionHelper {
 
     @JvmStatic
     fun stopSession(context: Context): Unit = synchronized(renderLock) {
-        generation++
         lastRender = null
         pendingNotification = null
         wasPlaying = false
