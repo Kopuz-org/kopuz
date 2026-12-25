@@ -6,6 +6,7 @@ Dialog {
     required property var tracks
     property alias output: folder.text
     property string jobId: ""
+    property int attempt: 0
     property bool starting: false
     property bool cancelling: false
     property string outcome: ""
@@ -19,14 +20,19 @@ Dialog {
     function start() {
         if (busy || !output.trim() || !tracks.length)
             return
+        const mine = ++attempt
         outcome = ""
         failed = false
         starting = true
         Api.call("RipAudio", { keys: tracks.map(track => track.key), outputDir: output.trim() }, reply => {
+            if (!dialog || mine !== dialog.attempt)
+                return
             if (dialog.starting)
                 dialog.jobId = reply.jobId
             dialog.starting = false
         }, error => {
+            if (!dialog || mine !== dialog.attempt)
+                return
             dialog.starting = false
             dialog.failed = true
             dialog.outcome = error.message
@@ -34,9 +40,18 @@ Dialog {
     }
 
     function cancel() {
+        const target = jobId
         cancelling = true
-        Api.call("CancelJob", { id: jobId }, null, error => {
+        Api.call("CancelJob", { id: target }, null, error => {
+            if (!dialog || dialog.jobId !== target)
+                return
             dialog.cancelling = false
+            if (!Store.jobs[target]) {
+                dialog.jobId = ""
+                dialog.failed = false
+                dialog.outcome = Api.t("cd_rip_finished")
+                return
+            }
             dialog.failed = true
             dialog.outcome = error.message
         })
@@ -47,11 +62,20 @@ Dialog {
         function onJobFinished(job) {
             if (dialog.starting ? job.kind !== "JOB_KIND_AUDIO_RIP" : job.id !== dialog.jobId)
                 return
+            dialog.attempt += 1
             dialog.jobId = ""
             dialog.starting = false
             dialog.cancelling = false
             dialog.failed = !!job.error
             dialog.outcome = job.error?.message || Api.t(job.ok ? "cd_rip_finished" : "cd_rip_cancelled")
+        }
+        function onJobsSynced() {
+            if (dialog.jobId !== "" && !Store.jobs[dialog.jobId]) {
+                dialog.jobId = ""
+                dialog.cancelling = false
+                dialog.failed = false
+                dialog.outcome = Api.t("cd_rip_finished")
+            }
         }
     }
 

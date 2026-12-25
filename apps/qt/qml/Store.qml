@@ -432,6 +432,8 @@ Item {
     }
 
     signal pagesRefreshed()
+    signal jobsSynced()
+    property int sourcesSerial: 0
     function refreshPages() {
         CatalogCache.clear()
         reload()
@@ -458,6 +460,7 @@ Item {
                 refreshDownloads()
             }
             stopping = new Set([...stopping].filter(id => !!next[id]))
+            jobsSynced()
         })
         checkBrowser()
         Api.retryRead("GetNetworkStatus", {}, reply => network = reply)
@@ -467,7 +470,10 @@ Item {
     }
 
     function loadSources() {
+        const mine = ++sourcesSerial
         Api.retryRead("GetSources", {}, reply => {
+            if (mine !== sourcesSerial)
+                return
             sources = reply.sources || []
             const active = sources.find(source => source.active) || null
             if (activeSource && activeSource.id !== active?.id) {

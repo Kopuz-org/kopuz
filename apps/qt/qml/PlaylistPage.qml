@@ -8,31 +8,47 @@ ScrollPage {
     property string title
     property var tracks: []
     property var positions: []
+    property var loadedKeys: null
     property bool loaded: false
     property string failure: ""
     readonly property int unavailable: playlist ? Math.max(0, (playlist.trackKeys || []).length - tracks.length) : 0
 
+    function keysMatch(a, b) {
+        if (!a || !b || a.length !== b.length)
+            return false
+        for (let i = 0; i < a.length; ++i)
+            if (a[i] !== b[i]) return false
+        return true
+    }
+
     readonly property var playlist: Store.playlists.find(item => item.id === playlistId) || null
+    readonly property bool currentSnapshot: !!playlist && loaded && keysMatch(loadedKeys, playlist.trackKeys || [])
     readonly property bool editable: Store.capabilities.playlists === "PLAYLIST_CAPABILITY_ADD_REMOVE" || Store.capabilities.playlists === "PLAYLIST_CAPABILITY_REORDER"
     readonly property bool reorderable: Store.capabilities.playlists === "PLAYLIST_CAPABILITY_REORDER"
+    readonly property bool canEdit: editable && currentSnapshot
+    readonly property bool canReorder: reorderable && currentSnapshot
 
     function move(from, to) {
+        if (!canReorder)
+            return
         Api.call("ReorderPlaylist", { id: playlistId, from: positions[from], to: positions[to] })
     }
 
     function nudge(by) {
+        if (!canReorder)
+            return
         const at = column.current
         if (at >= 0 && at + by >= 0 && at + by < page.tracks.length) {
             page.move(at, at + by)
             column.current = at + by
         }
     }
-    Shortcut { sequence: "Alt+Up"; enabled: page.reorderable && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(-1) }
-    Shortcut { sequence: "Alt+Down"; enabled: page.reorderable && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: page.canReorder && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(-1) }
+    Shortcut { sequence: "Alt+Down"; enabled: page.canReorder && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(1) }
     readonly property real totalMs: tracks.reduce((sum, track) => sum + (track.durationMs || 0), 0)
 
     function removeTracks(indices) {
-        if (!editable || !playlist)
+        if (!canEdit || !playlist)
             return
         const slots = indices.map(i => positions[i]).filter(i => i !== undefined).sort((a, b) => a - b)
         if (slots.length)
@@ -88,10 +104,11 @@ ScrollPage {
     function load() {
         const mine = ++serial
         failure = ""
-        const keys = playlist ? playlist.trackKeys || [] : []
+        const keys = playlist ? (playlist.trackKeys || []).slice() : []
         if (keys.length === 0) {
             tracks = []
             positions = []
+            loadedKeys = playlist ? [] : null
             loaded = !!playlist || Store.playlistsLoaded || !!Store.playlistsError
             if (!playlist) failure = Store.playlistsError
             return
@@ -117,10 +134,12 @@ ScrollPage {
             })
             page.tracks = shown
             page.positions = at
+            page.loadedKeys = keys
             page.loaded = true
         }, error => {
             if (!page || mine !== page.serial)
                 return
+            page.loadedKeys = null
             page.failure = error.message || Api.t("qt_error")
             page.loaded = true
         })
@@ -210,16 +229,16 @@ ScrollPage {
         primaryList: true
         menuDelete: !!Store.capabilities.deleteFromDisk
         table: listing
-        reorder: page.reorderable ? page.move : null
-        removeRows: page.editable ? indices => page.removeTracks(indices) : null
+        reorder: page.canReorder ? page.move : null
+        removeRows: page.canEdit ? indices => page.removeTracks(indices) : null
         id: column
         tracks: page.tracks
         context: page.tracks.length === (page.playlist ? (page.playlist.trackKeys || []).length : 0) ? { "playlist": { "id": page.playlistId } } : null
-        extraMenu: page.editable ? (track, index) => {
+        extraMenu: page.canEdit ? (track, index) => {
             const entries = []
-            if (page.reorderable && index > 0)
+            if (page.canReorder && index > 0)
                 entries.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => page.move(index, index - 1) })
-            if (page.reorderable && index < page.tracks.length - 1)
+            if (page.canReorder && index < page.tracks.length - 1)
                 entries.push({ label: Api.t("move_down"), icon: "arrow_down", action: () => page.move(index, index + 1) })
             entries.push({
                 label: Api.t("remove_from_playlist"), icon: "remove",

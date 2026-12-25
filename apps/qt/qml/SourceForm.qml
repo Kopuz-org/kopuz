@@ -207,10 +207,11 @@ ColumnLayout {
                 dialog.error = Api.text(problem.label)
                 return
             }
-            if (tried) save(request, reply)
+            if (tried) save(request, reply, mine)
             else runProbe(warning => {
+                if (mine !== revision) return
                 if (warning) busy = false
-                else save(request, reply)
+                else save(request, reply, mine)
             })
         }, failure => {
             if (mine !== revision) return
@@ -219,28 +220,37 @@ ColumnLayout {
         })
     }
 
-    function save(request, reply) {
+    function save(request, reply, attempt) {
+        if (attempt !== revision) return
         if (guided) {
             busy = false
             acceptedDraft(request)
             return
         }
+        const hadOffer = !!dialog.offered
+        const signInKind = reply.signIn
+        const username = login.text.trim()
+        const secret = password.text
         Api.call("UpsertSource", request, source => {
+            if (!dialog || attempt !== dialog.revision) return
             const done = () => {
+                if (!dialog || attempt !== dialog.revision) return
                 dialog.busy = false
                 Store.loadSources()
-                if (!Store.activeSource && !dialog.offered)
+                if (!Store.activeSource && !hadOffer)
                     Store.selectSource(source.id)
-                else if (reply.signIn === "SIGN_IN_KIND_BROWSER" || reply.signIn === "SIGN_IN_KIND_PASSWORD")
-                    Store.signIn(Object.assign({}, source, {signIn: reply.signIn}))
+                else if (signInKind === "SIGN_IN_KIND_BROWSER" || signInKind === "SIGN_IN_KIND_PASSWORD")
+                    Store.signIn(Object.assign({}, source, {signIn: signInKind}))
                 dialog.added(source.id)
             }
-            if (dialog.offered && reply.signIn === "SIGN_IN_KIND_PASSWORD" && login.text.trim() && password.text) {
-                Api.call("LoginSource", {serverId:source.id, username:login.text.trim(), password:password.text}, () => {
+            if (hadOffer && signInKind === "SIGN_IN_KIND_PASSWORD" && username && secret) {
+                Api.call("LoginSource", {serverId:source.id, username:username, password:secret}, () => {
+                    if (!dialog || attempt !== dialog.revision) return
                     Store.loadSources()
                     dialog.busy = false
                     dialog.added(source.id)
                 }, failure => {
+                    if (!dialog || attempt !== dialog.revision) return
                     Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
                     done()
                 })
@@ -248,6 +258,7 @@ ColumnLayout {
                 done()
             }
         }, failure => {
+            if (!dialog || attempt !== dialog.revision) return
             dialog.busy = false
             dialog.error = failure.message
         })
