@@ -722,10 +722,47 @@ pub fn spawn_jellyfin_remote(
     })
 }
 
+struct PendingReplace {
+    generation: u64,
+    /// Initial `start_position_ticks` or a `Seek` received while this
+    /// replacement was still fetching metadata (before `set_queue` committed).
+    pending_seek_ticks: Option<u64>,
+}
+
+struct PendingReplaceGuard {
+    generation: u64,
+    pending_replace: Arc<std::sync::Mutex<Option<PendingReplace>>>,
+    replace_done: Arc<tokio::sync::Notify>,
+}
+
+impl PendingReplaceGuard {
+    fn settle(&self) -> Option<u64> {
+        let seek = self.pending_replace.lock().ok().and_then(|mut slot| {
+            slot.take_if(|pending| pending.generation == self.generation)
+                .and_then(|pending| pending.pending_seek_ticks)
+        });
+        self.replace_done.notify_waiters();
+        seek
+    }
+}
+
+impl Drop for PendingReplaceGuard {
+    fn drop(&mut self) {
+        let cleared = self.pending_replace.lock().ok().is_some_and(|mut slot| {
+            slot.take_if(|pending| pending.generation == self.generation)
+                .is_some()
+        });
+        if cleared {
+            self.replace_done.notify_waiters();
+        }
+    }
+}
+
 /// Coordinates inbound Jellyfin remote commands without stalling the WebSocket
 /// read loop: replacement `Play` tasks abort prior replacements/on `Stop`/on
 /// source switch, while additive `PlayNext`/`PlayLast` commands execute strictly
-/// in arrival order on a sequential background worker.
+/// in arrival order on a sequential background worker and wait for any earlier
+/// pending replacement to commit before appending.
 #[derive(Clone)]
 struct JellyfinCommandDispatcher {
     session: SessionHandle,
@@ -734,7 +771,9 @@ struct JellyfinCommandDispatcher {
     replace_gen: Arc<AtomicU64>,
     additive_gen: Arc<AtomicU64>,
     replace_task: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
-    additive_tx: tokio::sync::mpsc::UnboundedSender<(u64, JellyfinRemoteCommand)>,
+    pending_replace: Arc<std::sync::Mutex<Option<PendingReplace>>>,
+    replace_done: Arc<tokio::sync::Notify>,
+    additive_tx: tokio::sync::mpsc::UnboundedSender<(u64, u64, JellyfinRemoteCommand)>,
     additive_worker: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
 }
 
@@ -747,22 +786,29 @@ impl JellyfinCommandDispatcher {
         additive_gen: Arc<AtomicU64>,
     ) -> Self {
         let (additive_tx, mut additive_rx) =
-            tokio::sync::mpsc::unbounded_channel::<(u64, JellyfinRemoteCommand)>();
+            tokio::sync::mpsc::unbounded_channel::<(u64, u64, JellyfinRemoteCommand)>();
+        let pending_replace: Arc<std::sync::Mutex<Option<PendingReplace>>> = Arc::default();
+        let replace_done = Arc::new(tokio::sync::Notify::new());
         let worker_session = session.clone();
         let worker_library = library.clone();
         let worker_client = client.clone();
         let worker_gen = additive_gen.clone();
+        let worker_pending = pending_replace.clone();
+        let worker_done = replace_done.clone();
         let worker_handle = tokio::spawn(async move {
-            while let Some((generation, cmd)) = additive_rx.recv().await {
+            while let Some((generation, required_replace_gen, cmd)) = additive_rx.recv().await {
                 if worker_gen.load(Ordering::Acquire) != generation {
                     continue;
                 }
-                apply_jellyfin_command(
+                apply_jellyfin_additive_command(
                     &worker_session,
                     &worker_library,
                     &worker_client,
                     &worker_gen,
                     generation,
+                    required_replace_gen,
+                    &worker_pending,
+                    &worker_done,
                     cmd,
                 )
                 .await;
@@ -775,6 +821,8 @@ impl JellyfinCommandDispatcher {
             replace_gen,
             additive_gen,
             replace_task: Arc::default(),
+            pending_replace,
+            replace_done,
             additive_tx,
             additive_worker: Arc::new(std::sync::Mutex::new(Some(worker_handle.abort_handle()))),
         }
@@ -785,6 +833,11 @@ impl JellyfinCommandDispatcher {
             && let Some(handle) = slot.take()
         {
             handle.abort();
+        }
+        if let Ok(mut slot) = self.pending_replace.lock()
+            && slot.take().is_some()
+        {
+            self.replace_done.notify_waiters();
         }
     }
 
@@ -804,22 +857,49 @@ impl JellyfinCommandDispatcher {
                 ..
             } => {
                 let generation = self.additive_gen.load(Ordering::Acquire);
-                let _ = self.additive_tx.send((generation, play));
+                let required_replace_gen = self.replace_gen.load(Ordering::Acquire);
+                let _ = self
+                    .additive_tx
+                    .send((generation, required_replace_gen, play));
             }
             play @ JellyfinRemoteCommand::Play { .. } => {
                 self.abort_replace();
+                // A newer replacement supersedes any earlier queued additive edits.
+                self.additive_gen.fetch_add(1, Ordering::AcqRel);
                 let generation = self.replace_gen.fetch_add(1, Ordering::AcqRel) + 1;
+                let initial_seek_ticks = match &play {
+                    JellyfinRemoteCommand::Play {
+                        start_position_ticks,
+                        ..
+                    } => *start_position_ticks,
+                    _ => None,
+                };
+                if let Ok(mut slot) = self.pending_replace.lock() {
+                    *slot = Some(PendingReplace {
+                        generation,
+                        pending_seek_ticks: initial_seek_ticks,
+                    });
+                }
+                self.replace_done.notify_waiters();
                 let session = self.session.clone();
                 let library = self.library.clone();
                 let client = self.client.clone();
                 let replace_gen = self.replace_gen.clone();
+                let pending_replace = self.pending_replace.clone();
+                let replace_done = self.replace_done.clone();
                 let handle = tokio::spawn(async move {
-                    apply_jellyfin_command(
+                    let guard = PendingReplaceGuard {
+                        generation,
+                        pending_replace,
+                        replace_done,
+                    };
+                    apply_jellyfin_replace_command(
                         &session,
                         &library,
                         &client,
                         &replace_gen,
                         generation,
+                        &guard,
                         play,
                     )
                     .await;
@@ -828,8 +908,46 @@ impl JellyfinCommandDispatcher {
                     *slot = Some(handle.abort_handle());
                 }
             }
+            JellyfinRemoteCommand::Playstate {
+                command: JellyfinPlaystateCommand::Seek,
+                seek_position_ticks,
+            } => {
+                // Retain a Seek received while a replacement is still fetching
+                // metadata so it lands on the replacement's loading token
+                // instead of scrubbing the outgoing track.
+                let captured_by_pending =
+                    self.pending_replace.lock().ok().is_some_and(|mut slot| {
+                        if let Some(pending) = slot.as_mut() {
+                            pending.pending_seek_ticks = seek_position_ticks;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                if captured_by_pending {
+                    return;
+                }
+                let generation = self.replace_gen.load(Ordering::Acquire);
+                apply_jellyfin_command(
+                    &self.session,
+                    &self.library,
+                    &self.client,
+                    &self.replace_gen,
+                    generation,
+                    JellyfinRemoteCommand::Playstate {
+                        command: JellyfinPlaystateCommand::Seek,
+                        seek_position_ticks,
+                    },
+                )
+                .await;
+            }
             other => {
                 let state = self.session.state();
+                let has_pending_replace = self
+                    .pending_replace
+                    .lock()
+                    .ok()
+                    .is_some_and(|slot| slot.is_some());
                 let pauses = matches!(
                     other,
                     JellyfinRemoteCommand::Playstate {
@@ -843,7 +961,8 @@ impl JellyfinCommandDispatcher {
                         ..
                     }
                 ) && (state.phase == api::Phase::Playing
-                    || matches!(state.intent, api::Intent::Loading { .. })));
+                    || matches!(state.intent, api::Intent::Loading { .. })
+                    || has_pending_replace));
                 let stops = matches!(
                     other,
                     JellyfinRemoteCommand::Playstate {
@@ -855,6 +974,7 @@ impl JellyfinCommandDispatcher {
                     self.replace_gen.fetch_add(1, Ordering::AcqRel);
                     self.additive_gen.fetch_add(1, Ordering::AcqRel);
                     self.abort_replace();
+                    self.replace_done.notify_waiters();
                 } else if pauses {
                     // Cancel pending PlayNow so it cannot start playback after
                     // Pause without discarding queued additive edits.
@@ -874,6 +994,191 @@ impl JellyfinCommandDispatcher {
             }
         }
     }
+}
+
+async fn apply_jellyfin_replace_command(
+    session: &SessionHandle,
+    library: &LibraryService,
+    client: &JellyfinClient,
+    replace_gen: &AtomicU64,
+    generation: u64,
+    guard: &PendingReplaceGuard,
+    command: JellyfinRemoteCommand,
+) {
+    let JellyfinRemoteCommand::Play {
+        item_ids,
+        play_command,
+        start_index,
+        ..
+    } = command
+    else {
+        return;
+    };
+    if item_ids.is_empty() {
+        let _ = guard.settle();
+        return;
+    }
+    if play_command == JellyfinPlayCommand::PlayInstantMix {
+        if replace_gen.load(Ordering::Acquire) != generation {
+            let _ = guard.settle();
+            return;
+        }
+        let request = SetQueueRequest {
+            mode: QueueMode::Replace,
+            context: QueueContext::TrackRadio {
+                key: item_ids[0].clone(),
+            },
+            start_index: None,
+            shuffle: None,
+        };
+        let mut events = session.subscribe();
+        let ok = session.set_queue(request).await.is_ok();
+        let effective_seek_ticks = guard.settle();
+        if ok && let Some(ticks) = effective_seek_ticks.filter(|ticks| *ticks > 0) {
+            let state = session.state();
+            let expected = match state.intent {
+                Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+                Intent::Stopped => None,
+            };
+            if let Some(expected_token) = expected {
+                seek_after_commit(
+                    session,
+                    &mut events,
+                    expected_token,
+                    ticks / 10_000,
+                    replace_gen,
+                    generation,
+                )
+                .await;
+            }
+        }
+        return;
+    }
+    let fetched: Vec<Track> = futures_util::stream::iter(item_ids.iter().take(50).cloned())
+        .map(|id| async move {
+            client
+                .get_item(&id)
+                .await
+                .ok()
+                .map(server::jellyfin::item_to_track)
+        })
+        .buffered(REMOTE_FETCH_CONCURRENCY)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    if replace_gen.load(Ordering::Acquire) != generation {
+        let _ = guard.settle();
+        return;
+    }
+    if !fetched.is_empty() {
+        library.register_transient(&fetched);
+    }
+    let (shuffle, index) = match play_command {
+        JellyfinPlayCommand::PlayShuffle => (Some(true), Some(0)),
+        _ => (None, Some(start_index.unwrap_or(0) as u32)),
+    };
+    let request = SetQueueRequest {
+        mode: QueueMode::Replace,
+        context: QueueContext::Tracks { keys: item_ids },
+        start_index: index,
+        shuffle,
+    };
+    let mut events = session.subscribe();
+    let ok = session.set_queue(request).await.is_ok();
+    // Release any waiting additive commands immediately after `set_queue`
+    // commits (before awaiting post-commit seek), capturing any Seek that
+    // arrived during metadata fetch.
+    let effective_seek_ticks = guard.settle();
+    if ok && let Some(ticks) = effective_seek_ticks.filter(|ticks| *ticks > 0) {
+        let state = session.state();
+        let expected = match state.intent {
+            Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+            Intent::Stopped => None,
+        };
+        if let Some(expected_token) = expected {
+            seek_after_commit(
+                session,
+                &mut events,
+                expected_token,
+                ticks / 10_000,
+                replace_gen,
+                generation,
+            )
+            .await;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn apply_jellyfin_additive_command(
+    session: &SessionHandle,
+    library: &LibraryService,
+    client: &JellyfinClient,
+    additive_gen: &AtomicU64,
+    generation: u64,
+    required_replace_gen: u64,
+    pending_replace: &std::sync::Mutex<Option<PendingReplace>>,
+    replace_done: &tokio::sync::Notify,
+    command: JellyfinRemoteCommand,
+) {
+    let JellyfinRemoteCommand::Play {
+        item_ids,
+        play_command,
+        ..
+    } = command
+    else {
+        return;
+    };
+    if item_ids.is_empty() {
+        return;
+    }
+    // Fetch metadata concurrently with any in-flight replacement, then wait
+    // for that replacement to commit before appending so the replacement cannot
+    // erase this additive edit.
+    let fetched: Vec<Track> = futures_util::stream::iter(item_ids.iter().take(50).cloned())
+        .map(|id| async move {
+            client
+                .get_item(&id)
+                .await
+                .ok()
+                .map(server::jellyfin::item_to_track)
+        })
+        .buffered(REMOTE_FETCH_CONCURRENCY)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    loop {
+        let notified = replace_done.notified();
+        tokio::pin!(notified);
+        if additive_gen.load(Ordering::Acquire) != generation {
+            return;
+        }
+        let waiting = pending_replace.lock().ok().is_some_and(|slot| {
+            slot.as_ref()
+                .is_some_and(|pending| pending.generation == required_replace_gen)
+        });
+        if !waiting {
+            break;
+        }
+        notified.await;
+    }
+    if additive_gen.load(Ordering::Acquire) != generation {
+        return;
+    }
+    if !fetched.is_empty() {
+        library.register_transient(&fetched);
+    }
+    let mode = match play_command {
+        JellyfinPlayCommand::PlayNext => QueueMode::PlayNext,
+        _ => QueueMode::Append,
+    };
+    let request = SetQueueRequest {
+        mode,
+        context: QueueContext::Tracks { keys: item_ids },
+        start_index: None,
+        shuffle: None,
+    };
+    let _ = session.set_queue(request).await;
 }
 
 /// Dispatches an inbound Jellyfin remote command without stalling the WebSocket
@@ -2208,6 +2513,159 @@ mod tests {
             pos >= 2_500,
             "expected post-commit seek to >= 2500ms, got {pos}ms"
         );
+    }
+
+    #[tokio::test]
+    async fn jellyfin_play_last_after_slow_play_now_is_preserved() {
+        let (url, _seen) = mock_dynamic_http(|_method, target| {
+            let path = target.split('?').next().unwrap_or_default();
+            if path.ends_with("/Items/slow-a") {
+                (
+                    200,
+                    serde_json::json!({ "Id": "slow-a", "Name": "Slow A", "RunTimeTicks": 60_000_000u64 })
+                        .to_string(),
+                    Duration::from_millis(200),
+                )
+            } else if path.ends_with("/Items/fast-b") {
+                (
+                    200,
+                    serde_json::json!({ "Id": "fast-b", "Name": "Fast B", "RunTimeTicks": 60_000_000u64 })
+                        .to_string(),
+                    Duration::ZERO,
+                )
+            } else {
+                (404, String::new(), Duration::ZERO)
+            }
+        })
+        .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("jf-order.db")).await.expect("db");
+        let registry = Arc::new(radio::registry::StationRegistry::new());
+        let library = Arc::new(LibraryService::new(
+            database,
+            config::Source::Server("srv-1".into()),
+            registry,
+            dir.path().join("covers"),
+        ));
+        let session = test_session_for(MusicService::Jellyfin, &url);
+        let client = JellyfinClient::new(&url, Some("tok"), "own-dev", Some("alice"));
+        let dispatcher = JellyfinCommandDispatcher::new(
+            session.clone(),
+            library,
+            client,
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicU64::new(0)),
+        );
+
+        dispatcher
+            .dispatch(JellyfinRemoteCommand::Play {
+                item_ids: vec!["slow-a".into()],
+                play_command: JellyfinPlayCommand::PlayNow,
+                start_index: Some(0),
+                start_position_ticks: None,
+            })
+            .await;
+        dispatcher
+            .dispatch(JellyfinRemoteCommand::Play {
+                item_ids: vec!["fast-b".into()],
+                play_command: JellyfinPlayCommand::PlayLast,
+                start_index: None,
+                start_position_ticks: None,
+            })
+            .await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let window = session
+                .queue_window(api::Page {
+                    offset: 0,
+                    limit: 10,
+                })
+                .await
+                .expect("window");
+            let keys: Vec<&str> = window.items.iter().map(|i| i.track.key.as_str()).collect();
+            if keys == ["slow-a", "fast-b"] {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "expected [slow-a, fast-b] in queue, got {keys:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        dispatcher.abort_all();
+    }
+
+    #[tokio::test]
+    async fn jellyfin_seek_during_slow_play_now_targets_pending_replacement() {
+        let (url, _seen) = mock_dynamic_http(|_method, target| {
+            let path = target.split('?').next().unwrap_or_default();
+            if path.ends_with("/Items/slow-target") {
+                (
+                    200,
+                    serde_json::json!({ "Id": "slow-target", "Name": "Slow Target", "RunTimeTicks": 60_000_000u64 })
+                        .to_string(),
+                    Duration::from_millis(180),
+                )
+            } else {
+                (404, String::new(), Duration::ZERO)
+            }
+        })
+        .await;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("jf-pending-seek.db"))
+            .await
+            .expect("db");
+        let registry = Arc::new(radio::registry::StationRegistry::new());
+        let library = Arc::new(LibraryService::new(
+            database,
+            config::Source::Server("srv-1".into()),
+            registry,
+            dir.path().join("covers"),
+        ));
+        let session = test_session_for(MusicService::Jellyfin, &url);
+        let client = JellyfinClient::new(&url, Some("tok"), "own-dev", Some("alice"));
+        let dispatcher = JellyfinCommandDispatcher::new(
+            session.clone(),
+            library,
+            client,
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicU64::new(0)),
+        );
+
+        dispatcher
+            .dispatch(JellyfinRemoteCommand::Play {
+                item_ids: vec!["slow-target".into()],
+                play_command: JellyfinPlayCommand::PlayNow,
+                start_index: Some(0),
+                start_position_ticks: None,
+            })
+            .await;
+        // Seek arrives while slow-target is still fetching metadata.
+        dispatcher
+            .dispatch(JellyfinRemoteCommand::Playstate {
+                command: JellyfinPlaystateCommand::Seek,
+                seek_position_ticks: Some(25_000_000), // 2.5 s
+            })
+            .await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let state = session.state();
+            let key = state.track.as_ref().map(|t| t.key.as_str());
+            let pos = state.position.map(|p| p.ms).unwrap_or(0);
+            if key == Some("slow-target") && pos >= 2_500 {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "expected slow-target seeked to >= 2500ms, got key={key:?} pos={pos}ms"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        dispatcher.abort_all();
     }
 
     #[tokio::test]

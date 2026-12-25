@@ -209,9 +209,9 @@ impl SpotifySink {
         self: &Arc<Self>,
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
-        let my_select = self.with_state(|state| {
+        let (my_select, my_cancel) = self.with_state(|state| {
             state.select_gen += 1;
-            state.select_gen
+            (state.select_gen, state.cancel)
         });
         let pick = self.session.current_device_pick();
         if let Some(target) = device_id.as_ref() {
@@ -246,7 +246,8 @@ impl SpotifySink {
             {
                 let local = {
                     let mut launcher = self.launcher.lock().await;
-                    self.local(&mut launcher, None).await?
+                    self.local(&mut launcher, Some(my_cancel), Some(my_select))
+                        .await?
                 };
                 if self.with_state(|state| state.select_gen != my_select) {
                     return Ok(());
@@ -389,7 +390,14 @@ impl SpotifySink {
         &self,
         launcher: &mut Launcher,
         cancel: Option<u64>,
+        expected_select: Option<u64>,
     ) -> Result<Option<Soloist>, ApiError> {
+        if self.with_state(|state| {
+            cancel.is_some_and(|expected| state.cancel != expected)
+                || expected_select.is_some_and(|expected| state.select_gen != expected)
+        }) {
+            return Ok(None);
+        }
         if !cfg!(target_os = "android")
             && self
                 .session
@@ -458,7 +466,9 @@ impl SpotifySink {
             return Ok(None);
         };
         let published = self.with_state(|state| {
-            if cancel.is_some_and(|expected| state.cancel != expected) {
+            if cancel.is_some_and(|expected| state.cancel != expected)
+                || expected_select.is_some_and(|expected| state.select_gen != expected)
+            {
                 return None;
             }
             state.generation += 1;
@@ -511,6 +521,11 @@ impl SpotifySink {
         loop {
             let result = updates.next().await;
             if !self.with_state(|state| state.generation == generation) {
+                // Keep draining while Updates::next yields items so any Pause
+                // command queued by Stop is delivered to Soloist before exit.
+                if matches!(result, Ok(Some(_))) {
+                    continue;
+                }
                 return;
             }
             match result {
@@ -558,6 +573,22 @@ impl SpotifySink {
             code: code.into(),
             message: None,
         });
+    }
+
+    /// Verify that the selected Connect device is still the account's active
+    /// device before issuing unscoped Web API transport commands (pause, seek,
+    /// volume) so playback on another device is never interrupted.
+    async fn selected_device_is_active(
+        &self,
+        access: &str,
+        device: &str,
+    ) -> Result<bool, ApiError> {
+        let state = server::spotify::api::player_state(access)
+            .await
+            .map_err(ApiError::internal)?;
+        Ok(state
+            .and_then(|ps| ps.device_id)
+            .is_some_and(|active| active == device))
     }
 
     fn report(&self, report: ExternalReport) {
@@ -965,7 +996,7 @@ impl ExternalPlayer for SpotifySink {
         {
             let local_result = {
                 let mut launcher = self.launcher.lock().await;
-                self.local(&mut launcher, Some(cancel)).await
+                self.local(&mut launcher, Some(cancel), None).await
             };
             match local_result {
                 Ok(Some(local)) => {
@@ -1020,11 +1051,16 @@ impl ExternalPlayer for SpotifySink {
     }
 
     async fn resume(&self) -> Result<(), ApiError> {
-        if let Some(_device) = self.with_state(|state| state.selected.clone()) {
+        if let Some(device) = self.with_state(|state| state.selected.clone()) {
             let access = self.require_access()?;
-            return server::spotify::api::player_resume(&access)
+            if self.selected_device_is_active(&access, &device).await? {
+                return server::spotify::api::player_resume(&access)
+                    .await
+                    .map_err(ApiError::internal);
+            }
+            return server::spotify::api::transfer_playback(&access, &device, true)
                 .await
-                .map_err(ApiError::internal);
+                .map_err(crate::sources::source_error);
         }
         if !cfg!(target_os = "android")
             && self
@@ -1057,8 +1093,11 @@ impl ExternalPlayer for SpotifySink {
     }
 
     async fn pause(&self) -> Result<(), ApiError> {
-        if let Some(_device) = self.with_state(|state| state.selected.clone()) {
+        if let Some(device) = self.with_state(|state| state.selected.clone()) {
             let access = self.require_access()?;
+            if !self.selected_device_is_active(&access, &device).await? {
+                return Ok(());
+            }
             return server::spotify::api::player_pause(&access)
                 .await
                 .map_err(ApiError::internal);
@@ -1072,8 +1111,14 @@ impl ExternalPlayer for SpotifySink {
     }
 
     async fn seek(&self, position_ms: u64) -> Result<(), ApiError> {
-        if let Some(_device) = self.with_state(|state| state.selected.clone()) {
+        if let Some(device) = self.with_state(|state| state.selected.clone()) {
             let access = self.require_access()?;
+            if !self.selected_device_is_active(&access, &device).await? {
+                return Err(ApiError::new(
+                    api::ErrorCode::SourceUnreachable,
+                    "selected Spotify device is no longer active",
+                ));
+            }
             return server::spotify::api::player_seek(&access, position_ms)
                 .await
                 .map_err(ApiError::internal);
@@ -1092,8 +1137,14 @@ impl ExternalPlayer for SpotifySink {
         } else {
             0.0
         };
-        if let Some(_device) = self.with_state(|state| state.selected.clone()) {
+        if let Some(device) = self.with_state(|state| state.selected.clone()) {
             let access = self.require_access()?;
+            if !self.selected_device_is_active(&access, &device).await? {
+                return Err(ApiError::new(
+                    api::ErrorCode::SourceUnreachable,
+                    "selected Spotify device is no longer active",
+                ));
+            }
             let percent = (volume * 100.0).round() as u8;
             return server::spotify::api::player_volume(&access, percent)
                 .await
@@ -1130,8 +1181,13 @@ impl ExternalPlayer for SpotifySink {
         if let Some(local) = local {
             return local.pause().await.map_err(ApiError::internal);
         }
-        if selected.is_some() {
-            if let Some(access) = self.access() {
+        if let Some(device) = selected {
+            if let Some(access) = self.access()
+                && matches!(
+                    self.selected_device_is_active(&access, &device).await,
+                    Ok(true)
+                )
+            {
                 return server::spotify::api::player_pause(&access)
                     .await
                     .map_err(ApiError::internal);
