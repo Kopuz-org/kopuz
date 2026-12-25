@@ -36,6 +36,7 @@ pub fn external_device_to_proto(value: &api::ExternalDevice) -> ExternalDevice {
         icon: Some(icon_to_proto(&value.icon)),
         active: value.active,
         output: value.output.map(|kind| output_kind_to_proto(kind) as i32),
+        picker: value.picker.clone(),
     }
 }
 
@@ -47,6 +48,7 @@ pub fn external_device_from_proto(value: &ExternalDevice) -> api::ExternalDevice
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
         active: value.active,
         output: value.output.map(output_kind_from_proto),
+        picker: value.picker.clone(),
     }
 }
 
@@ -196,6 +198,14 @@ pub fn player_state_to_proto(value: &api::PlayerState) -> PlayerState {
         error: value.error.as_ref().map(error_body_to_proto),
         output_latency_ms: value.output_latency_ms,
         output: value.output.as_ref().map(output_route_to_proto),
+        sleep: value.sleep.map(|timer| SleepTimer {
+            kind: Some(match timer {
+                api::SleepTimer::At { at_ms, duration_ms } => {
+                    sleep_timer::Kind::Deadline(sleep_timer::Deadline { at_ms, duration_ms })
+                }
+                api::SleepTimer::EndOfTrack => sleep_timer::Kind::EndOfTrack(Unit {}),
+            }),
+        }),
         speed: value.speed,
     }
 }
@@ -229,6 +239,16 @@ pub fn player_state_from_proto(value: &PlayerState) -> api::PlayerState {
         error: value.error.as_ref().map(error_body_from_proto),
         output_latency_ms: value.output_latency_ms,
         output: value.output.as_ref().map(output_route_from_proto),
+        sleep: value
+            .sleep
+            .as_ref()
+            .and_then(|timer| match timer.kind.as_ref()? {
+                sleep_timer::Kind::Deadline(d) => Some(api::SleepTimer::At {
+                    at_ms: d.at_ms,
+                    duration_ms: d.duration_ms,
+                }),
+                sleep_timer::Kind::EndOfTrack(_) => Some(api::SleepTimer::EndOfTrack),
+            }),
         speed: value.speed,
     }
 }
@@ -240,9 +260,19 @@ mod tests {
 
     #[test]
     fn player_state_round_trips() {
-        let state = sample_state();
-        let back = player_state_from_proto(&player_state_to_proto(&state));
-        assert_eq!(state, back);
+        let mut state = sample_state();
+        for sleep in [
+            None,
+            Some(api::SleepTimer::At {
+                at_ms: 250_000,
+                duration_ms: 120_000,
+            }),
+            Some(api::SleepTimer::EndOfTrack),
+        ] {
+            state.sleep = sleep;
+            let back = player_state_from_proto(&player_state_to_proto(&state));
+            assert_eq!(state, back);
+        }
     }
 
     #[test]
@@ -290,6 +320,7 @@ mod tests {
             icon: api::Icon::Class("ph-speaker-high".into()),
             active: true,
             output: None,
+            picker: None,
         };
         assert_eq!(
             device,
@@ -306,6 +337,24 @@ mod tests {
             icon: api::Icon::default(),
             active: false,
             output: Some(api::OutputKind::Cast),
+            picker: None,
+        };
+        assert_eq!(
+            device,
+            external_device_from_proto(&external_device_to_proto(&device))
+        );
+    }
+
+    #[test]
+    fn an_airplay_target_keeps_its_picker_context() {
+        let device = api::ExternalDevice {
+            id: "airplay:D2F1A3".into(),
+            name: "Living Room".into(),
+            kind: "AirPlay".into(),
+            icon: api::Icon::default(),
+            active: true,
+            output: Some(api::OutputKind::AirPlay),
+            picker: Some("D2F1A3".into()),
         };
         assert_eq!(
             device,

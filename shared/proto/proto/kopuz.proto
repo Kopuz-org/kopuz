@@ -28,6 +28,7 @@ service Kopuz {
   rpc SetVolume(.kopuz.v1.SetVolume) returns (MutationResult);
   rpc SetMuted(.kopuz.v1.SetMuted) returns (MutationResult);
   rpc SetSpeed(.kopuz.v1.SetSpeed) returns (MutationResult);
+  rpc SetSleepTimer(.kopuz.v1.SetSleepTimer) returns (MutationResult);
   rpc SetMode(.kopuz.v1.SetMode) returns (MutationResult);
   rpc SetVersion(.kopuz.v1.SetVersion) returns (MutationResult);
 
@@ -267,11 +268,23 @@ message EventEnvelope {
 
 message Seek {
   uint64 position_ms = 1;
+  optional uint64 expected_token = 2;
 }
 
 message SetSpeed {
   // 0.5 to 2.0; the pitch moves with it.
   float speed = 1;
+}
+
+// The daemon pauses on its own clock, whether or not any frontend is open.
+message SetSleepTimer {
+  // Neither turns the timer off.
+  oneof after {
+    uint64 after_ms = 1;
+    // When the playing track gives way to another; with nothing playing, the
+    // first track to start is the one.
+    Unit end_of_track = 2;
+  }
 }
 
 message SetVolume {
@@ -483,8 +496,23 @@ message PlayerState {
   bool muted = 15;
   // Playback speed; 0 means normal, for daemons that predate it.
   float speed = 16;
+  // The armed sleep timer; absent when off.
+  optional SleepTimer sleep = 17;
   // Where this daemon's player sends audio; absent while it has no device or `external` plays.
   optional OutputRoute output = 18;
+}
+
+message SleepTimer {
+  message Deadline {
+    // On the daemon clock, as now_ms.
+    uint64 at_ms = 1;
+    // The original choice, so every client can mark it in the menu.
+    uint64 duration_ms = 2;
+  }
+  oneof kind {
+    Deadline deadline = 1;
+    Unit end_of_track = 2;
+  }
 }
 
 // phase is engine truth; intent is what the daemon is trying to do.
@@ -542,6 +570,8 @@ message ExternalDevice {
   bool active = 4;
   // Set on a target the daemon's own player sends its output to, rather than a device a service plays on.
   optional OutputKind output = 6;
+  // The AirPlay output context id a frontend binds the system AirPlay picker to.
+  optional string picker = 7;
 }
 
 message ExternalDeviceList {
@@ -970,6 +1000,7 @@ message WebUrl {
 message RefreshArtistArtworkRequest {
   reserved 1; // were names, now keys
   repeated string keys = 2;
+  bool force = 3;
 }
 
 message SearchResults {
@@ -2250,6 +2281,8 @@ message ConfigEdit {
     bool hub_sync_enabled = 95;
     bool hub_remote_control_enabled = 96;
     bool hub_public_remote_control_enabled = 97;
+    OptionalBool log_collection_enabled = 98;
+    string log_collection_url = 99;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2385,6 +2418,8 @@ enum SettingKey {
   SETTING_KEY_HUB_SYNC_ENABLED = 95;
   SETTING_KEY_HUB_REMOTE_CONTROL_ENABLED = 96;
   SETTING_KEY_HUB_PUBLIC_REMOTE_CONTROL_ENABLED = 97;
+  SETTING_KEY_LOG_COLLECTION_ENABLED = 98;
+  SETTING_KEY_LOG_COLLECTION_URL = 99;
 }
 
 message GetFrontendPrefsRequest {
@@ -2723,6 +2758,9 @@ message Config {
   optional bool hub_sync_enabled = 95;
   optional bool hub_remote_control_enabled = 96;
   optional bool hub_public_remote_control_enabled = 97;
+  // Absent means the user has not chosen yet (disabled until opted in).
+  optional bool log_collection_enabled = 98;
+  optional string log_collection_url = 99;
 }
 
 message DownloaderOptions {
@@ -3182,7 +3220,9 @@ enum HubOauthProvider {
 
 message GetHubStatusRequest {}
 message HubListPasskeysRequest {}
-message HubLogoutRequest {}
+message HubLogoutRequest {
+  string user_id = 1;
+}
 message HubListDevicesRequest {}
 
 message HubRegisterRequest {
@@ -3424,6 +3464,7 @@ message ExportHubAccountKeyRequest {}
 
 message ImportHubAccountKeyRequest {
   string recovery_code = 1;
+  bool replace = 2;
 }
 
 message HubAccountKeyStatus {

@@ -239,7 +239,73 @@ pub async fn run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     result
 }
 
-pub fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
+pub type LogGuard = tracing_appender::non_blocking::WorkerGuard;
+
+fn install_panic_hook(dir: PathBuf) {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("panic");
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".into());
+        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+        let _ = utils::logs::write_crash_report_named(
+            &dir,
+            utils::logs::DAEMON_LATEST,
+            message,
+            &location,
+            &backtrace,
+        );
+        prev(info);
+    }));
+}
+
+/// Initialize daemon file logging and panic crash reporting into `dir` for hosts
+/// that embed the core in-process (such as the Android app) without running `kopuzd`'s `main`.
+pub fn init_embedded_logging(dir: PathBuf) -> Option<LogGuard> {
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        tracing::warn!(%error, path = %dir.display(), "no embedded daemon log directory");
+        return None;
+    }
+    utils::logs::set_log_dir(dir.clone());
+    utils::logs::rotate_session_log_named(
+        &dir,
+        utils::logs::DAEMON_LATEST,
+        utils::logs::DAEMON_SESSION_PREFIX,
+    );
+    install_panic_hook(dir.clone());
+    let (writer, guard) = tracing_appender::non_blocking(tracing_appender::rolling::never(
+        &dir,
+        utils::logs::DAEMON_LATEST,
+    ));
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let subscriber = tracing_subscriber::registry().with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(writer)
+            .with_filter(filter),
+    );
+    // Use `set_global_default` instead of `try_init` so hosts that already installed
+    // `android_logger` as the global `log` logger still attach the tracing file layer.
+    let _ = tracing::subscriber::set_global_default(subscriber);
+    tracing::info!(
+        path = %dir.join(utils::logs::DAEMON_LATEST).display(),
+        "embedded daemon log"
+    );
+    Some(guard)
+}
+
+pub fn init_logging() -> Option<LogGuard> {
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
@@ -263,11 +329,13 @@ pub fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
         tracing::warn!(%error, path = %dir.display(), "no daemon log directory");
         return None;
     }
+    utils::logs::set_log_dir(dir.clone());
     utils::logs::rotate_session_log_named(
         &dir,
         utils::logs::DAEMON_LATEST,
         utils::logs::DAEMON_SESSION_PREFIX,
     );
+    install_panic_hook(dir.clone());
     let (writer, guard) = tracing_appender::non_blocking(tracing_appender::rolling::never(
         &dir,
         utils::logs::DAEMON_LATEST,

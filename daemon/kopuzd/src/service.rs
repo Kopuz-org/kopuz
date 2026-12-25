@@ -236,6 +236,7 @@ impl Kopuz for KopuzGrpc {
     ) -> Result<Response<proto::MutationResult>, Status> {
         self.player_mutation(api::PlayerCommand::Seek {
             position_ms: request.get_ref().position_ms,
+            expected_token: request.get_ref().expected_token,
         })
         .await
     }
@@ -248,6 +249,19 @@ impl Kopuz for KopuzGrpc {
             volume: request.get_ref().volume,
         })
         .await
+    }
+
+    async fn set_sleep_timer(
+        &self,
+        request: Request<proto::SetSleepTimer>,
+    ) -> Result<Response<proto::MutationResult>, Status> {
+        use proto::set_sleep_timer::After;
+        let after = request.into_inner().after.map(|after| match after {
+            After::AfterMs(ms) => api::SleepAfter::Millis(ms),
+            After::EndOfTrack(_) => api::SleepAfter::EndOfTrack,
+        });
+        self.player_mutation(api::PlayerCommand::SetSleepTimer { after })
+            .await
     }
 
     async fn set_speed(
@@ -844,9 +858,13 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::RefreshArtistArtworkRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
+        let force = request.get_ref().force;
         self.0
             .api
-            .refresh_artist_artwork(convert::refresh_artists_from_proto(request.get_ref()))
+            .refresh_artist_artwork(
+                convert::refresh_artists_from_proto(request.get_ref()),
+                force,
+            )
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
@@ -2609,9 +2627,11 @@ impl Kopuz for KopuzGrpc {
 
     async fn hub_logout(
         &self,
-        _: Request<proto::HubLogoutRequest>,
+        request: Request<proto::HubLogoutRequest>,
     ) -> Result<Response<proto::Unit>, Status> {
-        self.0.api.hub_logout().await.map_err(failed)?;
+        let expected = request.into_inner().user_id;
+        let expected = (!expected.is_empty()).then_some(expected);
+        self.0.api.hub_logout(expected).await.map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
     }
 
@@ -2762,11 +2782,11 @@ impl Kopuz for KopuzGrpc {
         &self,
         request: Request<proto::ImportHubAccountKeyRequest>,
     ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
-        let code = request.into_inner().recovery_code;
+        let request = request.into_inner();
         let status = self
             .0
             .api
-            .hub_import_account_key(code)
+            .hub_import_account_key(request.recovery_code, request.replace)
             .await
             .map_err(failed)?;
         Ok(Response::new(convert::hub_account_key_status_to_proto(
@@ -2895,10 +2915,12 @@ fn routes(state: Arc<GrpcState>) -> std::io::Result<tonic::transport::server::Ro
         .register_encoded_file_descriptor_set(proto::FILE_DESCRIPTOR_SET)
         .build_v1alpha()
         .map_err(std::io::Error::other)?;
+    // Artwork goes up in one message of up to 32 MiB; tonic stops at 4 by default.
+    let kopuz = KopuzServer::new(KopuzGrpc(state)).max_decoding_message_size(40 * 1024 * 1024);
     Ok(tonic::transport::Server::builder()
         .add_service(reflection_v1)
         .add_service(reflection_v1alpha)
-        .add_service(KopuzServer::new(KopuzGrpc(state))))
+        .add_service(kopuz))
 }
 
 /// Serve the daemon on `listener` until the future is dropped.

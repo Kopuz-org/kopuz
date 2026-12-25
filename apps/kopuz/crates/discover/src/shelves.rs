@@ -450,8 +450,14 @@ impl Shelves {
         more_route(&view.shelf).map(|route| show_all(&view.key, route))
     }
 
-    /// A song starts a radio where the source runs one, else plays alone; pressing it again pauses.
-    fn start_song(&mut self, key: String, radio: bool, cx: &mut Context<Self>) {
+    /// A song starts a radio where the source runs one, else plays on through its shelf; pressing it again pauses.
+    fn start_song(
+        &mut self,
+        shelf: &SharedString,
+        key: String,
+        radio: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.current.as_deref() == Some(key.as_str()) {
             PlayerModel::global(cx).update(cx, |player, cx| player.toggle(cx));
             return;
@@ -460,7 +466,9 @@ impl Shelves {
         if radio {
             actions::start_track_radio(key, cx);
         } else {
-            actions::play_tracks(vec![key], None, cx);
+            let view = self.views.iter().find(|view| &view.key == shelf);
+            let (keys, index) = playing_on(view.map(|view| &view.shelf), key);
+            actions::play_listing(keys, index, cx);
         }
         cx.notify();
     }
@@ -705,8 +713,9 @@ impl Shelves {
             None => (menu_of(item, cx), pictured_of(item)),
         };
         let picture = Picture::new(item.artwork.as_ref(), of);
+        let from = shelf.clone();
         let click = cx.listener(move |this, _, _, cx| match (&song, &route) {
-            (Some(song), _) => this.start_song(song.clone(), radio, cx),
+            (Some(song), _) => this.start_song(&from, song.clone(), radio, cx),
             (None, Some(route)) => Navigator::navigate(route.clone(), cx),
             (None, None) => {}
         });
@@ -746,6 +755,7 @@ impl Shelves {
         if let Some(track) = item.track.as_ref() {
             let key = track.key.clone();
             let radio = radio_on(item, cx);
+            let shelf = shelf.clone();
             return row
                 .pictured(Pictured::Track {
                     artist: track.artist.clone().into(),
@@ -753,9 +763,9 @@ impl Shelves {
                 })
                 .playing(self.play_state(&key) == PlayState::Playing)
                 .menu(Some(Target::track(key.clone(), track.title.clone())))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.start_song(key.clone(), radio, cx)),
-                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_song(&shelf, key.clone(), radio, cx)
+                }))
                 .into_any_element();
         }
         let row = row.menu(menu_of(item, cx));
@@ -783,7 +793,7 @@ impl Shelves {
         };
         match item.kind {
             CatalogItemKind::Track | CatalogItemKind::Video | CatalogItemKind::Episode => {
-                self.song_tile(tile, item, cx)
+                self.song_tile(shelf, tile, item, cx)
             }
             CatalogItemKind::Album | CatalogItemKind::Playlist => {
                 self.playable_tile(tile, item, cx)
@@ -839,22 +849,29 @@ impl Shelves {
             .into_any_element()
     }
 
-    fn song_tile(&self, tile: Tile, item: &CatalogItem, cx: &mut Context<Self>) -> AnyElement {
+    fn song_tile(
+        &self,
+        shelf: &SharedString,
+        tile: Tile,
+        item: &CatalogItem,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(track) = item.track.as_ref() else {
             return tile.into_any_element();
         };
         let key = track.key.clone();
         let radio = radio_on(item, cx);
         let press = key.clone();
+        let (on, from) = (shelf.clone(), shelf.clone());
         tile.pictured(Pictured::Track {
             artist: track.artist.clone().into(),
             title: track.title.clone().into(),
         })
         .menu(Some(Target::track(track.key.clone(), track.title.clone())))
-        .on_click(cx.listener(move |this, _, _, cx| this.start_song(key.clone(), radio, cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.start_song(&on, key.clone(), radio, cx)))
         .play(
             self.play_state(&track.key),
-            cx.listener(move |this, _, _, cx| this.start_song(press.clone(), radio, cx)),
+            cx.listener(move |this, _, _, cx| this.start_song(&from, press.clone(), radio, cx)),
         )
         .into_any_element()
     }
@@ -901,6 +918,20 @@ impl Render for Shelves {
             .gap_12()
             .children(sections)
             .child(room.probe())
+    }
+}
+
+/// What plays from `key` on: its shelf's songs and where it is among them, or it alone.
+fn playing_on(shelf: Option<&CatalogShelf>, key: String) -> (Vec<String>, usize) {
+    let keys: Vec<String> = shelf
+        .map(songs)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|track| track.key)
+        .collect();
+    match keys.iter().position(|other| *other == key) {
+        Some(index) => (keys, index),
+        None => (vec![key], 0),
     }
 }
 
@@ -1223,6 +1254,32 @@ mod tests {
             id: id.into(),
             ..CatalogItem::default()
         }
+    }
+
+    #[test]
+    fn a_song_plays_on_through_its_shelf() {
+        let song = |key: &str| CatalogItem {
+            track: Some(api::TrackInfo {
+                key: key.into(),
+                ..Default::default()
+            }),
+            ..item(CatalogItemKind::Track, key)
+        };
+        let shelf = CatalogShelf {
+            items: vec![
+                song("a"),
+                item(CatalogItemKind::Album, "x"),
+                song("b"),
+                song("c"),
+            ],
+            ..CatalogShelf::default()
+        };
+        let keys = vec!["a".to_string(), "b".into(), "c".into()];
+        assert_eq!(playing_on(Some(&shelf), "b".into()), (keys, 1));
+        assert_eq!(
+            playing_on(Some(&shelf), "z".into()),
+            (vec!["z".to_string()], 0)
+        );
     }
 
     #[test]

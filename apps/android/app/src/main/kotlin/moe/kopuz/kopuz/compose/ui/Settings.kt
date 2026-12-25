@@ -61,7 +61,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,7 +72,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,11 +98,11 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = pageScrollBehavior()
     val config = view?.config
     val scheme = MaterialTheme.colorScheme
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.pageNestedScroll(scroll),
         contentWindowInsets = pageInsets(outer),
         topBar = { PageBar(title = { Text(t("settings")) }, scrollBehavior = scroll) },
     ) { padding ->
@@ -440,6 +438,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
             }
         }
         item {
+            val snow by viewModel.christmasSnow.enabled.collectAsStateWithLifecycle()
             SettingsGroup {
                 setting(
                     t("reduce_animations"),
@@ -447,6 +446,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
                     locks.lock(SettingKey.SETTING_KEY_REDUCE_ANIMATIONS),
                     t("reduce_animations_description"),
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setReduceAnimations(it).build()) }
+                toggle(t("interface_snow"), snow, t("interface_snow_description"), onChange = viewModel.christmasSnow::set)
                 setting(
                     t("show_row_images"),
                     config.showRowImages,

@@ -32,6 +32,31 @@ const fn asset_prefix(flavor: Flavor) -> &'static str {
     }
 }
 
+const fn winui_asset_prefix(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Stable => "Kopuz-WinUI_",
+        Flavor::Nightly => "Kopuz-Nightly-WinUI_",
+    }
+}
+
+const fn swiftui_asset_prefix(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Stable => "Kopuz-SwiftUI_",
+        Flavor::Nightly => "Kopuz-Nightly-SwiftUI_",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "each platform builds only its own frontends")
+)]
+enum Frontend {
+    Gpui,
+    WinUi,
+    SwiftUi,
+}
+
 pub struct Updater {
     session: SessionHandle,
     install: Option<InstallKind>,
@@ -62,6 +87,7 @@ enum InstallKind {
     /// The per-user NSIS installer, which leaves `uninstall.exe` beside the binaries.
     Nsis {
         dir: PathBuf,
+        frontend: Frontend,
     },
     Msi {
         dir: PathBuf,
@@ -71,6 +97,7 @@ enum InstallKind {
     },
     MacApp {
         bundle: PathBuf,
+        frontend: Frontend,
     },
 }
 
@@ -224,6 +251,8 @@ impl Updater {
         plan: &InstallPlan,
         app_pid: Option<u32>,
     ) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        verify_windows_requester(&plan.kind, app_pid)?;
         let client = http_client(Duration::from_secs(30 * 60))?;
         let checksum = client
             .get(&plan.checksum_url)
@@ -384,7 +413,17 @@ fn select_asset(
         InstallKind::AppImage { .. } => format!("_{arch}.AppImage"),
         InstallKind::MacApp { .. } => format!("_{arch}.dmg"),
     };
-    let prefix = asset_prefix(flavor);
+    let prefix = match &kind {
+        InstallKind::Nsis {
+            frontend: Frontend::WinUi,
+            ..
+        } => winui_asset_prefix(flavor),
+        InstallKind::MacApp {
+            frontend: Frontend::SwiftUi,
+            ..
+        } => swiftui_asset_prefix(flavor),
+        _ => asset_prefix(flavor),
+    };
     let asset = assets
         .iter()
         .find(|asset| asset.name.starts_with(prefix) && asset.name.ends_with(&suffix))?;
@@ -427,7 +466,13 @@ fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .collect();
-    classify_windows_install(dir, dir.join("uninstall.exe").is_file(), &program_files)
+    let winui = dir.join("Kopuz.runtimeconfig.json").is_file();
+    classify_windows_install(
+        dir,
+        dir.join("uninstall.exe").is_file(),
+        &program_files,
+        winui,
+    )
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -435,6 +480,7 @@ fn classify_windows_install(
     dir: &Path,
     has_uninstaller: bool,
     program_files: &[PathBuf],
+    winui: bool,
 ) -> Option<InstallKind> {
     // Windows paths compare case-insensitively.
     let dir_lower = dir.to_string_lossy().to_lowercase();
@@ -447,7 +493,14 @@ fn classify_windows_install(
     let dir = dir.to_path_buf();
     match (has_uninstaller, under_program_files) {
         // The NSIS installer runs unelevated, so it cannot update a copy someone placed under Program Files.
-        (true, false) => Some(InstallKind::Nsis { dir }),
+        (true, false) => Some(InstallKind::Nsis {
+            dir,
+            frontend: if winui {
+                Frontend::WinUi
+            } else {
+                Frontend::Gpui
+            },
+        }),
         (false, true) => Some(InstallKind::Msi { dir }),
         _ => None,
     }
@@ -463,7 +516,18 @@ fn detect_platform_install(_exe: &Path) -> Option<InstallKind> {
 #[cfg(target_os = "macos")]
 fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
     let bundle = mac_bundle_of(exe)?;
-    dir_is_writable(bundle.parent()?).then_some(InstallKind::MacApp { bundle })
+    if bundle
+        .join("Contents/Resources/disable-self-update")
+        .exists()
+    {
+        return None;
+    }
+    let frontend = if bundle.join("Contents/Resources/swiftui-frontend").exists() {
+        Frontend::SwiftUi
+    } else {
+        Frontend::Gpui
+    };
+    dir_is_writable(bundle.parent()?).then_some(InstallKind::MacApp { bundle, frontend })
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -509,6 +573,60 @@ fn download_path(plan: &InstallPlan) -> Result<PathBuf, String> {
     };
     std::fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     Ok(dir.join(format!(".{}.part", plan.asset_name)))
+}
+
+#[cfg(target_os = "windows")]
+fn verify_windows_requester(kind: &InstallKind, app_pid: Option<u32>) -> Result<(), String> {
+    let install_dir = match kind {
+        InstallKind::Nsis { dir, .. } | InstallKind::Msi { dir } => dir,
+        _ => return Ok(()),
+    };
+    let Some(pid) = app_pid else {
+        return Ok(());
+    };
+    let Some(app_exe) = windows_process_exe(pid) else {
+        return Ok(());
+    };
+    let Some(app_dir) = app_exe.parent() else {
+        return Ok(());
+    };
+    let same_dir = app_dir
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(install_dir.to_string_lossy().trim_end_matches(['\\', '/']));
+    if !same_dir {
+        return Err(
+            "this background service belongs to a different Kopuz installation; restart the app before updating"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_process_exe(pid: u32) -> Option<PathBuf> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    // SAFETY: standard Win32 handle open/query/close with bounded stack buffer.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 32768];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        ok.then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -565,13 +683,18 @@ fn windows_apply_script(
     pids: &[u32],
 ) -> Option<String> {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
-    let (InstallKind::Nsis { dir } | InstallKind::Msi { dir }) = kind else {
-        return None;
+    let dir = match kind {
+        InstallKind::Nsis { dir, .. } | InstallKind::Msi { dir } => dir,
+        _ => return None,
     };
-    let app = dir
-        .join(format!("{}.exe", flavor.binary("kopuz")))
-        .display()
-        .to_string();
+    let launch = match kind {
+        InstallKind::Nsis {
+            frontend: Frontend::WinUi,
+            ..
+        } => "Kopuz.exe".to_string(),
+        _ => format!("{}.exe", flavor.binary("kopuz")),
+    };
+    let app = dir.join(launch).display().to_string();
     let dir = dir.display().to_string();
     let installer = installer.display().to_string();
     let pids = pids
@@ -583,13 +706,13 @@ fn windows_apply_script(
     let run = match kind {
         // NSIS takes `/D=` unquoted and only as the last argument.
         InstallKind::Nsis { .. } => format!(
-            "(Start-Process -FilePath {} -ArgumentList {} -PassThru).WaitForExit()",
+            "$installer = Start-Process -FilePath {} -ArgumentList {} -PassThru; $installer.WaitForExit(); $ok = $installer.ExitCode -eq 0",
             quote(&installer),
             quote(&format!("/S /D={dir}")),
         ),
         // Basic UI, so a per-machine install can still raise the UAC prompt.
         _ => format!(
-            "(Start-Process -FilePath 'msiexec.exe' -ArgumentList {} -PassThru).WaitForExit()",
+            "$installer = Start-Process -FilePath 'msiexec.exe' -ArgumentList {} -PassThru; $installer.WaitForExit(); $ok = $installer.ExitCode -eq 0",
             quote(&format!(
                 "/i \"{installer}\" /passive /norestart INSTALLDIR=\"{dir}\""
             )),
@@ -599,8 +722,9 @@ fn windows_apply_script(
         "Wait-Process -Id {pids} -Timeout 60 -ErrorAction SilentlyContinue\n\
          {run}\n\
          Remove-Item -LiteralPath {} -ErrorAction SilentlyContinue\n\
-         Start-Process -FilePath {}\n",
+         if ($ok -or (Test-Path -LiteralPath {})) {{ Start-Process -FilePath {} }}\n",
         quote(&installer),
+        quote(&app),
         quote(&app),
     ))
 }
@@ -620,7 +744,7 @@ fn stage(kind: &InstallKind, download: &Path, pids: &[u32]) -> Result<(), String
 
 #[cfg(target_os = "macos")]
 fn stage(kind: &InstallKind, download: &Path, pids: &[u32]) -> Result<(), String> {
-    let InstallKind::MacApp { bundle } = kind else {
+    let InstallKind::MacApp { bundle, .. } = kind else {
         return Err("not an app bundle install".into());
     };
     let parent = bundle.parent().ok_or("app bundle has no parent")?;
@@ -757,6 +881,7 @@ mod tests {
     fn nsis() -> InstallKind {
         InstallKind::Nsis {
             dir: PathBuf::from(r"C:\Users\kyan\AppData\Local\Kopuz"),
+            frontend: Frontend::Gpui,
         }
     }
 
@@ -838,6 +963,7 @@ mod tests {
         );
         let mac = InstallKind::MacApp {
             bundle: PathBuf::from("/Applications/Kopuz.app"),
+            frontend: Frontend::Gpui,
         };
         assert_eq!(
             pick(mac.clone(), "aarch64").as_deref(),
@@ -919,21 +1045,59 @@ mod tests {
         let machine = Path::new(r"C:\PROGRAM FILES\Kopuz");
         let lookalike = Path::new(r"C:\Program Files Extra\Kopuz");
         let portable = Path::new(r"D:\Apps\Kopuz");
-        let classify =
-            |dir: &Path, uninstaller| classify_windows_install(dir, uninstaller, &program_files);
+        let classify = |dir: &Path, uninstaller, winui| {
+            classify_windows_install(dir, uninstaller, &program_files, winui)
+        };
 
         assert!(matches!(
-            classify(user, true),
-            Some(InstallKind::Nsis { .. })
+            classify(user, true, false),
+            Some(InstallKind::Nsis {
+                frontend: Frontend::Gpui,
+                ..
+            })
         ));
         assert!(matches!(
-            classify(machine, false),
+            classify(user, true, true),
+            Some(InstallKind::Nsis {
+                frontend: Frontend::WinUi,
+                ..
+            })
+        ));
+        assert!(matches!(
+            classify(machine, false, false),
             Some(InstallKind::Msi { .. })
         ));
-        assert_eq!(classify(machine, true), None);
-        assert_eq!(classify(lookalike, false), None);
-        assert_eq!(classify(portable, false), None);
-        assert_eq!(classify(user, false), None);
+        assert_eq!(classify(machine, true, false), None);
+        assert_eq!(classify(lookalike, false, false), None);
+        assert_eq!(classify(portable, false, false), None);
+        assert_eq!(classify(user, false, false), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_preview_does_not_install_the_stable_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Kopuz.app");
+        let exe = bundle.join("Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd");
+        let resources = bundle.join("Contents/Resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        assert_eq!(
+            detect_platform_install(&exe),
+            Some(InstallKind::MacApp {
+                bundle: bundle.clone(),
+                frontend: Frontend::Gpui,
+            })
+        );
+        std::fs::write(resources.join("swiftui-frontend"), []).unwrap();
+        assert_eq!(
+            detect_platform_install(&exe),
+            Some(InstallKind::MacApp {
+                bundle: bundle.clone(),
+                frontend: Frontend::SwiftUi,
+            })
+        );
+        std::fs::write(resources.join("disable-self-update"), []).unwrap();
+        assert!(detect_platform_install(&exe).is_none());
     }
 
     #[test]
@@ -959,11 +1123,10 @@ mod tests {
         assert!(nsis_script.contains("Wait-Process -Id 42,7"));
         assert!(nsis_script.contains(r"'/S /D=C:\Users\kyan\AppData\Local\Kopuz'"));
         // The host's separator joins `kopuz.exe` on, so only Windows itself writes a backslash there.
-        let relaunch = nsis_script.lines().last().expect("a relaunch line");
         assert!(
-            relaunch.starts_with(r"Start-Process -FilePath 'C:\Users\kyan\AppData\Local\Kopuz")
+            nsis_script.contains(r"Start-Process -FilePath 'C:\Users\kyan\AppData\Local\Kopuz")
         );
-        assert!(relaunch.ends_with("kopuz.exe'"));
+        assert!(nsis_script.contains("kopuz.exe'"));
 
         let msi_script =
             windows_apply_script(Flavor::Stable, &msi(), Path::new(r"C:\Temp\it's.msi"), &[1])
@@ -985,7 +1148,65 @@ mod tests {
         let installer = Path::new(r"C:\Temp\kopuz-update\Kopuz-Nightly_1.0.0_x64-setup.exe");
         let script =
             windows_apply_script(Flavor::Nightly, &nsis(), installer, &[1]).expect("nsis script");
-        let relaunch = script.lines().last().expect("a relaunch line");
-        assert!(relaunch.ends_with("kopuz-nightly.exe'"), "{relaunch}");
+        assert!(script.contains("kopuz-nightly.exe'"), "{script}");
+    }
+
+    #[test]
+    fn winui_installs_pick_the_winui_asset_and_restart_kopuz_exe() {
+        let assets: Vec<_> = [
+            "Kopuz_1.0.0_x64-setup.exe",
+            "Kopuz_1.0.0_x64-setup.exe.sha256",
+            "Kopuz-WinUI_1.0.0_x64-setup.exe",
+            "Kopuz-WinUI_1.0.0_x64-setup.exe.sha256",
+            "Kopuz-Nightly-WinUI_1.0.0-nightly.20261217_x64-setup.exe",
+            "Kopuz-Nightly-WinUI_1.0.0-nightly.20261217_x64-setup.exe.sha256",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+        let winui = InstallKind::Nsis {
+            dir: PathBuf::from(r"C:\Users\kyan\AppData\Local\Programs\Kopuz WinUI"),
+            frontend: Frontend::WinUi,
+        };
+        let plan = select_asset(Flavor::Stable, winui.clone(), "x86_64", &assets).expect("winui");
+        assert_eq!(plan.asset_name, "Kopuz-WinUI_1.0.0_x64-setup.exe");
+        let script = windows_apply_script(
+            Flavor::Stable,
+            &winui,
+            Path::new(r"C:\Temp\Kopuz-WinUI_1.0.0_x64-setup.exe"),
+            &[1],
+        )
+        .expect("script");
+        assert!(script.contains("Kopuz.exe'"), "{script}");
+        assert!(!script.contains("kopuz-nightly.exe"), "{script}");
+    }
+
+    #[test]
+    fn swiftui_installs_pick_the_swiftui_dmg() {
+        let assets: Vec<_> = [
+            "Kopuz_1.0.0_aarch64.dmg",
+            "Kopuz_1.0.0_aarch64.dmg.sha256",
+            "Kopuz-SwiftUI_1.0.0_aarch64.dmg",
+            "Kopuz-SwiftUI_1.0.0_aarch64.dmg.sha256",
+            "Kopuz-Nightly_1.0.0-nightly.20261224_aarch64.dmg",
+            "Kopuz-Nightly_1.0.0-nightly.20261224_aarch64.dmg.sha256",
+            "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg",
+            "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg.sha256",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+        let swiftui = InstallKind::MacApp {
+            bundle: PathBuf::from("/Applications/Kopuz.app"),
+            frontend: Frontend::SwiftUi,
+        };
+        let stable =
+            select_asset(Flavor::Stable, swiftui.clone(), "aarch64", &assets).expect("stable");
+        assert_eq!(stable.asset_name, "Kopuz-SwiftUI_1.0.0_aarch64.dmg");
+        let nightly = select_asset(Flavor::Nightly, swiftui, "aarch64", &assets).expect("nightly");
+        assert_eq!(
+            nightly.asset_name,
+            "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg"
+        );
     }
 }

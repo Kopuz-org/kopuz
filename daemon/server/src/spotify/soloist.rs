@@ -15,6 +15,11 @@ use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 const ADDRESS: &str = "127.0.0.1:9090";
 const SETUP: &str = "Could not start Soloist. Check your Soloist API key or choose browser playback in Spotify settings.";
 const PAIR: &str = "Soloist is not paired. Open Spotify and select Kopuz in the device picker.";
+const EXPIRED: &str = "Spotify Soloist expired. Install the latest version.";
+/// How Soloist exits once its build is 90 days old.
+const EXPIRED_CODE: i32 = 10;
+/// How long after a track ends another one starting is Spotify's autoplay, not someone's choice.
+const AUTOPLAY_GUARD: Duration = Duration::from_secs(10);
 const CLOSED: &str = "Lost the connection to Spotify Soloist. Try playing again.";
 
 type Socket = WebSocketStream<TcpStream>;
@@ -28,6 +33,8 @@ pub struct Updates {
     socket: Socket,
     commands: mpsc::Receiver<Value>,
     playback: Option<Playback>,
+    /// The track that just ended, and when. Spotify follows it with one of its own choosing.
+    ended: Option<(String, Instant)>,
     pub paired: bool,
 }
 
@@ -63,7 +70,22 @@ pub async fn delete_profile(source: &str) -> std::io::Result<()> {
     }
 }
 
+/// The Connect device the Soloist kopuz runs for `source` appears as, once it has run.
+pub async fn device_id(source: &str) -> Option<String> {
+    let id = tokio::fs::read_to_string(profile(source).join(".device_id"))
+        .await
+        .ok()?;
+    Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+}
+
 impl Launcher {
+    /// Stop the Soloist kopuz started. One left running holds its profile, and the next cannot start.
+    pub async fn stop(&mut self) {
+        if let Some((_, mut child)) = self.child.take() {
+            let _ = child.kill().await;
+        }
+    }
+
     pub async fn connect(
         &mut self,
         source: &str,
@@ -73,15 +95,23 @@ impl Launcher {
             return Err("Select a Spotify Connect device for playback on Android.");
         }
         let key = key.or_else(|| std::env::var("SOLOIST_API_KEY").ok());
-        timeout(Duration::from_secs(75), self.open(source, key.as_deref()))
+        let limit = Duration::from_secs(75);
+        match timeout(limit, self.open(source, key.as_deref(), false))
             .await
             .map_err(|_| SETUP)?
+        {
+            Err(EXPIRED) => timeout(limit, self.open(source, key.as_deref(), true))
+                .await
+                .map_err(|_| SETUP)?,
+            result => result,
+        }
     }
 
     async fn open(
         &mut self,
         source: &str,
         key: Option<&str>,
+        replace_expired: bool,
     ) -> Result<Option<(Soloist, Updates)>, &'static str> {
         let Some(key) = key.map(str::trim).filter(|s| !s.is_empty()) else {
             self.child = None;
@@ -113,7 +143,7 @@ impl Launcher {
                 let _ =
                     tokio::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).await;
             }
-            let executable = super::install::executable().await?;
+            let executable = super::install::executable(replace_expired).await?;
             let mut setup = Command::new(&executable)
                 .args(["setup-api-key", "--data-dir"])
                 .arg(&data)
@@ -125,10 +155,15 @@ impl Launcher {
                 .spawn()
                 .map_err(|_| SETUP)?;
             let mut input = setup.stdin.take().ok_or(SETUP)?;
-            input.write_all(key.as_bytes()).await.map_err(|_| SETUP)?;
-            input.write_all(b"\n").await.map_err(|_| SETUP)?;
+            let written = input.write_all(format!("{key}\n").as_bytes()).await;
             drop(input);
-            if !setup.wait().await.map_err(|_| SETUP)?.success() {
+            let status = setup.wait().await.map_err(|_| SETUP)?;
+            if status.code() == Some(EXPIRED_CODE) {
+                // It may have quit before it read the key.
+                return Err(EXPIRED);
+            }
+            written.map_err(|_| SETUP)?;
+            if !status.success() {
                 return Err(
                     "Soloist did not accept your API key. Check the key and update Soloist if needed.",
                 );
@@ -169,8 +204,8 @@ impl Launcher {
             match child.try_wait() {
                 Err(_) => break Err(SETUP),
                 Ok(Some(status)) => {
-                    break Err(if status.code() == Some(10) {
-                        "Spotify Soloist expired. Install the latest version."
+                    break Err(if status.code() == Some(EXPIRED_CODE) {
+                        EXPIRED
                     } else {
                         "Spotify Soloist could not start. Check your Soloist API key and installation."
                     });
@@ -226,6 +261,7 @@ async fn handshake(stream: TcpStream) -> Result<(Soloist, Updates), &'static str
             socket,
             commands,
             playback: None,
+            ended: None,
             paired,
         },
     ))
@@ -238,7 +274,10 @@ fn receive(
         Some(Ok(Message::Text(text))) => serde_json::from_str(&text)
             .map(Some)
             .map_err(|_| "Invalid response from Spotify Soloist."),
-        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => Err(CLOSED),
+        ended @ (Some(Ok(Message::Close(_))) | Some(Err(_)) | None) => {
+            tracing::warn!(?ended, "Soloist connection ended");
+            Err(CLOSED)
+        }
         _ => Ok(None),
     }
 }
@@ -388,6 +427,9 @@ impl Updates {
     }
 
     async fn dispatch(&mut self, command: Value) -> Result<(), &'static str> {
+        if command["command"] == "activate" || command["command"] == "play" {
+            self.ended = None;
+        }
         if let Some(uri) = command["uri"].as_str() {
             self.playback = Some(Playback {
                 requested: Some((uri.to_string(), Instant::now())),
@@ -397,6 +439,33 @@ impl Updates {
             self.playback.get_or_insert_default();
         }
         self.send(command).await
+    }
+
+    /// The queue is kopuz's, so what Spotify plays after its track is paused, however it announces it.
+    async fn stop_autoplay(&mut self, event: &Value) -> Result<(), &'static str> {
+        let Some((ended, at)) = &self.ended else {
+            return Ok(());
+        };
+        if at.elapsed() > AUTOPLAY_GUARD {
+            self.ended = None;
+            return Ok(());
+        }
+        // Idle means Spotify has nothing of its own to follow with.
+        if event["status"] == "idle" || event["is_active"] == false {
+            self.ended = None;
+            return Ok(());
+        }
+        if event["item"]["uri"] == ended.as_str() {
+            return Ok(());
+        }
+        match event["status"].as_str() {
+            Some("playing" | "buffering") => self.send(json!({"command":"pause"})).await,
+            Some("paused") => {
+                self.ended = None;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     pub async fn next(&mut self) -> Result<Option<Update>, &'static str> {
@@ -418,12 +487,16 @@ impl Updates {
                             if let Some(update) = self.playback.as_mut().and_then(|playback| playback.snapshot(&event)) {
                                 if update.completed {
                                     self.playback = None;
-                                }
-                                if update.completed && event["status"] == "playing" {
-                                    self.send(json!({"command":"pause"})).await?;
+                                    self.ended = Some((
+                                        format!("spotify:track:{}", update.track.id.key()),
+                                        Instant::now(),
+                                    ));
+                                    // The queue moves on whether or not the pause arrives.
+                                    let _ = self.stop_autoplay(&event).await;
                                 }
                                 return Ok(Some(update));
                             }
+                            self.stop_autoplay(&event).await?;
                         }
                         _ => {}
                     }
@@ -506,19 +579,27 @@ fn parse_item(item: &Value, id: &str) -> Option<Track> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|artist| {
+        .map(|creator| {
+            let artist = creator.get("entity").unwrap_or(creator);
             json!({
                 "name": artist["decorations"]["identity"]["name"],
                 "id": artist["uri"].as_str().and_then(|uri| uri.strip_prefix("spotify:artist:"))
             })
         })
         .collect();
+    // Largest first, as the Web API lists them; Soloist goes the other way.
+    let covers: Vec<_> = d["visual_identity"]["cover"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .collect();
     super::api::parse_track(&json!({
         "id":id, "name":d["identity"]["name"], "artists":artists,
         "duration_ms":d["playback"]["duration_ms"],
         "album":{"name":album["decorations"]["identity"]["name"],
             "id":album["uri"].as_str().and_then(|uri| uri.strip_prefix("spotify:album:")),
-            "images":d["visual_identity"]["cover"]}
+            "images":covers}
     }))
 }
 
@@ -533,9 +614,9 @@ mod tests {
             "item":{"uri":format!("spotify:track:{id}"), "decorations":{
                 "identity":{"name":"Song"},
                 "playback":{"duration_ms":10000},
-                "creators":[{"uri":"spotify:artist:a","decorations":{"identity":{"name":"Artist"}}}],
+                "creators":[{"entity":{"uri":"spotify:artist:a","decorations":{"identity":{"name":"Artist"}}}}],
                 "parent":{"entity":{"uri":"spotify:album:b","decorations":{"identity":{"name":"Album"}}}},
-                "visual_identity":{"cover":[{"url":"https://i.scdn.co/image/cover"}]}
+                "visual_identity":{"cover":[{"url":"https://i.scdn.co/image/small"},{"url":"https://i.scdn.co/image/cover"}]}
             }},
             "position":{"position_ms":ms}
         })
@@ -630,6 +711,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_song_picked_after_spotify_went_idle_is_left_alone() {
+        let (mut ws, connection) = peer(true).await;
+        let (local, mut updates) = connection.unwrap();
+        let task = tokio::spawn(async move {
+            assert!(!updates.next().await.unwrap().unwrap().completed);
+            assert!(updates.next().await.unwrap().unwrap().completed);
+            let _ = updates.next().await;
+        });
+        local.play("spotify:track:last").await.unwrap();
+        assert_eq!(
+            receive(ws.next().await).unwrap().unwrap()["command"],
+            "play"
+        );
+        for event in [
+            state("last", "playing", 9900),
+            json!({"type":"playback_state","status":"idle","is_active":true}),
+            state("picked", "playing", 0),
+        ] {
+            ws.send(Message::text(event.to_string())).await.unwrap();
+        }
+        assert!(
+            timeout(Duration::from_millis(100), ws.next())
+                .await
+                .is_err()
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn loopback_transport_and_queue_handoff() {
         timeout(Duration::from_secs(5), async {
             let (mut ws, connection) = peer(true).await;
@@ -669,16 +779,24 @@ mod tests {
             assert!(commands[2].get("uri").is_none());
             assert_eq!(commands[3]["position_ms"], 9900);
             assert_eq!(commands[4]["volume"], 42);
+            // Spotify announces its next track as buffering, and may play it despite the first pause.
             for event in [
                 state("wanted", "playing", 9900),
+                state("autoplay", "buffering", 0),
                 state("autoplay", "playing", 0),
+                state("autoplay", "paused", 0),
+                state("chosen", "playing", 0),
             ] {
                 ws.send(Message::text(event.to_string())).await.unwrap();
             }
-            assert_eq!(
-                receive(ws.next().await).unwrap().unwrap()["command"],
-                "pause"
-            );
+            for _ in 0..2 {
+                assert_eq!(
+                    receive(ws.next().await).unwrap().unwrap()["command"],
+                    "pause"
+                );
+            }
+            // Once it is paused, what someone picks on another device plays.
+            assert!(timeout(Duration::from_millis(50), ws.next()).await.is_err());
             ws.close(None).await.unwrap();
             task.await.unwrap();
         })

@@ -1150,6 +1150,115 @@ async fn crossfade_load_can_be_superseded_without_a_stale_switch() {
 }
 
 #[tokio::test]
+async fn sleep_timer_expires_once_without_a_subscriber() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-track"])).await.unwrap();
+    wait_committed(api).await;
+    api.player_command(PlayerCommand::SetSleepTimer {
+        after: Some(api::SleepAfter::Millis(100)),
+    })
+    .await
+    .unwrap();
+    let state = api.player_state().await.unwrap();
+    assert!(
+        matches!(state.sleep, Some(api::SleepTimer::At { at_ms, duration_ms: 100 }) if at_ms >= state.now_ms)
+    );
+    wait_state(api, "sleep timer expired", |s| {
+        s.phase == ApiPhase::Paused && s.sleep.is_none()
+    })
+    .await;
+    api.player_command(PlayerCommand::Play).await.unwrap();
+    wait_committed(api).await;
+}
+
+#[tokio::test]
+async fn sleep_timer_can_be_replaced_and_cancelled() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-track", "next"]))
+        .await
+        .unwrap();
+    wait_committed(api).await;
+    for after in [
+        Some(api::SleepAfter::Millis(100)),
+        Some(api::SleepAfter::EndOfTrack),
+        None,
+    ] {
+        api.player_command(PlayerCommand::SetSleepTimer { after })
+            .await
+            .unwrap();
+    }
+    api.player_command(PlayerCommand::Next).await.unwrap();
+    wait_committed(api).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let state = api.player_state().await.unwrap();
+    assert_eq!(state.phase, ApiPhase::Playing);
+    assert_eq!(state.sleep, None);
+}
+
+#[tokio::test]
+async fn sleep_timer_follows_an_external_track_once() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.attach_external(stub.clone());
+    let report = |title| {
+        harness.api.session.report_external(crate::ExternalReport {
+            track: Some(external_track(title)),
+            playing: true,
+            ..Default::default()
+        })
+    };
+    report("one");
+    harness
+        .api
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::EndOfTrack),
+        })
+        .await
+        .unwrap();
+    report("one");
+    report("two");
+    report("three");
+    wait_state(&harness.api, "external pause", |s| {
+        s.sleep.is_none() && !transport_calls(&stub).is_empty()
+    })
+    .await;
+    assert_eq!(transport_calls(&stub), ["pause"]);
+}
+
+#[tokio::test]
+async fn sleep_timer_stops_before_gapless_advance() {
+    for before_play in [true, false] {
+        let harness = harness(|s| s.playback.crossfade_seconds = 0);
+        let api = &harness.api;
+        let arm = || {
+            api.player_command(PlayerCommand::SetSleepTimer {
+                after: Some(api::SleepAfter::EndOfTrack),
+            })
+        };
+        if before_play {
+            arm().await.unwrap();
+        }
+        api.set_queue(replace(&["short-track", "next"]))
+            .await
+            .unwrap();
+        wait_state(api, "first track", |s| s.phase == ApiPhase::Playing).await;
+        if !before_play {
+            arm().await.unwrap();
+        }
+        assert_eq!(
+            api.player_state().await.unwrap().sleep,
+            Some(api::SleepTimer::EndOfTrack)
+        );
+        let state = drive_until(&harness, "sleep at track end", |s| s.sleep.is_none()).await;
+        assert_eq!(state.phase, ApiPhase::Ended);
+        assert_eq!(state.queue.index, Some(0));
+        assert_eq!(state.intent, Intent::Stopped);
+    }
+}
+
+#[tokio::test]
 async fn end_of_queue_pauses_the_live_engine_session() {
     let harness = harness(|_| {});
     harness
@@ -1406,7 +1515,10 @@ async fn seek_during_crossfade_is_guarded_to_the_visible_token() {
 
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 1_500 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 1_500,
+            expected_token: None,
+        })
         .await
         .expect("seek visible track");
     let state = wait_state(&harness.api, "outgoing session restored", |state| {
@@ -1521,7 +1633,10 @@ async fn a_seek_into_what_has_not_arrived_holds_the_anchor_at_the_target() {
 
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 4_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 4_000,
+            expected_token: None,
+        })
         .await
         .expect("seek");
     let held = drive_until(&harness, "the seek waits on the stream", |state| {
@@ -1551,7 +1666,10 @@ async fn radio_tracks_reject_seek_commands() {
     wait_committed(&harness.api).await;
     let error = harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 1_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 1_000,
+            expected_token: None,
+        })
         .await
         .expect_err("radio seek rejected");
     assert_eq!(error.code, ErrorCode::InvalidInput);
@@ -2509,7 +2627,10 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
     for command in [
         PlayerCommand::Next,
         PlayerCommand::Previous,
-        PlayerCommand::Seek { position_ms: 4200 },
+        PlayerCommand::Seek {
+            position_ms: 4200,
+            expected_token: None,
+        },
         PlayerCommand::Toggle,
     ] {
         harness
@@ -2524,6 +2645,116 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
         vec!["seek:4200", "pause"],
         "next and previous drive the queue, not the integration"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn correcting_the_position_follows_the_integration_not_the_idle_engine() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .session
+        .attach_external(Arc::new(StubExternal::default()));
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 42_000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external track shown", |state| {
+        state.external.is_some() && state.phase == ApiPhase::Playing
+    })
+    .await;
+
+    let mut events = harness.api.session.subscribe();
+    let corrected = tokio::time::timeout(POSITION_CORRECTION_INTERVAL * 3, async {
+        loop {
+            if let Ok(envelope) = events.recv().await
+                && let ApiEvent::PlayerPosition { position_ms, .. } = envelope
+            {
+                return position_ms;
+            }
+        }
+    })
+    .await
+    .expect("the position is corrected while it plays");
+    assert!(corrected >= 42_000, "{corrected}");
+}
+
+/// Once the queue's track ended, resuming the integration would start whatever it picked next.
+#[tokio::test]
+async fn playing_after_an_integration_finished_starts_the_queues_track_again() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    let loads = || {
+        stub.calls()
+            .iter()
+            .filter(|call| *call == "load:remote")
+            .count()
+    };
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    for round in 1..=2 {
+        harness.api.session.report_external(report(false));
+        wait_state(&harness.api, "playing", |state| {
+            state.phase == ApiPhase::Playing
+        })
+        .await;
+        assert_eq!(loads(), round);
+        harness.api.session.report_external(report(true));
+        wait_state(&harness.api, "the queue ended", |state| {
+            state.phase != ApiPhase::Playing
+        })
+        .await;
+        harness
+            .api
+            .player_command(PlayerCommand::Toggle)
+            .await
+            .expect("command accepted");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(loads(), round + 1);
+    }
+    assert!(!stub.calls().iter().any(|call| call == "resume"));
+
+    // Started again on the device itself, it is there to resume.
+    harness.api.session.report_external(report(true));
+    harness.api.session.report_external(report(false));
+    harness.api.session.report_external(crate::ExternalReport {
+        playing: false,
+        ..report(false)
+    });
+    wait_state(&harness.api, "paused on the device", |state| {
+        state.phase == ApiPhase::Paused
+    })
+    .await;
+    let before = loads();
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(loads(), before);
+    assert!(stub.calls().iter().any(|call| call == "resume"));
 }
 
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
@@ -3417,7 +3648,10 @@ async fn late_successful_gapless_preload_commits_history_and_seek_duration() {
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 3_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 3_000,
+            expected_token: None,
+        })
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -6083,7 +6317,10 @@ async fn a_missed_mix_is_not_armed_again() {
     // A seek drops the engine's plan and reverts the transition.
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 200 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 200,
+            expected_token: None,
+        })
         .await
         .expect("seek");
     wait_state(&harness.api, "outgoing session restored", |state| {
@@ -6350,9 +6587,12 @@ async fn undo_puts_back_the_replaced_queue_where_it_was() {
             && matches!(state.intent, Intent::Committed { .. })
     })
     .await;
-    api.player_command(PlayerCommand::Seek { position_ms: 3_000 })
-        .await
-        .expect("seek");
+    api.player_command(PlayerCommand::Seek {
+        position_ms: 3_000,
+        expected_token: None,
+    })
+    .await
+    .expect("seek");
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = harness.engine_events.recv().await {
             if matches!(event, EngineEvent::Position { position, .. } if position >= Duration::from_secs(3)) {
@@ -6752,9 +6992,12 @@ async fn a_seek_back_into_the_outgoing_track_while_a_target_opens_plays_it() {
         tokio::task::spawn_blocking(move || waiting.wait_for_open())
             .await
             .expect("open wait");
-        api.player_command(PlayerCommand::Seek { position_ms: 1_500 })
-            .await
-            .expect("seek the visible track");
+        api.player_command(PlayerCommand::Seek {
+            position_ms: 1_500,
+            expected_token: None,
+        })
+        .await
+        .expect("seek the visible track");
         let state = api.player_state().await.expect("player state");
         gate.finish_open();
         state

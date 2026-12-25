@@ -33,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -444,6 +447,17 @@ fun KopuzCell(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), content = content)
 }
 
+/** Scroll behavior for a page with a [PageBar]: collapsing in Material You, none for Kopuz's fixed header. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun pageScrollBehavior(): TopAppBarScrollBehavior? =
+    if (kopuzLook()) null else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+/** Attaches [scrollBehavior]'s nested scroll connection when present; no-op for fixed headers. */
+@OptIn(ExperimentalMaterial3Api::class)
+fun Modifier.pageNestedScroll(scrollBehavior: TopAppBarScrollBehavior?): Modifier =
+    if (scrollBehavior != null) nestedScroll(scrollBehavior.nestedScrollConnection) else this
+
 /** A page's top bar: Material's large flexible bar, or the desktop's slim header in the Kopuz style. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -456,7 +470,17 @@ fun PageBar(
     large: Boolean = true,
 ) {
     when {
-        kopuzLook() -> KopuzHeader(title, subtitle, navigationIcon, actions)
+        kopuzLook() -> {
+            // A TopAppBarState starts with heightOffsetLimit = -Float.MAX_VALUE until a Material top bar
+            // measures itself; zeroing it here ensures a caller-supplied scrollBehavior never swallows scrolls.
+            if (scrollBehavior != null) {
+                SideEffect {
+                    scrollBehavior.state.heightOffsetLimit = 0f
+                    scrollBehavior.state.heightOffset = 0f
+                }
+            }
+            KopuzHeader(title, subtitle, navigationIcon, actions)
+        }
         large -> LargeFlexibleTopAppBar(
             title = title, subtitle = subtitle, navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior,
         )

@@ -24,7 +24,45 @@ async fn command(session: &SessionHandle, command: PlayerCommand) {
 fn seek_command(seconds: f64) -> PlayerCommand {
     PlayerCommand::Seek {
         position_ms: (seconds.max(0.0) * 1000.0) as u64,
+        expected_token: None,
     }
+}
+
+/// Whether the machine must stay awake for what the player is doing, wherever the sound comes
+/// out: AirPlay and Cast are fed from here, and an external player still needs its queue advanced.
+/// A stall keeps the phase at playing, and a load between two tracks counts, so neither lets go.
+#[cfg(any(target_os = "macos", test))]
+fn needs_awake(state: &api::PlayerState) -> bool {
+    match state.phase {
+        api::Phase::Playing => true,
+        api::Phase::Paused => false,
+        api::Phase::Idle | api::Phase::Ended => matches!(state.intent, api::Intent::Loading { .. }),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_sleep_guard(session: &SessionHandle) {
+    use tokio::sync::broadcast::error::RecvError;
+    let session = session.clone();
+    let mut events = session.subscribe();
+    tokio::spawn(async move {
+        player::systemint::set_playing(needs_awake(&session.state()));
+        loop {
+            match events.recv().await {
+                Ok(api::ApiEvent::PlayerState(state)) => {
+                    player::systemint::set_playing(needs_awake(&state));
+                }
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => {
+                    player::systemint::set_playing(needs_awake(&session.state()));
+                }
+                Err(RecvError::Closed) => {
+                    player::systemint::set_playing(false);
+                    return;
+                }
+            }
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -34,6 +72,7 @@ pub fn spawn(session: &SessionHandle) {
     player::systemint::set_background_handler(move |event| {
         let _ = tx.send(event);
     });
+    spawn_sleep_guard(session);
     let session = session.clone();
     tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
@@ -216,4 +255,39 @@ pub fn spawn(session: &SessionHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_awake;
+    use api::{Intent, Phase, PlayerState};
+
+    fn awake(phase: Phase, intent: Intent) -> bool {
+        needs_awake(&PlayerState {
+            phase,
+            intent,
+            ..PlayerState::default()
+        })
+    }
+
+    #[test]
+    fn only_playback_keeps_the_machine_awake() {
+        let committed = Intent::Committed { token: 1 };
+        assert!(awake(Phase::Playing, committed));
+        assert!(!awake(Phase::Paused, committed));
+        assert!(!awake(Phase::Ended, Intent::Stopped));
+        assert!(!awake(Phase::Idle, Intent::Stopped));
+    }
+
+    #[test]
+    fn a_track_change_does_not_let_the_machine_sleep() {
+        let loading = Intent::Loading {
+            token: 2,
+            from_token: Some(1),
+        };
+        assert!(awake(Phase::Playing, loading));
+        assert!(awake(Phase::Ended, loading));
+        assert!(awake(Phase::Idle, loading));
+        assert!(!awake(Phase::Paused, loading));
+    }
 }

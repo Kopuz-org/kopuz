@@ -133,7 +133,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -145,16 +144,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kopuz.v1.KopuzOuterClass.AlbumInfo
 import kopuz.v1.KopuzOuterClass.ArtistInfo
+import kopuz.v1.KopuzOuterClass.ConfigEdit
+import kopuz.v1.KopuzOuterClass.OptionalBool
 import kopuz.v1.KopuzOuterClass.Phase
 import kopuz.v1.KopuzOuterClass.PlaylistInfo
 import kopuz.v1.KopuzOuterClass.SearchResults
+import kopuz.v1.KopuzOuterClass.SettingKey
 import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
@@ -213,6 +214,9 @@ fun KopuzApp(
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
+    val configView by viewModel.config.collectAsStateWithLifecycle()
+    var savingLogConsent by remember { mutableStateOf(false) }
+    val consentScope = rememberCoroutineScope()
     val services by viewModel.services.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var welcome by rememberSaveable { mutableStateOf(!onboarded) }
@@ -373,7 +377,7 @@ fun KopuzApp(
         stack.clear()
         stack += tab.route
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().stirs(viewModel.snowLaunch.snow)) {
         Row(Modifier.fillMaxSize()) {
         val kopuz = kopuzLook()
         val entries = tabs.map { tab -> NavEntry(tab.label, tab.icon, stack.first() == tab.route) { select(tab) } }
@@ -628,10 +632,45 @@ fun KopuzApp(
                 }
             }
         }
+        Snowfall(viewModel)
     }
     }
 
     TrackDialogHost(viewModel, trackDialog) { trackDialog = null }
+
+    val showLogConsent = configView?.let { view ->
+        !view.config.hasLogCollectionEnabled() &&
+            view.locksList.none { it.key == SettingKey.SETTING_KEY_LOG_COLLECTION_ENABLED }
+    } == true
+    if (showLogConsent) {
+        fun submitConsent(enabled: Boolean) {
+            if (savingLogConsent) return
+            consentScope.launch {
+                savingLogConsent = true
+                viewModel.submitConfigEdit(
+                    ConfigEdit.newBuilder()
+                        .setLogCollectionEnabled(OptionalBool.newBuilder().setValue(enabled))
+                        .build(),
+                ).onFailure(viewModel::failed)
+                savingLogConsent = false
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(t("log_collection_prompt_title")) },
+            text = { Text(t("log_collection_prompt_body")) },
+            confirmButton = {
+                TextButton(enabled = !savingLogConsent, onClick = { submitConsent(true) }) {
+                    Text(t("log_collection_enable"))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !savingLogConsent, onClick = { submitConsent(false) }) {
+                    Text(t("log_collection_keep_disabled"))
+                }
+            },
+        )
+    }
 
     adding?.let { tracks ->
         PlaylistPicker(
@@ -793,11 +832,11 @@ private fun LibraryScreen(
     var openFolders by rememberSaveable { mutableStateOf(setOf<String>()) }
     var folderMenu by remember { mutableStateOf<kopuz.v1.KopuzOuterClass.PlaylistFolderInfo?>(null) }
     folderMenu?.let { folder -> FolderDialog(folder, viewModel) { folderMenu = null } }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = pageScrollBehavior()
     val classic = kopuzLook()
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.pageNestedScroll(scroll),
         contentWindowInsets = pageInsets(outer),
         topBar = {
             Column {
@@ -1009,9 +1048,9 @@ fun DetailScreen(
     below: LazyListScope.() -> Unit = {},
 ) {
     val tracks by produceState<List<TrackInfo>?>(null, art, reloadKey) { value = load() }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = pageScrollBehavior()
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.pageNestedScroll(scroll),
         contentWindowInsets = pageInsets(outer),
         topBar = {
             PageBar(

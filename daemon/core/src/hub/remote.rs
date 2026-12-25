@@ -811,6 +811,7 @@ impl ExternalDeviceController for HubRemoteSink {
                 kind: format_platform_kind(&device.platform),
                 id: format!("{HUB_DEVICE_PREFIX}{}", device.device_id),
                 output: None,
+                picker: None,
             })
             .collect())
     }
@@ -1523,7 +1524,10 @@ async fn apply_remote_command(
         }
         HubRemoteCommand::Seek { position_ms } => {
             session
-                .player_command(PlayerCommand::Seek { position_ms })
+                .player_command(PlayerCommand::Seek {
+                    position_ms,
+                    expected_token: None,
+                })
                 .await?;
         }
         HubRemoteCommand::SetVolume { volume } => {

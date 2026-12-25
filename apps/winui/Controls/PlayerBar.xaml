@@ -1,0 +1,122 @@
+﻿<UserControl
+    x:Class="Kopuz.Controls.PlayerBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls"
+    IsTabStop="False">
+
+    <Grid x:Name="Root" Height="92" Padding="16,0,12,0" ColumnSpacing="16"
+          Background="{ThemeResource LayerFillColorDefaultBrush}"
+          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="LeftColumn" Width="*" MinWidth="160" />
+            <ColumnDefinition x:Name="CenterColumn" Width="1.8*" MaxWidth="600" />
+            <ColumnDefinition x:Name="RightColumn" Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Grid x:Name="TrackMetaGrid" ColumnSpacing="12" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+              Background="Transparent" ContextRequested="OnTrackContextRequested">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="CoverButton" Width="60" Height="60" Padding="0" CornerRadius="{StaticResource ControlCornerRadius}" BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    Click="OnOpenNowPlaying" IsEnabled="False"
+                    AutomationProperties.AutomationId="PlayerCoverButton" AutomationProperties.Name="Open now playing" ToolTipService.ToolTip="Now playing">
+                <Grid>
+                    <FontIcon Glyph="&#xE8D6;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="128" AutomationProperties.AccessibilityView="Raw" />
+                    <Border x:Name="ExpandHint" Background="#66000000" Opacity="0">
+                        <FontIcon Glyph="&#xE70E;" FontSize="18" Foreground="White" />
+                    </Border>
+                </Grid>
+            </Button>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" MinWidth="72">
+                <HyperlinkButton x:Name="TitleLink" Padding="0" Click="OnOpenNowPlaying"
+                                 Foreground="{ThemeResource TextFillColorPrimaryBrush}">
+                    <TextBlock x:Name="TitleText" Text="Nothing playing" Style="{StaticResource BodyStrongTextBlockStyle}"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                </HyperlinkButton>
+                <HyperlinkButton x:Name="ArtistLink" Padding="0" Click="OnArtist"
+                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                    <TextBlock x:Name="ArtistText" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                </HyperlinkButton>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="8"
+                              VerticalAlignment="Center" Click="OnFavorite" AutomationProperties.AutomationId="PlayerFavoriteButton"
+                              AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
+                    <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="16" />
+                </ToggleButton>
+                <Button x:Name="MoreButton" Style="{StaticResource SubtleButton}" Padding="8" VerticalAlignment="Center" IsEnabled="False"
+                        AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
+                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreOpening" />
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <controls:Transport x:Name="TransportBar" Grid.Column="1" VerticalAlignment="Center" />
+
+        <StackPanel x:Name="Extras" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+            <Button x:Name="SleepPill" Style="{StaticResource SubtleButton}" Padding="8,4" MinWidth="0" Visibility="Collapsed"
+                    AutomationProperties.Name="Sleep timer" ToolTipService.ToolTip="Sleep timer">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <FontIcon Glyph="&#xE708;" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="SleepPillText" Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Typography.NumeralAlignment="Tabular" />
+                </StackPanel>
+                <Button.Flyout>
+                    <MenuFlyout x:Name="SleepMenu" Placement="Top" Opening="OnSleepMenuOpening" />
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="SpeedPill" Style="{StaticResource SubtleButton}" Padding="8,4" MinWidth="0" Visibility="Collapsed"
+                    AutomationProperties.Name="Playback speed" ToolTipService.ToolTip="Playback speed">
+                <TextBlock x:Name="SpeedPillText" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Typography.NumeralAlignment="Tabular" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="SpeedMenu" Placement="Top" Opening="OnSpeedMenuOpening" />
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="QuickControlsButton" Style="{StaticResource SubtleButton}" Padding="8" Visibility="Collapsed"
+                    AutomationProperties.AutomationId="PlayerQuickControlsButton" AutomationProperties.Name="Integration controls" ToolTipService.ToolTip="Integration controls">
+                <FontIcon Glyph="&#xE9E9;" FontSize="16" />
+                <Button.Flyout>
+                    <Flyout Placement="Top" Opening="OnQuickControlsOpening">
+                        <StackPanel x:Name="QuickControlsHost" Spacing="10" MinWidth="240" MaxWidth="340" />
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="DevicesButton" Style="{StaticResource SubtleButton}" Padding="8" Visibility="Collapsed"
+                    AutomationProperties.AutomationId="PlayerOutputButton" AutomationProperties.Name="Audio output and devices" ToolTipService.ToolTip="Audio output and devices">
+                <FontIcon x:Name="DevicesGlyph" Glyph="&#xE7F5;" FontSize="16" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="DevicesMenu" Placement="Top" Opening="OnDevicesOpening" />
+                </Button.Flyout>
+            </Button>
+            <controls:VolumeControl x:Name="Volume" />
+            <AppBarSeparator Padding="0" Margin="2,0" />
+            <ToggleButton x:Name="LyricsToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnLyrics"
+                          AutomationProperties.AutomationId="PlayerLyricsToggle" AutomationProperties.Name="Lyrics" ToolTipService.ToolTip="Lyrics">
+                <FontIcon Glyph="&#xE8BD;" FontSize="16" />
+            </ToggleButton>
+            <ToggleButton x:Name="QueueToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnQueue"
+                          AutomationProperties.AutomationId="PlayerQueueToggle" AutomationProperties.Name="Up next" ToolTipService.ToolTip="Up next">
+                <FontIcon Glyph="&#xE90B;" FontSize="16" />
+            </ToggleButton>
+            <Button x:Name="MiniButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMini"
+                    AutomationProperties.AutomationId="PlayerMiniButton" AutomationProperties.Name="Mini player" ToolTipService.ToolTip="Mini player">
+                <FontIcon Glyph="&#xE944;" FontSize="16" />
+            </Button>
+            <Button x:Name="ExpandButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnOpenNowPlaying" IsEnabled="False"
+                    AutomationProperties.AutomationId="PlayerExpandButton" AutomationProperties.Name="Fullscreen player" ToolTipService.ToolTip="Now playing">
+                <FontIcon Glyph="&#xE740;" FontSize="16" />
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

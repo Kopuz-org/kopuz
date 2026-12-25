@@ -321,12 +321,31 @@ impl PlayerModel {
             playing: self.is_playing(),
         });
         crate::notify(cx);
-        self.command(PlayerCommand::Seek { position_ms }, cx);
+        self.command(
+            PlayerCommand::Seek {
+                position_ms,
+                expected_token: None,
+            },
+            cx,
+        );
     }
 
     /// `volume` is 0.0..=1.0; the daemon persists it, and setting a level unmutes.
     pub fn speed(&self) -> f32 {
         self.state.rate()
+    }
+
+    pub fn sleep_remaining_ms(&self) -> Option<u64> {
+        match self.state.sleep {
+            Some(api::SleepTimer::At { at_ms, .. }) => {
+                Some(at_ms.saturating_sub(self.daemon_now_ms()))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn set_sleep_timer(&mut self, after: Option<api::SleepAfter>, cx: &mut Context<Self>) {
+        self.command(PlayerCommand::SetSleepTimer { after }, cx);
     }
 
     pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {

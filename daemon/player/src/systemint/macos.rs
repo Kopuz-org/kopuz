@@ -8,7 +8,8 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::NSImage;
 use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryPlayback};
 use objc2_foundation::{
-    NSCopying, NSDictionary, NSMutableDictionary, NSNumber, NSProcessInfo, NSString,
+    NSActivityOptions, NSCopying, NSDictionary, NSMutableDictionary, NSNumber, NSProcessInfo,
+    NSString,
 };
 use objc2_media_player::{
     MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
@@ -52,6 +53,7 @@ unsafe extern "C" {
         reason: *const std::ffi::c_void,
         assertion_id: *mut IOPMAssertionID,
     ) -> i32;
+    fn IOPMAssertionRelease(assertion_id: IOPMAssertionID) -> i32;
 }
 
 /// Run the main CFRunLoop until `done` answers true. A headless daemon must
@@ -264,34 +266,49 @@ unsafe extern "C" fn main_loop_heartbeat(
     wake_tokio();
 }
 
+/// Keep the Mac from idle sleeping while something plays, and let it sleep otherwise.
+pub fn set_playing(playing: bool) {
+    static HELD: StdMutex<Option<IOPMAssertionID>> = StdMutex::new(None);
+    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_some() == playing {
+        return;
+    }
+    if let Some(id) = held.take() {
+        let kr = unsafe { IOPMAssertionRelease(id) };
+        if kr != 0 {
+            tracing::warn!(kr, "failed to release the sleep assertion");
+        }
+        return;
+    }
+    let assertion_type = NSString::from_str("NoIdleSleepAssertion");
+    let reason = NSString::from_str("Kopuz is playing audio");
+    let mut id: IOPMAssertionID = 0;
+    let kr = unsafe {
+        IOPMAssertionCreateWithName(
+            (&raw const *assertion_type).cast(),
+            255,
+            (&raw const *reason).cast(),
+            &mut id,
+        )
+    };
+    if kr == 0 {
+        *held = Some(id);
+    } else {
+        tracing::warn!(kr, "failed to create the sleep assertion");
+    }
+}
+
 pub fn init() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| unsafe {
-        use objc2::ClassType;
-        let process_info: *mut AnyObject = objc2::msg_send![NSProcessInfo::class(), processInfo];
-        let reason = NSString::from_str("Kopuz Background Audio Playback");
-        let options: u64 = 0x00FFFFFF | 0xFF00000000;
-        let activity: *mut AnyObject =
-            objc2::msg_send![process_info, beginActivityWithOptions: options, reason: &*reason];
-        if !activity.is_null() {
-            let _: *mut AnyObject = objc2::msg_send![activity, retain];
-            tracing::debug!("App Nap bypassed with NSProcessInfo activity (latency-critical)");
-        }
-
-        let assertion_type = NSString::from_str("NoIdleSleepAssertion");
-        let assertion_reason = NSString::from_str("Kopuz is playing audio");
-        let mut assertion_id: IOPMAssertionID = 0;
-        let kr = IOPMAssertionCreateWithName(
-            &*assertion_type as *const objc2_foundation::NSString as *const std::ffi::c_void,
-            255,
-            &*assertion_reason as *const objc2_foundation::NSString as *const std::ffi::c_void,
-            &mut assertion_id,
+        // Idle sleep stays allowed here: `set_playing` blocks it while something plays.
+        let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+                | NSActivityOptions::LatencyCritical,
+            &NSString::from_str("Kopuz Background Audio Playback"),
         );
-        if kr == 0 {
-            tracing::debug!(id = assertion_id, "IOKit power assertion created");
-        } else {
-            tracing::warn!(kr, "failed to create IOKit power assertion");
-        }
+        // The activity lasts until its token is released, so for the whole run.
+        std::mem::forget(activity);
 
         let session = AVAudioSession::sharedInstance();
         if let Some(category) = AVAudioSessionCategoryPlayback {

@@ -1,0 +1,89 @@
+<UserControl
+    x:Class="Kopuz.Controls.TrackRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    Background="Transparent"
+    IsTabStop="False">
+
+    <Grid x:Name="Root" Height="56" Background="Transparent"
+          PointerEntered="OnPointerEntered" PointerMoved="OnPointerMoved" PointerExited="OnPointerExited"
+          DoubleTapped="OnDoubleTapped" ContextRequested="OnContextRequested">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="IndexColumn" Width="32" />
+            <ColumnDefinition x:Name="CoverColumn" Width="Auto" />
+            <ColumnDefinition Width="3*" MinWidth="120" />
+            <ColumnDefinition x:Name="ArtistColumn" Width="2*" />
+            <ColumnDefinition x:Name="AlbumColumn" Width="2*" />
+            <ColumnDefinition x:Name="FavoriteColumn" Width="Auto" />
+            <ColumnDefinition Width="52" />
+            <ColumnDefinition Width="36" />
+        </Grid.ColumnDefinitions>
+
+        <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock x:Name="IndexText" Style="{StaticResource Secondary}"
+                       Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" />
+            <FontIcon x:Name="PlayingGlyph" Glyph="&#xE995;" FontSize="14" Visibility="Collapsed"
+                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            <Button x:Name="PlayHover" x:Load="False" Style="{StaticResource SubtleButton}" Padding="6" MinWidth="28" MinHeight="28" Visibility="Collapsed"
+                    Click="OnPlay" AutomationProperties.Name="Play">
+                <FontIcon x:Name="PlayHoverGlyph" Glyph="&#xF5B0;" FontSize="12" />
+            </Button>
+        </Grid>
+
+        <Border x:Name="CoverFrame" Grid.Column="1" Width="40" Height="40" Margin="10,0,0,0" CornerRadius="{StaticResource SmallCoverRadius}"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+            <Grid>
+                <FontIcon Glyph="&#xE8D6;" FontSize="16" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="80" AutomationProperties.AccessibilityView="Raw" />
+            </Grid>
+        </Border>
+
+        <StackPanel Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center" Spacing="1">
+            <!-- A star column bounds the title, so its ellipsis applies before the badges are pushed out. -->
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}"
+                           FontWeight="Normal" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" />
+                <Border x:Name="ExplicitBadge" Grid.Column="1" Visibility="Collapsed" CornerRadius="3" Padding="4,0" VerticalAlignment="Center"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" BorderThickness="1"
+                        AutomationProperties.Name="Explicit">
+                    <TextBlock Text="E" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Border>
+                <FontIcon x:Name="OfflineGlyph" Grid.Column="2" Glyph="&#xE73E;" FontSize="12" Visibility="Collapsed"
+                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" AutomationProperties.Name="Downloaded" />
+            </Grid>
+            <TextBlock x:Name="SubtitleText" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+        </StackPanel>
+
+        <HyperlinkButton x:Name="ArtistLink" Grid.Column="3" Margin="12,0,0,0" Padding="0" VerticalAlignment="Center" Click="OnArtist"
+                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTabStop="False">
+            <TextBlock x:Name="ArtistText" TextTrimming="CharacterEllipsis" />
+        </HyperlinkButton>
+        <HyperlinkButton x:Name="AlbumLink" Grid.Column="4" Margin="12,0,0,0" Padding="0" VerticalAlignment="Center" Click="OnAlbum"
+                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTabStop="False">
+            <TextBlock x:Name="AlbumText" TextTrimming="CharacterEllipsis" />
+        </HyperlinkButton>
+
+        <ToggleButton x:Name="FavoriteButton" Grid.Column="5" Margin="6,0,0,0" Style="{StaticResource SubtleToggle}" Padding="6"
+                      MinWidth="32" MinHeight="32"
+                      Click="OnFavorite" Opacity="0" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
+                      AutomationProperties.Name="Add to favorites">
+            <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="14" />
+        </ToggleButton>
+
+        <TextBlock x:Name="DurationText" Grid.Column="6" Margin="6,0,0,0" Style="{StaticResource Secondary}"
+                   Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" HorizontalAlignment="Right" />
+
+        <Button x:Name="MoreButton" Grid.Column="7" Margin="4,0,0,0" Style="{StaticResource SubtleButton}" Padding="6" MinWidth="32" MinHeight="32" Opacity="0"
+                Click="OnMore" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
+                AutomationProperties.Name="More options">
+            <FontIcon Glyph="&#xE712;" FontSize="14" />
+        </Button>
+    </Grid>
+</UserControl>
