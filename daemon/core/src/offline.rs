@@ -196,6 +196,12 @@ impl OfflineIndex {
         Self::lookup_entry(&self.read(), Some(source), item_id).map(|(_, path)| path)
     }
 
+    /// The `(stored_source, path)` registration selected for `item_id` in `source`
+    /// (`stored_source` is either `source` or `""` for a legacy unscoped fallback).
+    pub fn entry_for(&self, source: &str, item_id: &str) -> Option<(String, String)> {
+        Self::lookup_entry(&self.read(), Some(source), item_id).map(|((src, _), path)| (src, path))
+    }
+
     /// The copy of `item_id` in the active source if its file is still there; one that is gone is unregistered, so the listings that filter on downloads agree.
     pub fn present(&self, item_id: &str) -> Option<String> {
         let active = self.active_source();
@@ -276,31 +282,73 @@ impl OfflineIndex {
         item_id: &str,
         path: Option<String>,
     ) -> Result<(), ApiError> {
+        self.set_for_if(db, source, item_id, path, || true).await
+    }
+
+    /// Like [`Self::set_for`], but checks `still_valid` under the writer lock before persisting
+    /// `Some(path)` so a concurrent `forget_source` cannot be raced by a late download registration.
+    pub async fn set_for_if(
+        &self,
+        db: &db::Db,
+        source: &config::Source,
+        item_id: &str,
+        path: Option<String>,
+        still_valid: impl FnOnce() -> bool,
+    ) -> Result<(), ApiError> {
         let _writing = self.writer.lock().await;
-        db.set_offline_track_for(source, item_id, path.as_deref())
-            .await
-            .map_err(|error| {
-                ApiError::internal(format!("offline track registration failed: {error}"))
-            })?;
-        let removed_legacy = {
-            let mut paths = self.write();
-            let key = (source.as_str().to_string(), item_id.to_string());
-            match path {
-                Some(path) => {
-                    paths.insert(key, path);
-                    false
+        match path {
+            Some(path) => {
+                if !still_valid() {
+                    return Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "source was removed before download finished",
+                    ));
                 }
-                None => {
-                    paths.remove(&key);
-                    // Also remove a legacy unscoped entry if the user explicitly deleted a migrated download.
-                    let legacy = (String::new(), item_id.to_string());
-                    paths.remove(&legacy).is_some()
+                db.set_offline_track_for(source, item_id, Some(&path))
+                    .await
+                    .map_err(|error| {
+                        ApiError::internal(format!("offline track registration failed: {error}"))
+                    })?;
+                let mut paths = self.write();
+                paths.insert((source.as_str().to_string(), item_id.to_string()), path);
+            }
+            None => {
+                let has_legacy = self
+                    .read()
+                    .contains_key(&(String::new(), item_id.to_string()));
+                db.delete_offline_track_entries(source, item_id, has_legacy)
+                    .await
+                    .map_err(|error| {
+                        ApiError::internal(format!("offline track removal failed: {error}"))
+                    })?;
+                let mut paths = self.write();
+                paths.remove(&(source.as_str().to_string(), item_id.to_string()));
+                if has_legacy {
+                    paths.remove(&(String::new(), item_id.to_string()));
                 }
             }
-        };
-        if removed_legacy {
-            let _ = db.set_offline_track(item_id, None).await;
         }
+        Ok(())
+    }
+
+    /// Remove the exact `(stored_source, item_id)` registration selected by [`Self::entry_for`]
+    /// from DB first, then memory, leaving any other source or fallback row untouched.
+    pub async fn remove_entry(
+        &self,
+        db: &db::Db,
+        stored_source: &str,
+        item_id: &str,
+    ) -> Result<(), ApiError> {
+        let _writing = self.writer.lock().await;
+        if stored_source.is_empty() {
+            db.set_offline_track(item_id, None).await
+        } else {
+            db.set_offline_track_for(&config::Source::from_column(stored_source), item_id, None)
+                .await
+        }
+        .map_err(|error| ApiError::internal(format!("offline track removal failed: {error}")))?;
+        let mut paths = self.write();
+        paths.remove(&(stored_source.to_string(), item_id.to_string()));
         Ok(())
     }
 

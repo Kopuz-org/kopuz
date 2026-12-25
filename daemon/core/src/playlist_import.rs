@@ -125,17 +125,30 @@ pub fn csv(text: &str) -> Result<Vec<Song>, ApiError> {
         .collect())
 }
 
-/// Detect `,` vs `;` from the first unquoted header line (Excel exports in many locales use `;`).
+/// Detect `,` vs `;` from the first non-blank unquoted header line (Excel exports in many locales use `;`).
 fn detect_csv_delimiter(text: &str) -> char {
     let mut quoted = false;
     let mut commas = 0usize;
     let mut semis = 0usize;
+    let mut saw_content = false;
     for c in text.chars() {
         match c {
-            '"' => quoted = !quoted,
-            '\n' | '\r' if !quoted => break,
-            ',' if !quoted => commas += 1,
-            ';' if !quoted => semis += 1,
+            '"' => {
+                quoted = !quoted;
+                saw_content = true;
+            }
+            '\n' | '\r' if !quoted && saw_content => break,
+            ',' if !quoted => {
+                commas += 1;
+                saw_content = true;
+            }
+            ';' if !quoted => {
+                semis += 1;
+                saw_content = true;
+            }
+            ch if !ch.is_whitespace() => {
+                saw_content = true;
+            }
             _ => {}
         }
     }
@@ -283,6 +296,14 @@ mod tests {
         );
         let tunemymusic = "Track name,Artist name,Album\nHello,Adele,25\n";
         assert_eq!(csv(tunemymusic).expect("rows")[0].artist, "Adele");
+        let leading_blank_semi = "\n\nTrack Name;Artist Name\nHello;Adele\n";
+        assert_eq!(
+            csv(leading_blank_semi).expect("leading blank semicolon CSV"),
+            vec![Song {
+                artist: "Adele".into(),
+                title: "Hello".into(),
+            }]
+        );
         assert!(csv("Foo,Bar\n1,2\n").is_err());
     }
 

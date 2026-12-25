@@ -113,6 +113,7 @@ impl MutationService {
     ) -> Result<api::TrackInfo, ApiError> {
         let config = self.config();
         let active = self.active();
+        let active_source = self.source();
         let track = self.track(&patch.key).await?;
         let path = Self::editable_path(&config, &active, &track)?;
 
@@ -198,32 +199,65 @@ impl MutationService {
             .await
             .map_err(db_error)?;
         if cover_changed {
+            let overrides = self
+                .db
+                .track_cover_overrides(&active)
+                .await
+                .unwrap_or_default();
             if let Some(new_path) = &new_cover_path {
                 let stored = new_path.to_string_lossy().into_owned();
+                let mut updated_tracks = vec![scanned.clone()];
                 if self
                     .db
                     .update_album_cover_if_not_manual(&active, &scanned_album.id, &stored)
                     .await
                     .unwrap_or(false)
                 {
-                    self.session
-                        .update_album_covers(&active, std::slice::from_ref(&scanned_album));
+                    // Update queued siblings that inherit the album cover while preserving
+                    // other queued tracks' explicit per-track cover overrides.
+                    for sibling in &siblings {
+                        if sibling.id != scanned.id
+                            && !overrides.contains_key(sibling.id.key().as_ref())
+                        {
+                            let mut next = sibling.clone();
+                            next.cover = Some(stored.clone());
+                            updated_tracks.push(next);
+                        }
+                    }
                 }
+                self.session.update_track_metadata(&active, updated_tracks);
                 self.forget_upload(previous_track_cover, new_path).await;
             } else if cover_removed {
+                let mut cleared_tracks = Vec::new();
+                let mut edited = scanned.clone();
                 if let Some(existing) = &previous_album
                     && !existing.manual_cover
                     && existing.cover_path.is_some()
                 {
-                    let _ = self
-                        .source()
+                    let _ = active_source
                         .update_album_cover(&scanned_album.id, None, false)
                         .await;
-                    let mut cleared = scanned_album.clone();
-                    cleared.cover_path = None;
-                    self.session.update_album_covers(&active, &[cleared]);
+                    edited.cover = None;
+                    cleared_tracks.push(edited);
+                    for sibling in &siblings {
+                        if sibling.id != scanned.id
+                            && !overrides.contains_key(sibling.id.key().as_ref())
+                        {
+                            let mut next = sibling.clone();
+                            next.cover = None;
+                            cleared_tracks.push(next);
+                        }
+                    }
+                    self.session.update_track_metadata(&active, cleared_tracks);
                     self.forget_upload(existing.cover_path.clone(), Path::new(""))
                         .await;
+                } else {
+                    edited.cover = previous_album
+                        .as_ref()
+                        .and_then(|album| album.cover_path.as_ref())
+                        .map(|p| p.to_string_lossy().into_owned());
+                    cleared_tracks.push(edited);
+                    self.session.update_track_metadata(&active, cleared_tracks);
                 }
                 self.forget_upload(previous_track_cover, Path::new(""))
                     .await;

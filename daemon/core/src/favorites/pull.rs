@@ -213,11 +213,12 @@ impl super::FavoritesService {
             .sweep_favorites(epoch)
             .await
             .map_err(super::source_error)?;
+        // Announce committed favorite removals immediately so a subsequent prune failure does not hide them.
+        self.bump(Table::Favorites);
         source
             .prune(&ids, &keep_albums)
             .await
             .map_err(super::source_error)?;
-        self.bump(Table::Favorites);
         self.bump(Table::Tracks);
         self.bump(Table::Albums);
         Ok(())

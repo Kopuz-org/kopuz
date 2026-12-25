@@ -384,20 +384,15 @@ impl PlaylistService {
 
         let started_source = source.source().clone();
         loop {
-            let mut retry = false;
             let page = crate::sources::recovering_through(&self.recovery, || {
-                let current = if std::mem::replace(&mut retry, true) {
-                    let fresh = self.active_source();
-                    if fresh.source() == &started_source {
-                        Ok(fresh)
-                    } else {
-                        Err(ApiError::new(
-                            api::ErrorCode::Conflict,
-                            "the active source changed during playlist refresh",
-                        ))
-                    }
+                let fresh = self.active_source();
+                let current = if fresh.source() == &started_source {
+                    Ok(fresh)
                 } else {
-                    Ok(source.clone())
+                    Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "the active source changed during playlist refresh",
+                    ))
                 };
                 let cursor = cursor.clone();
                 async move {

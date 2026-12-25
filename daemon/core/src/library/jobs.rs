@@ -76,6 +76,7 @@ impl LibraryService {
     /// checked between phases and chunks.
     pub async fn run_scan(&self, ctx: &JobCtx, config: &config::Settings) -> Result<(), ApiError> {
         let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
+        let mut all_scan_errors: Vec<String> = Vec::new();
         for (source, configured_dirs) in Self::scan_roots(config) {
             if ctx.cancelled() {
                 return Ok(());
@@ -118,6 +119,17 @@ impl LibraryService {
                         seed_tracks.push(track);
                     }
                 }
+            }
+            let track_cover_overrides = self
+                .db
+                .track_cover_overrides(&source)
+                .await
+                .unwrap_or_default();
+            for track in &mut seed_tracks {
+                // Keep only explicit per-track cover overrides, never inherited album covers,
+                // so skipping read_metadata for unchanged files does not persist stale album art.
+                let key = track.id.key();
+                track.cover = track_cover_overrides.get(key.as_ref()).cloned();
             }
             let seed_albums = self.db.albums(&source).await.map_err(db_error)?;
             let known_stamps = self.db.local_file_stamps(&source).await.unwrap_or_default();
@@ -242,6 +254,16 @@ impl LibraryService {
                 ctx.progress("persisting", Some(done), Some(total), None);
                 self.invalidate(Table::Tracks);
             }
+            // Finalize album-artist links now that track credits exist, so composite album
+            // bylines link to their first shared track credit on the very first scan.
+            if !ctx.cancelled() {
+                for chunk in library.albums.chunks(100) {
+                    self.db
+                        .finalize_album_artists(&source, chunk)
+                        .await
+                        .map_err(db_error)?;
+                }
+            }
             if let Err(error) = self
                 .db
                 .set_local_file_stamps(&source, &all_fresh_stamps)
@@ -331,11 +353,14 @@ impl LibraryService {
                     .await;
             }
             if !scan_errors.is_empty() {
-                return Err(ApiError::internal(format!(
-                    "scan failed for {}",
-                    scan_errors.join("; ")
-                )));
+                all_scan_errors.extend(scan_errors);
             }
+        }
+        if !all_scan_errors.is_empty() {
+            return Err(ApiError::internal(format!(
+                "scan failed for {}",
+                all_scan_errors.join("; ")
+            )));
         }
         Ok(())
     }

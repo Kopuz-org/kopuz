@@ -204,10 +204,29 @@ impl DownloadsService {
         item_id: &str,
         path: Option<String>,
     ) -> Result<(), ApiError> {
-        self.session
+        let session = self.session.clone();
+        let source_clone = source.clone();
+        let cleanup_path = path.clone();
+        let result = self
+            .session
             .offline()
-            .set_for(&self.db, source, item_id, path)
-            .await?;
+            .set_for_if(
+                &self.db,
+                source,
+                item_id,
+                path,
+                move || match source_clone.server_id() {
+                    Some(id) => session.sources().servers.iter().any(|s| s.id == id),
+                    None => true,
+                },
+            )
+            .await;
+        if result.is_err()
+            && let Some(file) = cleanup_path
+        {
+            let _ = self.remove_cache_file(Path::new(&file));
+        }
+        result?;
         self.session.invalidate(Table::Tracks);
         Ok(())
     }
@@ -534,7 +553,9 @@ impl DownloadsService {
         let active = self.session.sources().active.clone();
         let item_ref = PlaybackItemRef::parse(key);
         let item_id = item_ref.primary_id().unwrap_or(key).to_string();
-        let Some(path) = self.session.offline().path_for(active.as_str(), &item_id) else {
+        let Some((stored_source, path)) =
+            self.session.offline().entry_for(active.as_str(), &item_id)
+        else {
             return Err(ApiError::not_found("no offline copy for this track"));
         };
         match self.remove_cache_file(Path::new(&path)) {
@@ -543,7 +564,12 @@ impl DownloadsService {
                 tracing::warn!(%error, %path, "offline file removal failed; unregistering anyway");
             }
         }
-        self.register(&active, &item_id, None).await
+        self.session
+            .offline()
+            .remove_entry(&self.db, &stored_source, &item_id)
+            .await?;
+        self.session.invalidate(Table::Tracks);
+        Ok(())
     }
 }
 

@@ -228,19 +228,28 @@ fn evict_disk_cache(dir: &Path, max_bytes: u64) {
     };
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
     let mut total: u64 = 0;
+    const STALE_PART_AGE: Duration = Duration::from_secs(10 * 60);
     for entry in entries.flatten() {
         let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
         if path
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.starts_with("part-"))
         {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if !meta.is_file() {
+            if meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age >= STALE_PART_AGE)
+            {
+                let _ = std::fs::remove_file(&path);
+            }
             continue;
         }
         let len = meta.len();
