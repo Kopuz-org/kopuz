@@ -20,7 +20,7 @@ use super::{
     AlbumType, ArtistView, AuthOutcome, Capabilities, Check, CheckStep, FavoritesSync,
     LibraryActions, LibrarySnapshot, MediaSource, PlaylistDetails, PlaylistMeta, PlaylistOps,
     RadioPage, RadioSeeds, RemoteAlbum, RemotePlayRecord, SourceError, StreamInfo, mirror_added,
-    mirror_created, parse_iso8601_unix,
+    mirror_created,
 };
 
 /// Items per page while syncing.
@@ -226,10 +226,6 @@ impl MediaSource for JellyfinSource {
         checks
     }
 
-    async fn keepalive(&self) -> Result<(), SourceError> {
-        self.client.ping().await
-    }
-
     async fn account_avatar(&self) -> Result<Option<String>, SourceError> {
         let user = self.client.current_user().await?;
         Ok(user
@@ -329,7 +325,7 @@ impl MediaSource for JellyfinSource {
                             last_played_at: user_data
                                 .last_played_date
                                 .as_deref()
-                                .and_then(parse_iso8601_unix),
+                                .and_then(crate::subsonic::stats::unix_secs),
                         });
                     }
                     tracks.push(library_track(item));
@@ -341,7 +337,7 @@ impl MediaSource for JellyfinSource {
             }
         }
 
-        let artists = self.fetch_artists().await.unwrap_or_default();
+        let artists = self.fetch_artists().await?;
         Ok(LibrarySnapshot {
             albums,
             tracks,
@@ -506,88 +502,131 @@ impl MediaSource for JellyfinSource {
             self.client.get_music_genres(24),
         );
 
+        let mut any_ok = false;
+        let mut first_err: Option<SourceError> = None;
+        let mut record_err = |err: SourceError| -> Result<(), SourceError> {
+            if matches!(err, SourceError::Auth) {
+                return Err(SourceError::Auth);
+            }
+            tracing::debug!(%err, "Jellyfin discover shelf failed");
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+            Ok(())
+        };
+
         let mut shelves = Vec::new();
-        if let Ok(albums) = latest
-            && !albums.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Recently added".to_string(),
-                strapline: None,
-                more: None,
-                items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
-                layout: ShelfLayout::Carousel,
-                continuation: None,
-                search_filter: None,
-            });
+        match latest {
+            Ok(albums) => {
+                any_ok = true;
+                if !albums.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Recently added".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
+                        layout: ShelfLayout::Carousel,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
         }
-        if let Ok(tracks) = frequent
-            && !tracks.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Most played".to_string(),
-                strapline: None,
-                more: None,
-                items: tracks
-                    .into_iter()
-                    .map(|item| {
-                        DiscoverItem::Song(Box::new(library_track(item)), ItemActions::default())
-                    })
-                    .collect(),
-                layout: ShelfLayout::TrackGrid,
-                continuation: None,
-                search_filter: None,
-            });
+        match frequent {
+            Ok(tracks) => {
+                any_ok = true;
+                if !tracks.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Most played".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: tracks
+                            .into_iter()
+                            .map(|item| {
+                                DiscoverItem::Song(
+                                    Box::new(library_track(item)),
+                                    ItemActions::default(),
+                                )
+                            })
+                            .collect(),
+                        layout: ShelfLayout::TrackGrid,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
         }
-        if let Ok(albums) = recent
-            && !albums.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Recently played".to_string(),
-                strapline: None,
-                more: None,
-                items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
-                layout: ShelfLayout::Carousel,
-                continuation: None,
-                search_filter: None,
-            });
+        match recent {
+            Ok(albums) => {
+                any_ok = true;
+                if !albums.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Recently played".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
+                        layout: ShelfLayout::Carousel,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
         }
-        if let Ok(albums) = random
-            && !albums.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Rediscover".to_string(),
-                strapline: None,
-                more: None,
-                items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
-                layout: ShelfLayout::Carousel,
-                continuation: None,
-                search_filter: None,
-            });
+        match random {
+            Ok(albums) => {
+                any_ok = true;
+                if !albums.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Rediscover".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
+                        layout: ShelfLayout::Carousel,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
         }
-        if let Ok(genres) = genres
-            && !genres.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Genres".to_string(),
-                strapline: None,
-                more: None,
-                items: genres
-                    .into_iter()
-                    .map(|genre| {
-                        let thumbnail =
-                            self.item_image(&genre.id, genre.primary_image().as_deref(), 512);
-                        DiscoverItem::Mood {
-                            browse_id: format!("{GENRE_PAGE_PREFIX}{}", genre.id),
-                            title: genre.name,
-                            thumbnail,
-                            accent: None,
-                        }
-                    })
-                    .collect(),
-                layout: ShelfLayout::Carousel,
-                continuation: None,
-                search_filter: None,
-            });
+        match genres {
+            Ok(genres) => {
+                any_ok = true;
+                if !genres.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Genres".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: genres
+                            .into_iter()
+                            .map(|genre| {
+                                let thumbnail = self.item_image(
+                                    &genre.id,
+                                    genre.primary_image().as_deref(),
+                                    512,
+                                );
+                                DiscoverItem::Mood {
+                                    browse_id: format!("{GENRE_PAGE_PREFIX}{}", genre.id),
+                                    title: genre.name,
+                                    thumbnail,
+                                    accent: None,
+                                }
+                            })
+                            .collect(),
+                        layout: ShelfLayout::Carousel,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
+        }
+
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
         }
 
         Ok(DiscoverHome {
@@ -611,41 +650,78 @@ impl MediaSource for JellyfinSource {
             self.client.get_genre_albums(genre_id, 40),
             self.client.get_genre_tracks(genre_id, 40),
         );
-        let title = genre
-            .map(|item| item.name)
-            .unwrap_or_else(|_| "Genre".to_string());
+
+        let mut any_ok = false;
+        let mut first_err: Option<SourceError> = None;
+        let mut record_err = |err: SourceError| -> Result<(), SourceError> {
+            if matches!(err, SourceError::Auth) {
+                return Err(SourceError::Auth);
+            }
+            tracing::debug!(%err, "Jellyfin browse shelf failed");
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+            Ok(())
+        };
+
+        let title = match genre {
+            Ok(item) => {
+                any_ok = true;
+                item.name
+            }
+            Err(err) => {
+                record_err(err)?;
+                "Genre".to_string()
+            }
+        };
         let mut shelves = Vec::new();
-        if let Ok(albums) = albums
-            && !albums.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Albums".to_string(),
-                strapline: None,
-                more: None,
-                items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
-                layout: ShelfLayout::Grid,
-                continuation: None,
-                search_filter: None,
-            });
+        match albums {
+            Ok(albums) => {
+                any_ok = true;
+                if !albums.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Albums".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
+                        layout: ShelfLayout::Grid,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
         }
-        if let Ok(tracks) = tracks
-            && !tracks.is_empty()
-        {
-            shelves.push(DiscoverShelf {
-                title: "Tracks".to_string(),
-                strapline: None,
-                more: None,
-                items: tracks
-                    .into_iter()
-                    .map(|item| {
-                        DiscoverItem::Song(Box::new(library_track(item)), ItemActions::default())
-                    })
-                    .collect(),
-                layout: ShelfLayout::List,
-                continuation: None,
-                search_filter: None,
-            });
+        match tracks {
+            Ok(tracks) => {
+                any_ok = true;
+                if !tracks.is_empty() {
+                    shelves.push(DiscoverShelf {
+                        title: "Tracks".to_string(),
+                        strapline: None,
+                        more: None,
+                        items: tracks
+                            .into_iter()
+                            .map(|item| {
+                                DiscoverItem::Song(
+                                    Box::new(library_track(item)),
+                                    ItemActions::default(),
+                                )
+                            })
+                            .collect(),
+                        layout: ShelfLayout::List,
+                        continuation: None,
+                        search_filter: None,
+                    });
+                }
+            }
+            Err(err) => record_err(err)?,
         }
+
+        if !any_ok && let Some(err) = first_err {
+            return Err(err);
+        }
+
         Ok(BrowsePage {
             header: PageHeader::Title,
             title,
@@ -832,7 +908,7 @@ impl MediaSource for JellyfinSource {
                 .set_playlist_image(playlist_id, &bytes, content_type)
                 .await
             {
-                tracing::debug!(%error, %playlist_id, "playlist image upload failed");
+                tracing::warn!(%error, %playlist_id, "playlist image upload failed");
             }
         }
         let cover = image_path.to_string_lossy();
@@ -994,13 +1070,13 @@ mod tests {
     }
 
     #[test]
-    fn a_library_track_takes_its_album_artist_and_filed_album() {
+    fn a_library_track_prefers_track_artists_and_filed_album() {
         let track = library_track(item(serde_json::json!({
             "Name": "One",
             "Id": "t1",
             "Type": "Audio",
             "AlbumId": "a1",
-            "AlbumArtist": "Ada",
+            "AlbumArtist": "Various Artists",
             "Artists": ["Ada", "Boris"],
             "ArtistItems": [{ "Name": "Ada", "Id": "ar1" }, { "Name": "", "Id": "ar2" }],
             "RunTimeTicks": 1_230_000_000u64,
@@ -1009,7 +1085,7 @@ mod tests {
             "UserData": { "PlayCount": 14 }
         })));
         assert_eq!(track.album_id, "jellyfin:a1");
-        assert_eq!(track.artist, "Ada");
+        assert_eq!(track.artist, "Ada, Boris");
         assert_eq!(track.artists, ["Ada", "Boris"]);
         assert_eq!(track.duration, 123);
         assert_eq!(track.bitrate, 320);
@@ -1248,5 +1324,54 @@ mod tests {
             method == "POST"
                 && target == "/Users/u1/PlayedItems/tr-1?datePlayed=2025-03-14T15%3A09%3A26Z"
         }));
+    }
+
+    #[tokio::test]
+    async fn discover_and_browse_surface_auth_and_total_failures() {
+        let (auth_url, _) = fake_jellyfin(HashMap::from([
+            ("/Users/u1/Items/Latest", (401, String::new())),
+            ("/Users/u1/Items", (401, String::new())),
+            ("/MusicGenres", (401, String::new())),
+            ("/Users/u1/Items/g1", (401, String::new())),
+        ]))
+        .await;
+        let auth_source = source_for(&auth_url).await;
+        assert!(matches!(
+            auth_source.discover_home().await,
+            Err(SourceError::Auth)
+        ));
+        assert!(matches!(
+            auth_source.browse_page("jf:genre:g1", None).await,
+            Err(SourceError::Auth)
+        ));
+
+        let (err_url, _) = fake_jellyfin(HashMap::from([
+            ("/Users/u1/Items/Latest", (500, String::new())),
+            ("/Users/u1/Items", (500, String::new())),
+            ("/MusicGenres", (500, String::new())),
+            ("/Users/u1/Items/g1", (500, String::new())),
+        ]))
+        .await;
+        let err_source = source_for(&err_url).await;
+        assert!(err_source.discover_home().await.is_err());
+        assert!(err_source.browse_page("jf:genre:g1", None).await.is_err());
+
+        // Partial non-auth failure still degrades gracefully when at least one shelf succeeds.
+        let (partial_url, _) = fake_jellyfin(HashMap::from([
+            (
+                "/Users/u1/Items/Latest",
+                (
+                    200,
+                    serde_json::json!([{ "Id": "al-1", "Name": "Recent Album" }]).to_string(),
+                ),
+            ),
+            ("/Users/u1/Items", (500, String::new())),
+            ("/MusicGenres", (500, String::new())),
+        ]))
+        .await;
+        let partial_source = source_for(&partial_url).await;
+        let home = partial_source.discover_home().await.expect("partial ok");
+        assert_eq!(home.shelves.len(), 1);
+        assert_eq!(home.shelves[0].title, "Recently added");
     }
 }
