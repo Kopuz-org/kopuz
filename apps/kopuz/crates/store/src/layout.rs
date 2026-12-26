@@ -39,8 +39,8 @@ pub enum NavPosition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
-    #[default]
     On,
+    #[default]
     SheetOnly,
     Off,
 }
@@ -49,8 +49,8 @@ pub enum Accent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ambient {
-    Off,
     #[default]
+    Off,
     Glow,
     Full,
 }
@@ -506,6 +506,8 @@ pub struct Player {
     pub mini_frameless: bool,
     pub mini_hides_main: bool,
     pub tray_lyrics: bool,
+    /// Automatically seek past SponsorBlock segments returned by the daemon.
+    pub skip_sponsors: bool,
 }
 
 impl Default for Player {
@@ -523,6 +525,7 @@ impl Default for Player {
             mini_frameless: false,
             mini_hides_main: false,
             tray_lyrics: false,
+            skip_sponsors: false,
         }
     }
 }
@@ -776,6 +779,8 @@ impl Layout {
 pub struct Home {
     pub order: Vec<String>,
     pub hidden: Vec<String>,
+    /// Show the Random quick-play tile in Speed Dial on sources that do not require it.
+    pub speed_dial_random: bool,
 }
 
 impl Default for Home {
@@ -783,12 +788,14 @@ impl Default for Home {
         Self {
             order: SHELVES.iter().map(|name| name.to_string()).collect(),
             hidden: Vec::new(),
+            speed_dial_random: false,
         }
     }
 }
 
 /// The home shelves, in their designed order.
 pub const SHELVES: &[&str] = &[
+    "speed_dial",
     "for_you",
     "hero",
     "jump_back_in",
@@ -843,6 +850,7 @@ impl Default for CatalogHome {
 
 /// The shelves a catalog Home can draw, in their designed order.
 pub const CATALOG_SHELVES: &[&str] = &[
+    "speed_dial",
     "for_you",
     "catalog",
     "your_playlists",
@@ -854,7 +862,7 @@ pub const CATALOG_SHELVES: &[&str] = &[
 ];
 
 /// What a catalog Home shows before anyone arranges it.
-const CATALOG_SHOWN: &[&str] = &["for_you", "catalog", "your_playlists"];
+const CATALOG_SHOWN: &[&str] = &["speed_dial", "for_you", "catalog", "your_playlists"];
 
 impl Ordered for CatalogHome {
     const KNOWN: &'static [&'static str] = CATALOG_SHELVES;
@@ -1435,9 +1443,12 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_home_opens_on_for_you_then_the_feed_and_playlists() {
+    fn the_catalog_home_opens_on_speed_dial_for_you_feed_and_playlists() {
         let home = CatalogHome::default();
-        assert_eq!(home.visible(), &["for_you", "catalog", "your_playlists"]);
+        assert_eq!(
+            home.visible(),
+            &["speed_dial", "for_you", "catalog", "your_playlists"]
+        );
         assert_eq!(home.order.len(), CATALOG_SHELVES.len());
     }
 
@@ -1450,9 +1461,13 @@ mod tests {
                 "top_artists".into(),
             ],
             hidden: vec!["top_artists".into()],
+            ..Home::default()
         };
         let arranged = home.arranged();
-        assert_eq!(&arranged[..3], &["for_you", "hero", "jump_back_in"]);
+        assert_eq!(
+            &arranged[..4],
+            &["speed_dial", "for_you", "hero", "jump_back_in"]
+        );
         assert!(arranged.contains(&"top_artists"));
         assert!(!home.visible().contains(&"top_artists"));
         assert_eq!(arranged.len(), SHELVES.len());
@@ -1650,22 +1665,28 @@ mod tests {
     fn moving_a_shelf_changes_what_the_page_draws() {
         let mut home = Home::default();
         home.step("jump_back_in", -1);
-        assert_eq!(&home.visible()[..3], &["for_you", "jump_back_in", "hero"]);
+        assert_eq!(
+            &home.visible()[..4],
+            &["speed_dial", "for_you", "jump_back_in", "hero"]
+        );
     }
 
     #[test]
     fn a_move_steps_over_a_name_this_build_does_not_draw() {
         let mut home = saved(&["for_you", "from_a_newer_build", "hero", "jump_back_in"]);
         home.step("hero", -1);
-        assert_eq!(&home.visible()[..3], &["hero", "for_you", "jump_back_in"]);
-        assert_eq!(home.order[1], "from_a_newer_build");
+        assert_eq!(
+            &home.visible()[..4],
+            &["speed_dial", "hero", "for_you", "jump_back_in"]
+        );
+        assert_eq!(home.order[2], "from_a_newer_build");
     }
 
     #[test]
-    fn for_you_leads_a_fresh_home() {
+    fn speed_dial_leads_a_fresh_home() {
         assert_eq!(
-            &Home::default().visible()[..3],
-            &["for_you", "hero", "jump_back_in"]
+            &Home::default().visible()[..4],
+            &["speed_dial", "for_you", "hero", "jump_back_in"]
         );
     }
 
@@ -1673,6 +1694,7 @@ mod tests {
         Home {
             order: names.iter().map(|name| name.to_string()).collect(),
             hidden: Vec::new(),
+            ..Home::default()
         }
     }
 
@@ -1694,6 +1716,7 @@ mod tests {
             &[
                 "listen_now",
                 "recently_added",
+                "speed_dial",
                 "for_you",
                 "hero",
                 "jump_back_in",
@@ -1715,6 +1738,7 @@ mod tests {
             [
                 "listen_now",
                 "recently_added",
+                "speed_dial",
                 "for_you",
                 "hero",
                 "jump_back_in",
@@ -1733,7 +1757,10 @@ mod tests {
         home.hidden.push("jump_back_in".into());
         let visible = home.visible();
         assert!(!visible.contains(&"jump_back_in"));
-        assert_eq!(&visible[..3], &["listen_now", "recently_added", "for_you"]);
+        assert_eq!(
+            &visible[..3],
+            &["listen_now", "recently_added", "speed_dial"]
+        );
         assert_eq!(visible.last(), Some(&"recently_played"));
     }
 

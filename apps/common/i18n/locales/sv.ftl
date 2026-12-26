@@ -84,6 +84,7 @@ stream_quality = Streamingkvalitet
 stream_quality_low = Låg
 stream_quality_normal = Normal
 stream_quality_high = Hög
+autoplay = Automatisk uppspelning
 autoplay_radio = Spela en radio när kön tar slut
 skip_explicit = Hoppa över explicita spår
 pause_watch_history = Pausa visningshistoriken
@@ -164,6 +165,8 @@ update_downloading = Laddar ned Kopuz { $version }…
 update_restarting = Startar om för att slutföra uppdateringen…
 update_failed = Det gick inte att installera Kopuz { $version }.
 update_retry = Försök igen
+check_for_updates = Sök efter uppdateringar
+update_up_to_date = Kopuz är uppdaterat.
 
 # UI Actions & Buttons
 add_to_favorites = Lägg till i favoriter
@@ -454,6 +457,8 @@ show_section = Visa
 move_up = Flytta upp
 move_down = Flytta ned
 home_section_catalog = Rekommendationer
+home_section_speed_dial = Snabbval
+speed_dial_random = Slumpmässig
 home_section_hero = Utvalt
 home_section_continue_listening = Fortsätt lyssna
 home_section_listen_now = Lyssna nu

@@ -430,6 +430,7 @@ stream_quality = Akış kalitesi
 stream_quality_low = Düşük
 stream_quality_normal = Normal
 stream_quality_high = Yüksek
+autoplay = Otomatik oynat
 autoplay_radio = Sıra bittiğinde bir radyo çal
 skip_explicit = Müstehcen parçaları atla
 pause_watch_history = İzleme geçmişini duraklat
@@ -454,6 +455,8 @@ show_section = Göster
 move_up = Yukarı taşı
 move_down = Aşağı taşı
 home_section_catalog = Öneriler
+home_section_speed_dial = Hızlı erişim
+speed_dial_random = Rastgele
 home_section_hero = Öne çıkan
 home_section_continue_listening = Dinlemeye devam et
 home_section_listen_now = Şimdi dinle
@@ -520,6 +523,8 @@ update_downloading = Kopuz { $version } indiriliyor…
 update_restarting = Güncellemeyi tamamlamak için yeniden başlatılıyor…
 update_failed = Kopuz { $version } yüklenemedi.
 update_retry = Tekrar dene
+check_for_updates = Güncellemeleri kontrol et
+update_up_to_date = Kopuz güncel.
 
 volume_scroll_step = Ses kaydırma adımı
 

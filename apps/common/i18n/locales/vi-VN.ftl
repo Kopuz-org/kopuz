@@ -84,6 +84,7 @@ stream_quality = Chất lượng phát trực tuyến
 stream_quality_low = Thấp
 stream_quality_normal = Bình thường
 stream_quality_high = Cao
+autoplay = Tự động phát
 autoplay_radio = Phát radio khi hết hàng đợi
 skip_explicit = Bỏ qua bài hát có nội dung phản cảm
 pause_watch_history = Tạm dừng nhật ký xem
@@ -164,6 +165,8 @@ update_downloading = Đang tải Kopuz { $version }…
 update_restarting = Đang khởi động lại để hoàn tất cập nhật…
 update_failed = Không thể cài đặt Kopuz { $version }.
 update_retry = Thử lại
+check_for_updates = Kiểm tra cập nhật
+update_up_to_date = Kopuz đã là phiên bản mới nhất.
 
 # UI Actions & Buttons
 add_to_favorites = Thêm vào yêu thích
@@ -418,6 +421,8 @@ show_section = Hiện
 move_up = Di chuyển lên
 move_down = Di chuyển xuống
 home_section_catalog = Đề xuất
+home_section_speed_dial = Truy cập nhanh
+speed_dial_random = Ngẫu nhiên
 home_section_hero = Hero
 home_section_continue_listening = Nghe tiếp
 home_section_listen_now = Nghe ngay

@@ -132,27 +132,20 @@ impl Render for General {
                             ))
                             .shown(cx),
                     )
-                    // The light is the accent carried furthest, so it is only offered where it reaches.
                     .children(
-                        (accent == Accent::On)
-                            .then(|| {
-                                SettingRow::new(t("interface_ambient"))
-                                    .description(t("interface_ambient_description"))
-                                    .control(choice(
-                                        "interface-ambient",
-                                        &ambient,
-                                        vec![
-                                            (Ambient::Glow, t("interface_ambient_glow")),
-                                            (Ambient::Full, t("interface_ambient_full")),
-                                            (Ambient::Off, t("interface_ambient_off")),
-                                        ],
-                                        |value, cx| {
-                                            LayoutModel::edit(cx, |layout| layout.ambient = value)
-                                        },
-                                    ))
-                                    .shown(cx)
-                            })
-                            .flatten(),
+                        SettingRow::new(t("interface_ambient"))
+                            .description(t("interface_ambient_description"))
+                            .control(choice(
+                                "interface-ambient",
+                                &ambient,
+                                vec![
+                                    (Ambient::Off, t("interface_ambient_off")),
+                                    (Ambient::Glow, t("interface_ambient_glow")),
+                                    (Ambient::Full, t("interface_ambient_full")),
+                                ],
+                                |value, cx| LayoutModel::edit(cx, |layout| layout.ambient = value),
+                            ))
+                            .shown(cx),
                     )
                     .children(
                         SettingRow::new(t("interface_scale"))

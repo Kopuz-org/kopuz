@@ -9,7 +9,7 @@ use components::{
     menu_item, menus, style,
 };
 use gpui_kit::component::menu::PopupMenu;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, IntoElement, ParentElement as _, Pixels, Styled, Window, div, px,
@@ -236,8 +236,19 @@ impl NowPlaying {
             })
             .when(!floating, |bar| {
                 bar.border_t_1()
-                    .border_color(style::white(style::BORDER_SOFT, cx))
-                    .bg(style::black(scrim, cx))
+                    .border_color(style::white(
+                        if over_art {
+                            style::BORDER_SOFT
+                        } else {
+                            style::BORDER
+                        },
+                        cx,
+                    ))
+                    .bg(if over_art {
+                        style::black(scrim, cx)
+                    } else {
+                        cx.theme().popover
+                    })
             })
             .child(room.probe());
         let frame = match plan.rows {

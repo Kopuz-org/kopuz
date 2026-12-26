@@ -84,6 +84,7 @@ stream_quality = ஸ்ட்ரீமிங் தரம்
 stream_quality_low = குறைவு
 stream_quality_normal = இயல்பு
 stream_quality_high = உயர்
+autoplay = தானியங்கி இயக்கம்
 autoplay_radio = வரிசை முடிந்ததும் ஒரு வானொலியை இயக்கு
 skip_explicit = வெளிப்படையான பாடல்களைத் தவிர்
 pause_watch_history = பார்வை வரலாற்றை இடைநிறுத்து
@@ -164,6 +165,8 @@ update_downloading = Kopuz { $version } பதிவிறக்கப்பட�
 update_restarting = புதுப்பிப்பை முடிக்க மறுதொடக்கம் செய்யப்படுகிறது…
 update_failed = Kopuz { $version } ஐ நிறுவ முடியவில்லை.
 update_retry = மீண்டும் முயல்க
+check_for_updates = புதுப்பிப்புகளைச் சரிபார்
+update_up_to_date = Kopuz புதுப்பித்த நிலையில் உள்ளது.
 
 # UI Actions & Buttons
 add_to_favorites = பிடித்தவைக்குச் சேர்
@@ -462,6 +465,8 @@ show_section = காட்டு
 move_up = மேலே நகர்த்து
 move_down = கீழே நகர்த்து
 home_section_catalog = பரிந்துரைகள்
+home_section_speed_dial = விரைவு தேர்வு
+speed_dial_random = சீரற்றது
 home_section_hero = ஹீரோ
 home_section_continue_listening = கேட்பதைத் தொடர்
 home_section_listen_now = இப்போது கேள்

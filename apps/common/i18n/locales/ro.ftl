@@ -480,6 +480,7 @@ stream_quality = Calitatea streamingului
 stream_quality_low = Scăzută
 stream_quality_normal = Normală
 stream_quality_high = Ridicată
+autoplay = Redare automată
 autoplay_radio = Pornește un radio când se termină coada
 skip_explicit = Omite piesele explicite
 pause_watch_history = Întrerupe istoricul vizionărilor
@@ -504,6 +505,8 @@ show_section = Afișează
 move_up = Mută sus
 move_down = Mută jos
 home_section_catalog = Recomandări
+home_section_speed_dial = Acces rapid
+speed_dial_random = Aleatoriu
 home_section_hero = Recomandat
 home_section_continue_listening = Continuă ascultarea
 home_section_listen_now = Ascultă acum
@@ -570,6 +573,8 @@ update_downloading = Se descarcă Kopuz { $version }…
 update_restarting = Se repornește pentru a finaliza actualizarea…
 update_failed = Kopuz { $version } nu a putut fi instalat.
 update_retry = Încearcă din nou
+check_for_updates = Verifică actualizările
+update_up_to_date = Kopuz este la zi.
 
 volume_scroll_step = Pas de derulare a volumului
 

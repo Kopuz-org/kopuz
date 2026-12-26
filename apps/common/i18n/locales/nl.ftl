@@ -84,6 +84,7 @@ stream_quality = Streamingkwaliteit
 stream_quality_low = Laag
 stream_quality_normal = Normaal
 stream_quality_high = Hoog
+autoplay = Automatisch afspelen
 autoplay_radio = Een radio afspelen als de wachtrij op is
 skip_explicit = Expliciete nummers overslaan
 pause_watch_history = Kijkgeschiedenis onderbreken
@@ -164,6 +165,8 @@ update_downloading = Kopuz { $version } wordt gedownload…
 update_restarting = Herstarten om de update af te ronden…
 update_failed = Kopuz { $version } kon niet worden geïnstalleerd.
 update_retry = Opnieuw proberen
+check_for_updates = Controleren op updates
+update_up_to_date = Kopuz is up-to-date.
 
 # UI Actions & Buttons
 add_to_favorites = Aan favorieten toevoegen
@@ -458,6 +461,8 @@ show_section = Tonen
 move_up = Omhoog
 move_down = Omlaag
 home_section_catalog = Aanbevelingen
+home_section_speed_dial = Snelkeuze
+speed_dial_random = Willekeurig
 home_section_hero = Hero
 home_section_continue_listening = Verder luisteren
 home_section_listen_now = Nu luisteren
