@@ -2171,7 +2171,8 @@ mod tests {
 
         let mut concurrent_61 = initial_60.clone();
         concurrent_61.push("remote-added".to_string());
-        let (base_url, _recorded, playlist, server) = serve_requests(concurrent_61.clone(), None).await;
+        let (base_url, _recorded, playlist, server) =
+            serve_requests(concurrent_61.clone(), None).await;
         let client = SubsonicClient::new(&base_url, "alice", "pw");
         assert!(client.reorder_playlist("pl-1", &refs, 60).await.is_err());
         server.abort();

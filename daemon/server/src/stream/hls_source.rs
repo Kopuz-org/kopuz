@@ -266,7 +266,10 @@ fn read_response_bounded(
             return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
         }
         if std::time::Instant::now() >= deadline {
-            return Err(Error::new(ErrorKind::TimedOut, "HLS segment body timed out"));
+            return Err(Error::new(
+                ErrorKind::TimedOut,
+                "HLS segment body timed out",
+            ));
         }
         let n = response.read(&mut chunk)?;
         if n == 0 {
