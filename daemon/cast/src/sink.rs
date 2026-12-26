@@ -90,6 +90,8 @@ struct Feed {
     callback: Mutex<Option<DataCallback>>,
     /// The player paused: the receiver holds, so the stream sends nothing at all.
     paused: AtomicBool,
+    /// Armed once `Session::start()` finishes TLS, auth and receiver app launch.
+    started: AtomicBool,
     stop: AtomicBool,
     restart: Mutex<Option<Restarting>>,
     /// Engine audio went into the stream since it last started, so a flush has something to drop.
@@ -195,6 +197,7 @@ impl CastSink {
         let feed = Arc::new(Feed {
             callback: Mutex::new(None),
             paused: AtomicBool::new(false),
+            started: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             restart: Mutex::new(None),
             dirty: AtomicBool::new(false),
@@ -264,6 +267,7 @@ impl CastSink {
             timing,
         )
         .await?;
+        feed.started.store(true, Ordering::Release);
         Ok(Self {
             feed,
             feeder,
@@ -658,7 +662,7 @@ fn run_feed(
     let mut samples = vec![0.0f32; CHUNK_FRAMES * SAMPLES_PER_FRAME];
     let period = Duration::from_secs_f64(CHUNK_FRAMES as f64 / f64::from(RATE));
     let mut due = Instant::now();
-    let mut unread_since = Some(Instant::now());
+    let mut unread_since: Option<Instant> = None;
     while !feed.stop.load(Ordering::Relaxed) {
         if let Some(restart) = feed
             .restart
@@ -676,14 +680,18 @@ fn run_feed(
         let paused = feed.paused.load(Ordering::SeqCst);
         let read = readers.any(pump.generation);
         // A paused receiver reads nothing, and may close the stream to open it again on resume.
-        match (read || paused, unread_since) {
-            (true, _) => unread_since = None,
-            (false, None) => unread_since = Some(Instant::now()),
-            (false, Some(since)) if since.elapsed() >= reader_timeout => {
-                feed.link.lost("the receiver stopped fetching the stream");
-                return;
+        if feed.started.load(Ordering::Acquire) {
+            match (read || paused, unread_since) {
+                (true, _) => unread_since = None,
+                (false, None) => unread_since = Some(Instant::now()),
+                (false, Some(since)) if since.elapsed() >= reader_timeout => {
+                    feed.link.lost("the receiver stopped fetching the stream");
+                    return;
+                }
+                (false, Some(_)) => {}
             }
-            (false, Some(_)) => {}
+        } else if read {
+            unread_since = None;
         }
         if paused || !read || pump.suspended() {
             std::thread::sleep(period);
@@ -848,5 +856,54 @@ mod tests {
         assert_eq!(sent.end(), 12);
         sent.push(20, &[3; 4]);
         assert_eq!((sent.start, sent.end()), (20, 21), "a gap starts it over");
+    }
+
+    #[test]
+    fn reader_timeout_does_not_fire_before_session_starts() {
+        let (requests, _requested) = mpsc::unbounded_channel();
+        let link = TargetLink::detached();
+        let feed = Arc::new(Feed {
+            callback: Mutex::new(None),
+            paused: AtomicBool::new(false),
+            started: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            restart: Mutex::new(None),
+            dirty: AtomicBool::new(false),
+            requests,
+            seq: AtomicU64::new(0),
+            suspend_until: AtomicU64::new(0),
+            latency_micros: Arc::new(AtomicU64::new(0)),
+            freeze: Mutex::new(None),
+            audible_gapless: Mutex::new(None),
+            gapless_tail_micros: Arc::new(AtomicU64::new(u64::MAX)),
+            link: link.clone(),
+        });
+        let (chunks, _) = broadcast::channel(16);
+        let readers = Arc::new(Readers::default());
+
+        let (fed, ch, rd) = (feed.clone(), chunks, readers);
+        let handle = std::thread::spawn(move || {
+            run_feed(&fed, &ch, &rd, Duration::from_millis(60));
+        });
+
+        // Wait longer than reader_timeout while `started` is still false: link must stay alive.
+        std::thread::sleep(Duration::from_millis(140));
+        assert!(
+            !link.is_lost(),
+            "reader_timeout must not fire before Session::start() completes"
+        );
+
+        // Once started, an unread stream must report lost after reader_timeout.
+        feed.started.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !link.is_lost() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            link.is_lost(),
+            "link must report lost once started without readers"
+        );
+        feed.stop.store(true, Ordering::Relaxed);
+        let _ = handle.join();
     }
 }

@@ -109,7 +109,7 @@ fn resolve_ffmpeg() -> Option<PathBuf> {
         })
 }
 
-const MAX_TRANSCODE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_TRANSCODE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_TRANSCODE_TIME: Duration = Duration::from_secs(10 * 60);
 
 /// Bytes of FFmpeg's stderr kept for the failure message; the rest is drained and dropped.
@@ -242,7 +242,17 @@ pub(crate) fn transcode_to_wav(
     let mut cmd = Command::new(program);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
         .arg(&input.0)
-        .args(["-map", "0:a:0", "-vn", "-f", "wav", "-acodec", "pcm_f32le"])
+        .args([
+            "-map",
+            "0:a:0",
+            "-map_metadata",
+            "0",
+            "-vn",
+            "-f",
+            "wav",
+            "-acodec",
+            "pcm_s24le",
+        ])
         .arg(&guard.0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

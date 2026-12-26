@@ -34,13 +34,15 @@ enum EndGuard {
 }
 
 /// Ring buffer length between the decode worker and the audio callback.
-/// - Desktop: 2s — plenty of headroom for big seeks and metadata stalls.
+/// - Desktop: 4s — ample headroom to absorb CPU spikes and network jitter.
 /// - Android: 1s — smaller heap footprint matters on phones with 2-3GB RAM,
 ///   and a smaller buffer recovers from underruns faster.
 #[cfg(target_os = "android")]
 const RING_BUF_SECONDS: usize = 1;
+// 3s of decoded headroom on desktop (~50% above the original 2s) stays under
+// the 3.5s planned-mix arming threshold while absorbing decode-thread jitter.
 #[cfg(not(target_os = "android"))]
-const RING_BUF_SECONDS: usize = 2;
+const RING_BUF_SECONDS: usize = 3;
 /// How much decoded audio the engine holds ahead of its output, for a sink that pulls ahead of real time.
 pub const RING: Duration = Duration::from_secs(RING_BUF_SECONDS as u64);
 
@@ -235,7 +237,9 @@ struct Session {
     /// Whether this track was loaded as part of an album run; picks the album
     /// gain under `ReplayGainMode::Auto`.
     album_context: bool,
+    ring_start_micros: u64,
     base_micros: u64,
+    base_samples: u64,
     duration: Duration,
     seekable: bool,
     source_sample_rate: Option<u32>,
@@ -291,8 +295,16 @@ struct BufferedAdvance {
 }
 
 enum OutputRebuild {
-    Device { lost: bool },
-    Move { frozen_latency: Option<Duration> },
+    Device {
+        lost: bool,
+    },
+    ManualSwitch {
+        prev_device: Option<String>,
+        prev_exclusive: bool,
+    },
+    Move {
+        frozen_latency: Option<Duration>,
+    },
 }
 
 /// Producer/consumer halves of a fresh session ring plus its counters.
@@ -366,6 +378,9 @@ struct Actor {
     channel_mode: ChannelMode,
     device_change_behavior: config::DeviceChangeBehavior,
     sample_rate_mode: config::SampleRateMode,
+    /// Last configured local output device/exclusivity, for rollback on failed manual switch.
+    preferred_device: Option<String>,
+    exclusive_output: bool,
 
     rt_tx: Option<Sender<RtCmd>>,
     retire_rx: Option<Receiver<Retired>>,
@@ -416,6 +431,8 @@ impl Actor {
         spectrum: Arc<crate::spectrum::AudioSpectrum>,
         now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     ) -> Self {
+        let preferred_device = sink.preferred_device();
+        let exclusive_output = sink.exclusive_requested();
         Self {
             meter,
             spectrum,
@@ -435,6 +452,8 @@ impl Actor {
             channel_mode: ChannelMode::Stereo,
             device_change_behavior: config::DeviceChangeBehavior::Resume,
             sample_rate_mode: config::SampleRateMode::System,
+            preferred_device,
+            exclusive_output,
             rt_tx: None,
             retire_rx: None,
             current: None,
@@ -546,14 +565,6 @@ impl Actor {
             }
             ActorMsg::DefaultDeviceChanged if self.target.is_some() => {}
             ActorMsg::DefaultDeviceChanged => {
-                // Radio can't re-seek onto a rebuilt stream; playing on the old
-                // (still-working) device beats stopping.
-                if self.current.as_ref().is_some_and(|c| !c.seekable) {
-                    tracing::info!(
-                        "default output changed during a live stream; staying on the old device"
-                    );
-                    return;
-                }
                 self.rebuild_output(OutputRebuild::Device { lost: true });
             }
         }
@@ -567,7 +578,9 @@ impl Actor {
                 self.drop_queued();
                 self.publish();
             }
-            Command::Seek { position, token } => self.handle_seek(position, token, EndGuard::Keep),
+            Command::Seek { position, token } => {
+                self.handle_seek(position, token, EndGuard::Keep, true);
+            }
             Command::PlanOutgoing { token, at, mix } => self.handle_plan(token, at, mix),
             Command::CancelPlan { token } => self.cancel_plan(token),
             Command::Pause => {
@@ -585,6 +598,9 @@ impl Actor {
             }
             Command::Stop { pause_device } => self.handle_stop(pause_device),
             Command::SetVolume(volume) => {
+                if !volume.is_finite() {
+                    return;
+                }
                 let gain = volume_gain(volume);
                 self.volume
                     .store(super::rt::volume_bits(gain), Ordering::Relaxed);
@@ -662,23 +678,37 @@ impl Actor {
                 self.sample_rate_mode = mode;
             }
             Command::SetOutputDevice(device) => {
+                let prev_device = std::mem::replace(&mut self.preferred_device, device.clone());
+                let prev_exclusive = self.exclusive_output;
                 // Picking one of this machine's outputs brings the output home from a target.
                 if let Some(parked) = &mut self.parked {
                     parked.set_device(device);
                     self.play_here();
                 } else {
                     self.sink.set_device(device);
-                    // The user picked it, so this is not a device change to hold paused on.
-                    self.rebuild_output(OutputRebuild::Device { lost: false });
+                    // A deliberate switch is not an error burst to debounce.
+                    self.last_output_rebuild = None;
+                    self.rebuild_output(OutputRebuild::ManualSwitch {
+                        prev_device,
+                        prev_exclusive,
+                    });
                 }
             }
-            Command::SetExclusiveOutput(exclusive) => match &mut self.parked {
-                Some(parked) => parked.set_exclusive(exclusive),
-                None => {
-                    self.sink.set_exclusive(exclusive);
-                    self.rebuild_output(OutputRebuild::Device { lost: false });
+            Command::SetExclusiveOutput(exclusive) => {
+                let prev_device = self.preferred_device.clone();
+                let prev_exclusive = std::mem::replace(&mut self.exclusive_output, exclusive);
+                match &mut self.parked {
+                    Some(parked) => parked.set_exclusive(exclusive),
+                    None => {
+                        self.sink.set_exclusive(exclusive);
+                        self.last_output_rebuild = None;
+                        self.rebuild_output(OutputRebuild::ManualSwitch {
+                            prev_device,
+                            prev_exclusive,
+                        });
+                    }
                 }
-            },
+            }
             Command::PlayOn { target, sink } => self.play_on(target, sink),
             Command::NowPlaying(info) => {
                 if self.now_playing.load().as_deref() != Some(&info) {
@@ -824,6 +854,51 @@ impl Actor {
                     self.publish();
                 }
             }
+            WorkerMsg::Seeked {
+                token,
+                epoch,
+                position,
+            } => {
+                let visible_token = self
+                    .fading
+                    .as_ref()
+                    .or(self.current.as_ref())
+                    .map(|s| s.token);
+                let updated = [
+                    self.current.as_mut(),
+                    self.queued.as_mut(),
+                    self.fading.as_mut(),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|session| session.token == token && session.ring_epoch == epoch)
+                .map(|session| {
+                    // The worker reports the landing timestamp for sample 0 of
+                    // the fresh ring; shift `base_micros` by the delta from the
+                    // expected ring start so samples already consumed from this
+                    // ring (and any intervening speed rebase) stay counted.
+                    let new_start = position.as_micros() as u64;
+                    let delta = i128::from(new_start) - i128::from(session.ring_start_micros);
+                    session.ring_start_micros = new_start;
+                    session.base_micros = (i128::from(session.base_micros) + delta).max(0) as u64;
+                })
+                .is_some();
+                if updated {
+                    self.publish();
+                    if visible_token == Some(token) {
+                        let status = self.status.load();
+                        let reported = if self.fading.as_ref().is_some_and(|f| f.token == token) {
+                            status.fading_position().unwrap_or(position)
+                        } else {
+                            status.position()
+                        };
+                        self.emit(Event::Seeked {
+                            token,
+                            position: reported,
+                        });
+                    }
+                }
+            }
             WorkerMsg::Failed { token, error } => {
                 if self.pending.as_ref().is_some_and(|p| p.plan.token == token) {
                     let pending = self.pending.take().expect("checked above");
@@ -966,7 +1041,7 @@ impl Actor {
     /// Stop and detach a worker whose session never started.
     fn abort_start(&mut self, worker: WorkerHandle, error: String) -> String {
         self.retire_worker(worker);
-        if self.current.is_some() && self.sink.config().is_none() {
+        if (self.current.is_some() || self.fading.is_some()) && self.sink.config().is_none() {
             self.handle_stop(false);
         }
         error
@@ -1064,9 +1139,54 @@ impl Actor {
                 Ok(config) => config,
                 Err(e) => return Err(self.abort_start(worker, e)),
             };
-            if (paused || self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
+            let prev_config = self.sink.config();
+            if (paused || prev_config != Some(desired_config) || self.rt_tx.is_none())
                 && let Err(e) = self.open_output(desired_rate)
             {
+                // `CpalSink::open` tears down the old stream before opening the
+                // new rate to avoid ALSA EBUSY; if the new rate fails while a
+                // prior session was playing, restore the previous output so
+                // `abort_start` does not stop the prior track.
+                let recovery = self
+                    .fading
+                    .as_ref()
+                    .map(|f| {
+                        let status = self.status.load();
+                        let pos = status
+                            .fading_position()
+                            .unwrap_or_else(|| status.position());
+                        (f.token, f.seekable, pos)
+                    })
+                    .or_else(|| {
+                        self.current
+                            .as_ref()
+                            .map(|c| (c.token, c.seekable, self.status.load().position()))
+                    });
+                if let Some(prev) = prev_config
+                    && let Some((prev_token, resumable, pos)) = recovery
+                    && self.open_output(Some(prev.sample_rate)).is_ok()
+                {
+                    let was_playing = !self.paused.load(Ordering::Relaxed);
+                    if resumable {
+                        self.handle_seek(pos, Some(prev_token), EndGuard::Off, false);
+                        if !was_playing {
+                            self.sink.pause();
+                        }
+                    } else {
+                        if let Some(fading) = self.fading.take() {
+                            self.retire_session(fading);
+                        }
+                        if let Some(current) = self.current.take() {
+                            self.retire_session(current);
+                        }
+                        self.last_token = prev_token;
+                        self.publish();
+                        self.emit(Event::Interrupted {
+                            token: prev_token,
+                            resume: was_playing,
+                        });
+                    }
+                }
                 return Err(self.abort_start(worker, e));
             }
             let Some(config) = self.sink.config() else {
@@ -1133,7 +1253,9 @@ impl Actor {
             replay_gain,
             service_replay_gain,
             album_context,
+            ring_start_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
             base_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
+            base_samples: 0,
             duration,
             seekable,
             source_sample_rate,
@@ -1369,20 +1491,58 @@ impl Actor {
         }
     }
 
+    fn rebase_sessions_for_speed(&mut self, old_speed: u32) {
+        let Some(config) = self.sink.config() else {
+            return;
+        };
+        let denom = u64::from(config.channels as u32) * u64::from(config.sample_rate);
+        if denom == 0 {
+            return;
+        }
+        for session in [self.current.as_mut(), self.fading.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            let played = session.played.load(Ordering::Acquire);
+            let delta = played.saturating_sub(session.base_samples);
+            let elapsed_micros = (delta * 1_000 * u64::from(old_speed.max(1))) / denom;
+            let next_base = session.base_micros.saturating_add(elapsed_micros);
+            session.base_micros = if session.duration > Duration::ZERO {
+                next_base.min(session.duration.as_micros() as u64)
+            } else {
+                next_base
+            };
+            session.base_samples = played;
+        }
+    }
+
     fn handle_speed(&mut self, speed: f32) {
         if !speed.is_finite() {
             return;
         }
         let permille = (speed.clamp(0.5, 2.0) * 1_000.).round() as u32;
-        if self.speed.load(Ordering::Relaxed) == permille {
+        let old_speed = self.speed.load(Ordering::Relaxed);
+        if old_speed == permille {
             return;
         }
-        let active = self.fading.as_ref().or(self.current.as_ref());
+        // Changing speed during a crossfade or after natural end must neither
+        // abort the fade silently nor revive an ended track; anchor elapsed
+        // samples first so the reported position does not jump.
+        if self.fading.is_some() {
+            self.rebase_sessions_for_speed(old_speed);
+            self.speed.store(permille, Ordering::Relaxed);
+            self.publish();
+            return;
+        }
         if let Some(config) = self.sink.config()
-            && active.is_some_and(|session| session.seekable)
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|session| session.seekable && !session.ended)
         {
             self.seek_from_audible(config, None, permille);
         } else {
+            self.rebase_sessions_for_speed(old_speed);
             self.speed.store(permille, Ordering::Relaxed);
             self.publish();
         }
@@ -1409,6 +1569,7 @@ impl Actor {
             .saturating_sub(buffered_samples);
         let position = super::position_from(
             session.base_micros,
+            session.base_samples,
             audible,
             &session.drift,
             config.channels as u32,
@@ -1417,7 +1578,7 @@ impl Actor {
             session.duration,
         );
         self.speed.store(next_speed, Ordering::Relaxed);
-        self.handle_seek(position, token, EndGuard::Off);
+        self.handle_seek(position, token, EndGuard::Off, false);
         if resume && let Err(error) = self.sink.play() {
             tracing::warn!(%error, "failed to resume output after internal seek");
         }
@@ -1425,7 +1586,13 @@ impl Actor {
         self.publish();
     }
 
-    fn handle_seek(&mut self, target: Duration, expect_token: Option<u64>, guard: EndGuard) {
+    fn handle_seek(
+        &mut self,
+        target: Duration,
+        expect_token: Option<u64>,
+        guard: EndGuard,
+        allow_revive: bool,
+    ) {
         let Some(config) = self.sink.config() else {
             return;
         };
@@ -1471,20 +1638,21 @@ impl Actor {
             return;
         };
         // Captured before the latch is cleared below; drives the resume rule.
-        let revive_from_ended = current.ended;
+        let revive_from_ended = allow_revive && current.ended;
         // The worker drops a planned mix with the old ring.
         let dropped_plan = current.mix_start.take().map(|_| current.token);
         current.cancelled_plan = None;
 
         // Keep a guard gap before the end so a seek can't land past the last
-        // packet. A recovery resumes where
-        // playback is, so clamping would replay what was already heard.
+        // packet. A recovery resumes where playback is, so clamping would
+        // replay what was already heard; zero duration means unknown length.
         let target = match guard {
             EndGuard::Off => target,
             EndGuard::Keep if current.duration > SEEK_END_GUARD => {
                 target.min(current.duration - SEEK_END_GUARD)
             }
-            EndGuard::Keep => Duration::ZERO,
+            EndGuard::Keep if !current.duration.is_zero() => target.min(current.duration),
+            EndGuard::Keep => target,
         };
 
         // Fresh ring: pre-seek samples die with the old one, no drain races. Bump
@@ -1514,8 +1682,11 @@ impl Actor {
         current.loud_seen = 0;
         current.silence_reported = false;
         current.stalled_at = current.stalled_at.map(|_| 0);
+        current.ring_start_micros = target.as_micros() as u64;
         current.base_micros = target.as_micros() as u64;
+        current.base_samples = 0;
         current.eof = false;
+        let seeked_token = current.token;
         // Seeking an ended session revives its parked worker.
         current.ended = false;
 
@@ -1538,6 +1709,12 @@ impl Actor {
             }
         }
         self.publish();
+        if allow_revive {
+            self.emit(Event::Seeked {
+                token: seeked_token,
+                position: target,
+            });
+        }
     }
 
     fn handle_stop(&mut self, pause_device: bool) {
@@ -1547,13 +1724,10 @@ impl Actor {
             self.retire_session(current);
         }
         self.stop_fading();
-        if self.paused.load(Ordering::Relaxed) {
+        if self.paused.load(Ordering::Relaxed) || pause_device {
             self.close_output();
         } else {
             self.send_rt(RtCmd::DropAll);
-            if pause_device {
-                self.sink.pause();
-            }
         }
         self.paused.store(false, Ordering::Relaxed);
         self.publish();
@@ -1629,9 +1803,13 @@ impl Actor {
     /// position via the seek protocol. False when a target refused to open,
     /// with the session left untouched for `play_on` to hand back.
     fn rebuild_output(&mut self, reason: OutputRebuild) -> bool {
-        let (device_lost, moving, frozen_latency) = match reason {
-            OutputRebuild::Device { lost } => (lost, false, None),
-            OutputRebuild::Move { frozen_latency } => (false, true, frozen_latency),
+        let (device_lost, moving, frozen_latency, rollback) = match reason {
+            OutputRebuild::Device { lost } => (lost, false, None, None),
+            OutputRebuild::ManualSwitch {
+                prev_device,
+                prev_exclusive,
+            } => (false, false, None, Some((prev_device, prev_exclusive))),
+            OutputRebuild::Move { frozen_latency } => (false, true, frozen_latency, None),
         };
         // The dead stream's callback can emit a burst of errors; rebuild once.
         // Coalesce rather than drop: a genuine device change arriving inside
@@ -1657,7 +1835,7 @@ impl Actor {
             self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
 
         // Opened first, so a target that refuses finds the crossfade and queue as they were.
-        let opened = self.open_output(source_rate);
+        let mut opened = self.open_output(source_rate);
         if held {
             self.paused.store(false, Ordering::Relaxed);
         }
@@ -1667,6 +1845,32 @@ impl Actor {
         {
             tracing::warn!(error = %e, "the target refused the output");
             return false;
+        }
+        // On a manual output switch failure, roll back to the previous working
+        // device (or system default) so playback survives instead of dying.
+        if let Err(ref switch_err) = opened
+            && let Some((prev_device, prev_exclusive)) = rollback
+        {
+            tracing::warn!(
+                error = %switch_err,
+                "failed to open selected output device; rolling back"
+            );
+            self.preferred_device = prev_device.clone();
+            self.exclusive_output = prev_exclusive;
+            self.sink.set_device(prev_device.clone());
+            self.sink.set_exclusive(prev_exclusive);
+            let fallback_rate =
+                self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
+            opened = self.open_output(fallback_rate);
+            if opened.is_err() && prev_device.is_some() {
+                self.preferred_device = None;
+                self.exclusive_output = false;
+                self.sink.set_device(None);
+                self.sink.set_exclusive(false);
+                let default_rate = self
+                    .desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
+                opened = self.open_output(default_rate);
+            }
         }
         let retired_fading = self.fading.take().map(|fading| {
             let from_token = fading.token;
@@ -1686,23 +1890,17 @@ impl Actor {
                 let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
                 if resumable {
                     tracing::info!(device_lost, "output stream rebuilt; reseeking in place");
-                    self.handle_seek(position, None, EndGuard::Off);
+                    self.handle_seek(position, None, EndGuard::Off, false);
                 } else if let Some(current) = self.current.take() {
-                    // Non-seekable (radio): the controller has to re-load.
+                    // Non-seekable streams (Jellyfin transcodes, radio) cannot
+                    // re-seek in place: emit Interrupted so the session reloads
+                    // them cleanly on the new output instead of failing.
                     let token = current.token;
                     self.retire_session(current);
-                    if moving {
-                        // Before the publish reports it idle, so the session still sees what it intended.
-                        self.emit(Event::Interrupted {
-                            token,
-                            resume: was_playing,
-                        });
-                    } else {
-                        self.emit(Event::Error {
-                            token,
-                            message: "output stream lost".to_string().into(),
-                        });
-                    }
+                    let resume = was_playing
+                        && !(device_lost
+                            && self.device_change_behavior == config::DeviceChangeBehavior::Pause);
+                    self.emit(Event::Interrupted { token, resume });
                 }
                 // The user chooses whether a device CHANGE keeps playing on the
                 // new output or holds paused there (unplugged headphones
@@ -2062,6 +2260,7 @@ impl Actor {
             token: f.token,
             duration: f.duration,
             base_micros: f.base_micros,
+            base_samples: f.base_samples,
             played_samples: f.played.clone(),
             drift_micros: f.drift.clone(),
         });
@@ -2072,15 +2271,18 @@ impl Actor {
             self.output = route.map(Arc::new);
         }
         let output = self.output.clone();
+        let visible_seekable = self.fading.as_ref().map(|f| f.seekable);
         let status = match &self.current {
             Some(current) => EngineStatus {
                 token: current.token,
                 phase,
                 paused,
+                seekable: visible_seekable.unwrap_or(current.seekable),
                 duration: current.duration,
                 pending_token,
                 fading,
                 base_micros: current.base_micros,
+                base_samples: current.base_samples,
                 played_samples: current.played.clone(),
                 drift_micros: current.drift.clone(),
                 channels,
@@ -2094,10 +2296,12 @@ impl Actor {
                 token: self.last_token,
                 phase,
                 paused,
+                seekable: true,
                 duration: Duration::ZERO,
                 pending_token,
                 fading,
                 base_micros: 0,
+                base_samples: 0,
                 played_samples: Arc::new(AtomicU64::new(0)),
                 drift_micros: Arc::default(),
                 channels: 0,
@@ -2138,7 +2342,7 @@ impl Actor {
         if delivered && !is_position {
             // Waking tokio isn't enough on platforms where the app main loop
             // itself may be parked (tao/CFRunLoop).
-            #[cfg(any(target_os = "android", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             systemint::wake_run_loop();
         }
     }
@@ -2273,6 +2477,9 @@ fn drained(session: &Session) -> bool {
 /// normalized logarithmic (dB) taper across a 30 dB range so low levels
 /// (5%..20%) stay audible instead of dropping to near-silence like a cubic curve.
 fn volume_gain(volume: f32) -> f32 {
+    if !volume.is_finite() {
+        return 0.0;
+    }
     let v = volume.clamp(0.0, 1.0);
     if v <= 0.0 {
         return 0.0;

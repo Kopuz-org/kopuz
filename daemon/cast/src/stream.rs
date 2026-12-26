@@ -1,8 +1,9 @@
 //! The LAN HTTP server the receiver fetches the output from: an endless WAV stream of 16-bit
 //! PCM, under a path that changes each time the receiver loads it, and the cover it shows.
 
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ const BACKLOG: usize = 256;
 /// One receiver plays the stream; a few more covers its probes and a reconnect while the old one closes.
 const MAX_CONNECTIONS: usize = 4;
 const HEAD_DEADLINE: Duration = Duration::from_secs(5);
+const WRITE_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(crate) type Chunk = Arc<[u8]>;
 
@@ -297,6 +299,10 @@ async fn serve(
 ) {
     // Dropped with this task when the stream closes, which aborts every connection still open.
     let mut connections = tokio::task::JoinSet::new();
+    // Keep unvalidated/HEAD connections separate from active audio GET readers
+    // so header probes or stalled handshakes never evict an active audio reader.
+    let mut pending: VecDeque<(tokio::task::AbortHandle, Arc<AtomicBool>)> = VecDeque::new();
+    let active_readers: Arc<Mutex<VecDeque<tokio::task::AbortHandle>>> = Arc::default();
     loop {
         let (connection, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -311,16 +317,45 @@ async fn serve(
             continue;
         }
         while connections.try_join_next().is_some() {}
-        if connections.len() >= MAX_CONNECTIONS {
-            continue;
+        pending.retain(|(handle, promoted)| {
+            !handle.is_finished() && !promoted.load(Ordering::Acquire)
+        });
+        while pending.len() >= MAX_CONNECTIONS {
+            if let Some((oldest, promoted)) = pending.pop_front()
+                && !promoted.load(Ordering::Acquire)
+            {
+                oldest.abort();
+            }
         }
         let (chunks, counts) = (chunks.subscribe(), counts.clone());
-        connections.spawn(async move {
-            if let Err(error) = answer(connection, chunks, &counts).await {
+        let readers_pool = Arc::clone(&active_readers);
+        let promoted = Arc::new(AtomicBool::new(false));
+        let promoted_task = Arc::clone(&promoted);
+        let (handle_tx, handle_rx) = tokio::sync::oneshot::channel();
+        let handle = connections.spawn(async move {
+            let my_handle = handle_rx.await.ok();
+            if let Err(error) = answer(
+                connection,
+                chunks,
+                &counts,
+                &readers_pool,
+                &promoted_task,
+                my_handle,
+            )
+            .await
+            {
                 tracing::debug!(%peer, %error, "cast stream connection ended");
             }
         });
+        let _ = handle_tx.send(handle.clone());
+        pending.push_back((handle, promoted));
     }
+}
+
+async fn write_bounded(connection: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+    tokio::time::timeout(WRITE_DEADLINE, connection.write_all(bytes))
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
 }
 
 /// The method and path of an HTTP request head, once it has arrived whole.
@@ -334,6 +369,9 @@ async fn answer(
     mut connection: TcpStream,
     mut chunks: broadcast::Receiver<Packet>,
     counts: &Counts,
+    active_readers: &Mutex<VecDeque<tokio::task::AbortHandle>>,
+    promoted: &AtomicBool,
+    my_handle: Option<tokio::task::AbortHandle>,
 ) -> std::io::Result<()> {
     let mut head = Vec::new();
     let mut buffer = [0u8; 1024];
@@ -360,18 +398,20 @@ async fn answer(
                 artwork.mime,
                 artwork.bytes.len()
             );
-            connection.write_all(head.as_bytes()).await?;
+            write_bounded(&mut connection, head.as_bytes()).await?;
             if method == "GET" {
-                connection.write_all(&artwork.bytes).await?;
+                write_bounded(&mut connection, &artwork.bytes).await?;
             }
-            return connection.flush().await;
+            return tokio::time::timeout(WRITE_DEADLINE, connection.flush())
+                .await
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?;
         }
         Route::NotFound => {
-            connection
-                .write_all(
-                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                )
-                .await?;
+            write_bounded(
+                &mut connection,
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await?;
             return Ok(());
         }
     };
@@ -379,7 +419,7 @@ async fn answer(
     let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {CONTENT_TYPE}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
     );
-    connection.write_all(response.as_bytes()).await?;
+    write_bounded(&mut connection, response.as_bytes()).await?;
     if method == "HEAD" {
         return Ok(());
     }
@@ -387,9 +427,23 @@ async fn answer(
     if *gen_rx.borrow_and_update() > generation {
         return Ok(());
     }
+    // Only a validated audio GET enters the active-reader pool and can displace
+    // the oldest reader at capacity.
+    promoted.store(true, Ordering::Release);
+    if let Some(handle) = my_handle
+        && let Ok(mut pool) = active_readers.lock()
+    {
+        pool.retain(|h| !h.is_finished());
+        while pool.len() >= MAX_CONNECTIONS {
+            if let Some(oldest) = pool.pop_front() {
+                oldest.abort();
+            }
+        }
+        pool.push_back(handle);
+    }
     let reader = counts.readers.join(generation);
     counts.streamed.store(0, Ordering::Relaxed);
-    connection.write_all(&wav_header()).await?;
+    write_bounded(&mut connection, &wav_header()).await?;
     let mut sent = 0;
     loop {
         let packet = tokio::select! {
@@ -411,7 +465,7 @@ async fn answer(
                 Err(broadcast::error::RecvError::Closed) => return Ok(()),
             }
         };
-        connection.write_all(&packet.pcm).await?;
+        write_bounded(&mut connection, &packet.pcm).await?;
         sent += packet.pcm.len() as u64 / BYTES_PER_FRAME;
         // A load that is over no longer counts, even while its backlog drains.
         if reader.newest() && counts.paths.generation() == generation {
@@ -723,5 +777,74 @@ mod tests {
         let mut replacement = get(&second, &path_of(&second)).await;
         read_header(&mut replacement).await;
         assert!(stream.readers().any(1) && !stream.readers().any(0));
+    }
+
+    #[tokio::test]
+    async fn a_new_connection_evicts_the_oldest_when_max_connections_is_reached() {
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
+            .await
+            .unwrap();
+        let url = stream.paths().stream_url();
+        let path = path_of(&url);
+
+        let mut stalled = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            let mut conn = get(&url, &path).await;
+            read_header(&mut conn).await;
+            stalled.push(conn);
+        }
+
+        // A 5th connection (receiver reconnecting) must succeed instead of being dropped.
+        let mut fresh = get(&url, &path).await;
+        read_header(&mut fresh).await;
+        stream.sender().send(packet(pcm16(&[0.25, -0.25]))).unwrap();
+        let mut frame = [0u8; 4];
+        fresh.read_exact(&mut frame).await.unwrap();
+        assert_eq!(&frame, &*pcm16(&[0.25, -0.25]));
+        drop(stalled);
+    }
+
+    #[tokio::test]
+    async fn head_and_pending_connections_do_not_evict_active_audio_reader() {
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        let stream = Stream::open(SocketAddr::new(loopback, 0), loopback)
+            .await
+            .unwrap();
+        let url = stream.paths().stream_url();
+        let path = path_of(&url);
+
+        // Start one active GET audio reader.
+        let mut active = get(&url, &path).await;
+        read_header(&mut active).await;
+
+        // Open more than MAX_CONNECTIONS unvalidated/pending TCP connections
+        // plus a HEAD request. None of them may evict the active audio reader.
+        let addr: SocketAddr = url
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut idle_conns = Vec::new();
+        for _ in 0..=MAX_CONNECTIONS {
+            idle_conns.push(TcpStream::connect(addr).await.unwrap());
+        }
+        let mut head = TcpStream::connect(addr).await.unwrap();
+        head.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut head_resp = String::new();
+        head.read_to_string(&mut head_resp).await.unwrap();
+        assert!(head_resp.starts_with("HTTP/1.1 200 OK"));
+
+        // The active audio reader must still receive audio chunks.
+        stream.sender().send(packet(pcm16(&[0.5, -0.5]))).unwrap();
+        let mut frame = [0u8; 4];
+        active.read_exact(&mut frame).await.unwrap();
+        assert_eq!(&frame, &*pcm16(&[0.5, -0.5]));
+        drop(idle_conns);
     }
 }

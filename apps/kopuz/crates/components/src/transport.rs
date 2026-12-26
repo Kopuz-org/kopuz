@@ -5,7 +5,8 @@ use std::rc::Rc;
 use api::{LoopMode, SleepAfter, SleepTimer};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Context, FontWeight, Hsla, IntoElement, ParentElement as _, Pixels,
@@ -136,6 +137,11 @@ impl PlayPauseButton {
         self
     }
 
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
     pub fn size(mut self, size: Pixels, glyph: Pixels) -> Self {
         self.size = size;
         self.glyph = glyph;
@@ -234,7 +240,8 @@ impl RenderOnce for PlayPauseButton {
                 .rounded_full()
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
-                .icon(icons::icon(glyph))
+                .when(!self.loading, |button| button.icon(icons::icon(glyph)))
+                .when(self.loading, |button| button.child(Spinner::new().xsmall()))
                 .label(word)
                 .disabled(self.disabled)
                 .when_some(click, |button, click| {
@@ -289,6 +296,7 @@ impl RenderOnce for PlayPauseButton {
                 ))
             })
             .disabled(self.disabled)
+            .loading(self.loading)
             .stop_propagation(self.stop)
             .tooltip(word)
             .when_some(click, |button, click| {
@@ -385,6 +393,7 @@ pub struct Transport {
     filled: bool,
     soft: bool,
     playing: bool,
+    loading: bool,
     loaded: bool,
     shuffle: Option<bool>,
     repeat: Option<LoopMode>,
@@ -405,6 +414,7 @@ impl Transport {
             filled: false,
             soft: false,
             playing: false,
+            loading: false,
             loaded: false,
             shuffle: None,
             repeat: None,
@@ -435,6 +445,11 @@ impl Transport {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
 
@@ -544,6 +559,7 @@ impl RenderOnce for Transport {
             .child(
                 PlayPauseButton::new(key("play-pause"))
                     .playing(self.playing)
+                    .loading(self.loading)
                     .size(metrics.play, metrics.play_glyph)
                     .filled(self.filled)
                     .soft(self.soft)

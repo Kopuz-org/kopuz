@@ -363,6 +363,70 @@ async fn run(tls: tokio_rustls::client::TlsStream<TcpStream>, mut frames: Frames
         controller.reload(url, pending.metadata)
     };
 
+    // Drain any frames pipelined right after the auth response before blocking on read.
+    let drain_pending =
+        async |frames: &mut Frames,
+               controller: &mut Controller,
+               writer: &mut tokio::io::WriteHalf<tokio_rustls::client::TlsStream<TcpStream>>,
+               launched: &mut Option<oneshot::Sender<Result<(), String>>>,
+               held: &mut bool,
+               pending: &mut Option<Pending>|
+               -> Result<(), String> {
+            loop {
+                let message = match frames.next_message() {
+                    Ok(Some(message)) => message,
+                    Ok(None) => return Ok(()),
+                    Err(error) => return Err(error),
+                };
+                let (out, event) = controller.receive(
+                    &message.source_id,
+                    &message.namespace,
+                    message.payload_utf8.as_deref().unwrap_or_default(),
+                );
+                send(writer, out, timing.write).await?;
+                match event {
+                    Some(Event::Started) => {
+                        if let Some(tx) = launched.take() {
+                            let _ = tx.send(Ok(()));
+                        }
+                    }
+                    // The receiver's own pause holds a waiting reload, which would play it, until it plays again.
+                    Some(Event::Held(paused)) => {
+                        *held = paused;
+                        if let Some(pending) = pending.as_mut() {
+                            pending.due = (!paused).then(tokio::time::Instant::now);
+                        }
+                        report.link.held(paused);
+                    }
+                    Some(Event::Position(played)) => {
+                        let streamed = crate::stream::streamed_secs(&report.streamed);
+                        let latency = streamed - played;
+                        // Nothing streamed is a reload whose stream has not opened yet.
+                        if streamed > 0.0 && PLAUSIBLE_LATENCY.contains(&latency) {
+                            report
+                                .latency_micros
+                                .store((latency * 1e6) as u64, Ordering::Relaxed);
+                        }
+                    }
+                    Some(Event::Lost(reason)) => return Err(reason),
+                    None => {}
+                }
+            }
+        };
+
+    if let Err(reason) = drain_pending(
+        &mut frames,
+        &mut controller,
+        &mut writer,
+        &mut launched,
+        &mut held,
+        &mut pending,
+    )
+    .await
+    {
+        return lost(&mut launched, reason);
+    }
+
     loop {
         let due = pending.as_ref().and_then(|pending| pending.due);
         tokio::select! {
@@ -379,45 +443,17 @@ async fn run(tls: tokio_rustls::client::TlsStream<TcpStream>, mut frames: Frames
                 };
                 heard = Instant::now();
                 frames.push(&buffer[..read]);
-                loop {
-                    let message = match frames.next_message() {
-                        Ok(Some(message)) => message,
-                        Ok(None) => break,
-                        Err(error) => return lost(&mut launched, error),
-                    };
-                    let (out, event) = controller.receive(
-                        &message.source_id,
-                        &message.namespace,
-                        message.payload_utf8.as_deref().unwrap_or_default(),
-                    );
-                    if let Err(error) = send(&mut writer, out, timing.write).await {
-                        return lost(&mut launched, error);
-                    }
-                    match event {
-                        Some(Event::Started) => {
-                            if let Some(launched) = launched.take() {
-                                let _ = launched.send(Ok(()));
-                            }
-                        }
-                        // The receiver's own pause holds a waiting reload, which would play it, until it plays again.
-                        Some(Event::Held(paused)) => {
-                            held = paused;
-                            if let Some(pending) = pending.as_mut() {
-                                pending.due = (!paused).then(tokio::time::Instant::now);
-                            }
-                            report.link.held(paused);
-                        }
-                        Some(Event::Position(played)) => {
-                            let streamed = crate::stream::streamed_secs(&report.streamed);
-                            let latency = streamed - played;
-                            // Nothing streamed is a reload whose stream has not opened yet.
-                            if streamed > 0.0 && PLAUSIBLE_LATENCY.contains(&latency) {
-                                report.latency_micros.store((latency * 1e6) as u64, Ordering::Relaxed);
-                            }
-                        }
-                        Some(Event::Lost(reason)) => return lost(&mut launched, reason),
-                        None => {}
-                    }
+                if let Err(reason) = drain_pending(
+                    &mut frames,
+                    &mut controller,
+                    &mut writer,
+                    &mut launched,
+                    &mut held,
+                    &mut pending,
+                )
+                .await
+                {
+                    return lost(&mut launched, reason);
                 }
             }
             _ = heartbeat.tick() => {
