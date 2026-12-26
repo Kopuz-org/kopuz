@@ -185,17 +185,55 @@ impl PlayerModel {
         }
         self.sponsor_key = target.clone();
         self._sponsor_task = target.map(|key| {
-            let fetch = Link::global(cx).call({
-                let key = key.clone();
-                move |api| async move { api.sponsor_segments(key).await }
-            });
             cx.spawn(async move |this, cx| {
-                let mut segments = match fetch.await {
-                    Ok(segments) if !segments.is_empty() => segments,
+                const FETCH_BACKOFF: [Option<Duration>; 3] = [
+                    Some(Duration::from_secs(2)),
+                    Some(Duration::from_secs(5)),
+                    None,
+                ];
+                const MAX_SKIP_RETRIES: u8 = 3;
+
+                let mut segments = None;
+                for delay in FETCH_BACKOFF {
+                    let fetch = cx.update(|cx| {
+                        let key = key.clone();
+                        Link::global(cx)
+                            .call(move |api| async move { api.sponsor_segments(key).await })
+                    });
+                    match fetch.await {
+                        Ok(found) => {
+                            segments = Some(found);
+                            break;
+                        }
+                        Err(_) => match delay {
+                            Some(wait) => cx.background_executor().timer(wait).await,
+                            None => {
+                                // Leave the track eligible for a retry on the next state sync/reconnect.
+                                this.update(cx, |this, _| {
+                                    if this.sponsor_key.as_deref() == Some(key.as_str()) {
+                                        this.sponsor_key = None;
+                                    }
+                                })
+                                .ok();
+                                return;
+                            }
+                        },
+                    }
+                }
+                let mut segments: Vec<(SponsorSegment, u8)> = match segments {
+                    Some(found) if !found.is_empty() => found.into_iter().map(|s| (s, 0)).collect(),
                     _ => return,
                 };
                 while !segments.is_empty() {
-                    let poll = this
+                    enum Action {
+                        Wait(Duration),
+                        Seek {
+                            idx: usize,
+                            target_ms: u64,
+                            token: u64,
+                        },
+                    }
+                    let action = this
                         .update(cx, |this, cx| {
                             if !crate::layout(cx).player.skip_sponsors
                                 || this.sponsor_key.as_deref() != Some(key.as_str())
@@ -204,30 +242,83 @@ impl PlayerModel {
                                 return None;
                             }
                             let playing = this.is_playing();
-                            if playing {
+                            if playing && let Some(token) = this.visible_token() {
                                 let pos = this.position_ms();
                                 let dur = this.duration_ms().unwrap_or(0);
                                 if let Some(idx) = segments
                                     .iter()
-                                    .position(|seg| should_skip_sponsor(*seg, pos, dur))
+                                    .position(|(seg, _)| should_skip_sponsor(*seg, pos, dur))
                                 {
-                                    // Drop after skipping so the listener can seek back in on purpose.
-                                    let seg = segments.remove(idx);
-                                    this.seek(seg.end_ms.min(dur), cx);
+                                    return Some(Action::Seek {
+                                        idx,
+                                        target_ms: segments[idx].0.end_ms.min(dur),
+                                        token,
+                                    });
                                 }
                             }
-                            Some(if playing {
+                            Some(Action::Wait(if playing {
                                 Duration::from_millis(300)
                             } else {
                                 Duration::from_secs(1)
-                            })
+                            }))
                         })
                         .ok()
                         .flatten();
-                    let Some(wait) = poll else {
+                    let Some(action) = action else {
                         return;
                     };
-                    cx.background_executor().timer(wait).await;
+                    match action {
+                        Action::Wait(wait) => cx.background_executor().timer(wait).await,
+                        Action::Seek {
+                            idx,
+                            target_ms,
+                            token,
+                        } => {
+                            let seek = cx.update(|cx| {
+                                Link::global(cx).call(move |api| async move {
+                                    api.player_command(PlayerCommand::Seek {
+                                        position_ms: target_ms,
+                                        expected_token: Some(token),
+                                    })
+                                    .await
+                                })
+                            });
+                            match seek.await {
+                                Ok(_) => {
+                                    // Drop only after acceptance so an intentional seek back still works.
+                                    segments.remove(idx);
+                                    this.update(cx, |this, cx| {
+                                        if this.visible_token() == Some(token) {
+                                            let at_ms = this.daemon_now_ms();
+                                            this.seeking = Some(Seek {
+                                                to_ms: target_ms,
+                                                at_ms,
+                                                since: Instant::now(),
+                                            });
+                                            this.state.position = Some(PositionAnchor {
+                                                ms: target_ms,
+                                                at_ms,
+                                                playing: this.is_playing(),
+                                            });
+                                            crate::notify(cx);
+                                        }
+                                    })
+                                    .ok();
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(300))
+                                        .await;
+                                }
+                                Err(_) => {
+                                    segments[idx].1 = segments[idx].1.saturating_add(1);
+                                    if segments[idx].1 >= MAX_SKIP_RETRIES {
+                                        segments.remove(idx);
+                                    }
+                                    this.update(cx, |this, cx| this.refetch(cx)).ok();
+                                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                                }
+                            }
+                        }
+                    }
                 }
             })
         });

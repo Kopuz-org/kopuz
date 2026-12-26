@@ -1080,7 +1080,11 @@ impl Render for HubAccount {
                                 Button::new("hub-jam-add-current")
                                     .outline()
                                     .small()
-                                    .disabled(!has_track)
+                                    .disabled(
+                                        !has_track
+                                            || (!room.is_host
+                                                && room.policy == JamControlPolicy::HostOnly),
+                                    )
                                     .label(t("hub_jam_add_current"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.add_current_to_jam(cx)),
@@ -1090,6 +1094,10 @@ impl Render for HubAccount {
                     )
                     .when(!room.playback.queue.is_empty(), |card| {
                         let current_index = room.playback.current_index as usize;
+                        let can_transport =
+                            room.is_host || room.policy == JamControlPolicy::Everyone;
+                        let can_edit_queue =
+                            room.is_host || room.policy != JamControlPolicy::HostOnly;
                         card.child(v_flex().w_full().gap_1().children(
                             room.playback.queue.iter().enumerate().map(|(idx, track)| {
                                 let entry_id = track.entry_id.clone();
@@ -1114,6 +1122,7 @@ impl Render for HubAccount {
                                         )))
                                         .ghost()
                                         .xsmall()
+                                        .disabled(!can_transport)
                                         .icon(icons::icon(icons::PLAY))
                                         .label(SharedString::from(title))
                                         .on_click(
@@ -1122,20 +1131,20 @@ impl Render for HubAccount {
                                             }),
                                         ),
                                     )
-                                    .child(
-                                        Button::new(SharedString::from(format!(
-                                            "hub-jam-remove-{idx}"
-                                        )))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(icons::icon(icons::CLOSE))
-                                        .tooltip(t("remove"))
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
+                                    .when(can_edit_queue, |row| {
+                                        row.child(
+                                            Button::new(SharedString::from(format!(
+                                                "hub-jam-remove-{idx}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(icons::icon(icons::CLOSE))
+                                            .tooltip(t("remove"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.remove_from_jam(entry_id.clone(), cx);
-                                            }),
-                                        ),
-                                    )
+                                            })),
+                                        )
+                                    })
                             }),
                         ))
                     });

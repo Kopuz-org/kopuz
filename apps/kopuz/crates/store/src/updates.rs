@@ -15,6 +15,7 @@ pub struct UpdateModel {
     manual: bool,
     checking: bool,
     _read: Option<Task<()>>,
+    _check: Option<Task<()>>,
     _install: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -42,6 +43,7 @@ impl UpdateModel {
             manual: false,
             checking: false,
             _read: None,
+            _check: None,
             _install: None,
             _subscriptions: subscriptions,
         }
@@ -75,7 +77,7 @@ impl UpdateModel {
         self.manual = true;
         crate::notify(cx);
         let call = Link::global(cx).call(|api| async move { api.check_for_update().await });
-        self._read = Some(cx.spawn(async move |this, cx| {
+        self._check = Some(cx.spawn(async move |this, cx| {
             let result = call.await;
             this.update(cx, |this, cx| {
                 this.checking = false;

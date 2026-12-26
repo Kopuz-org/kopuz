@@ -90,7 +90,7 @@ pub(crate) fn grid(
                             .disabled(page == 0)
                             .on_click(move |_, _, cx| {
                                 prev.update(cx, |idx, cx| {
-                                    *idx = idx.saturating_sub(1);
+                                    *idx = page.saturating_sub(1);
                                     cx.notify();
                                 });
                             }),
@@ -102,7 +102,7 @@ pub(crate) fn grid(
                             .disabled(page + 1 >= total_pages)
                             .on_click(move |_, _, cx| {
                                 next.update(cx, |idx, cx| {
-                                    *idx = (*idx + 1).min(total_pages - 1);
+                                    *idx = (page + 1).min(total_pages - 1);
                                     cx.notify();
                                 });
                             }),
@@ -112,7 +112,7 @@ pub(crate) fn grid(
 
     let mut cells: Vec<AnyElement> = slice.iter().map(|tile| cell(tile, now, cx)).collect();
     if include_random {
-        cells.push(random_cell(shelf.tiles.clone(), cx));
+        cells.push(random_cell(shelf.tiles.clone(), window, cx));
     }
 
     v_flex()
@@ -131,7 +131,9 @@ pub(crate) fn grid(
         .into_any_element()
 }
 
-fn random_cell(tiles: Rc<[Tile]>, cx: &App) -> AnyElement {
+fn random_cell(tiles: Rc<[Tile]>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let focus = components::focus::handle("speed-dial-random-focus", window, cx);
+    let focused = components::focus::visible(focus.is_focused(window), cx);
     let base = if theme::ambient(cx).is_some() {
         style::white(style::RAISED, cx)
     } else {
@@ -144,8 +146,9 @@ fn random_cell(tiles: Rc<[Tile]>, cx: &App) -> AnyElement {
     };
     let accent = cx.theme().primary;
 
-    h_flex()
+    let cell = h_flex()
         .id("speed-dial-random")
+        .relative()
         .min_w_0()
         .items_center()
         .gap_3()
@@ -189,7 +192,10 @@ fn random_cell(tiles: Rc<[Tile]>, cx: &App) -> AnyElement {
                         .child(t("shuffle")),
                 ),
         )
-        .into_any_element()
+        .when(focused, |cell| {
+            cell.child(components::focus::ring(style::radius_lg(), cx))
+        });
+    components::focus::tab_stop(cell, &focus).into_any_element()
 }
 
 fn play_random(tiles: &[Tile], cx: &mut App) {

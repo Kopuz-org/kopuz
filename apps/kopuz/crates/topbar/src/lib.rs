@@ -23,7 +23,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div, px,
 };
 use store::layout::{NavPosition, Ordered as _};
-use store::{ConfigModel, LayoutModel, Navigator, Route, SourcesModel};
+use store::{ConfigModel, LayoutModel, Navigator, PlayerModel, Route, SourcesModel};
 
 pub use bounds::{remember as remember_bounds, saved_bounds};
 pub use settings::register as register_settings;
@@ -154,12 +154,15 @@ pub struct TopBar {
     label_chars: Vec<usize>,
     source: bool,
     search_collapsed: bool,
+    shown_artwork: Option<api::ArtworkRef>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl TopBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let layout = LayoutModel::global(cx);
+        let player = PlayerModel::global(cx);
+        let shown_artwork = player.read(cx).track().and_then(|t| t.artwork.clone());
         let subscriptions = vec![
             // Derived here rather than in render: the bar redraws on every notify in the app.
             cx.observe_in(&layout, window, |this: &mut Self, _, window, cx| {
@@ -176,6 +179,14 @@ impl TopBar {
             }),
             cx.observe(&SourcesModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&store::Chrome::global(cx), |_, _, cx| cx.notify()),
+            // `chrome_surface` and `sidebar` switch between popover and scrim when ambient artwork arrives.
+            cx.observe(&player, |this, player, cx| {
+                let artwork = player.read(cx).track().and_then(|t| t.artwork.clone());
+                if artwork != this.shown_artwork {
+                    this.shown_artwork = artwork;
+                    cx.notify();
+                }
+            }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 bounds::remember(window, cx);
                 if this.fit(window) {
@@ -195,6 +206,7 @@ impl TopBar {
             source: false,
             search_collapsed: false,
             phone_entries: None,
+            shown_artwork,
             _subscriptions: subscriptions,
         };
         this.reread(cx);

@@ -243,8 +243,13 @@ impl Home {
                 cx,
             )
         });
-        let catalog_history =
-            cx.new(|cx| Query::new(&[Table::Servers], |_| async move { Ok(Vec::new()) }, cx));
+        let catalog_history = cx.new(|cx| {
+            Query::new(
+                &[Table::Servers, Table::Recents],
+                |_| async move { Ok(Vec::new()) },
+                cx,
+            )
+        });
 
         // Only what the shelves are derived from is observed: any notify at all redraws the page.
         let subscriptions = vec![
