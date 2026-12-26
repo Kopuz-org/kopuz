@@ -837,7 +837,16 @@ impl Actor {
                 if updated {
                     self.publish();
                     if visible_token == Some(token) {
-                        self.emit(Event::Seeked { token, position });
+                        let status = self.status.load();
+                        let reported = if self.fading.as_ref().is_some_and(|f| f.token == token) {
+                            status.fading_position().unwrap_or(position)
+                        } else {
+                            status.position()
+                        };
+                        self.emit(Event::Seeked {
+                            token,
+                            position: reported,
+                        });
                     }
                 }
             }

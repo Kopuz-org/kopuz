@@ -10,6 +10,7 @@ mod actor;
 mod deck;
 mod filter;
 mod mix;
+mod resample;
 mod rt;
 mod sink;
 #[cfg(test)]
