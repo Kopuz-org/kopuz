@@ -116,8 +116,15 @@ impl Controller {
         let status = match ours {
             Some(index) => statuses.swap_remove(index),
             // Until our load is answered, other media is what someone left on the receiver.
-            None if self.media_session.is_none() || statuses.is_empty() => {
+            None if self.media_session.is_none() => {
                 return (Vec::new(), None);
+            }
+            None if statuses.is_empty() => {
+                return if self.phase == Phase::Playing {
+                    self.lose("the receiver cleared its media session")
+                } else {
+                    (Vec::new(), None)
+                };
             }
             None => return self.lose("another sender loaded media on the receiver"),
         };
@@ -419,5 +426,15 @@ mod tests {
             [(PLATFORM, "STOP"), ("web-7", "CLOSE"), (PLATFORM, "CLOSE")]
         );
         assert_eq!(out[0].payload["sessionId"], "S1");
+    }
+
+    #[test]
+    fn empty_media_status_while_playing_reports_loss() {
+        let mut controller = playing();
+        let empty = r#"{"type":"MEDIA_STATUS","requestId":0,"status":[]}"#;
+        assert!(matches!(
+            controller.receive("web-7", MEDIA, empty).1,
+            Some(Event::Lost(_))
+        ));
     }
 }

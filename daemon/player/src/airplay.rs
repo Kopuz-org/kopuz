@@ -81,33 +81,35 @@ pub struct AirPlayContext {
 impl AirPlayContext {
     /// The context, or `None` where this macOS lacks the private API it rests on.
     pub fn open() -> Option<Arc<Self>> {
-        let class = AnyClass::get(c"AVOutputContext")?;
-        let context: Option<Retained<AnyObject>> =
-            if class_responds(class, sel!(defaultSharedOutputContext)) {
-                // SAFETY: checked above; returns an autoreleased AVOutputContext or nil.
-                unsafe { msg_send![class, defaultSharedOutputContext] }
-            } else if class_responds(class, sel!(iTunesAudioContext)) {
-                // SAFETY: as above.
-                unsafe { msg_send![class, iTunesAudioContext] }
-            } else {
-                None
-            };
-        let context = context?;
-        if !responds(&context, sel!(contextID)) || !responds(&context, sel!(outputDevices)) {
-            return None;
-        }
-        // SAFETY: checked above; `contextID` is an NSString.
-        let id: Option<Retained<NSString>> = unsafe { msg_send![&*context, contextID] };
-        let id = id?.to_string();
-        let renderer_binds = AnyClass::get(c"AVSampleBufferAudioRenderer")
-            .is_some_and(|class| class.instance_method(sel!(setOutputContext:)).is_some());
-        if !renderer_binds {
-            return None;
-        }
-        Some(Arc::new(Self {
-            context: Mutex::new(Shared(context)),
-            id,
-        }))
+        objc2::rc::autoreleasepool(|_| {
+            let class = AnyClass::get(c"AVOutputContext")?;
+            let context: Option<Retained<AnyObject>> =
+                if class_responds(class, sel!(defaultSharedOutputContext)) {
+                    // SAFETY: checked above; returns an autoreleased AVOutputContext or nil.
+                    unsafe { msg_send![class, defaultSharedOutputContext] }
+                } else if class_responds(class, sel!(iTunesAudioContext)) {
+                    // SAFETY: as above.
+                    unsafe { msg_send![class, iTunesAudioContext] }
+                } else {
+                    None
+                };
+            let context = context?;
+            if !responds(&context, sel!(contextID)) || !responds(&context, sel!(outputDevices)) {
+                return None;
+            }
+            // SAFETY: checked above; `contextID` is an NSString.
+            let id: Option<Retained<NSString>> = unsafe { msg_send![&*context, contextID] };
+            let id = id?.to_string();
+            let renderer_binds = AnyClass::get(c"AVSampleBufferAudioRenderer")
+                .is_some_and(|class| class.instance_method(sel!(setOutputContext:)).is_some());
+            if !renderer_binds {
+                return None;
+            }
+            Some(Arc::new(Self {
+                context: Mutex::new(Shared(context)),
+                id,
+            }))
+        })
     }
 
     /// The id a frontend binds the system picker to.
@@ -121,38 +123,41 @@ impl AirPlayContext {
 
     /// The names of the devices the context plays on.
     fn speakers(&self) -> Vec<Speaker> {
-        let context = self.context.lock().unwrap_or_else(PoisonError::into_inner);
-        // SAFETY: `open` checked the selector; it returns an NSArray of AVOutputDevice.
-        let devices: Option<Retained<NSArray<AnyObject>>> =
-            unsafe { msg_send![&*context.0, outputDevices] };
-        let Some(devices) = devices else {
-            return Vec::new();
-        };
-        devices
-            .iter()
-            .map(|device| {
-                let name: Option<Retained<NSString>> = if responds(&device, sel!(deviceName)) {
-                    // SAFETY: checked; an NSString or nil.
-                    unsafe { msg_send![&*device, deviceName] }
-                } else if responds(&device, sel!(name)) {
-                    // SAFETY: as above.
-                    unsafe { msg_send![&*device, name] }
-                } else {
-                    None
-                };
-                let name = name.map_or_else(String::new, |name| name.to_string());
-                let uid = if responds(&device, sel!(deviceID)) {
-                    // SAFETY: checked above. Downcast the private selector's result at runtime.
-                    let id: Option<Retained<AnyObject>> = unsafe { msg_send![&*device, deviceID] };
-                    id.and_then(|id| id.downcast::<NSString>().ok())
-                        .map(|id| id.to_string())
-                        .filter(|id| !id.is_empty())
-                } else {
-                    None
-                };
-                Speaker { name, uid }
-            })
-            .collect()
+        objc2::rc::autoreleasepool(|_| {
+            let context = self.context.lock().unwrap_or_else(PoisonError::into_inner);
+            // SAFETY: `open` checked the selector; it returns an NSArray of AVOutputDevice.
+            let devices: Option<Retained<NSArray<AnyObject>>> =
+                unsafe { msg_send![&*context.0, outputDevices] };
+            let Some(devices) = devices else {
+                return Vec::new();
+            };
+            devices
+                .iter()
+                .map(|device| {
+                    let name: Option<Retained<NSString>> = if responds(&device, sel!(deviceName)) {
+                        // SAFETY: checked; an NSString or nil.
+                        unsafe { msg_send![&*device, deviceName] }
+                    } else if responds(&device, sel!(name)) {
+                        // SAFETY: as above.
+                        unsafe { msg_send![&*device, name] }
+                    } else {
+                        None
+                    };
+                    let name = name.map_or_else(String::new, |name| name.to_string());
+                    let uid = if responds(&device, sel!(deviceID)) {
+                        // SAFETY: checked above. Downcast the private selector's result at runtime.
+                        let id: Option<Retained<AnyObject>> =
+                            unsafe { msg_send![&*device, deviceID] };
+                        id.and_then(|id| id.downcast::<NSString>().ok())
+                            .map(|id| id.to_string())
+                            .filter(|id| !id.is_empty())
+                    } else {
+                        None
+                    };
+                    Speaker { name, uid }
+                })
+                .collect()
+        })
     }
 
     /// The route the output takes through this context now.
@@ -890,8 +895,8 @@ impl PumpState {
                     }
                     timeline.mark_enqueued(start, previous.end(), previous.gapless_token);
                     fed = true;
-                } else if block.samples > 0 {
-                    let frames = block.samples.div_ceil(CHANNELS);
+                } else if block.samples >= CHANNELS {
+                    let frames = block.samples / CHANNELS;
                     let pcm = &samples[..frames * CHANNELS];
                     // Once running, resume at the playhead if the decoder has fallen behind.
                     let start = if replay_cancelled_tail {

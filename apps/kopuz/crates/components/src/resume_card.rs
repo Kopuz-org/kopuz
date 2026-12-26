@@ -35,6 +35,7 @@ pub struct ResumeCard {
     track: api::TrackInfo,
     left: usize,
     playing: bool,
+    loading: bool,
     toggle: Option<Press>,
 }
 
@@ -45,6 +46,7 @@ impl ResumeCard {
             track: track.clone(),
             left: 0,
             playing: false,
+            loading: false,
             toggle: None,
         }
     }
@@ -57,6 +59,11 @@ impl ResumeCard {
 
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
 
@@ -154,6 +161,7 @@ impl RenderOnce for ResumeCard {
                         false => play.pill(true),
                     })
                     .playing(self.playing)
+                    .loading(self.loading)
                     .stop_propagation(true)
                     .on_click(move |_, window, cx| {
                         if let Some(toggle) = &toggle {

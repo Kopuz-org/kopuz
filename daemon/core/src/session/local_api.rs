@@ -67,6 +67,7 @@ impl LocalApi {
     }
 
     pub fn new(session: SessionHandle) -> Self {
+        let device_pick = session.device_pick_counter();
         Self {
             session,
             started: std::time::Instant::now(),
@@ -86,7 +87,7 @@ impl LocalApi {
             hub: None,
             hub_remote: None,
             targets: crate::targets::Targets::default(),
-            device_pick: Arc::default(),
+            device_pick,
             hub_jam: None,
             hub_sync: None,
             downloader: None,
@@ -370,12 +371,15 @@ impl api::PlaylistApi for LocalApi {
     ) -> Result<api::PlaylistImport, ApiError> {
         use futures_util::StreamExt as _;
         let list = crate::playlist_import::read(source).await?;
-        let library = self.library()?;
         let found: Vec<(crate::playlist_import::Song, Option<String>)> =
             futures_util::stream::iter(list.songs)
                 .map(|song| async move {
                     let query = format!("{} {}", song.artist, song.title);
-                    let key = match library.search(&query).await {
+                    let query_ref = &query;
+                    let key = match self
+                        .recovering(|| async move { self.library()?.search(query_ref).await })
+                        .await
+                    {
                         Ok(results) => crate::playlist_import::pick(&results.tracks, &song),
                         Err(error) => {
                             tracing::debug!(%error, "no search answer for an imported song");
@@ -602,8 +606,12 @@ impl api::PlayerApi for LocalApi {
         let overtaken = || self.device_pick.load(Ordering::SeqCst) != pick;
         match device_id {
             Some(id) if self.targets.owns(&id) => {
-                // The pick counts from now, so a newer one that finishes first still wins.
-                let link = self.session.target_link().await?;
+                if overtaken() {
+                    return Ok(());
+                }
+                // Pass `pick` into `target_link` so an out-of-order older pick
+                // cannot overwrite `TargetRoute::wanted` after a newer pick ran.
+                let link = self.session.target_link_for_pick(pick).await?;
                 if overtaken() {
                     return Ok(());
                 }
@@ -673,11 +681,16 @@ impl api::PlayerApi for LocalApi {
                 hub_remote.select_device(Some(id)).await
             }
             Some(id) => {
+                // Resolve the sink BEFORE tearing down active local/hub playback
+                // so an invalid/unsupported source doesn't kill playing audio.
+                let sink = self.external_sink(&source_id).await?;
+                if overtaken() {
+                    return Ok(());
+                }
                 self.session.play_here();
                 if let Some(hub_remote) = &self.hub_remote {
                     let _ = hub_remote.leave().await;
                 }
-                let sink = self.external_sink(&source_id).await?;
                 if overtaken() {
                     return Ok(());
                 }

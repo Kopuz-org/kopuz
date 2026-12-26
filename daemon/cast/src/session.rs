@@ -308,6 +308,52 @@ async fn run(
     let mut poll = tokio::time::interval(timing.poll);
     let mut heard = Instant::now();
 
+    // Drain any frames pipelined right after the auth response before blocking on read.
+    let drain_pending =
+        async |frames: &mut Frames,
+               controller: &mut Controller,
+               writer: &mut tokio::io::WriteHalf<tokio_rustls::client::TlsStream<TcpStream>>,
+               launched: &mut Option<oneshot::Sender<Result<(), String>>>|
+               -> Result<(), String> {
+            loop {
+                let message = match frames.next_message() {
+                    Ok(Some(message)) => message,
+                    Ok(None) => return Ok(()),
+                    Err(error) => return Err(error),
+                };
+                let (out, event) = controller.receive(
+                    &message.source_id,
+                    &message.namespace,
+                    message.payload_utf8.as_deref().unwrap_or_default(),
+                );
+                send(writer, out, timing.write).await?;
+                match event {
+                    Some(Event::Started) => {
+                        if let Some(tx) = launched.take() {
+                            let _ = tx.send(Ok(()));
+                        }
+                    }
+                    Some(Event::Held(held)) => report.link.held(held),
+                    Some(Event::Position(played)) => {
+                        let latency = crate::stream::streamed_secs(&report.streamed) - played;
+                        if PLAUSIBLE_LATENCY.contains(&latency) {
+                            report
+                                .latency_micros
+                                .store((latency * 1e6) as u64, Ordering::Relaxed);
+                        }
+                    }
+                    Some(Event::Lost(reason)) => return Err(reason),
+                    None => {}
+                }
+            }
+        };
+
+    if let Err(reason) =
+        drain_pending(&mut frames, &mut controller, &mut writer, &mut launched).await
+    {
+        return lost(&mut launched, reason);
+    }
+
     loop {
         tokio::select! {
             _ = &mut stopped => {
@@ -323,36 +369,8 @@ async fn run(
                 };
                 heard = Instant::now();
                 frames.push(&buffer[..read]);
-                loop {
-                    let message = match frames.next_message() {
-                        Ok(Some(message)) => message,
-                        Ok(None) => break,
-                        Err(error) => return lost(&mut launched, error),
-                    };
-                    let (out, event) = controller.receive(
-                        &message.source_id,
-                        &message.namespace,
-                        message.payload_utf8.as_deref().unwrap_or_default(),
-                    );
-                    if let Err(error) = send(&mut writer, out, timing.write).await {
-                        return lost(&mut launched, error);
-                    }
-                    match event {
-                        Some(Event::Started) => {
-                            if let Some(launched) = launched.take() {
-                                let _ = launched.send(Ok(()));
-                            }
-                        }
-                        Some(Event::Held(held)) => report.link.held(held),
-                        Some(Event::Position(played)) => {
-                            let latency = crate::stream::streamed_secs(&report.streamed) - played;
-                            if PLAUSIBLE_LATENCY.contains(&latency) {
-                                report.latency_micros.store((latency * 1e6) as u64, Ordering::Relaxed);
-                            }
-                        }
-                        Some(Event::Lost(reason)) => return lost(&mut launched, reason),
-                        None => {}
-                    }
+                if let Err(reason) = drain_pending(&mut frames, &mut controller, &mut writer, &mut launched).await {
+                    return lost(&mut launched, reason);
                 }
             }
             _ = heartbeat.tick() => {

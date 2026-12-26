@@ -2,9 +2,11 @@
 
 use super::*;
 
+const MAX_COUNTERPARTS_CACHE: usize = 512;
+
 impl Session {
     /// Ask the source once per track for its counterpart; the answer lands as
-    /// [`SessionCmd::CounterpartFound`].
+    /// [`SessionCmd::CounterpartFound`] or [`SessionCmd::CounterpartAbsent`].
     pub(super) fn ask_counterpart(&mut self, track: &Track) {
         // Unrecorded in offline mode, so the track is asked about again once it is off.
         if track.counterpart.is_some()
@@ -29,7 +31,9 @@ impl Session {
             }
             return;
         }
-        self.counterparts.insert(uid, None);
+        if !self.counterparts_in_flight.insert(uid.clone()) {
+            return;
+        }
         let tx = self.cmd_tx.clone();
         let track = track.clone();
         tokio::spawn(async move {
@@ -40,10 +44,35 @@ impl Session {
                         counterpart: Box::new(counterpart),
                     });
                 }
-                Ok(None) => {}
-                Err(error) => tracing::debug!(%error, "no counterpart lookup for this track"),
+                Ok(None) => {
+                    let _ = tx.send(SessionCmd::CounterpartResolved {
+                        uid: track.id.uid(),
+                        cache_none: true,
+                    });
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "no counterpart lookup for this track");
+                    let _ = tx.send(SessionCmd::CounterpartResolved {
+                        uid: track.id.uid(),
+                        cache_none: false,
+                    });
+                }
             }
         });
+    }
+
+    pub(super) fn cache_counterpart(
+        &mut self,
+        uid: String,
+        counterpart: Option<reader::Counterpart>,
+    ) {
+        self.counterparts_in_flight.remove(&uid);
+        if self.counterparts.len() >= MAX_COUNTERPARTS_CACHE
+            && !self.counterparts.contains_key(&uid)
+        {
+            self.counterparts.clear();
+        }
+        self.counterparts.insert(uid, counterpart);
     }
 
     /// Record a counterpart on every queued copy of the track that lacks one.
@@ -91,6 +120,12 @@ impl Session {
         let other = track
             .counterpart_track()
             .ok_or_else(|| ApiError::invalid_input("this track has no other version"))?;
+        // Validate playability BEFORE mutating `self.model` or reverting any
+        // active crossfade, so a rejected swap leaves live playback intact.
+        self.admit_offline(Some(&other))?;
+        if !self.track_resolvable(&other) {
+            return Err(Self::unavailable_track_error());
+        }
         // A crossfade into the next track is abandoned: the swap is about
         // the track still playing.
         self.revert_transition();
@@ -110,19 +145,21 @@ impl Session {
             mapped_ms,
             "switching versions"
         );
+        let previous_resume = self.pending_resume.clone();
         self.pending_resume = Some(PendingResumeState {
             track_key: other.id.uid(),
             position_ms: mapped_ms,
         });
+        let previous_track = self.model.track_at(idx).cloned();
         if let Some(slot) = self.model.track_at_mut(idx) {
             *slot = other;
         }
-        self.queue_dirty = true;
-        // The swap carries on the listen in progress, so the other cut is not
-        // recorded as a play of its own when it commits.
-        self.last_recent_key = self.model.current_track().map(|track| track.id.uid());
         if playing {
             if !self.start_load(idx, false) {
+                if let (Some(slot), Some(prev)) = (self.model.track_at_mut(idx), previous_track) {
+                    *slot = prev;
+                }
+                self.pending_resume = previous_resume;
                 return Err(Self::unavailable_track_error());
             }
         } else {
@@ -139,6 +176,10 @@ impl Session {
                 false,
             );
         }
+        self.queue_dirty = true;
+        // The swap carries on the listen in progress, so the other cut is not
+        // recorded as a play of its own when it commits.
+        self.last_recent_key = self.model.current_track().map(|track| track.id.uid());
         Ok(true)
     }
 }
