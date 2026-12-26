@@ -457,7 +457,7 @@ async fn embedded_cover(
             let tagged = lofty::probe::Probe::new(stream)
                 .options(lofty::config::ParseOptions::new().read_properties(false))
                 .guess_file_type()
-                .map_err(lofty::error::LoftyError::from)
+                .map_err(lofty::error::FileParseError::from)
                 .and_then(|probe| probe.read())
                 .inspect_err(|error| tracing::debug!(path, %error, "SMB cover unavailable"))
                 .ok()?;
@@ -505,7 +505,7 @@ fn scan_stream(
     match lofty::probe::Probe::new(stream)
         .options(lofty::config::ParseOptions::new().read_cover_art(false))
         .guess_file_type()
-        .map_err(lofty::error::LoftyError::from)
+        .map_err(lofty::error::FileParseError::from)
         .and_then(|probe| probe.read())
     {
         Ok(tagged) => Ok(Some(metadata(path, &tagged, size))),
@@ -515,14 +515,18 @@ fn scan_stream(
 
 fn metadata_error(
     path: &str,
-    error: lofty::error::LoftyError,
+    error: lofty::error::FileParseError,
 ) -> Result<Option<reader::ScannedTrack>, SourceError> {
-    if let lofty::error::ErrorKind::Io(io) = error.kind()
-        && let Some(source) = io
-            .get_ref()
-            .and_then(|error| error.downcast_ref::<SourceError>())
-    {
-        return Err(source.clone());
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&error);
+    while let Some(err) = cause {
+        if let Some(io) = err.downcast_ref::<std::io::Error>()
+            && let Some(source) = io
+                .get_ref()
+                .and_then(|error| error.downcast_ref::<SourceError>())
+        {
+            return Err(source.clone());
+        }
+        cause = err.source();
     }
     tracing::warn!(path, %error, "skipping unreadable SMB audio file");
     Ok(None)

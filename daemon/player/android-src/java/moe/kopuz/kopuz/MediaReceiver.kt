@@ -13,6 +13,6 @@ class MediaReceiver : BroadcastReceiver() {
 
     companion object {
         @JvmStatic
-        external fun nativeOnAction(action: String)
+        external fun nativeOnAction(action: String): Boolean
     }
 }

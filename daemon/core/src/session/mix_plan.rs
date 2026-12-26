@@ -22,6 +22,10 @@ use crate::transition::{TransitionAnswer, TransitionPlan};
 
 /// Pairs whose answer is kept, oldest out first.
 const PLAN_ENTRIES: usize = 64;
+/// Minimum delay before honoring a plugin's `again` retry request.
+const MIN_ASK_AGAIN: Duration = Duration::from_secs(1);
+/// Cap repeated `again` prompts per pair so a buggy plugin cannot spin forever.
+const MAX_ASK_AGAIN_RETRIES: u8 = 8;
 
 /// The outgoing and the incoming track key.
 pub(super) type Pair = (String, String);
@@ -42,6 +46,8 @@ pub(super) struct MixPlans {
     asking: HashSet<Pair>,
     /// Pairs to ask once more, though they have an answer.
     again: HashSet<Pair>,
+    /// Number of `again` retries scheduled per pair.
+    again_retries: HashMap<Pair, u8>,
     /// Pairs asked before both tracks were on disk; asked again once they are.
     blind: HashSet<Pair>,
     /// Counts the plugin changes, so an answer from before one is not kept.
@@ -76,14 +82,32 @@ impl MixPlans {
         self.incoming.take().map(|(_, mix)| mix)
     }
 
-    /// The session whose plan the load with `token` answers; clears it.
+    /// The session whose plan the load with `token` answers; clears both
+    /// `loading` and `incoming` so a cancelled or failed `prepare()` never
+    /// leaves `under_way()` stuck true.
     pub fn settle(&mut self, token: u64) -> Option<u64> {
+        if self
+            .incoming
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == token)
+        {
+            self.incoming = None;
+        }
         let (owner, from_token) = self.loading?;
         if owner != token {
             return None;
         }
         self.loading = None;
         Some(from_token)
+    }
+
+    /// Clear transient in-flight mix state (e.g. on full stop).
+    pub fn reset_transient(&mut self) {
+        self.staged = None;
+        self.incoming = None;
+        self.loading = None;
+        self.missed = None;
+        self.late = None;
     }
 
     /// Forget every answer and ask: the plugins that plan are not the ones that did.
@@ -93,7 +117,9 @@ impl MixPlans {
         self.order.clear();
         self.asking.clear();
         self.again.clear();
+        self.again_retries.clear();
         self.blind.clear();
+        self.reset_transient();
     }
 
     fn should_ask(&self, pair: &Pair) -> bool {
@@ -204,7 +230,14 @@ impl Session {
 
     /// The plugins changed: drop what they planned and ask the next pair afresh.
     pub(super) fn plugins_changed(&mut self) {
+        let cancelled = self.mixes.loading.map(|(_, from)| from);
+        if let Some(from_token) = cancelled {
+            self.player.cancel_plan(from_token);
+        }
         self.mixes.invalidate();
+        if let Some(from_token) = cancelled {
+            self.mixes.missed = Some(from_token);
+        }
         self.prefetch_mix();
     }
 
@@ -237,17 +270,20 @@ impl Session {
             return;
         }
         if let Some(again) = answer.again {
-            let tx = self.cmd_tx.clone();
-            let pair = pair.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(again).await;
-                let _ = tx.send(SessionCmd::MixAskAgain { pair });
-            });
+            let retries = self.mixes.again_retries.entry(pair.clone()).or_insert(0);
+            if *retries < MAX_ASK_AGAIN_RETRIES {
+                *retries += 1;
+                let delay = again.max(MIN_ASK_AGAIN);
+                let tx = self.cmd_tx.clone();
+                let pair = pair.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    let _ = tx.send(SessionCmd::MixAskAgain { pair });
+                });
+            }
         }
         let plan = playable(answer.plan);
-        if plan.is_some() {
-            self.mixes.late = None;
-        }
+        let has_plan = plan.is_some();
         self.mixes.remember(pair.clone(), plan);
         // An ask that came in during the call was held back; ask now.
         if self.mixes.again.contains(&pair) {
@@ -256,6 +292,9 @@ impl Session {
 
         if token != self.intent.token() {
             return;
+        }
+        if has_plan {
+            self.mixes.late = None;
         }
         let position = self.player.get_position();
         if self.try_arm_mix(position) {
@@ -278,13 +317,18 @@ impl Session {
         if self.phase == ApiPhase::Ended {
             tracing::debug!(token, "the engine refused the mix of an ended track");
             self.pending_transition = None;
+            self.model.clear_transition_round();
             // Not `idx`: a removal since the load began moved the track.
-            self.start_load(self.model.current_position(), false);
+            let idx = self.model.current_position();
+            if !self.start_load(idx, false) {
+                self.fail_unresolvable(idx);
+            }
             return true;
         }
         tracing::debug!(token, "the engine refused the planned mix");
         self.mixes.missed = Some(from_token);
         self.pending_transition = None;
+        self.model.clear_transition_round();
         self.set_intent(PlaybackIntent::Committed { token: from_token });
         true
     }
@@ -296,5 +340,55 @@ impl Session {
         };
         self.player.cancel_plan(from_token);
         self.mixes.missed = Some(from_token);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use player::engine::{DeckMix, MixCurves, MixFilters};
+
+    fn dummy_deck() -> DeckMix {
+        let step = Duration::from_millis(500);
+        let len = Duration::from_secs(1);
+        DeckMix::new(
+            MixCurves {
+                speed: vec![1.0, 1.0, 1.0],
+                volume: vec![1.0, 1.0, 1.0],
+                high_db: vec![0.0, 0.0, 0.0],
+                mid_db: vec![0.0, 0.0, 0.0],
+                bass_db: vec![0.0, 0.0, 0.0],
+                highpass_hz: None,
+            },
+            MixFilters {
+                high_hz: 4_000.0,
+                mid_hz: 1_000.0,
+                mid_q: 0.7,
+                bass_hz: 120.0,
+            },
+            step,
+            len,
+        )
+        .expect("valid deck")
+    }
+
+    #[test]
+    fn settle_clears_incoming_so_under_way_unblocks() {
+        let mut plans = MixPlans {
+            loading: Some((42, 10)),
+            incoming: Some((
+                42,
+                IncomingMix {
+                    mix: dummy_deck(),
+                    from_token: 10,
+                },
+            )),
+            ..Default::default()
+        };
+        assert!(plans.under_way());
+
+        assert_eq!(plans.settle(42), Some(10));
+        assert!(!plans.under_way(), "incoming must be cleared by settle");
+        assert!(plans.incoming.is_none());
     }
 }

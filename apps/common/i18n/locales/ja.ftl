@@ -436,6 +436,7 @@ stream_quality = ストリーミング品質
 stream_quality_low = 低
 stream_quality_normal = 標準
 stream_quality_high = 高
+autoplay = 自動再生
 autoplay_radio = キューが終わったらラジオを再生
 skip_explicit = 露骨な表現を含む曲をスキップ
 pause_watch_history = 再生履歴を一時停止
@@ -460,6 +461,8 @@ show_section = 表示
 move_up = 上へ
 move_down = 下へ
 home_section_catalog = おすすめ
+home_section_speed_dial = スピードダイヤル
+speed_dial_random = ランダム
 home_section_hero = ヒーロー
 home_section_continue_listening = 続きを聴く
 home_section_listen_now = 今すぐ聴く
@@ -526,6 +529,8 @@ update_downloading = Kopuz { $version } をダウンロード中…
 update_restarting = 更新を完了するために再起動しています…
 update_failed = Kopuz { $version } をインストールできませんでした。
 update_retry = 再試行
+check_for_updates = アップデートを確認
+update_up_to_date = Kopuz は最新です。
 
 volume_scroll_step = 音量スクロールステップ
 

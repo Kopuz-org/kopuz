@@ -87,8 +87,6 @@ Run clippy (debug + release), fmt, and the tests covering your change before eac
 
 - Diagnostics via `tracing`; `println!` / `eprintln!` are clippy-denied outside
   explicit exceptions.
-- `.clippy.toml` forbids holding a Dioxus signal borrow across `.await` — clone the
-  value out first.
 - Prefer real error handling over `unwrap()` / `expect()` outside tests.
 - Keep comments to the non-obvious *why*; don't restate the code.
 

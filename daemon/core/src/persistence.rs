@@ -6,7 +6,7 @@ use async_trait::async_trait;
 pub trait QueueStore: Send + Sync {
     /// The queue `source` was left with, empty when it has none; an error is a queue that could not be read.
     async fn load(&self, source: &config::Source) -> Result<db::QueueSnapshot, db::DbError>;
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot);
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool;
     /// Drop the queue stored for `source`.
     async fn forget(&self, source: &config::Source);
     /// The [`queue_fingerprint`] of what `source`'s server last accepted from this install.
@@ -91,9 +91,9 @@ impl QueueStore for DbQueueStore {
         }
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
         if source.as_str().starts_with("removable:") {
-            return;
+            return true;
         }
         // Held across the write, so two saves never interleave their rows.
         let mut written = self.written.lock().await;
@@ -117,11 +117,13 @@ impl QueueStore for DbQueueStore {
                     snapshot.shuffle_order,
                     snapshot.stations,
                 ));
+                true
             }
-            Ok(()) => {}
+            Ok(()) => true,
             Err(error) => {
                 *written = None;
                 tracing::warn!(%error, "queue snapshot save failed");
+                false
             }
         }
     }
@@ -169,13 +171,16 @@ pub async fn adopt_remote_queue(
     let queried = source.source().clone();
     let synced = store.synced_remote(&queried).await;
     let changed_by = remote.as_ref().and_then(|remote| remote.changed_by.clone());
-    let Some(snapshot) = remote_queue_to_adopt(remote, synced.as_deref()) else {
+    let Some((snapshot, fingerprint)) = remote_queue_to_adopt(remote, synced.as_deref()) else {
         return;
     };
     let adopted = snapshot.queue.len();
     // Network rows, not library ones: they resolve through the transient cache.
     library.register_transient(&snapshot.queue);
-    match session.adopt_queue(snapshot, &queried, queue_rev).await {
+    match session
+        .adopt_queue_synced(snapshot, &queried, queue_rev, fingerprint)
+        .await
+    {
         Ok(Some(_)) => {}
         Ok(None) => {
             tracing::debug!("the queue changed while the server's was read; keeping it");
@@ -198,17 +203,19 @@ pub async fn adopt_remote_queue(
     });
 }
 
-/// The server's queue as a snapshot to restore, unless it is still the one this install last saved there.
+/// The server's queue as a snapshot to restore (plus its fingerprint to record
+/// as synced), unless it is still the one this install last saved there.
 /// A server with no queue (`None`) holds an empty one.
 fn remote_queue_to_adopt(
     remote: Option<server::source::RemotePlayQueue>,
     synced: Option<&str>,
-) -> Option<db::QueueSnapshot> {
+) -> Option<(db::QueueSnapshot, String)> {
     let Some(remote) = remote.filter(|remote| !remote.tracks.is_empty()) else {
         // Only a queue this install synced can have been cleared since; a
         // server that never had one must not empty the local queue.
-        let cleared = synced.is_some_and(|synced| synced != empty_queue_fingerprint());
-        return cleared.then(db::QueueSnapshot::default);
+        let empty = empty_queue_fingerprint();
+        let cleared = synced.is_some_and(|synced| synced != empty);
+        return cleared.then(|| (db::QueueSnapshot::default(), empty));
     };
     let fingerprint = queue_fingerprint(
         remote.tracks.iter().map(|track| track.id.key()),
@@ -223,17 +230,20 @@ fn remote_queue_to_adopt(
         .as_deref()
         .and_then(|id| remote.tracks.iter().position(|track| track.id.key() == id))
         .unwrap_or(0);
-    Some(db::QueueSnapshot {
-        version: 1,
-        queue: remote.tracks,
-        current_queue_index,
-        progress_secs: remote.position_ms / 1000,
-        shuffle_order: Vec::new(),
-        shuffle_enabled: false,
-        radio_cursor: None,
-        origin: None,
-        stations: Default::default(),
-    })
+    Some((
+        db::QueueSnapshot {
+            version: 1,
+            queue: remote.tracks,
+            current_queue_index,
+            progress_secs: remote.position_ms / 1000,
+            shuffle_order: Vec::new(),
+            shuffle_enabled: false,
+            radio_cursor: None,
+            origin: None,
+            stations: Default::default(),
+        },
+        fingerprint,
+    ))
 }
 
 #[cfg(test)]
@@ -346,11 +356,13 @@ mod tests {
 
         assert!(remote_queue_to_adopt(remote(4000), Some(&ours)).is_none());
 
-        let moved_on = remote_queue_to_adopt(remote(9000), Some(&ours)).expect("adopted");
+        let (moved_on, fp) = remote_queue_to_adopt(remote(9000), Some(&ours)).expect("adopted");
         assert_eq!(
             (moved_on.current_queue_index, moved_on.progress_secs),
             (1, 9)
         );
+        // Persisting the returned fingerprint suppresses re-adoption on subsequent boots.
+        assert!(remote_queue_to_adopt(remote(9000), Some(&fp)).is_none());
         assert!(remote_queue_to_adopt(remote(4000), None).is_some());
         assert!(remote_queue_to_adopt(remote(4400), Some(&ours)).is_none());
     }
@@ -368,8 +380,10 @@ mod tests {
             })
         };
 
-        let cleared = remote_queue_to_adopt(None, Some(&ours)).expect("cleared elsewhere");
+        let (cleared, fp) = remote_queue_to_adopt(None, Some(&ours)).expect("cleared elsewhere");
         assert!(cleared.queue.is_empty());
+        assert_eq!(fp, empty_queue_fingerprint());
+        assert!(remote_queue_to_adopt(None, Some(&fp)).is_none());
         assert!(remote_queue_to_adopt(empty(), Some(&ours)).is_some());
 
         assert!(remote_queue_to_adopt(None, None).is_none());

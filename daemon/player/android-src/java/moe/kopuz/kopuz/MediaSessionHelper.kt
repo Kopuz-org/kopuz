@@ -8,73 +8,125 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 
 object MediaSessionHelper {
     private var session: MediaSession? = null
+    @Volatile private var appContext: Context? = null
     private const val CHANNEL_ID = "kopuz_playback"
     const val NOTIF_ID = 42
 
     /** Longer than any real track; a stream reports an effectively endless duration. */
     private const val MAX_SEEKABLE_MS = 24L * 60 * 60 * 1000
 
+    /** Bound decoded cover art dimensions & download size to avoid OOM / Binder crashes. */
+    private const val MAX_ART_DIM = 512
+    private const val MAX_ART_BYTES = 10 * 1024 * 1024
+
     @Volatile var pendingNotification: Notification? = null
 
     // Last reported playing state — read by the focus listener to decide whether a
     // transient loss should auto-resume.
     @Volatile private var wasPlaying = false
+    // Track whether MusicService is running and its last reported play state so we
+    // only call startForegroundService on real state transitions, not every 1 Hz tick.
+    @Volatile private var serviceRunning = false
+    @Volatile private var servicePlaying = false
 
     // --- Audio focus -------------------------------------------------------
-    // Without this the app keeps playing over phone calls / other media apps and
-    // never resumes afterwards — the single biggest "not a real music app" gap.
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
     private var hasFocus = false
-    // Set when a *transient* loss (call, nav prompt) paused us, so we resume on the
-    // matching AUDIOFOCUS_GAIN. A permanent loss clears it.
     private var resumeOnFocusGain = false
     private var ducking = false
+
+    /** Optional host-registered cold-start transport dispatcher. */
+    @Volatile var transportDispatcher: ((Context, String) -> Unit)? = null
+
+    /**
+     * Deliver transport actions directly when the native library is loaded and
+     * the Rust background handler is registered (so running sessions with empty
+     * metadata never drop pause/stop). When the library is not loaded yet
+     * (UnsatisfiedLinkError) or the handler is not registered yet during cold
+     * start (nativeOnAction returns false), delegate to the registered host
+     * dispatcher or reflectively boot KopuzCore without adding a compile-time
+     * dependency from daemon/ to apps/android/.
+     */
+    private fun dispatchAction(action: String) {
+        try {
+            if (MediaReceiver.nativeOnAction(action)) {
+                return
+            }
+        } catch (_: UnsatisfiedLinkError) {
+            // Native library not loaded yet — cold-start path below.
+        }
+        val ctx = appContext ?: return
+        transportDispatcher?.let { dispatcher ->
+            try {
+                dispatcher(ctx, action)
+                return
+            } catch (_: Throwable) {
+                return
+            }
+        }
+        try {
+            val clazz = Class.forName("moe.kopuz.kopuz.compose.KopuzCore")
+            val instance = clazz.getField("INSTANCE").get(null)
+            val method = clazz.getMethod(
+                "dispatch",
+                Context::class.java,
+                String::class.java,
+                kotlin.jvm.functions.Function0::class.java,
+            )
+            val noop: () -> Unit = {}
+            method.invoke(instance, ctx, action, noop)
+        } catch (_: Throwable) {
+            // Host app dispatcher unavailable.
+        }
+    }
 
     private fun duck(enabled: Boolean) {
         if (ducking == enabled) return
         ducking = enabled
-        MediaReceiver.nativeOnAction(if (enabled) "duck" else "unduck")
+        try {
+            MediaReceiver.nativeOnAction(if (enabled) "duck" else "unduck")
+        } catch (_: UnsatisfiedLinkError) {
+            // Nothing playing before the native library loads.
+        }
     }
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         duck(change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
-                // Another app took over for good — pause, don't auto-resume, and drop
-                // our focus so the next manual play re-requests it.
                 resumeOnFocusGain = false
                 hasFocus = false
-                MediaReceiver.nativeOnAction("pause")
+                dispatchAction("pause")
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 resumeOnFocusGain = wasPlaying
-                MediaReceiver.nativeOnAction("pause")
+                dispatchAction("pause")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (resumeOnFocusGain) {
                     resumeOnFocusGain = false
-                    MediaReceiver.nativeOnAction("play")
+                    dispatchAction("play")
                 }
             }
         }
     }
 
     // --- Becoming noisy ----------------------------------------------------
-    // Headphones unplugged / Bluetooth disconnected → pause instead of blasting the
-    // speaker. Must be context-registered (implicit broadcast, not manifest-declared).
     private var noisyReceiver: BroadcastReceiver? = null
 
     @JvmStatic
@@ -88,19 +140,6 @@ object MediaSessionHelper {
             android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
-    @JvmStatic
-    fun requestPermissions(activity: android.app.Activity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (activity.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                activity.requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO), 1)
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (activity.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                activity.requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), 1)
-            }
-        }
-    }
-
     // Synchronized: init can race between MainActivity.onCreate (main thread) and
     // the Rust JNI / artwork threads that lazily call render → init.
     @Synchronized
@@ -109,6 +148,7 @@ object MediaSessionHelper {
         if (session != null) return
         // Application context: the session + audio focus outlive any single Activity.
         val app = context.applicationContext
+        appContext = app
 
         audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -122,23 +162,24 @@ object MediaSessionHelper {
             nm(app).createNotificationChannel(channel)
         }
 
-        publishedMeta = null
-        publishedState = null
+        synchronized(renderLock) {
+            publishedMeta = null
+            synchronized(stateLock) {
+                publishedState = null
+            }
+        }
         session = MediaSession(app, "kopuz").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = MediaReceiver.nativeOnAction("play")
-                override fun onPause() = MediaReceiver.nativeOnAction("pause")
-                override fun onSkipToNext() = MediaReceiver.nativeOnAction("next")
-                override fun onSkipToPrevious() = MediaReceiver.nativeOnAction("prev")
-                override fun onStop() = MediaReceiver.nativeOnAction("stop")
+                override fun onPlay() = dispatchAction("play")
+                override fun onPause() = dispatchAction("pause")
+                override fun onSkipToNext() = dispatchAction("next")
+                override fun onSkipToPrevious() = dispatchAction("prev")
+                override fun onStop() = dispatchAction("stop")
                 override fun onSeekTo(pos: Long) =
-                    MediaReceiver.nativeOnAction("seek:${pos.coerceAtLeast(0)}")
-                // Where the shuffle/repeat taps land: the system media player builds
-                // its buttons from the session, so those two are custom actions.
+                    dispatchAction("seek:${pos.coerceAtLeast(0)}")
                 override fun onCustomAction(action: String, extras: android.os.Bundle?) {
-                    MediaReceiver.nativeOnAction(action)
+                    dispatchAction(action)
                 }
-                // Android Auto: a row picked from the browse tree, and voice search.
                 override fun onPlayFromMediaId(mediaId: String, extras: android.os.Bundle?) {
                     if (!KopuzBrowserService.play(mediaId)) showNotReady()
                 }
@@ -146,8 +187,6 @@ object MediaSessionHelper {
                     if (!KopuzBrowserService.playSearch(query ?: "")) showNotReady()
                 }
             })
-            // Until the first track renders, the car still needs to know it can
-            // start playback from its browse screens.
             setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_NONE, 0, 0f)
@@ -158,6 +197,23 @@ object MediaSessionHelper {
         }
     }
 
+    /** Minimal notification so MusicService can always satisfy startForeground before stopSelf. */
+    fun fallbackNotification(context: Context): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, "Now Playing", NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Music playback controls"
+                setShowBadge(false)
+            }
+            nm(context).createNotificationChannel(channel)
+        }
+        return Notification.Builder(context, CHANNEL_ID)
+            .setContentTitle("Kopuz")
+            .setSmallIcon(R.drawable.kopuz_ic_notification)
+            .build()
+    }
+
     /** What Android Auto needs to play from its browse and search screens. */
     private const val BROWSE_ACTIONS =
         PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH
@@ -165,15 +221,9 @@ object MediaSessionHelper {
     @JvmStatic
     fun token(): MediaSession.Token? = session?.sessionToken
 
-    // Every playback-state write holds this, so a browse worker clearing the
-    // not-ready error cannot land after, and wipe out, a newer real state.
     private val stateLock = Any()
     private var notReady = false
 
-    /**
-     * The car woke the browse service before the app ever started, so there is
-     * no library to list. Android Auto shows an error state's message on screen.
-     */
     @JvmStatic
     fun showNotReady() {
         val s = session ?: return
@@ -190,7 +240,6 @@ object MediaSessionHelper {
         }
     }
 
-    /** Drops the not-ready error, and only that: any later state stays. */
     @JvmStatic
     fun clearNotReady() {
         val s = session ?: return
@@ -207,27 +256,84 @@ object MediaSessionHelper {
         }
     }
 
-    // Artwork is cached by path so we don't decode on every update.
-    // @Volatile because loadArt runs on a background thread (see updateNowPlaying).
+    // Single-thread executor and in-flight/result cache so slow or failing covers
+    // never spawn a thread/HTTP fetch every second.
+    private val artExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "kopuz-notif-art").apply { isDaemon = true }
+    }
     private val artLock = Any()
-    @Volatile private var cachedArtPath: String? = null
-    @Volatile private var cachedArtBitmap: Bitmap? = null
+    private var cachedArtPath: String? = null
+    private var cachedArtBitmap: Bitmap? = null
+    private var inFlightArtPath: String? = null
 
-    // One lock for the generation check, the publish and teardown, so a stop cannot land between them.
+    // One lock for the latest-render check, publish, and teardown, so a stop cannot land between them.
     private val renderLock = Any()
 
-    // Bumped on every updateNowPlaying call so a slow background artwork load can
-    // tell whether it's still the current track before re-rendering.
-    @Volatile private var generation = 0L
     @Volatile private var playbackSpeed = 1f
 
     private fun cachedArt(path: String?): Bitmap? = synchronized(artLock) {
         if (path != null && path == cachedArtPath) cachedArtBitmap else null
     }
 
-    private fun loadArt(path: String?): Bitmap? {
-        if (path == null) return null
-        synchronized(artLock) { if (path == cachedArtPath) return cachedArtBitmap }
+    private fun shouldFetchArt(path: String): Boolean = synchronized(artLock) {
+        if (path == cachedArtPath || path == inFlightArtPath) {
+            false
+        } else {
+            inFlightArtPath = path
+            true
+        }
+    }
+
+    private fun decodeSampledBytes(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun decodeSampledFile(path: String): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
+
+    private fun computeSampleSize(width: Int, height: Int): Int {
+        var sample = 1
+        var w = width
+        var h = height
+        while (w > MAX_ART_DIM || h > MAX_ART_DIM) {
+            w /= 2
+            h /= 2
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun readBounded(stream: java.io.InputStream): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > MAX_ART_BYTES) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun loadArt(path: String): Bitmap? {
+        synchronized(artLock) {
+            if (path == cachedArtPath) return cachedArtBitmap
+        }
         val bmp = try {
             if (path.startsWith("http://") || path.startsWith("https://")) {
                 val conn = java.net.URL(path).openConnection() as java.net.HttpURLConnection
@@ -235,19 +341,28 @@ object MediaSessionHelper {
                 conn.readTimeout = 5_000
                 conn.connect()
                 try {
-                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { stream ->
+                            readBounded(stream)?.let { decodeSampledBytes(it) }
+                        }
+                    } else {
+                        null
+                    }
                 } finally {
                     conn.disconnect()
                 }
             } else {
-                BitmapFactory.decodeFile(path)
+                decodeSampledFile(path)
             }
-        } catch (_: Exception) { null }
-        if (bmp != null) {
-            synchronized(artLock) {
-                cachedArtPath = path
-                cachedArtBitmap = bmp
-            }
+        } catch (_: Throwable) {
+            null
+        }
+        synchronized(artLock) {
+            if (inFlightArtPath == path) inFlightArtPath = null
+            // Cache both hits and misses for the current track path so failing URLs
+            // don't storm HTTP/disk at 1 Hz.
+            cachedArtPath = path
+            cachedArtBitmap = bmp
         }
         return bmp
     }
@@ -259,8 +374,6 @@ object MediaSessionHelper {
     @Volatile private var shuffleOn = false
     @Volatile private var repeatMode = REPEAT_OFF
 
-    // Last rendered track, so a shuffle/repeat change can redraw the notification
-    // without waiting for the next playback update to carry the metadata again.
     private class LastRender(
         val title: String,
         val artist: String,
@@ -288,8 +401,6 @@ object MediaSessionHelper {
         shuffleOn = shuffle
         repeatMode = repeat
         val last = lastRender ?: return
-        // Cached art only: this runs on the caller's thread, and loadArt would go to
-        // disk or the network for anything else.
         val art = cachedArt(last.artworkPath)
         render(
             context, last.title, last.artist, last.album, last.durationMs,
@@ -309,46 +420,48 @@ object MediaSessionHelper {
         speed: Float,
         artworkPath: String?,
     ): Unit = synchronized(renderLock) {
-        playbackSpeed = if (speed > 0f) speed else 1f
+        playbackSpeed = if (speed > 0f && speed.isFinite()) speed else 1f
         lastRender =
             LastRender(title, artist, album, durationMs, positionMs, playing, artworkPath)
-        // Grab focus + arm the noisy receiver as soon as we start playing.
         if (playing) {
             if (!hasFocus) hasFocus = requestFocus()
             registerNoisy(context)
         }
         wasPlaying = playing
 
-        val gen = ++generation
-        // Render immediately with already-cached art so the calling (player) thread
-        // never blocks on artwork I/O. Anything not cached is fetched off-thread and
-        // re-rendered — but only if this is still the current track.
         val cached = cachedArt(artworkPath)
         render(context, title, artist, album, durationMs, positionMs, playing, cached)
-        if (artworkPath != null && cached == null) {
-            Thread {
+        if (artworkPath != null && shouldFetchArt(artworkPath)) {
+            val app = context.applicationContext
+            artExecutor.execute {
                 val art = loadArt(artworkPath)
-                renderIfCurrent(gen, context, title, artist, album, durationMs, positionMs, playing, art)
-            }.apply { isDaemon = true }.start()
+                if (art != null) {
+                    renderIfCurrent(artworkPath, app, art)
+                }
+            }
         }
     }
 
     private fun renderIfCurrent(
-        gen: Long,
+        artworkPath: String,
         context: Context,
-        title: String,
-        artist: String,
-        album: String,
-        durationMs: Long,
-        positionMs: Long,
-        playing: Boolean,
         art: Bitmap?,
     ): Unit = synchronized(renderLock) {
-        if (gen == generation) render(context, title, artist, album, durationMs, positionMs, playing, art)
+        val last = lastRender ?: return
+        if (last.artworkPath == artworkPath) {
+            render(
+                context,
+                last.title,
+                last.artist,
+                last.album,
+                last.durationMs,
+                last.positionMs,
+                last.playing,
+                art,
+            )
+        }
     }
 
-    // Dotted glyph for active, plain for off — a custom action renders as an icon
-    // only, so the state has to be visible in the drawing itself.
     private fun repeatIcon() = when (repeatMode) {
         REPEAT_ONE -> R.drawable.kopuz_ic_repeat_one_on
         REPEAT_ALL -> R.drawable.kopuz_ic_repeat_on
@@ -402,8 +515,6 @@ object MediaSessionHelper {
             PlaybackState.ACTION_SKIP_TO_NEXT or
             PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             BROWSE_ACTIONS
-        // SEEK_TO is what makes the notification's progress bar draggable. A
-        // radio stream or a track with no known length has nothing to seek in.
         if (durationMs in 1 until MAX_SEEKABLE_MS) {
             actions = actions or PlaybackState.ACTION_SEEK_TO
         }
@@ -450,8 +561,6 @@ object MediaSessionHelper {
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(s.sessionToken)
-                    // Prev/play/next stay in the collapsed view; shuffle and repeat
-                    // only appear once the notification is expanded.
                     .setShowActionsInCompactView(1, 2, 3)
             )
             .addAction(
@@ -489,12 +598,17 @@ object MediaSessionHelper {
         pendingNotification = notif
         nm(context).notify(NOTIF_ID, notif)
 
-        MusicService.update(context, playing)
-    }
-
-    @JvmStatic
-    fun wakeMainThread() {
-        android.os.Handler(android.os.Looper.getMainLooper()).post {}
+        // Only poke MusicService on start/play-state transitions, not on every 1 Hz tick
+        // and never startForegroundService while already paused in the background.
+        if (playing && (!serviceRunning || !servicePlaying)) {
+            if (MusicService.update(context, true, startForeground = !serviceRunning)) {
+                serviceRunning = true
+                servicePlaying = true
+            }
+        } else if (!playing && serviceRunning && servicePlaying) {
+            MusicService.update(context, false, startForeground = false)
+            servicePlaying = false
+        }
     }
 
     @JvmStatic
@@ -502,10 +616,11 @@ object MediaSessionHelper {
 
     @JvmStatic
     fun stopSession(context: Context): Unit = synchronized(renderLock) {
-        generation++
         lastRender = null
         pendingNotification = null
         wasPlaying = false
+        serviceRunning = false
+        servicePlaying = false
         resumeOnFocusGain = false
         abandonFocus()
         unregisterNoisy(context)
@@ -523,18 +638,6 @@ object MediaSessionHelper {
                     .build()
             )
         }
-    }
-
-    @JvmStatic
-    fun release(context: Context): Unit = synchronized(renderLock) {
-        generation++
-        lastRender = null
-        wasPlaying = false
-        abandonFocus()
-        unregisterNoisy(context)
-        session?.release()
-        session = null
-        nm(context).cancel(NOTIF_ID)
     }
 
     private fun requestFocus(): Boolean {
@@ -577,7 +680,7 @@ object MediaSessionHelper {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                    MediaReceiver.nativeOnAction("pause")
+                    dispatchAction("pause")
                 }
             }
         }
@@ -601,9 +704,6 @@ object MediaSessionHelper {
         noisyReceiver = null
     }
 
-    // Tapping the notification reopens the app. With launchMode=singleTask + SINGLE_TOP
-    // this brings the existing MainActivity forward (onNewIntent) instead of creating a
-    // second instance, so native init never re-runs.
     private fun contentIntent(context: Context): PendingIntent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?.apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK }

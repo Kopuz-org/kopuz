@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
@@ -119,6 +119,12 @@ impl RenderOnce for DockPanel {
         let width = self.width.filter(|_| !compact);
         let resize = self.resize.filter(|_| !phone::is_touch(cx));
 
+        let over_art = theme::ambient(cx).is_some() || {
+            let config = store::ConfigModel::global(cx);
+            let background = &config.read(cx).config().background;
+            background.cover_art_background || !background.custom_background_path.is_empty()
+        };
+
         v_flex()
             .relative()
             .h_full()
@@ -126,12 +132,23 @@ impl RenderOnce for DockPanel {
                 Some(width) => panel.w(width).flex_shrink_0(),
                 None => panel.w_full(),
             })
-            .bg(style::black(SCRIM, cx))
+            .bg(if over_art {
+                style::black(SCRIM, cx)
+            } else {
+                cx.theme().popover
+            })
             .map(|panel| match edge {
                 Edge::Left => panel.border_l_1(),
                 Edge::Right => panel.border_r_1(),
             })
-            .border_color(style::white(style::BORDER_SOFT, cx))
+            .border_color(style::white(
+                if over_art {
+                    style::BORDER_SOFT
+                } else {
+                    style::BORDER
+                },
+                cx,
+            ))
             .child(
                 h_flex()
                     .w_full()

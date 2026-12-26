@@ -890,7 +890,6 @@ impl Shelves {
 
 impl Render for Shelves {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let touch = components::phone::is_touch(cx);
         let room =
             components::measure::width(("discover-shelves-width", cx.entity_id()), window, cx);
         let narrow = room.below_or(
@@ -904,18 +903,13 @@ impl Render for Shelves {
             if self.views[index].row.is_some() {
                 continue;
             }
-            sections.push(match touch {
-                true => {
-                    let key = self.views[index].key.clone();
-                    windowed.section(key, window, || self.section(index, narrow, cx))
-                }
-                false => self.section(index, narrow, cx),
-            });
+            let key = self.views[index].key.clone();
+            sections.push(windowed.section(key, window, || self.section(index, narrow, cx)));
         }
         v_flex()
             .relative()
             .w_full()
-            .gap_12()
+            .gap_8()
             .children(sections)
             .child(room.probe())
     }

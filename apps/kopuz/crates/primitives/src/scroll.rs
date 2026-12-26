@@ -331,11 +331,19 @@ pub fn smooth_list(
 /// next frames, little enough that a frame lays out about the screen it shows.
 const REACH: f32 = 0.25;
 
+/// Whether `bounds` sits farther than [`REACH`] screens past the viewport.
+fn out_of_reach(bounds: Bounds<Pixels>, height: Pixels) -> bool {
+    bounds.bottom() < -height * REACH || bounds.top() > height * (1. + REACH)
+}
+
 /// A long page's sections, each built only near the viewport: one farther than [`REACH`] away
 /// stands in as an empty box of the size it last had, so a scroll lays out what can be seen
 /// rather than everything the page has loaded.
 #[derive(Clone, Default)]
-pub struct Windowed(Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>);
+pub struct Windowed {
+    bounds: Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>,
+    wakeup: Rc<Cell<bool>>,
+}
 
 impl Windowed {
     /// `build`'s section under `key`, or its stand-in while it is out of reach.
@@ -347,19 +355,51 @@ impl Windowed {
     ) -> AnyElement {
         let key = key.into();
         let height = window.viewport_size().height;
-        let last = self.0.borrow().get(&key).copied();
-        let section = match last {
-            Some(bounds)
-                if bounds.bottom() < -height * REACH || bounds.top() > height * (1. + REACH) =>
-            {
-                div().w_full().flex_shrink_0().h(bounds.size.height)
-            }
+        let owner = window.current_view();
+        self.section_at(key, height, owner, build)
+    }
+
+    /// Like [`Self::section`], handing `&mut Window` to `build` when the section is near the viewport.
+    pub fn section_in(
+        &self,
+        key: impl Into<SharedString>,
+        window: &mut Window,
+        build: impl FnOnce(&mut Window) -> AnyElement,
+    ) -> AnyElement {
+        let key = key.into();
+        let height = window.viewport_size().height;
+        let owner = window.current_view();
+        self.section_at(key, height, owner, || build(window))
+    }
+
+    fn section_at(
+        &self,
+        key: SharedString,
+        height: Pixels,
+        owner: gpui_kit::EntityId,
+        build: impl FnOnce() -> AnyElement,
+    ) -> AnyElement {
+        let last = self.bounds.borrow().get(&key).copied();
+        let culled = last.is_some_and(|bounds| out_of_reach(bounds, height));
+        let section = match (last, culled) {
+            (Some(bounds), true) => div().w_full().flex_shrink_0().h(bounds.size.height),
             _ => div().w_full().flex_shrink_0().child(build()),
         };
-        let drawn = self.0.clone();
+        let drawn = self.bounds.clone();
+        let wakeup = self.wakeup.clone();
         section
-            .on_prepaint(move |bounds, _, _| {
+            .on_prepaint(move |bounds, window, _| {
                 drawn.borrow_mut().insert(key, bounds);
+                if culled
+                    && !out_of_reach(bounds, window.viewport_size().height)
+                    && !wakeup.replace(true)
+                {
+                    let wakeup = wakeup.clone();
+                    window.on_next_frame(move |_, cx| {
+                        wakeup.set(false);
+                        cx.notify(owner);
+                    });
+                }
             })
             .into_any_element()
     }
@@ -417,5 +457,18 @@ mod tests {
     fn a_row_never_settles_past_its_own_ends() {
         assert_eq!(settle(px(0.), px(200.), px(1000.)), px(0.));
         assert_eq!(settle(px(-1000.), px(200.), px(1000.)), px(-1000.));
+    }
+
+    #[test]
+    fn windowed_reach_culls_only_far_sections() {
+        let viewport = px(1000.);
+        let far_above = Bounds::new(point(px(0.), px(-500.)), gpui_kit::size(px(800.), px(200.)));
+        let near_above = Bounds::new(point(px(0.), px(-300.)), gpui_kit::size(px(800.), px(200.)));
+        let inside = Bounds::new(point(px(0.), px(200.)), gpui_kit::size(px(800.), px(300.)));
+        let far_below = Bounds::new(point(px(0.), px(1300.)), gpui_kit::size(px(800.), px(200.)));
+        assert!(out_of_reach(far_above, viewport));
+        assert!(!out_of_reach(near_above, viewport));
+        assert!(!out_of_reach(inside, viewport));
+        assert!(out_of_reach(far_below, viewport));
     }
 }

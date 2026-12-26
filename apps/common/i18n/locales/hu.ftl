@@ -430,6 +430,7 @@ stream_quality = Streamelés minősége
 stream_quality_low = Alacsony
 stream_quality_normal = Normál
 stream_quality_high = Magas
+autoplay = Automatikus lejátszás
 autoplay_radio = Rádió lejátszása, ha a lejátszási sor véget ér
 skip_explicit = Explicit számok kihagyása
 pause_watch_history = Megtekintési előzmények szüneteltetése
@@ -454,6 +455,8 @@ show_section = Megjelenít
 move_up = Mozgatás fel
 move_down = Mozgatás le
 home_section_catalog = Ajánlások
+home_section_speed_dial = Gyorsindító
+speed_dial_random = Véletlenszerű
 home_section_hero = Kiemelt
 home_section_continue_listening = Hallgatás folytatása
 home_section_listen_now = Hallgasd most
@@ -520,6 +523,8 @@ update_downloading = A Kopuz { $version } letöltése…
 update_restarting = Újraindítás a frissítés befejezéséhez…
 update_failed = A Kopuz { $version } telepítése sikertelen.
 update_retry = Újrapróbálás
+check_for_updates = Frissítések keresése
+update_up_to_date = A Kopuz naprakész.
 
 volume_scroll_step = Hangerő görgetési lépés
 

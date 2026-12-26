@@ -474,12 +474,12 @@ const THUMB_GAP: f32 = 3.;
 /// The accent wash the palette leaves on the row it sent someone to.
 const MARKED: f32 = 0.14;
 
-/// Settings cards and the category rail share a translucent theme surface over ambient light.
+/// Settings cards and the category rail use the theme's raised surface, turning translucent over ambient light.
 pub fn panel_background(opacity: f32, cx: &App) -> Hsla {
     if theme::ambient(cx).is_some() {
         cx.theme().popover.opacity(opacity * 0.6)
     } else {
-        style::black(opacity, cx)
+        cx.theme().popover
     }
 }
 

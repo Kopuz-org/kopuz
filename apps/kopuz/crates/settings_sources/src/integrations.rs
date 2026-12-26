@@ -247,6 +247,31 @@ impl Integrations {
         self.panels.update(cx, |panels, cx| panels.refresh(cx));
     }
 
+    fn disconnect(&mut self, id: String, cx: &mut Context<Self>) {
+        if !self.connecting.insert(id.clone()) {
+            return;
+        }
+        cx.notify();
+        let query = self.query.clone();
+        let call = Link::global(cx).call({
+            let id = id.clone();
+            move |api| async move { api.clear_integration(id).await }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                this.connecting.remove(&id);
+                match result {
+                    Ok(()) => query.update(cx, |query, cx| query.refresh(cx)),
+                    Err(error) => Notices::failed(&error, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn connect(&mut self, id: String, name: SharedString, cx: &mut Context<Self>) {
         if !self.connecting.insert(id.clone()) {
             return;
@@ -488,6 +513,22 @@ impl Integrations {
             })
             .when(integration.connect == ConnectKind::BrowserProfile, |row| {
                 row.child(self.browser_row(&id, &name, cx))
+            })
+            .when(configured, |row| {
+                let id = id.clone();
+                row.child(
+                    h_flex().child(components::phone::touch_height(
+                        Button::new(SharedString::from(format!("disconnect-{id}")))
+                            .custom(style::tint_text_button(cx.theme().danger, cx))
+                            .small()
+                            .label(t("sign_out"))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |this: &mut Self, _, _, cx| {
+                                this.disconnect(id.clone(), cx)
+                            })),
+                        cx,
+                    )),
+                )
             });
         if !collapsed {
             return v_flex()

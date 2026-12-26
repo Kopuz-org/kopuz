@@ -43,7 +43,8 @@ class LoginActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        if (!isChangingConfigurations && instance === this) instance = null
+        CookieManager.getInstance().flush()
         web?.destroy()
         web = null
         super.onDestroy()
@@ -88,11 +89,7 @@ class LoginActivity : Activity() {
         }
 
         @JvmStatic
-        fun cookies(url: String): String? {
-            val manager = CookieManager.getInstance()
-            manager.flush()
-            return manager.getCookie(url)
-        }
+        fun cookies(url: String): String? = CookieManager.getInstance().getCookie(url)
 
         @JvmStatic
         fun isOpen(): Boolean = instance != null

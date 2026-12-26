@@ -84,6 +84,7 @@ stream_quality = Kalidad ng streaming
 stream_quality_low = Mababa
 stream_quality_normal = Normal
 stream_quality_high = Mataas
+autoplay = Autoplay
 autoplay_radio = Magpatugtog ng radyo kapag natapos ang queue
 skip_explicit = Laktawan ang mga explicit na track
 pause_watch_history = I-pause ang watch history
@@ -164,6 +165,8 @@ update_downloading = Dina-download ang Kopuz { $version }…
 update_restarting = Nagre-restart para tapusin ang update…
 update_failed = Hindi ma-install ang Kopuz { $version }.
 update_retry = Subukang muli
+check_for_updates = Tingnan kung may update
+update_up_to_date = Nasa pinakabagong bersyon ang Kopuz.
 
 # UI Actions & Buttons
 add_to_favorites = Idagdag sa Paborito
@@ -418,6 +421,8 @@ show_section = Ipakita
 move_up = Ilipat pataas
 move_down = Ilipat pababa
 home_section_catalog = Mga Rekomendasyon
+home_section_speed_dial = Speed dial
+speed_dial_random = Random
 home_section_hero = Hero
 home_section_continue_listening = Ipagpatuloy ang Pakikinig
 home_section_listen_now = Makinig Ngayon

@@ -430,6 +430,7 @@ stream_quality = 串流音质
 stream_quality_low = 低
 stream_quality_normal = 标准
 stream_quality_high = 高
+autoplay = 自动播放
 autoplay_radio = 队列结束时播放电台
 skip_explicit = 跳过含露骨内容的曲目
 pause_watch_history = 暂停观看记录
@@ -454,6 +455,8 @@ show_section = 显示
 move_up = 上移
 move_down = 下移
 home_section_catalog = 推荐
+home_section_speed_dial = 快速拨号
+speed_dial_random = 随机
 home_section_hero = 精选
 home_section_continue_listening = 继续收听
 home_section_listen_now = 立即收听
@@ -520,6 +523,8 @@ update_downloading = 正在下载 Kopuz { $version }…
 update_restarting = 正在重启以完成更新…
 update_failed = 无法安装 Kopuz { $version }。
 update_retry = 重试
+check_for_updates = 检查更新
+update_up_to_date = Kopuz 已是最新版本。
 
 volume_scroll_step = 音量滚动步长
 

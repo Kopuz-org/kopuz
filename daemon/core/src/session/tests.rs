@@ -1748,11 +1748,12 @@ impl crate::persistence::QueueStore for MemoryStore {
             .unwrap_or_default())
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
         self.saved
             .lock()
             .expect("store lock")
             .push((source.clone(), snapshot));
+        true
     }
 
     async fn forget(&self, source: &config::Source) {
@@ -2868,8 +2869,8 @@ impl crate::persistence::QueueStore for UnreadableStore {
         self.inner.load(source).await
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
-        self.inner.save(source, snapshot).await;
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
+        self.inner.save(source, snapshot).await
     }
 
     async fn forget(&self, source: &config::Source) {
@@ -4218,6 +4219,7 @@ async fn a_remote_queue_push_counts_only_once_the_server_takes_it() {
     let writer_store: Arc<dyn crate::persistence::QueueStore> = store.clone();
     tokio::spawn(write_remote_queue(rx, synced.clone(), Some(writer_store)));
     let mark = RemoteQueueMark {
+        source: config::Source::default(),
         tracks: 1,
         current_key: Some("a".into()),
         playing: false,
@@ -7084,4 +7086,307 @@ async fn leaving_devices_with_nothing_to_leave_is_no_error() {
         .select_external_device("local".into(), None)
         .await
         .expect("going home from home is fine");
+}
+
+#[tokio::test]
+async fn failed_non_deferred_load_stops_engine_and_sets_idle() {
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(StubLibrary),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| {
+            if track.title == "bad" {
+                Some(Box::new(|| Err(std::io::Error::other("corrupt stream"))))
+            } else {
+                Some(wav_factory(track.duration.min(6)))
+            }
+        }),
+    );
+    let api = LocalApi::new(session.clone());
+    api.set_queue(replace(&["good", "bad"]))
+        .await
+        .expect("set queue");
+    wait_committed(&api).await;
+
+    api.queue_edit(QueueEdit::Jump { index: 1 })
+        .await
+        .expect("jump to failing track");
+    let state = wait_state(&api, "failed load settles to idle", |state| {
+        state.error.is_some() && state.intent == Intent::Stopped
+    })
+    .await;
+    assert_eq!(state.phase, ApiPhase::Idle);
+    assert!(
+        state.position.is_none_or(|p| !p.playing),
+        "anchor must not advertise playing after failed load"
+    );
+}
+
+#[tokio::test]
+async fn slow_queue_materialization_does_not_block_transport_commands() {
+    struct SlowMaterializer(Arc<tokio::sync::Notify>);
+    #[async_trait::async_trait]
+    impl QueueMaterializer for SlowMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            if keys.iter().any(|k| k == "slow") {
+                self.0.notified().await;
+            }
+            Ok(keys.iter().map(test_track).collect())
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(SlowMaterializer(gate.clone())),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    let api = LocalApi::new(session.clone());
+    api.set_queue(replace(&["first"])).await.expect("initial");
+    wait_committed(&api).await;
+
+    let session_slow = session.clone();
+    let slow_task = tokio::spawn(async move { session_slow.set_queue(replace(&["slow"])).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Transport commands must complete immediately while materialize() is suspended.
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        api.player_command(PlayerCommand::Pause),
+    )
+    .await
+    .expect("pause must not block behind materialize")
+    .expect("pause ok");
+    assert_eq!(session.state().phase, ApiPhase::Paused);
+
+    gate.notify_one();
+    slow_task.await.expect("join").expect("slow set_queue");
+}
+
+#[tokio::test]
+async fn toggle_while_loading_pauses_and_duplicate_play_does_not_restart_load() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let loads = Arc::new(AtomicUsize::new(0));
+    let provider_gate = gate.clone();
+    let provider_loads = loads.clone();
+    let provider: FactoryOverride = Arc::new(move |_| {
+        provider_loads.fetch_add(1, Ordering::Relaxed);
+        Some(gated_factory(6, provider_gate.clone()))
+    });
+    let harness = harness_with_provider(|_| {}, provider);
+    harness
+        .api
+        .set_queue(replace(&["slow"]))
+        .await
+        .expect("set queue");
+    let loading = wait_state(&harness.api, "loading intent", |state| {
+        matches!(state.intent, Intent::Loading { .. })
+    })
+    .await;
+    let first_token = match loading.intent {
+        Intent::Loading { token, .. } => token,
+        other => panic!("expected loading intent, got {other:?}"),
+    };
+
+    // A duplicate Play while already loading the same track must not cancel and restart it.
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("duplicate play");
+    let after_play = harness.api.player_state().await.expect("state");
+    assert_eq!(
+        after_play.intent,
+        Intent::Loading {
+            token: first_token,
+            from_token: None
+        }
+    );
+    assert_eq!(loads.load(Ordering::Relaxed), 1);
+
+    // Toggle while loading must cancel/pause instead of starting yet another load.
+    harness
+        .api
+        .player_command(PlayerCommand::Toggle)
+        .await
+        .expect("toggle while loading");
+    let after_toggle = harness.api.player_state().await.expect("state");
+    assert_eq!(after_toggle.intent, Intent::Stopped);
+    assert_ne!(after_toggle.phase, ApiPhase::Playing);
+
+    {
+        *gate.0.lock().expect("gate lock") = false;
+        gate.1.notify_all();
+    }
+}
+
+#[tokio::test]
+async fn seek_on_non_seekable_stream_returns_unsupported_without_fake_anchor() {
+    let provider: FactoryOverride = Arc::new(|_| {
+        let bytes = wav_bytes(6);
+        Some(Box::new(move || {
+            Ok(player::decoder::from_stream_with_hint(
+                std::io::Cursor::new(bytes),
+                "wav",
+            ))
+        }))
+    });
+    let harness = harness_with_provider(|_| {}, provider);
+    harness
+        .api
+        .set_queue(replace(&["transcoded"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let before = harness.api.player_state().await.expect("state");
+    let err = harness
+        .api
+        .player_command(PlayerCommand::Seek {
+            position_ms: 3_000,
+            expected_token: None,
+        })
+        .await
+        .expect_err("seeking non-seekable stream must be rejected");
+    assert_eq!(err.code, ErrorCode::Unsupported);
+
+    let after = harness.api.player_state().await.expect("state");
+    assert!(
+        after.position.map(|p| p.ms).unwrap_or(0) < 2_500,
+        "failed seek must not publish a fake 3s anchor: before={:?} after={:?}",
+        before.position,
+        after.position
+    );
+}
+
+#[tokio::test]
+async fn append_during_slow_replace_waits_and_survives_replace() {
+    struct DelayedReplaceMaterializer {
+        gate: Arc<tokio::sync::Notify>,
+    }
+    #[async_trait::async_trait]
+    impl QueueMaterializer for DelayedReplaceMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            if keys.iter().any(|k| k == "slow-replace") {
+                self.gate.notified().await;
+            }
+            Ok(keys.iter().map(test_track).collect())
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(DelayedReplaceMaterializer {
+            gate: Arc::clone(&gate),
+        }),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+
+    let s1 = session.clone();
+    let replace_task = tokio::spawn(async move {
+        s1.set_queue(SetQueueRequest {
+            mode: QueueMode::Replace,
+            context: QueueContext::Tracks {
+                keys: vec!["slow-replace".into()],
+            },
+            start_index: Some(0),
+            shuffle: None,
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let s2 = session.clone();
+    let append_task = tokio::spawn(async move {
+        s2.set_queue(SetQueueRequest {
+            mode: QueueMode::Append,
+            context: QueueContext::Tracks {
+                keys: vec!["fast-append".into()],
+            },
+            start_index: None,
+            shuffle: None,
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Release slow-replace: fast-append must land AFTER it instead of being wiped.
+    gate.notify_waiters();
+    replace_task.await.expect("join").expect("replace ok");
+    append_task.await.expect("join").expect("append ok");
+
+    let window = session
+        .queue_window(Page {
+            offset: 0,
+            limit: 10,
+        })
+        .await
+        .expect("window");
+    let keys: Vec<&str> = window.items.iter().map(|i| i.track.key.as_str()).collect();
+    assert_eq!(keys, ["slow-replace", "fast-append"]);
+}
+
+#[tokio::test]
+async fn adopt_queue_synced_preserves_unread_local_store() {
+    use crate::persistence::QueueStore as _;
+    let store = Arc::new(MemoryStore::default());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let services = PlaybackServices {
+        queue_store: Some(store.clone()),
+        ..Default::default()
+    };
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(StubLibrary),
+        player,
+        services,
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    // Mark the local queue unreadable as boot does after a transient DB read error.
+    session.hold_unread_queue();
+
+    let remote = db::QueueSnapshot {
+        version: 1,
+        queue: vec![test_track(&"remote-0".to_string())],
+        progress_secs: 2,
+        ..Default::default()
+    };
+    let adopted = session
+        .adopt_queue_synced(
+            remote,
+            &config::Source::default(),
+            session.state().queue.rev,
+            "fp-remote".into(),
+        )
+        .await
+        .expect("adopt ok");
+    assert!(adopted.is_some());
+    session.persist_now().await;
+
+    assert!(
+        store.saved.lock().expect("saved lock").is_empty(),
+        "adoption must not overwrite an unread local queue store"
+    );
+    assert!(
+        store
+            .synced_remote(&config::Source::default())
+            .await
+            .is_none(),
+        "adoption must not advance synced_remote when the local store was preserved unread"
+    );
 }
