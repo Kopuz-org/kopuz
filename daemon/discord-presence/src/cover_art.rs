@@ -1,3 +1,7 @@
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use reqwest::StatusCode;
 use serde::Deserialize;
 
 use reader::{CoverRef, Track};
@@ -5,11 +9,16 @@ use reader::{CoverRef, Track};
 const MUSICBRAINZ_API: &str = "https://musicbrainz.org/ws/2";
 const COVER_ART_ARCHIVE: &str = "https://coverartarchive.org";
 const ITUNES: &str = "https://itunes.apple.com/search";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub const USER_AGENT: &str = concat!(
     "Kopuz/",
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/temidaradev/kopuz)"
 );
+
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 pub fn source_cover_art_url(track: &Track) -> Option<String> {
     let service = track.id.service()?;
@@ -38,8 +47,16 @@ pub fn source_cover_art_url(track: &Track) -> Option<String> {
     Some(url)
 }
 
-fn build_client() -> Result<reqwest::Client, reqwest::Error> {
-    utils::http::builder().user_agent(USER_AGENT).build()
+fn http_client() -> Result<&'static reqwest::Client, reqwest::Error> {
+    if let Some(client) = HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = utils::http::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .build()?;
+    Ok(HTTP_CLIENT.get_or_init(|| client))
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,7 +71,11 @@ struct ReleaseSearchResult {
 }
 
 pub fn cover_art_url(release_mbid: &str) -> String {
-    format!("{}/release/{}/front", COVER_ART_ARCHIVE, release_mbid)
+    cover_art_url_at(COVER_ART_ARCHIVE, release_mbid)
+}
+
+fn cover_art_url_at(base: &str, release_mbid: &str) -> String {
+    format!("{base}/release/{release_mbid}/front")
 }
 
 fn escape_lucene(input: &str) -> String {
@@ -72,7 +93,8 @@ fn escape_lucene(input: &str) -> String {
     out
 }
 
-async fn search_release_mbid(
+async fn search_release_mbid_at(
+    api_base: &str,
     artist: &str,
     album: &str,
 ) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
@@ -89,16 +111,20 @@ async fn search_release_mbid(
     }
     let query = query_parts.join(" AND ");
 
-    let client = build_client()?;
+    let client = http_client()?;
     let resp = client
-        .get(format!("{}/release/", MUSICBRAINZ_API))
+        .get(format!("{api_base}/release/"))
         .query(&[("query", query.as_str()), ("fmt", "json"), ("limit", "1")])
         .send()
         .await?;
 
-    if !resp.status().is_success() {
-        tracing::warn!("MusicBrainz search returned HTTP {}", resp.status());
+    let status = resp.status();
+    if status == StatusCode::NOT_FOUND {
         return Ok(None);
+    }
+    if !status.is_success() {
+        tracing::warn!("MusicBrainz search returned HTTP {status}");
+        return Err(format!("MusicBrainz search returned HTTP {status}").into());
     }
 
     let body: ReleaseSearchResponse = resp.json().await?;
@@ -132,7 +158,8 @@ struct ItunesResult {
     artwork_url_100: Option<String>,
 }
 
-async fn resolve_via_itunes(
+async fn resolve_via_itunes_at(
+    endpoint: &str,
     artist: &str,
     album: &str,
 ) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
@@ -140,17 +167,21 @@ async fn resolve_via_itunes(
         return Ok(None);
     }
 
-    let term = format!("{} {}", artist, album);
-    let client = build_client()?;
+    let term = format!("{artist} {album}");
+    let client = http_client()?;
     let resp = client
-        .get(ITUNES)
+        .get(endpoint)
         .query(&[("term", term.as_str()), ("entity", "album"), ("limit", "1")])
         .send()
         .await?;
 
-    if !resp.status().is_success() {
-        tracing::warn!("iTunes returned HTTP {}", resp.status());
+    let status = resp.status();
+    if status == StatusCode::NOT_FOUND {
         return Ok(None);
+    }
+    if !status.is_success() {
+        tracing::warn!("iTunes returned HTTP {status}");
+        return Err(format!("iTunes returned HTTP {status}").into());
     }
 
     let body: ItunesSearchResponse = resp.json().await?;
@@ -169,14 +200,21 @@ async fn resolve_via_itunes(
     Ok(None)
 }
 
-async fn verify_cover_exists(
+async fn verify_cover_exists_at(
+    caa_base: &str,
     release_mbid: &str,
 ) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let url = cover_art_url(release_mbid);
-    let client = build_client()?;
+    let url = cover_art_url_at(caa_base, release_mbid);
+    let client = http_client()?;
     let resp = client.head(&url).send().await?;
     let status = resp.status();
-    Ok(status.is_success() || status.is_redirection())
+    if status.is_success() || status.is_redirection() {
+        Ok(true)
+    } else if status == StatusCode::NOT_FOUND || status == StatusCode::BAD_REQUEST {
+        Ok(false)
+    } else {
+        Err(format!("Cover Art Archive returned HTTP {status}").into())
+    }
 }
 
 const COVER_META_KIND: &str = "cover_art";
@@ -191,6 +229,7 @@ fn cover_cache_key(mbid: Option<&str>, artist: &str, album: &str) -> String {
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum CoverLookup {
     Found(String),
     NotFound,
@@ -220,7 +259,15 @@ pub async fn resolve_cover_art_url_cached(
         }
     }
 
-    let lookup = resolve_cover_art_lookup(mbid, artist, album).await;
+    let lookup = resolve_cover_art_lookup_at(
+        MUSICBRAINZ_API,
+        COVER_ART_ARCHIVE,
+        ITUNES,
+        mbid,
+        artist,
+        album,
+    )
+    .await;
     if let Some(handle) = db::cache::get() {
         let payload = match &lookup {
             CoverLookup::Found(url) => Some(format!("url:{url}")),
@@ -237,15 +284,22 @@ pub async fn resolve_cover_art_url_cached(
     }
 }
 
-async fn resolve_cover_art_lookup(mbid: Option<&str>, artist: &str, album: &str) -> CoverLookup {
+async fn resolve_cover_art_lookup_at(
+    mb_api: &str,
+    caa_base: &str,
+    itunes_endpoint: &str,
+    mbid: Option<&str>,
+    artist: &str,
+    album: &str,
+) -> CoverLookup {
     let mut saw_error = false;
 
     if let Some(id) = mbid
         && !id.is_empty()
     {
-        match verify_cover_exists(id).await {
+        match verify_cover_exists_at(caa_base, id).await {
             Ok(true) => {
-                let url = cover_art_url(id);
+                let url = cover_art_url_at(caa_base, id);
                 tracing::info!("Resolved via embedded MBID -> {}", url);
                 return CoverLookup::Found(url);
             }
@@ -259,10 +313,10 @@ async fn resolve_cover_art_lookup(mbid: Option<&str>, artist: &str, album: &str)
         }
     }
 
-    match search_release_mbid(artist, album).await {
-        Ok(Some(release_id)) => match verify_cover_exists(&release_id).await {
+    match search_release_mbid_at(mb_api, artist, album).await {
+        Ok(Some(release_id)) => match verify_cover_exists_at(caa_base, &release_id).await {
             Ok(true) => {
-                let url = cover_art_url(&release_id);
+                let url = cover_art_url_at(caa_base, &release_id);
                 tracing::info!("Resolved via MusicBrainz search -> {}", url);
                 return CoverLookup::Found(url);
             }
@@ -283,7 +337,7 @@ async fn resolve_cover_art_lookup(mbid: Option<&str>, artist: &str, album: &str)
         }
     }
 
-    match resolve_via_itunes(artist, album).await {
+    match resolve_via_itunes_at(itunes_endpoint, artist, album).await {
         Ok(Some(url)) => return CoverLookup::Found(url),
         Ok(None) => tracing::info!("No iTunes match"),
         Err(e) => {
@@ -309,6 +363,7 @@ mod tests {
     use super::*;
     use config::MusicService;
     use reader::TrackId;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn track(service: MusicService, cover: Option<&str>) -> Track {
         Track {
@@ -339,6 +394,71 @@ mod tests {
             plays: None,
             counterpart: None,
         }
+    }
+
+    async fn serve_status(status_line: &'static str, body: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn rate_limits_and_server_errors_return_transient_error_not_not_found() {
+        let mb_503 = serve_status("503 Service Unavailable", r#"{"error":"rate limit"}"#).await;
+        let itunes_empty = serve_status("200 OK", r#"{"resultCount":0,"results":[]}"#).await;
+        let caa_404 = serve_status("404 Not Found", "").await;
+
+        assert_eq!(
+            resolve_cover_art_lookup_at(&mb_503, &caa_404, &itunes_empty, None, "Artist", "Album")
+                .await,
+            CoverLookup::TransientError
+        );
+
+        let mb_empty = serve_status("200 OK", r#"{"releases":[]}"#).await;
+        let itunes_429 = serve_status("429 Too Many Requests", "").await;
+        assert_eq!(
+            resolve_cover_art_lookup_at(&mb_empty, &caa_404, &itunes_429, None, "Artist", "Album")
+                .await,
+            CoverLookup::TransientError
+        );
+
+        let caa_503 = serve_status("503 Service Unavailable", "").await;
+        assert_eq!(
+            resolve_cover_art_lookup_at(
+                &mb_empty,
+                &caa_503,
+                &itunes_empty,
+                Some("release-mbid"),
+                "Artist",
+                "Album"
+            )
+            .await,
+            CoverLookup::TransientError
+        );
+
+        assert_eq!(
+            resolve_cover_art_lookup_at(
+                &mb_empty,
+                &caa_404,
+                &itunes_empty,
+                Some("release-mbid"),
+                "Artist",
+                "Album"
+            )
+            .await,
+            CoverLookup::NotFound
+        );
     }
 
     #[test]

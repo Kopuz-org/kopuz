@@ -64,6 +64,9 @@ pub fn run(mut rx: mpsc::UnboundedReceiver<MintRequest>) {
         let mut warm: Option<Warm> = None;
 
         while let Some(req) = rx.recv().await {
+            if req.reply.is_closed() {
+                continue;
+            }
             // (Re)negotiate the integrity token on first use or near expiry.
             let needs_init =
                 req.fresh || warm.as_ref().is_none_or(|w| Instant::now() >= w.refresh_at);
@@ -81,6 +84,9 @@ pub fn run(mut rx: mpsc::UnboundedReceiver<MintRequest>) {
                         continue;
                     }
                 }
+            }
+            if req.reply.is_closed() {
+                continue;
             }
 
             let w = warm.as_mut().expect("warm set above");

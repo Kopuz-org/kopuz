@@ -79,7 +79,7 @@ Each station has its own JSON file covering three things: identity, streams, and
 |---|---|---|---|
 | `id` | string | yes | Unique within this manifest. |
 | `name` | string | yes | Shown in the stream picker. |
-| `url` | string | yes | Must start with `https://` or `wss://`. |
+| `url` | string | yes | Must start with `https://` or `http://`. |
 | `codec` | string | no | Audio codec hint, e.g. `"mp3"`, `"aac"`, `"opus"`. |
 | `bitrate` | number | no | Bitrate in kbps. |
 | `icon` | string | no | Per-stream icon override. |
@@ -245,13 +245,13 @@ The `mapping` object tells Kopuz where to find the track title, artist, and artw
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `title` | string | yes | Path to the track title. |
-| `artist` | string | yes | Path to the artist name. |
+| `artist` | string | yes | Path to the artist name, or to an array of artist strings/objects. |
 | `artwork_url` | string | no | Path to a direct artwork URL, or to a value used by `artwork_url_template`. |
 | `artwork_url_template` | string | no | URL template where `{value}` is replaced with the value at the `artwork_url` path. |
-| `artist_array_field` | string | no | Path to an array of artist objects. Each is read using the `artist` path. |
+| `artist_array_field` | string | no | Field path extracted from each object element when `artist` points to an array of objects (e.g. `"name"`). |
 | `artist_separator` | string | no | String used to join multiple artists. Defaults to `", "`. |
 
-Example paths: `"song.title"`, `"song.artists.0.name"`, `"results.0.img_large_url"`.
+Example paths: `"song.title"`, `"song.artists"`, `"results.0.img_large_url"`.
 
 ### Example:
 
@@ -260,10 +260,10 @@ Example paths: `"song.title"`, `"song.artists.0.name"`, `"results.0.img_large_ur
 ```json
 {
   "title": "song.title",
-  "artist": "song.artists.0.name",
+  "artist": "song.artists",
   "artwork_url": "song.thumb_id",
   "artwork_url_template": "https://i.example.com/{value}/400x400.jpg",
-  "artist_array_field": "song.artists",
+  "artist_array_field": "name",
   "artist_separator": " & "
 }
 ```
@@ -291,7 +291,7 @@ Example paths: `"song.title"`, `"song.artists.0.name"`, `"results.0.img_large_ur
 | `artist` | `ABSOLUTE CASTAWAY & 中恵光城` |
 | `artwork` | `https://i.example.com/a91f3c/400x400.jpg` |
 
-`artist_array_field` points to the array; `artist` is then evaluated relative to each element and the results are joined by `artist_separator`. `artwork_url` extracts the raw value (`a91f3c`), which `artwork_url_template` uses to build the final URL.
+`artist` points to the array; `artist_array_field` is then evaluated relative to each object element and the results are joined by `artist_separator`. `artwork_url` extracts the raw value (`a91f3c`), which `artwork_url_template` uses to build the final URL.
 
 ---
 
@@ -395,12 +395,12 @@ Kopuz validates every manifest before importing. A station that fails validation
 
 #### URLs
 
-- All stream URLs must start with `https://` or `wss://`.
+- All stream URLs must start with `https://` or `http://`.
 - REST metadata URLs must start with `https://`.
 - WebSocket metadata URLs must start with `wss://`.
 - Static `cover_url` fields (top-level and per-stream) must start with `https://`.
 
-`http://` is rejected everywhere.
+Plain `http://` is permitted only on audio stream URLs; metadata and artwork URLs must use `https://` or `wss://`.
 
 #### Static metadata
 
@@ -437,7 +437,7 @@ Before sharing your registry:
 
 - `index.json` has `registry_name`, `description`, and at least one station entry
 - Every `id` in the index matches the `id` inside the corresponding manifest
-- All stream URLs start with `https://` or `wss://`
+- All stream URLs start with `https://` or `http://`
 - If using `static`, `title` and `artist` are not blank
 - If using `rest`, open the API URL in a browser and trace the dot-path to your title field
 - The registry index URL is reachable over HTTPS

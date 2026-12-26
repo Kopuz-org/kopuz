@@ -81,42 +81,58 @@ pub struct YtStreamInfo {
 /// presents. The anonymous path and the signed-in one are different
 /// identities, so each keeps its own.
 static VISITOR_DATA: OnceCell<String> = OnceCell::const_new();
-static VISITOR_DATA_SIGNED_IN: OnceCell<String> = OnceCell::const_new();
+static VISITOR_DATA_SIGNED_IN: OnceLock<Mutex<HashMap<String, std::sync::Arc<OnceCell<String>>>>> =
+    OnceLock::new();
 
 const VISITOR_META_KIND: &str = "yt_visitor";
 
-async fn visitor_data(cookies: Option<&str>) -> Result<&'static str, String> {
-    let (cell, key) = match cookies.and_then(super::derive_user_id) {
-        Some(user) => (&VISITOR_DATA_SIGNED_IN, user),
-        None => (&VISITOR_DATA, "anon".to_string()),
+fn signed_in_visitor_cache() -> &'static Mutex<HashMap<String, std::sync::Arc<OnceCell<String>>>> {
+    VISITOR_DATA_SIGNED_IN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+async fn load_or_fetch_visitor(key: &str, cookies: Option<&str>) -> Result<String, String> {
+    if let Some(saved) = db::cache::get()
+        && let Ok(Some(saved)) = saved.meta_get(key, VISITOR_META_KIND).await
+        && !saved.is_empty()
+    {
+        return Ok(saved);
+    }
+    // Any stable id will do for stability's sake, so a signed-in fetch
+    // that yields none falls back to an anonymous one filed under the
+    // account: the point is that the same id comes back next launch.
+    let fresh = match innertube::visitor_id(cookies).await {
+        Ok(id) => id,
+        Err(error) if cookies.is_some() => {
+            tracing::debug!(%error, "signed-in visitor id fetch failed; using an anonymous one");
+            innertube::visitor_id(None).await?
+        }
+        Err(error) => return Err(error),
     };
-    cell.get_or_try_init(|| async {
-        if let Some(saved) = db::cache::get()
-            && let Ok(Some(saved)) = saved.meta_get(&key, VISITOR_META_KIND).await
-            && !saved.is_empty()
-        {
-            return Ok(saved);
-        }
-        // Any stable id will do for stability's sake, so a signed-in fetch
-        // that yields none falls back to an anonymous one filed under the
-        // account: the point is that the same id comes back next launch.
-        let fresh = match innertube::visitor_id(cookies).await {
-            Ok(id) => id,
-            Err(error) if cookies.is_some() => {
-                tracing::debug!(%error, "signed-in visitor id fetch failed; using an anonymous one");
-                innertube::visitor_id(None).await?
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(handle) = db::cache::get()
-            && let Err(error) = handle.meta_put(&key, VISITOR_META_KIND, &fresh).await
-        {
-            tracing::warn!(%error, "storing the visitor id failed; it will be minted again next launch");
-        }
-        Ok(fresh)
-    })
-    .await
-    .map(|s| s.as_str())
+    if let Some(handle) = db::cache::get()
+        && let Err(error) = handle.meta_put(key, VISITOR_META_KIND, &fresh).await
+    {
+        tracing::warn!(%error, "storing the visitor id failed; it will be minted again next launch");
+    }
+    Ok(fresh)
+}
+
+async fn visitor_data(cookies: Option<&str>) -> Result<String, String> {
+    if let Some(user) = cookies.and_then(super::derive_user_id) {
+        let cell = signed_in_visitor_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(user.clone())
+            .or_insert_with(|| std::sync::Arc::new(OnceCell::new()))
+            .clone();
+        return cell
+            .get_or_try_init(|| load_or_fetch_visitor(&user, cookies))
+            .await
+            .cloned();
+    }
+    VISITOR_DATA
+        .get_or_try_init(|| load_or_fetch_visitor("anon", None))
+        .await
+        .cloned()
 }
 
 /// Resolve a YT video to a playable stream. Premium (cookies) → decipher;
@@ -244,7 +260,7 @@ async fn resolve_once(
         }
     };
     let extras = PlayerExtras {
-        visitor_data: visitor,
+        visitor_data: visitor.as_deref(),
         ..Default::default()
     };
     let anonymous_err = match anonymous_attempt(video_id, extras, quality).await {
@@ -273,18 +289,22 @@ async fn resolve_once(
             Ok(pot) => {
                 let extras = PlayerExtras {
                     content_pot: Some(&pot),
-                    visitor_data: visitor,
+                    visitor_data: visitor.as_deref(),
                     signature_timestamp: None,
                 };
                 match anonymous_attempt(video_id, extras, quality).await {
                     Ok(info) => {
-                        match recheck_gated(
-                            info,
-                            || anonymous_attempt(video_id, extras, quality),
-                            VISIONOS.client_name,
-                        )
-                        .await
-                        {
+                        let visitor_ref = visitor.as_deref();
+                        let again = || async {
+                            let pot = botguard::remint_content_pot(video_id).await?;
+                            let extras = PlayerExtras {
+                                content_pot: Some(&pot),
+                                visitor_data: visitor_ref,
+                                signature_timestamp: None,
+                            };
+                            anonymous_attempt(video_id, extras, quality).await
+                        };
+                        match recheck_gated(info, again, VISIONOS.client_name).await {
                             Ok(info) => return Ok(info),
                             Err(error) => error,
                         }
@@ -397,18 +417,56 @@ const GATE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Some plain URLs are gated behind a PO token the response never asks for:
 /// ranges past the first megabyte get 403, at random, so a repeat request
 /// usually returns a clean URL. `again` must reuse the original extras.
+trait GateTarget {
+    fn gate_target(&self) -> (&str, &str, Option<u64>);
+}
+
+impl GateTarget for YtStreamInfo {
+    fn gate_target(&self) -> (&str, &str, Option<u64>) {
+        (&self.url, &self.user_agent, self.content_length)
+    }
+}
+
+impl GateTarget for YtVideoStream {
+    fn gate_target(&self) -> (&str, &str, Option<u64>) {
+        (&self.url, &self.user_agent, self.content_length)
+    }
+}
+
 async fn recheck_gated<F, Fut>(
     info: YtStreamInfo,
-    mut again: F,
+    again: F,
     client: &str,
 ) -> Result<YtStreamInfo, String>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<YtStreamInfo, String>>,
 {
-    let mut current = info;
+    recheck_gated_with(info, again, client).await
+}
+
+async fn recheck_video_gated<F, Fut>(
+    stream: YtVideoStream,
+    again: F,
+    client: &str,
+) -> Result<YtVideoStream, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<YtVideoStream, String>>,
+{
+    recheck_gated_with(stream, again, client).await
+}
+
+async fn recheck_gated_with<T, F, Fut>(item: T, mut again: F, client: &str) -> Result<T, String>
+where
+    T: GateTarget,
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut current = item;
     for retry in 0..=GATED_RETRIES {
-        if !is_gated(&current).await {
+        let (url, ua, len) = current.gate_target();
+        if !is_gated_url(url, ua, len).await {
             return Ok(current);
         }
         if retry == GATED_RETRIES {
@@ -427,8 +485,12 @@ where
 
 /// Any probe failure other than 403/410 passes; the range source rechecks the tail on open.
 async fn is_gated(info: &YtStreamInfo) -> bool {
+    is_gated_url(&info.url, &info.user_agent, info.content_length).await
+}
+
+async fn is_gated_url(url: &str, user_agent: &str, content_length: Option<u64>) -> bool {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    let Some(last) = info.content_length.and_then(|len| len.checked_sub(1)) else {
+    let Some(last) = content_length.and_then(|len| len.checked_sub(1)) else {
         return false;
     };
     let client = CLIENT.get_or_init(|| {
@@ -439,8 +501,8 @@ async fn is_gated(info: &YtStreamInfo) -> bool {
     });
     let started = Instant::now();
     let response = client
-        .get(&info.url)
-        .header(reqwest::header::USER_AGENT, &info.user_agent)
+        .get(url)
+        .header(reqwest::header::USER_AGENT, user_agent)
         .header(reqwest::header::RANGE, format!("bytes={last}-{last}"))
         .send()
         .await;
@@ -499,7 +561,9 @@ fn classify(decipher: Option<&str>, anonymous: &str, with_pot: &str) -> Refusal 
     if answers.iter().any(|answer| says_unavailable(answer)) {
         return Refusal::Unavailable;
     }
-    if decipher.is_some_and(|answer| answer.contains("playability LOGIN_REQUIRED")) {
+    if decipher.is_some_and(|answer| {
+        answer == innertube::SIGNED_OUT || answer.contains("playability LOGIN_REQUIRED")
+    }) {
         return Refusal::SessionExpired;
     }
     if is_transport_error(anonymous) && decipher.is_none_or(is_transport_error) {
@@ -955,7 +1019,7 @@ async fn try_native_decipher(
     };
     let extras = PlayerExtras {
         signature_timestamp: Some(player.1),
-        visitor_data: visitor,
+        visitor_data: visitor.as_deref(),
         ..Default::default()
     };
     let json = innertube::player(WEB_REMIX, video_id, cookies, extras).await?;
@@ -1020,9 +1084,10 @@ pub async fn playback_tracking(video_id: &str, cookies: &str) -> Result<Playback
     if let Some(tracking) = cached {
         return Ok(tracking);
     }
+    let visitor = signed_in_visitor(cookies).await;
     let extras = PlayerExtras {
         signature_timestamp: decipher::player_js(video_id).await.ok().map(|js| js.1),
-        visitor_data: signed_in_visitor(cookies).await,
+        visitor_data: visitor.as_deref(),
         ..Default::default()
     };
     let json = innertube::player(WEB_REMIX, video_id, Some(cookies), extras).await?;
@@ -1043,8 +1108,9 @@ pub(crate) async fn probe_signed_in(video_id: &str, cookies: &str) -> Result<YtS
 /// The anonymous path alone, once, including whether googlevideo actually
 /// serves the URL it handed out.
 pub(crate) async fn probe_anonymous(video_id: &str) -> Result<YtStreamInfo, String> {
+    let visitor = visitor_data(None).await.ok();
     let extras = PlayerExtras {
-        visitor_data: visitor_data(None).await.ok(),
+        visitor_data: visitor.as_deref(),
         ..Default::default()
     };
     let info = anonymous_attempt(video_id, extras, StreamQuality::High).await?;
@@ -1057,7 +1123,7 @@ pub(crate) async fn probe_anonymous(video_id: &str) -> Result<YtStreamInfo, Stri
     Ok(info)
 }
 
-pub async fn signed_in_visitor(cookies: &str) -> Option<&'static str> {
+pub async fn signed_in_visitor(cookies: &str) -> Option<String> {
     super::derive_user_id(cookies)?;
     visitor_data(Some(cookies)).await.ok()
 }
@@ -1074,69 +1140,214 @@ pub struct YtVideoStream {
 /// Taller is wasted on a now-playing view and costs bandwidth the audio needs.
 const MAX_VIDEO_HEIGHT: u64 = 1080;
 
-#[tracing::instrument(name = "yt.resolve_video", skip(cookies), fields(video_id = %video_id))]
-pub async fn resolve_video(video_id: &str, cookies: Option<&str>) -> Result<YtVideoStream, String> {
-    if cookies.is_some() {
-        let player = decipher::player_js(video_id).await?;
-        let extras = PlayerExtras {
-            signature_timestamp: Some(player.1),
-            visitor_data: visitor_data(cookies).await.ok(),
-            ..Default::default()
-        };
-        let json = innertube::player(WEB_REMIX, video_id, cookies, extras).await?;
-        if let Some(format) = pick_video_format(&json, false) {
-            let url = decipher::deciphered_url(&player.0, format).await?;
-            if let Some(stream) = video_stream_from(format, url, WEB_REMIX) {
-                return Ok(stream);
-            }
-        }
-        return Err("YouTube Music returned no video format for this account".into());
+fn video_with_pot(stream: YtVideoStream, pot: &str) -> YtVideoStream {
+    YtVideoStream {
+        url: format!("{}&pot={pot}", stream.url),
+        ..stream
     }
-    let visitor = visitor_data(None).await.ok();
-    let anonymous = async |extras: PlayerExtras<'_>| -> Result<YtVideoStream, String> {
-        let json = innertube::player(VISIONOS, video_id, None, extras)
-            .await
-            .map_err(labelled)?;
-        let status = PlayabilityStatus::from_response(&json);
-        if !status.is_attemptable() {
-            return Err(format!(
-                "{} playability {}: {}",
-                VISIONOS.client_name,
-                status.as_str(),
-                playability_reason(&json)
-            ));
-        }
-        let format = pick_video_format(&json, true)
-            .ok_or_else(|| format!("{} returned no plain video format", VISIONOS.client_name))?;
-        video_stream_from(
-            format,
-            format["url"].as_str().unwrap_or_default().to_string(),
-            VISIONOS,
-        )
-        .ok_or_else(|| "video format missing fields".to_string())
-    };
-    let plain = PlayerExtras {
-        visitor_data: visitor,
+}
+
+async fn try_native_video_decipher(
+    video_id: &str,
+    cookies: Option<&str>,
+) -> Result<(YtVideoStream, bool), String> {
+    let player = decipher::player_js(video_id).await?;
+    let visitor = visitor_data(cookies).await.ok();
+    let extras = PlayerExtras {
+        signature_timestamp: Some(player.1),
+        visitor_data: visitor.as_deref(),
         ..Default::default()
     };
-    let mut error = match anonymous(plain).await {
-        Ok(stream) => return Ok(stream),
-        Err(error) => error,
-    };
-    if !innertube::is_google_block(&error)
-        && let Ok(pot) = botguard::mint_content_pot(video_id).await
-    {
-        let extras = PlayerExtras {
-            content_pot: Some(&pot),
-            visitor_data: visitor,
-            signature_timestamp: None,
-        };
-        match anonymous(extras).await {
-            Ok(stream) => return Ok(stream),
-            Err(with_pot) => error = format!("{error}; with pot: {with_pot}"),
+    let json = innertube::player(WEB_REMIX, video_id, cookies, extras).await?;
+    let status = PlayabilityStatus::from_response(&json);
+    if status != PlayabilityStatus::Ok {
+        return Err(format!(
+            "WEB_REMIX playability {}: {}",
+            status.as_str(),
+            playability_reason(&json)
+        ));
+    }
+    let format = pick_video_format(&json, false).ok_or("WEB_REMIX returned no video format")?;
+    let url = decipher::deciphered_url(&player.0, format).await?;
+    let stream = video_stream_from(format, url, WEB_REMIX)
+        .ok_or_else(|| "video format missing fields".to_string())?;
+    Ok((stream, offers_premium(&json)))
+}
+
+async fn signed_in_video_with_retry(
+    video_id: &str,
+    cookies: Option<&str>,
+) -> Result<(YtVideoStream, bool), String> {
+    let mut attempt = try_native_video_decipher(video_id, cookies).await;
+    for delay in BLOCK_RETRY_DELAYS {
+        match &attempt {
+            Err(error) if innertube::is_google_block(error) => {
+                tracing::info!(
+                    ?delay,
+                    "blocked by Google's abuse page; retrying the signed-in video path"
+                );
+                tokio::time::sleep(delay).await;
+                attempt = try_native_video_decipher(video_id, cookies).await;
+            }
+            _ => break,
         }
     }
-    Err(error)
+    attempt
+}
+
+async fn anonymous_video_attempt(
+    video_id: &str,
+    extras: PlayerExtras<'_>,
+) -> Result<YtVideoStream, String> {
+    let json = innertube::player(VISIONOS, video_id, None, extras)
+        .await
+        .map_err(labelled)?;
+    let status = PlayabilityStatus::from_response(&json);
+    if !status.is_attemptable() {
+        return Err(format!(
+            "{} playability {}: {}",
+            VISIONOS.client_name,
+            status.as_str(),
+            playability_reason(&json)
+        ));
+    }
+    let format = pick_video_format(&json, true)
+        .ok_or_else(|| format!("{} returned no plain video format", VISIONOS.client_name))?;
+    video_stream_from(
+        format,
+        format["url"].as_str().unwrap_or_default().to_string(),
+        VISIONOS,
+    )
+    .ok_or_else(|| "video format missing fields".to_string())
+}
+
+#[tracing::instrument(name = "yt.resolve_video", skip(cookies), fields(video_id = %video_id))]
+pub async fn resolve_video(video_id: &str, cookies: Option<&str>) -> Result<YtVideoStream, String> {
+    let mut decipher_fallback: Option<YtVideoStream> = None;
+    let mut decipher_err: Option<String> = None;
+    let mut skipped_signed_in = false;
+
+    if let Some(c) = cookies {
+        let uid = super::derive_user_id(c);
+        if let Some(u) = &uid {
+            seed_tier_from_db(u).await;
+        }
+        skipped_signed_in =
+            uid.as_deref().is_some_and(known_non_premium) && botguard::is_available();
+        if !skipped_signed_in {
+            match signed_in_video_with_retry(video_id, cookies).await {
+                Ok((stream, true)) => {
+                    if let Some(u) = &uid {
+                        remember_tier(u, true);
+                    }
+                    return Ok(stream);
+                }
+                Ok((stream, false)) => {
+                    if let Some(u) = &uid {
+                        remember_tier(u, false);
+                    }
+                    decipher_fallback = Some(stream);
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "signed-in video path failed — falling back");
+                    decipher_err = Some(e);
+                }
+            }
+        }
+    }
+
+    let visitor = visitor_data(None).await.ok();
+    let plain = PlayerExtras {
+        visitor_data: visitor.as_deref(),
+        ..Default::default()
+    };
+    let anonymous_err = match anonymous_video_attempt(video_id, plain).await {
+        Ok(stream) => match recheck_video_gated(
+            stream,
+            || anonymous_video_attempt(video_id, plain),
+            VISIONOS.client_name,
+        )
+        .await
+        {
+            Ok(stream) => return Ok(stream),
+            Err(error) => error,
+        },
+        Err(error) => error,
+    };
+
+    let with_pot_err = if innertube::is_google_block(&anonymous_err) {
+        "not attempted behind Google's abuse page".to_string()
+    } else {
+        match botguard::mint_content_pot(video_id).await {
+            Ok(pot) => {
+                let extras = PlayerExtras {
+                    content_pot: Some(&pot),
+                    visitor_data: visitor.as_deref(),
+                    signature_timestamp: None,
+                };
+                match anonymous_video_attempt(video_id, extras).await {
+                    Ok(stream) => {
+                        let visitor_ref = visitor.as_deref();
+                        let again = || async {
+                            let pot = botguard::remint_content_pot(video_id).await?;
+                            let extras = PlayerExtras {
+                                content_pot: Some(&pot),
+                                visitor_data: visitor_ref,
+                                signature_timestamp: None,
+                            };
+                            anonymous_video_attempt(video_id, extras).await
+                        };
+                        match recheck_video_gated(stream, again, VISIONOS.client_name).await {
+                            Ok(stream) => return Ok(stream),
+                            Err(error) => error,
+                        }
+                    }
+                    Err(error) => error,
+                }
+            }
+            Err(error) => format!("PO mint: {error}"),
+        }
+    };
+
+    if skipped_signed_in {
+        match signed_in_video_with_retry(video_id, cookies).await {
+            Ok((stream, true)) => {
+                if let Some(u) = cookies.and_then(super::derive_user_id) {
+                    remember_tier(&u, true);
+                }
+                return Ok(stream);
+            }
+            Ok((stream, false)) => decipher_fallback = Some(stream),
+            Err(e) => {
+                tracing::warn!(error = %e, "signed-in video path failed after the anonymous ones");
+                decipher_err = Some(e);
+            }
+        }
+    }
+
+    if let Some(stream) = decipher_fallback.take_if(|_| botguard::is_available()) {
+        let again = || async {
+            let (stream, _) = signed_in_video_with_retry(video_id, cookies).await?;
+            let pot = botguard::remint_content_pot(video_id).await?;
+            Ok(video_with_pot(stream, &pot))
+        };
+        let minted = botguard::mint_content_pot(video_id).await;
+        match minted.map(|pot| video_with_pot(stream.clone(), &pot)) {
+            Ok(gated) => match recheck_video_gated(gated, again, WEB_REMIX.client_name).await {
+                Ok(stream) => return Ok(stream),
+                Err(error) => decipher_err = Some(error),
+            },
+            Err(error) => {
+                tracing::warn!(%error, "no content pot for the signed-in video stream");
+                decipher_fallback = Some(stream);
+            }
+        }
+    }
+
+    if let Some(stream) = decipher_fallback {
+        return Ok(stream);
+    }
+    Err(all_paths_failed(decipher_err.as_deref(), &anonymous_err, &with_pot_err).message)
 }
 
 /// The tallest H.264 MP4 picture under the cap. H.264 is the one codec every
@@ -1179,6 +1390,31 @@ fn video_stream_from(format: &Value, url: String, client: YouTubeClient) -> Opti
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn signed_in_visitor_cache_is_isolated_per_account() {
+        let user_a = super::super::derive_user_id("SAPISID=visitor-cache-a").unwrap();
+        let user_b = super::super::derive_user_id("SAPISID=visitor-cache-b").unwrap();
+        {
+            let mut cache = signed_in_visitor_cache().lock().unwrap();
+            cache.insert(
+                user_a.clone(),
+                std::sync::Arc::new(OnceCell::from("VISITOR_A".to_string())),
+            );
+            cache.insert(
+                user_b.clone(),
+                std::sync::Arc::new(OnceCell::from("VISITOR_B".to_string())),
+            );
+        }
+        assert_eq!(
+            visitor_data(Some("SAPISID=visitor-cache-a")).await.unwrap(),
+            "VISITOR_A"
+        );
+        assert_eq!(
+            visitor_data(Some("SAPISID=visitor-cache-b")).await.unwrap(),
+            "VISITOR_B"
+        );
+    }
 
     #[tokio::test]
     async fn a_brand_account_never_takes_the_google_accounts_tracking() {

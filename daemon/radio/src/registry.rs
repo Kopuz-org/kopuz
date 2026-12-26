@@ -1,7 +1,27 @@
 use crate::manifest::{ManifestError, SOURCE_STATION_PREFIX, StationManifest};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+const MANIFEST_FETCH_CONCURRENCY: usize = 8;
+
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn http_client() -> Result<&'static reqwest::Client, RegistryError> {
+    if let Some(client) = HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = utils::http::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| RegistryError::Network(e.to_string()))?;
+    Ok(HTTP_CLIENT.get_or_init(|| client))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistryIndex {
@@ -71,7 +91,7 @@ impl RegistryIndex {
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
     #[error("JSON parsing error: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Registry index validation error: {0}")]
@@ -80,62 +100,99 @@ pub enum RegistryError {
     Validation(#[from] ManifestError),
     #[error("Network error: {0}")]
     Network(String),
-    #[error("Invalid URL or path: {0}")]
-    InvalidUrl(String),
     #[error("Station errors: {0}")]
     StationErrors(String),
+}
+
+fn is_http(s: &str) -> bool {
+    s.starts_with("http://") || s.starts_with("https://")
+}
+
+/// Resolve a relative HTTP manifest URL against its index URL using RFC 3986
+/// URL joining so pathless origins (`https://example.com`) work properly.
+fn resolve_http_url(
+    url_or_path: &str,
+    base_url: Option<&str>,
+) -> Result<reqwest::Url, RegistryError> {
+    let parsed = if is_http(url_or_path) {
+        reqwest::Url::parse(url_or_path)
+            .map_err(|e| RegistryError::Network(format!("invalid URL '{url_or_path}': {e}")))?
+    } else if let Some(base) = base_url.filter(|s| is_http(s)) {
+        let base_parsed = reqwest::Url::parse(base)
+            .map_err(|e| RegistryError::Network(format!("invalid base URL '{base}': {e}")))?;
+        base_parsed.join(url_or_path).map_err(|e| {
+            RegistryError::Network(format!(
+                "failed to resolve '{url_or_path}' against '{base}': {e}"
+            ))
+        })?
+    } else {
+        return Err(RegistryError::Network(format!(
+            "unsupported URL '{url_or_path}'"
+        )));
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(RegistryError::Network(format!(
+            "unsupported URL scheme: {}",
+            parsed.scheme()
+        )));
+    }
+    Ok(parsed)
+}
+
+/// Resolve a local registry manifest path safely underneath `base_dir`,
+/// rejecting absolute paths and `..` parent traversals.
+fn resolve_local_path(url_or_path: &str, base_dir: Option<&str>) -> Result<PathBuf, RegistryError> {
+    let Some(base) = base_dir else {
+        return Ok(PathBuf::from(url_or_path));
+    };
+    let rel = Path::new(url_or_path);
+    if rel.is_absolute() {
+        return Err(RegistryError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("manifest path must be relative to registry directory: {url_or_path}"),
+        )));
+    }
+    let mut joined = PathBuf::from(base);
+    for component in rel.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => joined.push(part),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(RegistryError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("manifest path cannot escape registry directory: {url_or_path}"),
+                )));
+            }
+        }
+    }
+    Ok(joined)
 }
 
 async fn fetch_content(
     url_or_path: &str,
     base_url_or_dir: Option<&str>,
 ) -> Result<(String, String), RegistryError> {
-    let is_http = |s: &str| s.starts_with("http://") || s.starts_with("https://");
+    let use_http = is_http(url_or_path) || base_url_or_dir.is_some_and(is_http);
 
-    let http_url = if is_http(url_or_path) {
-        Some(url_or_path.to_string())
+    if use_http {
+        let url = resolve_http_url(url_or_path, base_url_or_dir)?;
+        let client = http_client()?;
+
+        let text = client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|e| RegistryError::Network(e.to_string()))?
+            .error_for_status()
+            .map_err(|e| RegistryError::Network(e.to_string()))?
+            .text()
+            .await
+            .map_err(|e| RegistryError::Network(e.to_string()))?;
+
+        Ok((text, url.to_string()))
     } else {
-        base_url_or_dir
-            .filter(|s| is_http(s))
-            .map(|base| format!("{}/{}", base, url_or_path.trim_start_matches("./")))
-    };
-
-    if let Some(url) = http_url {
-        {
-            let client = utils::http::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .map_err(|e| RegistryError::Network(e.to_string()))?;
-
-            let text = client
-                .get(&url)
-                .send()
-                .await
-                .map_err(|e| RegistryError::Network(e.to_string()))?
-                .error_for_status()
-                .map_err(|e| RegistryError::Network(e.to_string()))?
-                .text()
-                .await
-                .map_err(|e| RegistryError::Network(e.to_string()))?;
-
-            let new_base = if let Some(idx) = url.rfind('/') {
-                url[..idx].to_string()
-            } else {
-                url
-            };
-
-            Ok((text, new_base))
-        }
-    } else {
-        let path = if let Some(base) = base_url_or_dir {
-            let mut p = PathBuf::from(base);
-            p.push(url_or_path.trim_start_matches("./"));
-            p
-        } else {
-            PathBuf::from(url_or_path)
-        };
-
-        let text = std::fs::read_to_string(&path)?;
+        let path = resolve_local_path(url_or_path, base_url_or_dir)?;
+        let text = tokio::fs::read_to_string(&path).await?;
         let parent = path
             .parent()
             .unwrap_or(Path::new(""))
@@ -173,10 +230,21 @@ impl StationRegistry {
             return Err(RegistryError::InvalidIndex(e));
         }
 
+        let fetched = stream::iter(index.stations.into_iter().map(|station_ref| {
+            let base = base_url_or_dir.clone();
+            async move {
+                let res = fetch_content(&station_ref.manifest_url, Some(&base)).await;
+                (station_ref, res)
+            }
+        }))
+        .buffered(MANIFEST_FETCH_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+
         let mut station_errors = Vec::new();
 
-        for station_ref in index.stations {
-            match fetch_content(&station_ref.manifest_url, Some(&base_url_or_dir)).await {
+        for (station_ref, res) in fetched {
+            match res {
                 Ok((manifest_content, _)) => {
                     match serde_json::from_str::<StationManifest>(&manifest_content) {
                         Ok(manifest) => {
@@ -268,6 +336,45 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    #[test]
+    fn resolves_relative_http_urls_including_pathless_origins() {
+        assert_eq!(
+            resolve_http_url("./stations/a.json", Some("https://example.com"))
+                .unwrap()
+                .as_str(),
+            "https://example.com/stations/a.json"
+        );
+        assert_eq!(
+            resolve_http_url(
+                "./stations/a.json",
+                Some("https://example.com/reg/index.json")
+            )
+            .unwrap()
+            .as_str(),
+            "https://example.com/reg/stations/a.json"
+        );
+        assert_eq!(
+            resolve_http_url(
+                "https://cdn.example.com/b.json",
+                Some("https://example.com")
+            )
+            .unwrap()
+            .as_str(),
+            "https://cdn.example.com/b.json"
+        );
+    }
+
+    #[test]
+    fn local_manifest_path_rejects_traversal_and_absolute_paths() {
+        assert!(resolve_local_path("../secret.json", Some("/tmp/reg")).is_err());
+        assert!(resolve_local_path("sub/../../secret.json", Some("/tmp/reg")).is_err());
+        assert!(resolve_local_path("/etc/passwd", Some("/tmp/reg")).is_err());
+        assert_eq!(
+            resolve_local_path("./stations/a.json", Some("/tmp/reg")).unwrap(),
+            PathBuf::from("/tmp/reg/stations/a.json")
+        );
+    }
+
     #[tokio::test]
     async fn test_import_local_registry() {
         let dir = tempdir().unwrap();
@@ -310,6 +417,41 @@ mod tests {
 
         assert_eq!(registry.stations.len(), 1);
         assert!(registry.get("test_station").is_some());
+    }
+
+    #[tokio::test]
+    async fn local_registry_rejects_parent_traversal_manifest() {
+        let outer = tempdir().unwrap();
+        let inner = outer.path().join("reg");
+        fs::create_dir_all(&inner).unwrap();
+        let secret_manifest = outer.path().join("outside.json");
+        let index_path = inner.join("index.json");
+
+        fs::write(
+            &secret_manifest,
+            r#"{
+                "schema_version": "1.0",
+                "id": "outside",
+                "name": "Outside",
+                "description": "desc",
+                "streams": [{ "id": "main", "name": "Main", "url": "https://example.com/s" }]
+            }"#,
+        )
+        .unwrap();
+        fs::write(
+            &index_path,
+            r#"{
+                "registry_name": "Test",
+                "description": "Test",
+                "stations": [{ "id": "outside", "manifest_url": "../outside.json" }]
+            }"#,
+        )
+        .unwrap();
+
+        let mut registry = StationRegistry::new();
+        let err = registry.import_registry(index_path.to_str().unwrap()).await;
+        assert!(err.is_err());
+        assert!(registry.get("outside").is_none());
     }
 
     #[test]

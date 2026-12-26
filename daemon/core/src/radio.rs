@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use api::{ApiError, ArtworkTarget, ErrorCode, RadioOrigin, RadioStationInfo, RadioStreamInfo};
 use radio::manifest::{MetadataSourceDef, SOURCE_STATION_PREFIX, StationManifest, StreamDef};
@@ -12,6 +13,54 @@ use tokio::sync::{RwLock, watch};
 use crate::config_service::ConfigService;
 use crate::library::LibraryService;
 use crate::session::SessionHandle;
+
+/// Re-query the active source's station list periodically so server-side
+/// additions, removals, or stream URL edits appear without a restart.
+const SOURCE_STATIONS_TTL: Duration = Duration::from_secs(60);
+
+/// Connection fields of the active server that affect its station listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveServerKey {
+    service: config::MusicService,
+    service_id: String,
+    url: String,
+    user_id: Option<String>,
+    access_token: Option<String>,
+    account: Option<String>,
+    folders: Vec<String>,
+}
+
+/// Fingerprint of the active source and its backend connection config so
+/// in-place edits (e.g. changing a server URL or credentials) invalidate cached
+/// stations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveSourceKey {
+    source: config::Source,
+    server: Option<ActiveServerKey>,
+}
+
+impl ActiveSourceKey {
+    fn from_sources(sources: &server::sources::Sources) -> Self {
+        let folders = sources
+            .active
+            .server_id()
+            .map(|id| sources.folders_for(id))
+            .unwrap_or_default();
+        let server = sources.server.as_ref().map(|server| ActiveServerKey {
+            service: server.service,
+            service_id: server.service_id().to_string(),
+            url: server.url.clone(),
+            user_id: server.user_id.clone(),
+            access_token: server.access_token.clone(),
+            account: server.account.clone(),
+            folders,
+        });
+        Self {
+            source: sources.active.clone(),
+            server,
+        }
+    }
+}
 
 pub struct RadioService {
     registry: RwLock<StationRegistry>,
@@ -23,6 +72,16 @@ pub struct RadioService {
     imports_held: std::sync::atomic::AtomicBool,
     /// The ids of the active source's stations now in the registry.
     from_source: Mutex<HashSet<String>>,
+    /// Station ids pinned in the database, tracked separately from curated
+    /// registry membership so unpinning never corrupts `runtime_ids`.
+    db_pinned: Mutex<HashSet<String>>,
+    /// Which `(active_source_config, offline_reads, fetched_at)` the cached
+    /// source stations reflect, so `stations()` avoids hitting the network on
+    /// every read while still expiring periodically.
+    source_cache_key: Mutex<Option<(ActiveSourceKey, bool, Instant)>>,
+    /// Serializes source-station check/fetch/adopt so concurrent reads cannot
+    /// race a failed listing over a newer successful one.
+    source_fetch_lock: tokio::sync::Mutex<()>,
 }
 
 /// Whether `station_id` names one of the active source's own stations.
@@ -72,21 +131,26 @@ fn source_manifest(
 /// What one source listed.
 struct SourceListing {
     source: config::Source,
+    source_key: ActiveSourceKey,
+    offline: bool,
     stations: Vec<StationManifest>,
+    /// False when fetching failed transiently, so the next `stations()` retries.
+    cacheable: bool,
 }
 
 /// Replace the source stations `held` in `registry` with `listed`, unless
-/// another source became active while it was fetched: the call after the
-/// switch lists that one.
+/// another source (or updated backend config) became active while it was
+/// fetched: the call after the switch lists that one.
 fn swap_source_stations(
     registry: &mut StationRegistry,
     held: &mut HashSet<String>,
     listed: SourceListing,
-    active: &config::Source,
-) {
-    if listed.source != *active {
-        return;
+    active: &ActiveSourceKey,
+) -> bool {
+    if listed.source_key != *active {
+        return false;
     }
+    let cacheable = listed.cacheable;
     let listed = listed.stations;
     for id in held.drain() {
         registry.remove(&id);
@@ -95,6 +159,41 @@ fn swap_source_stations(
         held.insert(manifest.id.clone());
         registry.insert_manifest(manifest);
     }
+    cacheable
+}
+
+/// Preserve runtime search results and active-source stations across a
+/// registry rebuild so `reload()` / `pin()` never wipes them or desyncs
+/// `from_source`. When `keep_source_stations` is false (e.g. after an in-place
+/// server URL edit invalidated the cached listing), stale source stations are
+/// dropped so fresh plays never reuse an obsolete stream URL.
+fn preserve_runtime_stations(
+    previous: &StationRegistry,
+    next: &mut StationRegistry,
+    from_source_ids: &mut HashSet<String>,
+    active: &config::Source,
+    keep_source_stations: bool,
+) {
+    if !keep_source_stations {
+        from_source_ids.clear();
+    } else {
+        from_source_ids.retain(|id| plays_under(id, active));
+    }
+    for station in previous.all_stations() {
+        if previous.is_registry_station(&station.id) {
+            continue;
+        }
+        if next.get(&station.id).is_some() {
+            from_source_ids.remove(&station.id);
+            continue;
+        }
+        if from_source(&station.id) && (!keep_source_stations || !plays_under(&station.id, active))
+        {
+            continue;
+        }
+        next.insert_manifest(station.clone());
+    }
+    from_source_ids.retain(|id| next.get(id).is_some());
 }
 
 /// A station's own picture, where its metadata carries one.
@@ -145,12 +244,16 @@ impl RadioService {
             session,
             imports_held: std::sync::atomic::AtomicBool::new(false),
             from_source: Mutex::default(),
+            db_pinned: Mutex::default(),
+            source_cache_key: Mutex::default(),
+            source_fetch_lock: tokio::sync::Mutex::new(()),
         })
     }
 
     /// Rebuild the registry from the configured sources. Called at boot and
     /// whenever the registry list or the pins change, so a settings toggle
-    /// takes effect without a restart.
+    /// takes effect without a restart. Preserves runtime search results and
+    /// active-source stations across rebuilds.
     pub async fn reload(&self) -> Result<(), ApiError> {
         let registries = self.config.snapshot().await.integrations.radio_registries;
         let pins =
@@ -158,6 +261,7 @@ impl RadioService {
                 ApiError::internal(format!("pinned stations unreadable: {error}"))
             })?;
         let mut registry = StationRegistry::new();
+        let mut new_db_pinned = HashSet::new();
         let offline = self.session.offline().offline_mode();
         self.imports_held
             .store(offline, std::sync::atomic::Ordering::SeqCst);
@@ -167,23 +271,35 @@ impl RadioService {
             }
         }
         for json in &pins {
-            match serde_json::from_str(json) {
-                Ok(manifest) => registry.pin_manifest(manifest),
+            match serde_json::from_str::<StationManifest>(json) {
+                Ok(manifest) => {
+                    new_db_pinned.insert(manifest.id.clone());
+                    registry.pin_manifest(manifest);
+                }
                 Err(error) => tracing::warn!(%error, "pinned radio station is invalid"),
             }
         }
-        self.publish(registry).await;
+        self.publish_reloaded(registry, new_db_pinned).await;
+        // Clear the source-stations cache so an explicit reload also refreshes
+        // server-provided stations on the next read.
+        *self
+            .source_cache_key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         Ok(())
     }
 
     /// Rebuild whenever the configured registries change, so a settings toggle
-    /// takes effect without a restart. Pins trigger their own reload through `pin`,
-    /// so `registry_key` ignores them.
+    /// takes effect without a restart. Also invalidates cached source stations
+    /// when the active source changes.
     pub fn watch_config(self: &Arc<Self>, mut config: watch::Receiver<config::Settings>) {
         let service = self.clone();
         let mut events = self.session.subscribe();
+        let mut sources = self.session.sources_watch();
+        let mut sources_open = true;
         tokio::spawn(async move {
             let mut current = registry_key(&config.borrow());
+            let mut current_source = ActiveSourceKey::from_sources(&sources.borrow());
             loop {
                 tokio::select! {
                     changed = config.changed() => {
@@ -195,6 +311,37 @@ impl RadioService {
                             continue;
                         }
                         current = next;
+                    }
+                    changed = sources.changed(), if sources_open => {
+                        if changed.is_err() {
+                            sources_open = false;
+                            continue;
+                        }
+                        let next_source = ActiveSourceKey::from_sources(&sources.borrow());
+                        if next_source != current_source {
+                            current_source = next_source;
+                            *service
+                                .source_cache_key
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner) = None;
+                            // Drop stale source-station manifests immediately so
+                            // an in-place URL/config edit cannot leave old URLs
+                            // playable in the live registry.
+                            let mut registry = service.registry.write().await;
+                            let mut held = service
+                                .from_source
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner);
+                            for id in held.drain() {
+                                registry.remove(&id);
+                            }
+                            drop(held);
+                            let snapshot = Arc::new(registry.clone());
+                            drop(registry);
+                            service.library.set_station_registry(snapshot);
+                            service.session.invalidate(api::Table::Stations);
+                        }
+                        continue;
                     }
                     event = events.recv() => match event {
                         // The imports offline mode held back are fetched once it ends.
@@ -212,19 +359,57 @@ impl RadioService {
         });
     }
 
-    /// Share the registry with whatever resolves a stream at play time.
-    async fn publish(&self, registry: StationRegistry) {
-        let snapshot = Arc::new(registry.clone());
-        *self.registry.write().await = registry;
+    /// Share the rebuilt registry with whatever resolves a stream at play time,
+    /// preserving any runtime search results and active-source stations.
+    async fn publish_reloaded(
+        &self,
+        mut registry: StationRegistry,
+        new_db_pinned: HashSet<String>,
+    ) {
+        let sources = self.session.sources();
+        let active = sources.active.clone();
+        let active_key = ActiveSourceKey::from_sources(&sources);
+        let keep_source_stations = self
+            .source_cache_key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(key, _, _)| *key == active_key);
+        let snapshot = {
+            let mut guard = self.registry.write().await;
+            let mut held = self
+                .from_source
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            preserve_runtime_stations(
+                &guard,
+                &mut registry,
+                &mut held,
+                &active,
+                keep_source_stations,
+            );
+            drop(held);
+            *self
+                .db_pinned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = new_db_pinned;
+            let snapshot = Arc::new(registry.clone());
+            *guard = registry;
+            snapshot
+        };
         self.library.set_station_registry(snapshot);
         self.session.invalidate(api::Table::Stations);
     }
 
     pub async fn stations(&self) -> Vec<RadioStationInfo> {
-        self.adopt_source_stations().await;
+        self.adopt_source_stations_if_needed().await;
         let registry = self.registry.read().await;
         let from_source = self
             .from_source
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let db_pinned = self
+            .db_pinned
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         registry
@@ -233,7 +418,8 @@ impl RadioService {
             .map(|station| match from_source.contains(&station.id) {
                 true => station_info(station, false, RadioOrigin::Source),
                 false => {
-                    let pinned = registry.is_registry_station(&station.id);
+                    let pinned = db_pinned.contains(&station.id)
+                        || registry.is_registry_station(&station.id);
                     station_info(station, pinned, RadioOrigin::Registry)
                 }
             })
@@ -243,11 +429,16 @@ impl RadioService {
     /// What the active source lists; a source without stations, one offline or one failing lists none.
     async fn source_stations(&self) -> SourceListing {
         let sources = self.session.sources();
+        let source_key = ActiveSourceKey::from_sources(&sources);
+        let offline = self.library.offline_reads();
         let mut listing = SourceListing {
             source: sources.active.clone(),
+            source_key,
+            offline,
             stations: Vec::new(),
+            cacheable: true,
         };
-        if self.library.offline_reads() {
+        if offline {
             return listing;
         }
         let source = server::source::active(self.db.clone(), &sources);
@@ -261,26 +452,62 @@ impl RadioService {
                     .map(|station| source_manifest(station, &listing.source))
                     .collect();
             }
-            Err(error) => tracing::warn!(%error, "the source's radio stations are unavailable"),
+            Err(error) => {
+                listing.cacheable = false;
+                tracing::warn!(%error, "the source's radio stations are unavailable");
+            }
         }
         listing
     }
 
-    /// Swap the registry's source stations for the active source's now, so playing one by id works.
-    async fn adopt_source_stations(&self) {
+    /// Fetch and adopt the active source's stations only when the active source
+    /// config, offline state, or TTL expired since the last successful fetch.
+    async fn adopt_source_stations_if_needed(&self) {
+        let _fetch_guard = self.source_fetch_lock.lock().await;
+        let desired_key = (
+            ActiveSourceKey::from_sources(&self.session.sources()),
+            self.library.offline_reads(),
+        );
+        {
+            let cached = self
+                .source_cache_key
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some((key, offline, fetched_at)) = cached.as_ref()
+                && *key == desired_key.0
+                && *offline == desired_key.1
+                && fetched_at.elapsed() < SOURCE_STATIONS_TTL
+            {
+                return;
+            }
+        }
         let listed = self.source_stations().await;
+        let listed_key = listed.source_key.clone();
+        let listed_offline = listed.offline;
         let mut registry = self.registry.write().await;
         let mut held = self
             .from_source
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        swap_source_stations(
-            &mut registry,
-            &mut held,
-            listed,
-            &self.session.sources().active,
-        );
+        let active_key = ActiveSourceKey::from_sources(&self.session.sources());
+        let active_offline = self.library.offline_reads();
+        let cacheable = swap_source_stations(&mut registry, &mut held, listed, &active_key);
         drop(held);
+        let mut cache_slot = self
+            .source_cache_key
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cacheable
+            && listed_key == desired_key.0
+            && listed_offline == desired_key.1
+            && active_key == desired_key.0
+            && active_offline == desired_key.1
+        {
+            *cache_slot = Some((desired_key.0, desired_key.1, Instant::now()));
+        } else {
+            *cache_slot = None;
+        }
+        drop(cache_slot);
         self.library
             .set_station_registry(Arc::new(registry.clone()));
     }
@@ -305,17 +532,23 @@ impl RadioService {
         .map_err(|error| ApiError::new(ErrorCode::SourceUnreachable, error.to_string()))?;
 
         let mut registry = self.registry.write().await;
+        let db_pinned = self
+            .db_pinned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut found = Vec::with_capacity(stations.len());
         for station in stations {
             let manifest = radio::browser::to_manifest(&station);
             let known = registry.get(&manifest.id).is_some();
-            let pinned = registry.is_registry_station(&manifest.id);
+            let pinned =
+                db_pinned.contains(&manifest.id) || registry.is_registry_station(&manifest.id);
             found.push(station_info(&manifest, pinned, RadioOrigin::Registry));
 
             if !known {
                 registry.insert_manifest(manifest);
             }
         }
+        drop(db_pinned);
         let snapshot = Arc::new(registry.clone());
         drop(registry);
         self.library.set_station_registry(snapshot);
@@ -336,31 +569,50 @@ impl RadioService {
 
     /// Pin a station, keeping its manifest so it survives a registry that stops listing it.
     pub async fn pin(&self, id: &str, pinned: bool) -> Result<(), ApiError> {
-        let manifest = self
-            .registry
-            .read()
-            .await
-            .get(id)
-            .cloned()
-            .ok_or_else(|| ApiError::not_found("no such radio station"))?;
-        manifest
-            .validate()
-            .map_err(|error| ApiError::invalid_input(error.to_string()))?;
-        let json = serde_json::to_string(&manifest)
-            .map_err(|error| ApiError::internal(error.to_string()))?;
+        let manifest = self.registry.read().await.get(id).cloned();
+        if pinned {
+            let manifest = manifest.ok_or_else(|| ApiError::not_found("no such radio station"))?;
+            manifest
+                .validate()
+                .map_err(|error| ApiError::invalid_input(error.to_string()))?;
+            let json = serde_json::to_string(&manifest)
+                .map_err(|error| ApiError::internal(error.to_string()))?;
+
+            self.db
+                .set_pinned_station(&manifest.id, Some(json.as_str()))
+                .await
+                .map_err(|error| ApiError::internal(format!("station pin failed: {error}")))?;
+            self.reload().await?;
+            return Ok(());
+        }
+
+        // Always allow removing an existing pin even if its saved manifest
+        // predates stricter URL validation rules (e.g. a legacy `wss://` stream).
+        let is_pinned = self
+            .db_pinned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(id);
+        if manifest.is_none() && !is_pinned {
+            return Err(ApiError::not_found("no such radio station"));
+        }
 
         self.db
-            .set_pinned_station(&manifest.id, pinned.then_some(json.as_str()))
+            .set_pinned_station(id, None)
             .await
             .map_err(|error| ApiError::internal(format!("station pin failed: {error}")))?;
         self.reload().await?;
-        if !pinned {
+        if let Some(manifest) = manifest {
             let mut registry = self.registry.write().await;
-            registry.insert_manifest(manifest);
-            let snapshot = Arc::new(registry.clone());
-            drop(registry);
-            self.library.set_station_registry(snapshot);
-            self.session.invalidate(api::Table::Stations);
+            // Only keep the unpinned manifest as a runtime insert when no curated
+            // registry still provides it; otherwise we would corrupt curated membership.
+            if registry.get(&manifest.id).is_none() {
+                registry.insert_manifest(manifest);
+                let snapshot = Arc::new(registry.clone());
+                drop(registry);
+                self.library.set_station_registry(snapshot);
+                self.session.invalidate(api::Table::Stations);
+            }
         }
         Ok(())
     }
@@ -382,18 +634,60 @@ fn registry_key(config: &config::Settings) -> String {
 mod tests {
     use super::*;
 
+    fn key(source: &config::Source, url: &str) -> ActiveSourceKey {
+        ActiveSourceKey {
+            source: source.clone(),
+            server: Some(ActiveServerKey {
+                service: config::MusicService::Subsonic,
+                service_id: "subsonic".to_string(),
+                url: url.to_string(),
+                user_id: None,
+                access_token: None,
+                account: None,
+                folders: Vec::new(),
+            }),
+        }
+    }
+
     fn listing(source: &config::Source, id: &str) -> SourceListing {
+        listing_for(source, "http://radio.test", id)
+    }
+
+    fn listing_for(source: &config::Source, url: &str, id: &str) -> SourceListing {
         SourceListing {
             source: source.clone(),
+            source_key: key(source, url),
+            offline: false,
             stations: vec![source_manifest(
                 server::source::RadioStation {
                     id: id.into(),
                     name: id.into(),
-                    stream_url: format!("http://radio.test/{id}"),
+                    stream_url: format!("{url}/{id}"),
                     homepage: None,
                 },
                 source,
             )],
+            cacheable: true,
+        }
+    }
+
+    fn dummy_manifest(id: &str) -> StationManifest {
+        StationManifest {
+            schema_version: "1.0".into(),
+            id: id.into(),
+            name: id.into(),
+            description: "desc".into(),
+            icon: "fa-solid fa-radio".into(),
+            tags: Vec::new(),
+            streams: vec![StreamDef {
+                id: "main".into(),
+                name: "Live".into(),
+                url: "https://radio.test/stream".into(),
+                codec: None,
+                bitrate: None,
+                icon: None,
+            }],
+            metadata: None,
         }
     }
 
@@ -416,8 +710,25 @@ mod tests {
         let mut held = HashSet::new();
 
         // The switch's own call lands first; the old source's slower answer after it.
-        swap_source_stations(&mut registry, &mut held, listing(&new, "n-1"), &new);
-        swap_source_stations(&mut registry, &mut held, listing(&old, "o-1"), &new);
+        assert!(swap_source_stations(
+            &mut registry,
+            &mut held,
+            listing(&new, "n-1"),
+            &key(&new, "http://radio.test")
+        ));
+        assert!(!swap_source_stations(
+            &mut registry,
+            &mut held,
+            listing(&old, "o-1"),
+            &key(&new, "http://radio.test")
+        ));
+        // An in-place URL edit on the same source ID rejects listings from the old URL.
+        assert!(!swap_source_stations(
+            &mut registry,
+            &mut held,
+            listing_for(&new, "http://old.radio.test", "stale-1"),
+            &key(&new, "http://radio.test")
+        ));
 
         let id = |raw: &str| format!("{}{raw}", owned_prefix(&new));
         assert!(registry.get(&id("n-1")).is_some(), "{held:?}");
@@ -427,6 +738,49 @@ mod tests {
                 .is_none(),
             "{held:?}"
         );
+    }
+
+    #[test]
+    fn preserve_runtime_stations_keeps_search_and_active_source_and_drops_stale_source() {
+        let active = config::Source::Server("nd".into());
+        let stale = config::Source::Server("old".into());
+        let mut previous = StationRegistry::new();
+        let mut held = HashSet::new();
+
+        // Curated station, runtime search station, active source station, and stale source station.
+        previous.pin_manifest(dummy_manifest("curated"));
+        previous.insert_manifest(dummy_manifest("browser-hit"));
+        swap_source_stations(
+            &mut previous,
+            &mut held,
+            listing(&active, "live"),
+            &key(&active, "http://radio.test"),
+        );
+        let stale_manifest = listing(&stale, "gone").stations.remove(0);
+        held.insert(stale_manifest.id.clone());
+        previous.insert_manifest(stale_manifest);
+
+        let mut next = StationRegistry::new();
+        next.pin_manifest(dummy_manifest("curated"));
+        preserve_runtime_stations(&previous, &mut next, &mut held, &active, true);
+
+        assert!(next.is_registry_station("curated"));
+        assert!(next.get("browser-hit").is_some());
+        assert!(!next.is_registry_station("browser-hit"));
+        let active_id = format!("{}live", owned_prefix(&active));
+        assert!(next.get(&active_id).is_some());
+        assert!(held.contains(&active_id));
+        let stale_id = format!("{}gone", owned_prefix(&stale));
+        assert!(next.get(&stale_id).is_none());
+        assert!(!held.contains(&stale_id));
+
+        // When keep_source_stations is false (config edited in place), source stations are dropped.
+        let mut after_edit = StationRegistry::new();
+        after_edit.pin_manifest(dummy_manifest("curated"));
+        preserve_runtime_stations(&previous, &mut after_edit, &mut held, &active, false);
+        assert!(after_edit.get("browser-hit").is_some());
+        assert!(after_edit.get(&active_id).is_none());
+        assert!(held.is_empty());
     }
 
     #[test]

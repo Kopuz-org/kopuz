@@ -8,8 +8,8 @@
 //! place, in any order.
 
 use std::io::{Error as IoError, ErrorKind, Read, Result as IoResult, Seek, SeekFrom};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::stream::stream_buffer::BufferProgressCallback;
@@ -31,11 +31,9 @@ const FILL_BATCH: usize = 32;
 
 const PREBUFFER_BYTES: usize = 256 * 1024;
 
-/// The tail of the file never blocks a read.
+/// Initial format probing reads the end of the file for trailing tags before
+/// playback starts; during that probe, reads in this tail don't block.
 const PROBE_TAIL_BYTES: usize = 8 * 1024;
-
-/// Poll interval while waiting on bytes, matching `StreamBuffer`'s sync side.
-const WAIT_POLL: Duration = Duration::from_millis(5);
 
 /// How long a read waits for the download to reach it before giving up. A stalled
 /// connection should surface as a playback error, not a wedged decoder thread.
@@ -133,12 +131,40 @@ impl State {
     }
 }
 
+struct Shared {
+    state: Mutex<State>,
+    changed: Condvar,
+    /// Where the decoder has read to, so the filler knows how far ahead it is.
+    read_pos: AtomicUsize,
+    /// Set when [`ProgressiveTrack`] is dropped, stopping the background filler
+    /// and releasing any CDM session it held.
+    cancelled: AtomicBool,
+}
+
+impl Shared {
+    fn cancel(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            self.cancelled.store(true, Ordering::Release);
+            s.cdm = None;
+            s.session = None;
+        } else {
+            self.cancelled.store(true, Ordering::Release);
+        }
+        self.changed.notify_all();
+    }
+}
+
 /// Feeds a [`ProgressiveTrack`] as the download arrives.
 pub struct ChunkSink {
-    state: Arc<Mutex<State>>,
+    shared: Arc<Shared>,
 }
 
 impl ChunkSink {
+    /// True once the owning [`ProgressiveTrack`] has been dropped.
+    pub fn is_cancelled(&self) -> bool {
+        self.shared.cancelled.load(Ordering::Acquire)
+    }
+
     /// Append one chunk of the response body.
     ///
     /// A memcpy under a short lock and nothing else. Re-walking the fragment index
@@ -146,41 +172,64 @@ impl ChunkSink {
     /// runs on a tokio worker, and parsing megabytes there stalls every other
     /// future on that worker, the licence request among them.
     pub fn push(&self, chunk: &[u8]) {
-        let Ok(mut s) = self.state.lock() else { return };
+        if self.is_cancelled() {
+            return;
+        }
+        let Ok(mut s) = self.shared.state.lock() else {
+            return;
+        };
         let at = s.downloaded;
         let end = (at + chunk.len()).min(s.buf.len());
         if end > at {
             s.buf[at..end].copy_from_slice(&chunk[..end - at]);
             s.downloaded = end;
+            drop(s);
+            self.shared.changed.notify_all();
         }
     }
 
     /// The body finished. A final re-walk picks up the last fragment.
     pub fn finish(&self) {
-        let Ok(mut s) = self.state.lock() else { return };
+        let Ok(mut s) = self.shared.state.lock() else {
+            return;
+        };
         s.reindex();
         s.complete = true;
         if s.downloaded < s.buf.len() {
             let missing = s.buf.len() - s.downloaded;
             tracing::warn!("am.stream: download ended {missing} bytes short");
         }
+        drop(s);
+        self.shared.changed.notify_all();
     }
 
     pub fn fail(&self, message: String) {
-        let Ok(mut s) = self.state.lock() else { return };
+        let Ok(mut s) = self.shared.state.lock() else {
+            return;
+        };
         if s.error.is_none() {
             s.error = Some(message);
         }
         s.complete = true;
+        drop(s);
+        self.shared.changed.notify_all();
     }
 }
 
 pub struct ProgressiveTrack {
-    state: Arc<Mutex<State>>,
-    /// Where the decoder has read to, so the filler knows how far ahead it is.
-    read_pos: Arc<AtomicUsize>,
+    shared: Arc<Shared>,
     total: u64,
     pos: u64,
+    /// True once the reader has moved past the init segment, so subsequent
+    /// reads into the final [`PROBE_TAIL_BYTES`] wait for real data instead of
+    /// returning probe padding.
+    past_probing: bool,
+}
+
+impl Drop for ProgressiveTrack {
+    fn drop(&mut self) {
+        self.shared.cancel();
+    }
 }
 
 impl ProgressiveTrack {
@@ -190,28 +239,33 @@ impl ProgressiveTrack {
     /// decrypted until [`begin_decrypt`](Self::begin_decrypt) supplies the CDM,
     /// so the licence exchange can run while the body is arriving.
     pub fn streaming(total: u64) -> (Self, ChunkSink) {
-        let state = Arc::new(Mutex::new(State {
-            buf: vec![0u8; total as usize],
-            downloaded: 0,
-            complete: false,
-            layout: Fmp4Layout::default(),
-            indexed_at: 0,
-            enca_positions: Vec::new(),
-            patched: false,
-            decrypted: Vec::new(),
-            key_id: Vec::new(),
-            cdm: None,
-            session: None,
-            error: None,
-            fill_done: false,
-        }));
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State {
+                buf: vec![0u8; total as usize],
+                downloaded: 0,
+                complete: false,
+                layout: Fmp4Layout::default(),
+                indexed_at: 0,
+                enca_positions: Vec::new(),
+                patched: false,
+                decrypted: Vec::new(),
+                key_id: Vec::new(),
+                cdm: None,
+                session: None,
+                error: None,
+                fill_done: false,
+            }),
+            changed: Condvar::new(),
+            read_pos: AtomicUsize::new(0),
+            cancelled: AtomicBool::new(false),
+        });
         let track = Self {
-            state: state.clone(),
-            read_pos: Arc::new(AtomicUsize::new(0)),
+            shared: shared.clone(),
             total,
             pos: 0,
+            past_probing: false,
         };
-        (track, ChunkSink { state })
+        (track, ChunkSink { shared })
     }
 
     /// An already-decrypted track (a cache hit): every read is a memcpy.
@@ -219,25 +273,29 @@ impl ProgressiveTrack {
         let total = bytes.len() as u64;
         let downloaded = bytes.len();
         Self {
-            state: Arc::new(Mutex::new(State {
-                buf: bytes,
-                downloaded,
-                complete: true,
-                layout: Fmp4Layout::default(),
-                indexed_at: downloaded,
-                enca_positions: Vec::new(),
-                patched: true,
-                decrypted: Vec::new(),
-                key_id: Vec::new(),
-                cdm: None,
-                session: None,
-                error: None,
-
-                fill_done: true,
-            })),
-            read_pos: Arc::new(AtomicUsize::new(0)),
+            shared: Arc::new(Shared {
+                state: Mutex::new(State {
+                    buf: bytes,
+                    downloaded,
+                    complete: true,
+                    layout: Fmp4Layout::default(),
+                    indexed_at: downloaded,
+                    enca_positions: Vec::new(),
+                    patched: true,
+                    decrypted: Vec::new(),
+                    key_id: Vec::new(),
+                    cdm: None,
+                    session: None,
+                    error: None,
+                    fill_done: true,
+                }),
+                changed: Condvar::new(),
+                read_pos: AtomicUsize::new(0),
+                cancelled: AtomicBool::new(false),
+            }),
             total,
             pos: 0,
+            past_probing: true,
         }
     }
 
@@ -254,7 +312,11 @@ impl ProgressiveTrack {
     /// then park indefinitely. Parking the playhead at the end instead lets it
     /// run straight through.
     pub fn request_all(&self) {
-        self.read_pos.store(self.total as usize, Ordering::Relaxed);
+        let _guard = self.shared.state.lock();
+        self.shared
+            .read_pos
+            .store(self.total as usize, Ordering::Relaxed);
+        self.shared.changed.notify_all();
     }
 
     /// Block until the whole track is decrypted, then hand back the bytes.
@@ -263,25 +325,27 @@ impl ProgressiveTrack {
     /// a playhead that a download never moves. Blocking, so it belongs on a
     /// blocking thread rather than an async task.
     pub fn wait_until_decrypted(&self) -> Result<Vec<u8>, String> {
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| "decrypt state poisoned".to_string())?;
         loop {
-            {
-                let s = self
-                    .state
-                    .lock()
-                    .map_err(|_| "decrypt state poisoned".to_string())?;
-                if let Some(e) = &s.error {
-                    return Err(e.clone());
-                }
-                if s.fill_done {
-                    if let Some(reason) =
-                        shortfall(s.downloaded, s.buf.len(), s.complete, &s.decrypted)
-                    {
-                        return Err(reason);
-                    }
-                    return Ok(s.buf.clone());
-                }
+            if let Some(e) = &s.error {
+                return Err(e.clone());
             }
-            std::thread::sleep(WAIT_POLL);
+            if s.fill_done {
+                if let Some(reason) = shortfall(s.downloaded, s.buf.len(), s.complete, &s.decrypted)
+                {
+                    return Err(reason);
+                }
+                return Ok(s.buf.clone());
+            }
+            s = self
+                .shared
+                .changed
+                .wait(s)
+                .map_err(|_| "decrypt state poisoned".to_string())?;
         }
     }
 
@@ -301,6 +365,7 @@ impl ProgressiveTrack {
     ) -> Result<(), String> {
         {
             let mut s = self
+                .shared
                 .state
                 .lock()
                 .map_err(|_| "decrypt state poisoned".to_string())?;
@@ -309,15 +374,29 @@ impl ProgressiveTrack {
             s.key_id = key_id;
         }
 
-        let started = Instant::now();
-        let prebuffer_end = {
-            let init_end = self.wait_for_init()?;
-            (init_end + PREBUFFER_BYTES).min(self.total as usize)
+        let clear_drm = || {
+            if let Ok(mut s) = self.shared.state.lock() {
+                s.cdm = None;
+                s.session = None;
+            }
         };
-        self.wait_for(prebuffer_end)
-            .map_err(|e| format!("prebuffer: {e}"))?;
-        self.ensure_range(0, prebuffer_end)
-            .map_err(|e| format!("prebuffer: {e}"))?;
+
+        let started = Instant::now();
+        let prebuffer_end = match self.wait_for_init() {
+            Ok(init_end) => (init_end + PREBUFFER_BYTES).min(self.total as usize),
+            Err(e) => {
+                clear_drm();
+                return Err(e);
+            }
+        };
+        if let Err(e) = self.wait_for(prebuffer_end) {
+            clear_drm();
+            return Err(format!("prebuffer: {e}"));
+        }
+        if let Err(e) = self.ensure_range(0, prebuffer_end) {
+            clear_drm();
+            return Err(format!("prebuffer: {e}"));
+        }
         tracing::info!(
             "am.decrypt: prebuffered {} KiB in {:.2}s",
             PREBUFFER_BYTES / 1024,
@@ -328,13 +407,15 @@ impl ProgressiveTrack {
             p(0, prebuffer_end as u64, Some(self.total));
         }
 
-        let state = self.state.clone();
-        let read_pos = self.read_pos.clone();
+        let shared = self.shared.clone();
         let total = self.total;
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("am-decrypt".into())
-            .spawn(move || fill(state, read_pos, total, prebuffer_end, progress, on_complete))
-            .map_err(|e| format!("spawn decrypt worker: {e}"))?;
+            .spawn(move || fill(shared, total, prebuffer_end, progress, on_complete))
+        {
+            clear_drm();
+            return Err(format!("spawn decrypt worker: {e}"));
+        }
         Ok(())
     }
 
@@ -342,6 +423,7 @@ impl ProgressiveTrack {
     pub fn init_segment(&self) -> Result<Vec<u8>, String> {
         let end = self.wait_for_init()?;
         let s = self
+            .shared
             .state
             .lock()
             .map_err(|_| "decrypt state poisoned".to_string())?;
@@ -359,34 +441,39 @@ impl ProgressiveTrack {
     ) -> Result<Option<(cenc::EncryptedSample, Vec<u8>)>, String> {
         let mut deadline = Instant::now() + WAIT_TIMEOUT;
         let mut seen = 0;
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| "decrypt state poisoned".to_string())?;
         loop {
-            {
-                let mut s = self
-                    .state
-                    .lock()
-                    .map_err(|_| "decrypt state poisoned".to_string())?;
-                if let Some(e) = &s.error {
-                    return Err(e.clone());
-                }
-                if index >= s.layout.samples.len() {
-                    s.reindex();
-                }
-                if let Some(sample) = s.layout.samples.get(index) {
-                    let bytes = s.buf[sample.start..sample.end()].to_vec();
-                    return Ok(Some((sample.clone(), bytes)));
-                }
-                if s.complete {
-                    return Ok(None);
-                }
-                if s.downloaded != seen {
-                    seen = s.downloaded;
-                    deadline = Instant::now() + WAIT_TIMEOUT;
-                }
+            if let Some(e) = &s.error {
+                return Err(e.clone());
             }
-            if Instant::now() >= deadline {
+            if index >= s.layout.samples.len() {
+                s.reindex();
+            }
+            if let Some(sample) = s.layout.samples.get(index) {
+                let bytes = s.buf[sample.start..sample.end()].to_vec();
+                return Ok(Some((sample.clone(), bytes)));
+            }
+            if s.complete {
+                return Ok(None);
+            }
+            if s.downloaded != seen {
+                seen = s.downloaded;
+                deadline = Instant::now() + WAIT_TIMEOUT;
+            }
+            let now = Instant::now();
+            if now >= deadline {
                 return Err("the download stalled before the next fragment".to_string());
             }
-            std::thread::sleep(WAIT_POLL);
+            s = self
+                .shared
+                .changed
+                .wait_timeout(s, deadline - now)
+                .map_err(|_| "decrypt state poisoned".to_string())?
+                .0;
         }
     }
 
@@ -394,28 +481,33 @@ impl ProgressiveTrack {
     pub fn sample_count(&self) -> Result<usize, String> {
         let mut deadline = Instant::now() + WAIT_TIMEOUT;
         let mut seen = 0;
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| "decrypt state poisoned".to_string())?;
         loop {
-            {
-                let mut s = self
-                    .state
-                    .lock()
-                    .map_err(|_| "decrypt state poisoned".to_string())?;
-                if let Some(e) = &s.error {
-                    return Err(e.clone());
-                }
-                if s.complete {
-                    s.reindex();
-                    return Ok(s.layout.samples.len());
-                }
-                if s.downloaded != seen {
-                    seen = s.downloaded;
-                    deadline = Instant::now() + WAIT_TIMEOUT;
-                }
+            if let Some(e) = &s.error {
+                return Err(e.clone());
             }
-            if Instant::now() >= deadline {
+            if s.complete {
+                s.reindex();
+                return Ok(s.layout.samples.len());
+            }
+            if s.downloaded != seen {
+                seen = s.downloaded;
+                deadline = Instant::now() + WAIT_TIMEOUT;
+            }
+            let now = Instant::now();
+            if now >= deadline {
                 return Err("the download stalled before it finished".to_string());
             }
-            std::thread::sleep(WAIT_POLL);
+            s = self
+                .shared
+                .changed
+                .wait_timeout(s, deadline - now)
+                .map_err(|_| "decrypt state poisoned".to_string())?
+                .0;
         }
     }
 
@@ -423,65 +515,79 @@ impl ProgressiveTrack {
     fn wait_for_init(&self) -> Result<usize, String> {
         let mut deadline = Instant::now() + WAIT_TIMEOUT;
         let mut seen = 0;
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| "decrypt state poisoned".to_string())?;
         loop {
-            {
-                let mut s = self
-                    .state
-                    .lock()
-                    .map_err(|_| "decrypt state poisoned".to_string())?;
-                if let Some(e) = &s.error {
-                    return Err(e.clone());
-                }
-                s.reindex();
-                if s.layout.init_end > 0 {
-                    return Ok(s.layout.init_end);
-                }
-                if s.complete {
-                    return Err("no moov in the downloaded track".to_string());
-                }
-                if s.downloaded != seen {
-                    seen = s.downloaded;
-                    deadline = Instant::now() + WAIT_TIMEOUT;
-                }
+            if let Some(e) = &s.error {
+                return Err(e.clone());
             }
-            if Instant::now() >= deadline {
+            s.reindex();
+            if s.layout.init_end > 0 {
+                return Ok(s.layout.init_end);
+            }
+            if s.complete {
+                return Err("no moov in the downloaded track".to_string());
+            }
+            if s.downloaded != seen {
+                seen = s.downloaded;
+                deadline = Instant::now() + WAIT_TIMEOUT;
+            }
+            let now = Instant::now();
+            if now >= deadline {
                 return Err("timed out waiting for the init segment".to_string());
             }
-            std::thread::sleep(WAIT_POLL);
+            s = self
+                .shared
+                .changed
+                .wait_timeout(s, deadline - now)
+                .map_err(|_| "decrypt state poisoned".to_string())?
+                .0;
         }
     }
 
     /// Block until `want` bytes are indexed, the download ends, or it stalls.
     fn wait_for(&self, want: usize) -> IoResult<()> {
-        let deadline = Instant::now() + WAIT_TIMEOUT;
+        let mut deadline = Instant::now() + WAIT_TIMEOUT;
+        let mut seen = 0;
+        let mut s = self
+            .shared
+            .state
+            .lock()
+            .map_err(|_| IoError::other("decrypt state poisoned"))?;
         loop {
-            {
-                let mut s = self
-                    .state
-                    .lock()
-                    .map_err(|_| IoError::other("decrypt state poisoned"))?;
-                if let Some(e) = &s.error {
-                    return Err(IoError::other(e.clone()));
-                }
-                if s.frontier() >= want {
-                    return Ok(());
-                }
-                s.reindex();
-                if s.frontier() >= want {
-                    return Ok(());
-                }
-
-                if s.complete {
-                    return Ok(());
-                }
+            if let Some(e) = &s.error {
+                return Err(IoError::other(e.clone()));
             }
-            if Instant::now() >= deadline {
+            if s.frontier() >= want {
+                return Ok(());
+            }
+            s.reindex();
+            if s.frontier() >= want {
+                return Ok(());
+            }
+            if s.complete {
+                return Ok(());
+            }
+            if s.downloaded != seen {
+                seen = s.downloaded;
+                deadline = Instant::now() + WAIT_TIMEOUT;
+            }
+            let now = Instant::now();
+            if now >= deadline {
                 return Err(IoError::new(
                     ErrorKind::TimedOut,
                     "the download stalled before reaching the bytes being read",
                 ));
             }
-            std::thread::sleep(WAIT_POLL);
+            s = self
+                .shared
+                .changed
+                .wait_timeout(s, deadline - now)
+                .map_err(|_| IoError::other("decrypt state poisoned"))?
+                .0;
         }
     }
 
@@ -491,6 +597,7 @@ impl ProgressiveTrack {
     /// are already cleartext and cost nothing.
     fn ensure_range(&self, start: usize, end: usize) -> IoResult<()> {
         let mut s = self
+            .shared
             .state
             .lock()
             .map_err(|_| IoError::other("decrypt state poisoned"))?;
@@ -569,76 +676,99 @@ fn shortfall(
     None
 }
 
-/// Marks the fill finished however it ends.
+/// Marks the fill finished and releases DRM handles however it ends.
 ///
-/// [`fill`] returns early on a poisoned lock, a decrypt error, and a fragment
-/// timeout. A downloader blocked in
-/// [`wait_until_decrypted`](ProgressiveTrack::wait_until_decrypted) has to be
-/// released on those paths too, and a guard covers them without every `return`
-/// having to remember.
-struct FillGuard(Arc<Mutex<State>>);
+/// [`fill`] returns early on cancellation, a poisoned lock, a decrypt error,
+/// and a fragment timeout. Both the CDM session and any downloader blocked in
+/// [`wait_until_decrypted`](ProgressiveTrack::wait_until_decrypted) must be
+/// released on every exit path.
+struct FillGuard(Arc<Shared>);
 
 impl Drop for FillGuard {
     fn drop(&mut self) {
-        if let Ok(mut s) = self.0.lock() {
+        if let Ok(mut s) = self.0.state.lock() {
+            s.cdm = None;
+            s.session = None;
             s.fill_done = true;
         }
+        self.0.changed.notify_all();
     }
 }
 
 /// Decrypt every sample in order, waiting for fragments that haven't arrived.
 fn fill(
-    state: Arc<Mutex<State>>,
-    read_pos: Arc<AtomicUsize>,
+    shared: Arc<Shared>,
     total: u64,
     prebuffer_end: usize,
     progress: Option<BufferProgressCallback>,
     on_complete: impl FnOnce(Vec<u8>),
 ) {
-    let _done = FillGuard(state.clone());
+    let _done = FillGuard(shared.clone());
     let mut reported = prebuffer_end;
     let mut index = 0usize;
-    let mut stalled_since: Option<Instant> = None;
 
     loop {
         let next = {
-            let Ok(mut s) = state.lock() else { return };
-            if s.error.is_some() {
+            let Ok(mut s) = shared.state.lock() else {
                 return;
-            }
-            if index >= s.layout.samples.len() {
-                s.reindex();
-            }
-            match s.layout.samples.get(index) {
-                Some(sample) => Some((sample.start, sample.end())),
-                None if s.complete => None,
-                None => {
-                    drop(s);
-                    match stalled_since {
-                        Some(since) if since.elapsed() > WAIT_TIMEOUT => {
+            };
+            let mut stalled_since: Option<Instant> = None;
+            let mut seen = s.downloaded;
+            loop {
+                if shared.cancelled.load(Ordering::Acquire) || s.error.is_some() {
+                    return;
+                }
+                if index >= s.layout.samples.len() {
+                    s.reindex();
+                }
+                match s.layout.samples.get(index) {
+                    Some(sample) => break Some((sample.start, sample.end())),
+                    None if s.complete => break None,
+                    None => {
+                        if s.downloaded != seen {
+                            seen = s.downloaded;
+                            stalled_since = Some(Instant::now());
+                        }
+                        let deadline =
+                            *stalled_since.get_or_insert_with(Instant::now) + WAIT_TIMEOUT;
+                        let now = Instant::now();
+                        if now >= deadline {
                             tracing::warn!("am.decrypt: gave up waiting for more fragments");
                             return;
                         }
-                        Some(_) => {}
-                        None => stalled_since = Some(Instant::now()),
+                        let Ok((guard, _)) = shared.changed.wait_timeout(s, deadline - now) else {
+                            return;
+                        };
+                        s = guard;
                     }
-                    std::thread::sleep(WAIT_POLL);
-                    continue;
                 }
             }
         };
         let Some((sample_start, sample_end)) = next else {
             break;
         };
-        stalled_since = None;
 
-        while sample_start > read_pos.load(Ordering::Relaxed) + LOOKAHEAD_BYTES {
-            std::thread::sleep(Duration::from_millis(100));
+        {
+            let Ok(mut s) = shared.state.lock() else {
+                return;
+            };
+            while !shared.cancelled.load(Ordering::Acquire)
+                && s.error.is_none()
+                && sample_start > shared.read_pos.load(Ordering::Relaxed) + LOOKAHEAD_BYTES
+            {
+                let Ok(guard) = shared.changed.wait(s) else {
+                    return;
+                };
+                s = guard;
+            }
+            if shared.cancelled.load(Ordering::Acquire) || s.error.is_some() {
+                return;
+            }
         }
         if index.is_multiple_of(FILL_BATCH) {
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::yield_now();
         }
-        if let Err(e) = ensure_decrypted(&state, index) {
+        if let Err(e) = ensure_decrypted(&shared, index) {
             tracing::warn!("am.decrypt: background fill stopped: {e}");
             return;
         }
@@ -651,6 +781,10 @@ fn fill(
         index += 1;
     }
 
+    if shared.cancelled.load(Ordering::Acquire) {
+        return;
+    }
+
     if let Some(p) = &progress
         && reported < total as usize
     {
@@ -658,8 +792,12 @@ fn fill(
     }
 
     let finished = {
-        let Ok(mut s) = state.lock() else { return };
-
+        let Ok(mut s) = shared.state.lock() else {
+            return;
+        };
+        if shared.cancelled.load(Ordering::Acquire) {
+            return;
+        }
         s.cdm = None;
         s.session = None;
         let whole = s.downloaded == s.buf.len();
@@ -672,11 +810,15 @@ fn fill(
 }
 
 /// Decrypt sample `index` unless it already is. Idempotent and exactly-once.
-fn ensure_decrypted(state: &Mutex<State>, index: usize) -> Result<(), String> {
-    let mut s = state
+fn ensure_decrypted(shared: &Shared, index: usize) -> Result<(), String> {
+    let mut s = shared
+        .state
         .lock()
         .map_err(|_| "decrypt state poisoned".to_string())?;
 
+    if shared.cancelled.load(Ordering::Acquire) {
+        return Ok(());
+    }
     if let Some(e) = &s.error {
         return Err(e.clone());
     }
@@ -720,20 +862,33 @@ impl Read for ProgressiveTrack {
         let end = (start + out.len()).min(self.total as usize);
 
         let tail_begins = (self.total as usize).saturating_sub(PROBE_TAIL_BYTES);
-        if start < tail_begins {
+        if self.past_probing {
+            self.wait_for(end)?;
+        } else if start < tail_begins {
             self.wait_for(end.min(tail_begins))?;
         }
         self.ensure_range(start, end)?;
 
         let s = self
+            .shared
             .state
             .lock()
             .map_err(|_| IoError::other("decrypt state poisoned"))?;
         let n = end - start;
         out[..n].copy_from_slice(&s.buf[start..end]);
-        drop(s);
+        if !self.past_probing
+            && start < tail_begins
+            && s.layout.init_end > 0
+            && end >= s.layout.init_end
+        {
+            self.past_probing = true;
+        }
         self.pos += n as u64;
-        self.read_pos.store(self.pos as usize, Ordering::Relaxed);
+        self.shared
+            .read_pos
+            .store(self.pos as usize, Ordering::Relaxed);
+        drop(s);
+        self.shared.changed.notify_all();
         Ok(n)
     }
 }
@@ -821,14 +976,14 @@ mod tests {
         sink.push(&[1, 2, 3]);
         sink.push(&[4, 5]);
         {
-            let s = track.state.lock().unwrap();
+            let s = track.shared.state.lock().unwrap();
             assert_eq!(s.downloaded, 5);
             assert_eq!(&s.buf[..5], &[1, 2, 3, 4, 5]);
             assert_eq!(&s.buf[5..], &[0; 5], "the rest is padding");
         }
 
         sink.push(&[9; 100]);
-        let s = track.state.lock().unwrap();
+        let s = track.shared.state.lock().unwrap();
         assert_eq!(s.downloaded, 10);
         assert_eq!(s.buf.len(), 10);
     }
@@ -925,7 +1080,7 @@ mod tests {
         let mut last_samples = 0usize;
         for chunk in bytes.chunks(64 * 1024) {
             sink.push(chunk);
-            let mut s = track.state.lock().unwrap();
+            let mut s = track.shared.state.lock().unwrap();
             s.reindex();
             let (frontier, samples, downloaded) =
                 (s.frontier(), s.layout.samples.len(), s.downloaded);
@@ -946,7 +1101,7 @@ mod tests {
         }
         sink.finish();
 
-        let s = track.state.lock().unwrap();
+        let s = track.shared.state.lock().unwrap();
         assert_eq!(s.downloaded, total);
         assert!(s.patched, "the init segment should end up relabelled");
         assert!(last_samples > 0, "no samples were ever indexed");
@@ -993,9 +1148,12 @@ mod tests {
     #[test]
     fn requesting_everything_moves_the_playhead_to_the_end() {
         let (track, _sink) = ProgressiveTrack::streaming(8 * 1024 * 1024);
-        assert_eq!(track.read_pos.load(Ordering::Relaxed), 0);
+        assert_eq!(track.shared.read_pos.load(Ordering::Relaxed), 0);
         track.request_all();
-        assert_eq!(track.read_pos.load(Ordering::Relaxed), 8 * 1024 * 1024);
+        assert_eq!(
+            track.shared.read_pos.load(Ordering::Relaxed),
+            8 * 1024 * 1024
+        );
     }
 
     /// The fill thread has three ways out — finished, decrypt error, and giving
@@ -1035,5 +1193,148 @@ mod tests {
         let partial =
             shortfall(1000, 1000, true, &[true, false, false]).expect("samples still encrypted");
         assert!(partial.contains("2 of 3"), "{partial}");
+    }
+
+    #[test]
+    fn dropping_track_cancels_lookahead_fill_promptly() {
+        let total = (LOOKAHEAD_BYTES + 64 * 1024) as u64;
+        let (track, sink) = ProgressiveTrack::streaming(total);
+        {
+            let mut s = track.shared.state.lock().unwrap();
+            s.downloaded = total as usize;
+            s.indexed_at = total as usize;
+            s.complete = true;
+            s.layout.samples.push(cenc::EncryptedSample {
+                start: LOOKAHEAD_BYTES + 1024,
+                len: 1024,
+                iv: [0; 16],
+                subs: Vec::new(),
+            });
+            s.decrypted.push(false);
+        }
+
+        let shared = track.shared.clone();
+        let completed = Arc::new(AtomicBool::new(false));
+        let completed_flag = completed.clone();
+        let worker = std::thread::spawn(move || {
+            fill(shared, total, 0, None, move |_| {
+                completed_flag.store(true, Ordering::SeqCst);
+            });
+        });
+
+        // Give the worker a moment to park on the lookahead condvar.
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!worker.is_finished(), "fill should be parked in lookahead");
+
+        let shared_check = track.shared.clone();
+        let started = Instant::now();
+        drop(track);
+        worker.join().expect("fill worker exited cleanly");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "fill took {:?} to notice Drop",
+            started.elapsed()
+        );
+        assert!(sink.is_cancelled());
+        assert!(shared_check.state.lock().unwrap().fill_done);
+        assert!(
+            !completed.load(Ordering::SeqCst),
+            "cancelled fill must not invoke on_complete"
+        );
+    }
+
+    #[test]
+    fn dropping_track_cancels_fragment_wait_promptly() {
+        let total = 1024 * 1024;
+        let (track, _sink) = ProgressiveTrack::streaming(total);
+        let shared = track.shared.clone();
+        let worker = std::thread::spawn(move || {
+            fill(shared, total, 0, None, |_| {});
+        });
+
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(
+            !worker.is_finished(),
+            "fill should be waiting for fragments"
+        );
+
+        let shared_check = track.shared.clone();
+        let started = Instant::now();
+        drop(track);
+        worker.join().expect("fill worker exited cleanly");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "fill took {:?} to cancel fragment wait",
+            started.elapsed()
+        );
+        assert!(shared_check.state.lock().unwrap().fill_done);
+    }
+
+    #[test]
+    fn tail_seek_waits_after_init_segment_is_read() {
+        let total = 64 * 1024;
+        let (mut track, sink) = ProgressiveTrack::streaming(total as u64);
+        sink.push(&vec![0x11; 4096]);
+        {
+            let mut s = track.shared.state.lock().unwrap();
+            s.layout.init_end = 1024;
+            s.indexed_at = s.downloaded;
+        }
+
+        // Before reading the init segment, a probe tail seek still returns immediately.
+        track.seek(SeekFrom::End(-160)).unwrap();
+        let mut probe = [0u8; 160];
+        let probe_start = Instant::now();
+        assert_eq!(track.read(&mut probe).unwrap(), 160);
+        assert!(probe_start.elapsed() < Duration::from_secs(1));
+        assert_eq!(probe, [0u8; 160]);
+
+        // Read through the init segment so playback moves past probing.
+        track.seek(SeekFrom::Start(0)).unwrap();
+        let mut init = [0u8; 1024];
+        assert_eq!(track.read(&mut init).unwrap(), 1024);
+        assert_eq!(init, [0x11; 1024]);
+
+        // Now seek into the final 8 KiB before the rest arrives: must wait for real bytes.
+        let feeder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            sink.push(&vec![0xAB; total - 4096]);
+            sink.finish();
+        });
+
+        track.seek(SeekFrom::End(-160)).unwrap();
+        let mut tail = [0u8; 160];
+        let started = Instant::now();
+        assert_eq!(track.read(&mut tail).unwrap(), 160);
+        assert!(
+            started.elapsed() >= Duration::from_millis(40),
+            "tail read did not wait ({:?})",
+            started.elapsed()
+        );
+        assert_eq!(tail, [0xAB; 160]);
+        feeder.join().unwrap();
+    }
+
+    #[test]
+    fn tail_seek_after_probing_surfaces_download_failure() {
+        let total = 64 * 1024;
+        let (mut track, sink) = ProgressiveTrack::streaming(total as u64);
+        sink.push(&vec![0x22; 2048]);
+        {
+            let mut s = track.shared.state.lock().unwrap();
+            s.layout.init_end = 1024;
+            s.indexed_at = s.downloaded;
+        }
+
+        let mut init = [0u8; 1024];
+        track.read_exact(&mut init).unwrap();
+
+        sink.fail("connection reset".to_string());
+        track.seek(SeekFrom::End(-160)).unwrap();
+        let mut tail = [0u8; 160];
+        let err = track
+            .read(&mut tail)
+            .expect_err("failed download must error on tail seek");
+        assert!(err.to_string().contains("connection reset"), "{err}");
     }
 }

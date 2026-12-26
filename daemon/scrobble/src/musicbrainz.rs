@@ -1,12 +1,25 @@
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const MAX_ATTEMPTS: u32 = 6;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 const PLAYING_NOW_TIMEOUT: Duration = Duration::from_secs(10);
+
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn client() -> &'static reqwest::Client {
+    HTTP_CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
 
 #[derive(Serialize)]
 pub struct TrackMetadata<'a> {
@@ -45,17 +58,36 @@ pub async fn submit_listens(
     listens: Vec<Listen<'_>>,
     listen_type: &str,
 ) -> Result<(), reqwest::Error> {
+    let max_attempts = if listen_type == "playing_now" {
+        1
+    } else {
+        MAX_ATTEMPTS
+    };
+    submit_listens_with_attempts(token, listens, listen_type, max_attempts).await
+}
+
+/// Submit listens with a single attempt (no retry sleep), used when draining
+/// the offline queue where transient failures abort the pass immediately.
+pub async fn submit_listens_once(
+    token: &str,
+    listens: Vec<Listen<'_>>,
+    listen_type: &str,
+) -> Result<(), reqwest::Error> {
+    submit_listens_with_attempts(token, listens, listen_type, 1).await
+}
+
+async fn submit_listens_with_attempts(
+    token: &str,
+    listens: Vec<Listen<'_>>,
+    listen_type: &str,
+    max_attempts: u32,
+) -> Result<(), reqwest::Error> {
     let is_playing_now = listen_type == "playing_now";
-    let max_attempts = if is_playing_now { 1 } else { MAX_ATTEMPTS };
     let timeout = if is_playing_now {
         PLAYING_NOW_TIMEOUT
     } else {
         REQUEST_TIMEOUT
     };
-    let client = utils::http::builder()
-        .timeout(timeout)
-        .build()
-        .unwrap_or_else(|_| utils::http::client());
     let url = "https://api.listenbrainz.org/1/submit-listens";
     let auth = auth_header(token);
     let count = listens.len();
@@ -68,8 +100,24 @@ pub async fn submit_listens(
     loop {
         attempt += 1;
 
+        // When offline mode is enabled, bypass the shared client's idle pool so
+        // `OfflineGate` rejects before any socket connects rather than reusing
+        // a recently opened keep-alive connection.
+        let offline_client;
+        let client = if utils::http::offline() {
+            offline_client = utils::http::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .pool_max_idle_per_host(0)
+                .build()
+                .unwrap_or_else(|_| utils::http::client());
+            &offline_client
+        } else {
+            client()
+        };
+
         let result = client
             .post(url)
+            .timeout(timeout)
             .header(
                 "User-Agent",
                 concat!(
@@ -89,7 +137,8 @@ pub async fn submit_listens(
             Ok(resp) => resp,
             Err(error) => {
                 let kind = error_kind(&error);
-                if attempt >= max_attempts || !is_retryable_error(&error) {
+                if attempt >= max_attempts || !is_retryable_error(&error) || utils::http::offline()
+                {
                     if is_playing_now {
                         tracing::debug!(
                             "ListenBrainz {listen_type} ({count}) skipped, next heartbeat will resend: {kind}: {error}"
