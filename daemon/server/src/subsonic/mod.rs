@@ -1149,12 +1149,28 @@ impl SubsonicClient {
     ) -> Result<(), SourceError> {
         let use_post = self.extensions().await.form_post;
         if !use_post && total_tracks + ordered_song_ids.len() > PLAYLIST_ADD_BATCH {
-            // Query the authoritative remote entry count first so retries after
-            // a partial removal failure or concurrent server edit always use
-            // the true prefix boundary and converge cleanly to `ordered_song_ids`.
-            let remote_total = self.get_playlist_entries(playlist_id).await?.len();
-            // Append all replacement entries BEFORE removing the old prefix so
-            // a network failure mid-reorder can never leave the playlist empty.
+            let remote_ids: Vec<String> = self
+                .get_playlist_entries(playlist_id)
+                .await?
+                .into_iter()
+                .map(|s| s.id)
+                .collect();
+            let remote_total = remote_ids.len();
+            if remote_total != total_tracks {
+                if remote_total > total_tracks
+                    && remote_ids[total_tracks..]
+                        .iter()
+                        .map(String::as_str)
+                        .eq(ordered_song_ids.iter().copied())
+                {
+                    return self
+                        .remove_playlist_index_range(playlist_id, 0, total_tracks)
+                        .await;
+                }
+                return Err(SourceError::Backend(
+                    "playlist changed remotely during reorder".into(),
+                ));
+            }
             let mut appended = 0usize;
             for chunk in ordered_song_ids.chunks(PLAYLIST_ADD_BATCH) {
                 let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
@@ -1170,20 +1186,32 @@ impl SubsonicClient {
                     )
                     .await
                 {
-                    if appended > 0
-                        && let Err(rollback_err) = self
-                            .remove_playlist_index_range(
-                                playlist_id,
-                                remote_total,
-                                remote_total + appended,
-                            )
+                    if appended > 0 {
+                        let expected_matches = self
+                            .get_playlist_entries(playlist_id)
                             .await
-                    {
-                        tracing::warn!(
-                            playlist_id,
-                            %rollback_err,
-                            "failed to roll back appended entries after Subsonic reorder error"
-                        );
+                            .is_ok_and(|current| {
+                                current.len() == remote_total + appended
+                                    && current.iter().map(|s| s.id.as_str()).eq(remote_ids
+                                        .iter()
+                                        .map(String::as_str)
+                                        .chain(ordered_song_ids[..appended].iter().copied()))
+                            });
+                        if expected_matches
+                            && let Err(rollback_err) = self
+                                .remove_playlist_index_range(
+                                    playlist_id,
+                                    remote_total,
+                                    remote_total + appended,
+                                )
+                                .await
+                        {
+                            tracing::warn!(
+                                playlist_id,
+                                %rollback_err,
+                                "failed to roll back appended entries after Subsonic reorder error"
+                            );
+                        }
                     }
                     return Err(err);
                 }
@@ -1193,11 +1221,12 @@ impl SubsonicClient {
                 .remove_playlist_index_range(playlist_id, 0, remote_total)
                 .await
             {
-                // Best-effort undo of the appended tail if nothing from the old
-                // prefix was removed yet; even if this also fails, the next
-                // retry re-reads `remote_total` via `get_playlist` and cleans up.
                 if let Ok(current) = self.get_playlist_entries(playlist_id).await
                     && current.len() == remote_total + appended
+                    && current.iter().map(|s| s.id.as_str()).eq(remote_ids
+                        .iter()
+                        .map(String::as_str)
+                        .chain(ordered_song_ids.iter().copied()))
                 {
                     let _ = self
                         .remove_playlist_index_range(
@@ -2139,5 +2168,13 @@ mod tests {
             .expect("retry converges cleanly");
         server.abort();
         assert_eq!(*playlist.lock().unwrap(), ids);
+
+        let mut concurrent_61 = initial_60.clone();
+        concurrent_61.push("remote-added".to_string());
+        let (base_url, _recorded, playlist, server) = serve_requests(concurrent_61.clone(), None).await;
+        let client = SubsonicClient::new(&base_url, "alice", "pw");
+        assert!(client.reorder_playlist("pl-1", &refs, 60).await.is_err());
+        server.abort();
+        assert_eq!(*playlist.lock().unwrap(), concurrent_61);
     }
 }

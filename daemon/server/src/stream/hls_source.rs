@@ -260,9 +260,13 @@ fn read_response_bounded(
     let mut budget = BudgetGuard::new(total_bytes);
     let mut out = Vec::new();
     let mut chunk = [0u8; 32 * 1024];
+    let deadline = std::time::Instant::now() + REQUEST_TIMEOUT;
     loop {
         if abort.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) {
             return Err(Error::new(ErrorKind::Interrupted, "HLS download cancelled"));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::new(ErrorKind::TimedOut, "HLS segment body timed out"));
         }
         let n = response.read(&mut chunk)?;
         if n == 0 {
