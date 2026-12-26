@@ -1002,6 +1002,10 @@ impl Storage for Native {
         hub_sync::ack_outbox(&self.pool(), user_id, hub_url, max_client_seq).await
     }
 
+    async fn hub_sync_source_has_lww(&self, source: &str) -> Result<bool, DbError> {
+        hub_sync::source_has_lww(&self.pool(), source).await
+    }
+
     async fn hub_sync_lww_wins(
         &self,
         namespace: &str,

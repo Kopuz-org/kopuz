@@ -1018,6 +1018,8 @@ pub trait Storage: ReadStore {
         max_client_seq: u64,
     ) -> Result<(), DbError>;
 
+    async fn hub_sync_source_has_lww(&self, source: &str) -> Result<bool, DbError>;
+
     async fn hub_sync_lww_wins(
         &self,
         namespace: &str,

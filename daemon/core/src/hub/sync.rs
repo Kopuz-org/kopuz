@@ -540,11 +540,10 @@ impl HubSyncService {
                 .has_persisted_baseline(&user_id, &hub_url, source_key)
                 .await?
             {
-                let prior_cursor = self
+                let prior_source_sync = self
                     .db
-                    .hub_sync_cursor(&user_id, &hub_url)
+                    .hub_sync_source_has_lww(source_key)
                     .await
-                    .map(|c| c.last_server_seq > 0)
                     .unwrap_or(false);
                 let current_owner = source_owner_value(&user_id, &hub_url);
                 let other_owner = self
@@ -555,7 +554,7 @@ impl HubSyncService {
                     .flatten()
                     .is_some_and(|owner| owner != current_owner);
                 self.pull_all().await?;
-                if prior_cursor || other_owner {
+                if prior_source_sync || other_owner {
                     self.seed_baseline_from_local(&user_id, &hub_url, &active_source)
                         .await?;
                 }

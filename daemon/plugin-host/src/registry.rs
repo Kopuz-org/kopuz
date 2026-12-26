@@ -768,7 +768,7 @@ async fn compile(dir: &Path, origin: Origin) -> Result<Plugin, String> {
 fn read_plugin(dir: &Path) -> Result<(Manifest, Vec<u8>), String> {
     let manifest = std::fs::read_to_string(dir.join(MANIFEST_FILE))
         .map_err(|error| format!("{MANIFEST_FILE}: {error}"))?;
-    let manifest = Manifest::parse(&manifest).map_err(|error| error.to_string())?;
+    let manifest = Manifest::parse_installed(&manifest).map_err(|error| error.to_string())?;
     let wasm = std::fs::read(dir.join(COMPONENT_FILE))
         .map_err(|error| format!("{COMPONENT_FILE}: {error}"))?;
     Ok((manifest, wasm))

@@ -500,14 +500,31 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
+pub fn is_safe_legacy_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && !id.starts_with('.')
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
+        Self::parse_with_id_check(text, is_valid_id)
+    }
+
+    pub fn parse_installed(text: &str) -> Result<Self, ManifestError> {
+        Self::parse_with_id_check(text, is_safe_legacy_id)
+    }
+
+    fn parse_with_id_check(text: &str, valid_id: fn(&str) -> bool) -> Result<Self, ManifestError> {
         let manifest: Manifest = toml::from_str(text)?;
         if manifest.id.trim().is_empty() {
             return Err(ManifestError::MissingId);
         }
-        // The id names the plugin's directory and keys its answers in the database.
-        if !is_valid_id(&manifest.id) {
+        if !valid_id(&manifest.id) {
             return Err(ManifestError::BadId(manifest.id));
         }
         if !SUPPORTED_API.contains(&manifest.api.as_str()) {
@@ -1227,6 +1244,30 @@ mod tests {
             assert!(
                 matches!(Manifest::parse(&text), Err(ManifestError::BadId(_))),
                 "{id}"
+            );
+        }
+        for legacy_id in ["com.example.foo", "LastFM"] {
+            let text = integration_with("", "key = \"note\"\nlabel = \"Note\"")
+                .replace("id = \"lights\"", &format!("id = \"{legacy_id}\""));
+            assert!(Manifest::parse_installed(&text).is_ok(), "{legacy_id}");
+        }
+        for unsafe_id in [
+            "../up",
+            "a/b",
+            "a\\b",
+            ".hidden",
+            "a..b",
+            "with space",
+            overlong.as_str(),
+        ] {
+            let text = integration_with("", "key = \"note\"\nlabel = \"Note\"")
+                .replace("id = \"lights\"", &format!("id = \"{unsafe_id}\""));
+            assert!(
+                matches!(
+                    Manifest::parse_installed(&text),
+                    Err(ManifestError::BadId(_))
+                ),
+                "{unsafe_id}"
             );
         }
         // Whitespace-padded "$server" must still trigger NoServer.

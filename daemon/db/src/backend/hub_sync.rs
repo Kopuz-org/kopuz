@@ -181,6 +181,20 @@ pub async fn ack_outbox(
 /// [`try_apply_lww`] now, recording nothing. Lets a caller apply the op's
 /// change first and only then record the stamp, so a change that fails to
 /// apply is not mistaken for one already applied.
+pub async fn source_has_lww(pool: &SqlitePool, source: &str) -> Result<bool, DbError> {
+    let escaped = source
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("{escaped}:%");
+    let found: Option<(i64,)> =
+        sqlx::query_as("SELECT 1 FROM hub_sync_lww WHERE entity_key LIKE ?1 ESCAPE '\\' LIMIT 1")
+            .bind(pattern)
+            .fetch_optional(pool)
+            .await?;
+    Ok(found.is_some())
+}
+
 pub async fn lww_wins(
     pool: &SqlitePool,
     namespace: &str,
