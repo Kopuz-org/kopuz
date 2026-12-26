@@ -27,12 +27,24 @@ Rectangle {
     }
     implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
-    Behavior on implicitWidth {
-        NumberAnimation {
-            duration: Theme.anim.defaultSpatial
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.curve.defaultSpatial
+    property real slideOffset: 0
+    onExpandedChanged: {
+        if (Theme.spatial) {
+            slideOffset = (expanded ? -1 : 1) * (onRight ? -18 : 18)
+            slideAnim.restart()
+        } else {
+            slideAnim.stop()
+            slideOffset = 0
         }
+    }
+    NumberAnimation {
+        id: slideAnim
+        target: rail
+        property: "slideOffset"
+        to: 0
+        duration: Theme.anim.fastSpatial
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.curve.emphasizedDecel
     }
 
     readonly property var browse: Nav.sourcePages
@@ -46,6 +58,7 @@ Rectangle {
         anchors.topMargin: rail.compactHeight ? 6 : Nav.hasBar ? 10 : 12
         anchors.bottomMargin: rail.compactHeight ? 6 : 12
         spacing: 2
+        transform: Translate { x: rail.slideOffset }
 
         RowLayout {
             visible: !Nav.hasBar
@@ -118,42 +131,35 @@ Rectangle {
                         onClicked: Nav.destination(modelData.id)
                     }
                 }
-                Repeater {
-                    model: !rail.expanded ? [] : (rail.browse.length > 0 ? [{ heading: Api.t("browse") }] : []).concat(rail.browse)
-                    delegate: Loader {
-                        required property var modelData
-                        width: more.width
-                        sourceComponent: modelData.heading ? heading : drawerEntry
-                        property var entryData: modelData
-                    }
-                }
-
-                Component {
-                    id: heading
+                Column {
+                    visible: rail.expanded && rail.browse.length > 0
+                    width: more.width
+                    spacing: 2
                     Item {
+                        width: parent.width
                         height: 34
                         AppText {
                             anchors.left: parent.left
                             anchors.leftMargin: Theme.navInset
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 6
-                            text: parent?.parent?.entryData?.heading || ""
+                            text: Api.t("browse")
                             color: Theme.m3onSurfaceVariant
                             font.pixelSize: Theme.font.smaller
                             font.weight: Font.DemiBold
                         }
                     }
-                }
-
-                Component {
-                    id: drawerEntry
-                    DrawerItem {
-                        readonly property var modelData: parent?.entryData || ({})
-                        small: true
-                        icon: modelData.icon || ""
-                        label: modelData.label || ""
-                        selected: Nav.section === modelData.id
-                        onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
+                    Repeater {
+                        model: rail.browse
+                        delegate: DrawerItem {
+                            required property var modelData
+                            width: more.width
+                            small: true
+                            icon: modelData.icon || ""
+                            label: modelData.label || ""
+                            selected: Nav.section === modelData.id
+                            onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
+                        }
                     }
                 }
                 Item {

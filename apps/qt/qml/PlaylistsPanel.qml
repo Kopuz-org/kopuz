@@ -15,10 +15,30 @@ PaneSurface {
     readonly property real desired: Math.max(merged ? UiPrefs.defaults.panelWidth * 0.75 : 0, grip.pressed ? grip.preview : UiPrefs.values.panelWidth)
     readonly property bool collapsed: compactRail || (!floating && !merged && width <= UiPrefs.railWidth)
     readonly property int pinCount: UiPrefs.values.pins ? Store.pins.length : 0
-    readonly property var rows: !visible ? [] : (UiPrefs.values.pins
+    readonly property var rows: (UiPrefs.values.pins
         ? Store.pins.map(pin => ({ kind: "pin", pin, playlist: pin.kind === "playlist"
             ? Store.playlists.find(item => item.id === pin.id) : null })) : [])
         .concat(UiPrefs.values.playlists ? Store.panelEntries : [])
+    property real slide: 0
+    transform: Translate { x: panel.slide }
+    NumberAnimation {
+        id: enterSlide
+        target: panel
+        property: "slide"
+        to: 0
+        duration: Theme.anim.fastSpatial
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.curve.emphasizedDecel
+    }
+    onVisibleChanged: {
+        if (visible && Theme.spatial && !resizing && !floating) {
+            slide = onRight ? 24 : -24
+            enterSlide.restart()
+        } else {
+            enterSlide.stop()
+            slide = 0
+        }
+    }
     readonly property var current: Nav.trail[Nav.trail.length - 1]
     readonly property bool customOrder: UiPrefs.values.panelOrder.length > 0
     property var artwork: new Map()
