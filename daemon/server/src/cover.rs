@@ -397,8 +397,7 @@ mod tests {
             let cover =
                 from_path(local_active().as_ref(), Some(path), max_width).expect("local cover");
             assert!(
-                cover.starts_with("artwork://")
-                    || cover.starts_with("http://artwork.dioxus.localhost/"),
+                cover.starts_with("artwork://"),
                 "local cover must use the artwork protocol: {cover}"
             );
         }
