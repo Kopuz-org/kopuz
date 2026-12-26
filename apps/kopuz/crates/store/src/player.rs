@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use api::{
     ApiEvent, BufferedRange, ExternalPlayback, Intent, LoopMode, Phase, PlayerCommand, PlayerState,
-    PositionAnchor, TrackInfo, TrackKind,
+    PositionAnchor, SponsorSegment, TrackInfo, TrackKind,
 };
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use link::Link;
@@ -16,6 +16,11 @@ pub struct PlayerModel {
     // This process's instant at which the daemon clock read `state.now_ms`.
     observed_at: Instant,
     optimistic_playing: Option<bool>,
+    /// Number of in-flight optimistic playback commands (toggle/play/pause);
+    /// keeps `optimistic_playing` intact until the newest command settles.
+    pending_playback_cmds: usize,
+    /// Minimum state revision that reflects the last optimistic playback command.
+    optimistic_until_rev: Option<u64>,
     revision: Option<u64>,
     // The unknown token already resynced for, so a stream of stale positions cannot spin on refetch.
     resynced_for: Option<u64>,
@@ -23,8 +28,10 @@ pub struct PlayerModel {
     seeking: Option<Seek>,
     // The failure the user closed, keyed with its track so the next failure still shows.
     dismissed_error: Option<String>,
+    sponsor_key: Option<String>,
+    _sponsor_task: Option<Task<()>>,
     _fetch: Option<Task<()>>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// A seek the daemon has been told about but has not yet reported back from.
@@ -54,19 +61,28 @@ impl PlayerModel {
 
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let connection = Link::connection(cx);
-        let subscription = cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| {
-            this.apply_event(event, cx)
-        });
+        let subscriptions = vec![
+            cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| {
+                this.apply_event(event, cx)
+            }),
+            cx.observe(&crate::LayoutModel::global(cx), |this, _, cx| {
+                this.sync_sponsors(cx)
+            }),
+        ];
         Self {
             state: PlayerState::default(),
             observed_at: Instant::now(),
             optimistic_playing: None,
+            pending_playback_cmds: 0,
+            optimistic_until_rev: None,
             revision: None,
             resynced_for: None,
             seeking: None,
             dismissed_error: None,
+            sponsor_key: None,
+            _sponsor_task: None,
             _fetch: None,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -110,6 +126,10 @@ impl PlayerModel {
             ApiEvent::Resync => {
                 self.revision = None;
                 self.resynced_for = None;
+                self.optimistic_until_rev = None;
+                if self.pending_playback_cmds == 0 {
+                    self.optimistic_playing = None;
+                }
                 self.refetch(cx);
             }
             _ => {}
@@ -138,10 +158,167 @@ impl PlayerModel {
             return;
         }
         self.observed_at = Instant::now();
-        self.optimistic_playing = None;
+        if self.pending_playback_cmds == 0
+            && self
+                .optimistic_until_rev
+                .is_none_or(|rev| self.revision.is_some_and(|cur| cur >= rev))
+        {
+            self.optimistic_playing = None;
+            self.optimistic_until_rev = None;
+        }
         // A whole state is the daemon's own answer, so there is nothing left to wait for.
         self.seeking = None;
+        self.sync_sponsors(cx);
         crate::notify(cx);
+    }
+
+    fn sync_sponsors(&mut self, cx: &mut Context<Self>) {
+        let enabled = crate::layout(cx).player.skip_sponsors;
+        let target = enabled
+            .then(|| self.track())
+            .flatten()
+            .filter(|track| track.seekable && self.state.external.is_none())
+            .map(|track| track.key.clone());
+        if target == self.sponsor_key {
+            return;
+        }
+        self.sponsor_key = target.clone();
+        self._sponsor_task = target.map(|key| {
+            cx.spawn(async move |this, cx| {
+                const FETCH_BACKOFF: [Option<Duration>; 3] = [
+                    Some(Duration::from_secs(2)),
+                    Some(Duration::from_secs(5)),
+                    None,
+                ];
+                const MAX_SKIP_RETRIES: u8 = 3;
+
+                let mut segments = None;
+                for delay in FETCH_BACKOFF {
+                    let fetch = cx.update(|cx| {
+                        let key = key.clone();
+                        Link::global(cx)
+                            .call(move |api| async move { api.sponsor_segments(key).await })
+                    });
+                    match fetch.await {
+                        Ok(found) => {
+                            segments = Some(found);
+                            break;
+                        }
+                        Err(_) => match delay {
+                            Some(wait) => cx.background_executor().timer(wait).await,
+                            None => {
+                                this.update(cx, |this, _| {
+                                    if this.sponsor_key.as_deref() == Some(key.as_str()) {
+                                        this.sponsor_key = None;
+                                    }
+                                })
+                                .ok();
+                                return;
+                            }
+                        },
+                    }
+                }
+                let mut segments: Vec<(SponsorSegment, u8)> = match segments {
+                    Some(found) if !found.is_empty() => found.into_iter().map(|s| (s, 0)).collect(),
+                    _ => return,
+                };
+                while !segments.is_empty() {
+                    enum Action {
+                        Wait(Duration),
+                        Seek {
+                            idx: usize,
+                            target_ms: u64,
+                            token: u64,
+                        },
+                    }
+                    let action = this
+                        .update(cx, |this, cx| {
+                            if !crate::layout(cx).player.skip_sponsors
+                                || this.sponsor_key.as_deref() != Some(key.as_str())
+                                || this.state.external.is_some()
+                            {
+                                return None;
+                            }
+                            let playing = this.is_playing();
+                            if playing && let Some(token) = this.visible_token() {
+                                let pos = this.position_ms();
+                                let dur = this.duration_ms().unwrap_or(0);
+                                if let Some(idx) = segments
+                                    .iter()
+                                    .position(|(seg, _)| should_skip_sponsor(*seg, pos, dur))
+                                {
+                                    return Some(Action::Seek {
+                                        idx,
+                                        target_ms: segments[idx].0.end_ms.min(dur),
+                                        token,
+                                    });
+                                }
+                            }
+                            Some(Action::Wait(if playing {
+                                Duration::from_millis(300)
+                            } else {
+                                Duration::from_secs(1)
+                            }))
+                        })
+                        .ok()
+                        .flatten();
+                    let Some(action) = action else {
+                        return;
+                    };
+                    match action {
+                        Action::Wait(wait) => cx.background_executor().timer(wait).await,
+                        Action::Seek {
+                            idx,
+                            target_ms,
+                            token,
+                        } => {
+                            let seek = cx.update(|cx| {
+                                Link::global(cx).call(move |api| async move {
+                                    api.player_command(PlayerCommand::Seek {
+                                        position_ms: target_ms,
+                                        expected_token: Some(token),
+                                    })
+                                    .await
+                                })
+                            });
+                            match seek.await {
+                                Ok(_) => {
+                                    segments.remove(idx);
+                                    this.update(cx, |this, cx| {
+                                        if this.visible_token() == Some(token) {
+                                            let at_ms = this.daemon_now_ms();
+                                            this.seeking = Some(Seek {
+                                                to_ms: target_ms,
+                                                at_ms,
+                                                since: Instant::now(),
+                                            });
+                                            this.state.position = Some(PositionAnchor {
+                                                ms: target_ms,
+                                                at_ms,
+                                                playing: this.is_playing(),
+                                            });
+                                            crate::notify(cx);
+                                        }
+                                    })
+                                    .ok();
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(300))
+                                        .await;
+                                }
+                                Err(_) => {
+                                    segments[idx].1 = segments[idx].1.saturating_add(1);
+                                    if segments[idx].1 >= MAX_SKIP_RETRIES {
+                                        segments.remove(idx);
+                                    }
+                                    this.update(cx, |this, cx| this.refetch(cx)).ok();
+                                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        });
     }
 
     fn token(&self) -> Option<u64> {
@@ -184,7 +361,7 @@ impl PlayerModel {
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.state.intent, Intent::Loading { .. })
+        is_foreground_loading(&self.state)
     }
 
     pub fn is_radio(&self) -> bool {
@@ -261,21 +438,66 @@ impl PlayerModel {
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.optimistic_playing = Some(!self.is_playing());
+        let target = !self.is_playing();
+        self.optimistic_playing = Some(target);
         crate::notify(cx);
-        self.command(PlayerCommand::Toggle, cx);
+        // Send the daemon's loading-aware Toggle so rapid clicks stay strictly
+        // parity-preserving even when earlier state events arrive mid-flight.
+        self.playback_command(PlayerCommand::Toggle, cx);
     }
 
     pub fn play(&mut self, cx: &mut Context<Self>) {
         self.optimistic_playing = Some(true);
         crate::notify(cx);
-        self.command(PlayerCommand::Play, cx);
+        self.playback_command(PlayerCommand::Play, cx);
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) {
         self.optimistic_playing = Some(false);
         crate::notify(cx);
-        self.command(PlayerCommand::Pause, cx);
+        self.playback_command(PlayerCommand::Pause, cx);
+    }
+
+    fn playback_command(&mut self, command: PlayerCommand, cx: &mut Context<Self>) {
+        self.pending_playback_cmds += 1;
+        self.optimistic_until_rev = None;
+        let call =
+            Link::global(cx).call(move |api| async move { api.player_command(command).await });
+        cx.spawn(async move |this, cx| {
+            let outcome = call.await;
+            let mut failed = None;
+            this.update(cx, |this, cx| {
+                this.pending_playback_cmds = this.pending_playback_cmds.saturating_sub(1);
+                match outcome {
+                    Ok(ack) => {
+                        if this.pending_playback_cmds == 0 {
+                            if this.revision.is_some_and(|cur| cur >= ack.rev) {
+                                this.optimistic_playing = None;
+                                this.optimistic_until_rev = None;
+                            } else {
+                                this.optimistic_until_rev = Some(ack.rev);
+                            }
+                            crate::notify(cx);
+                        }
+                    }
+                    Err(error) => {
+                        if this.pending_playback_cmds == 0 {
+                            this.optimistic_playing = None;
+                            this.optimistic_until_rev = None;
+                            this.seeking = None;
+                            this.refetch(cx);
+                            crate::notify(cx);
+                        }
+                        failed = Some(error);
+                    }
+                }
+            })
+            .ok();
+            if let Some(error) = failed {
+                cx.update(|cx| crate::Notices::failed(&error, cx));
+            }
+        })
+        .detach();
     }
 
     pub fn next(&mut self, cx: &mut Context<Self>) {
@@ -414,6 +636,14 @@ impl PlayerModel {
     }
 }
 
+/// Whether `position` falls inside a skippable SponsorBlock `segment` for a track of `duration`.
+fn should_skip_sponsor(segment: SponsorSegment, position: u64, duration: u64) -> bool {
+    duration > 0
+        && position >= segment.start_ms
+        && position.saturating_add(150) < segment.end_ms
+        && segment.end_ms <= duration.saturating_add(500)
+}
+
 /// A delayed snapshot must not restore the previous song after a newer stream event.
 fn adopt_state(
     current: &mut PlayerState,
@@ -443,10 +673,11 @@ impl PlayerModel {
         })
     }
 
-    fn now_playing(&self) -> (Option<String>, bool) {
+    fn now_playing(&self) -> (Option<String>, bool, bool) {
         (
             self.track().map(|track| track.key.clone()),
             self.is_playing(),
+            self.is_loading(),
         )
     }
 }
@@ -548,6 +779,24 @@ impl Playhead {
     }
 }
 
+/// Whether `state` represents a foreground load that should display the
+/// transport loading spinner. A background preload (`from_token: Some`) while
+/// the outgoing track is actively playing suppresses the spinner, whereas a
+/// fresh load, a foreground remote switch (`Phase::Idle`), or a slow preload
+/// promoted after the outgoing track ended (`Phase::Ended`) shows it.
+fn is_foreground_loading(state: &PlayerState) -> bool {
+    match state.intent {
+        Intent::Loading {
+            from_token: None, ..
+        } => true,
+        Intent::Loading {
+            from_token: Some(_),
+            ..
+        } => state.phase != Phase::Playing,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,5 +873,53 @@ mod tests {
             state(1, "restarted daemon")
         ));
         assert_eq!(current.track.as_ref().unwrap().title, "restarted daemon");
+    }
+
+    #[test]
+    fn loading_indicator_distinguishes_foreground_loads_from_active_background_preloads() {
+        let mut s = PlayerState {
+            intent: Intent::Loading {
+                token: 2,
+                from_token: None,
+            },
+            phase: Phase::Idle,
+            ..Default::default()
+        };
+        assert!(is_foreground_loading(&s));
+
+        // Foreground remote track switch retains from_token but silences the engine (Idle).
+        s.intent = Intent::Loading {
+            token: 3,
+            from_token: Some(2),
+        };
+        s.phase = Phase::Idle;
+        assert!(is_foreground_loading(&s));
+
+        // Slow preload promoted to foreground after outgoing track ends.
+        s.phase = Phase::Ended;
+        assert!(is_foreground_loading(&s));
+
+        // Background preload while outgoing track is actively playing suppresses spinner.
+        s.phase = Phase::Playing;
+        assert!(!is_foreground_loading(&s));
+
+        // Committed playback never shows the spinner.
+        s.intent = Intent::Committed { token: 3 };
+        s.phase = Phase::Idle;
+        assert!(!is_foreground_loading(&s));
+    }
+
+    #[test]
+    fn sponsor_skip_matches_active_segment_within_duration() {
+        let seg = SponsorSegment {
+            start_ms: 10_000,
+            end_ms: 25_000,
+        };
+        assert!(!should_skip_sponsor(seg, 9_999, 60_000));
+        assert!(should_skip_sponsor(seg, 10_000, 60_000));
+        assert!(should_skip_sponsor(seg, 24_800, 60_000));
+        assert!(!should_skip_sponsor(seg, 24_900, 60_000));
+        assert!(!should_skip_sponsor(seg, 15_000, 0));
+        assert!(!should_skip_sponsor(seg, 15_000, 20_000));
     }
 }

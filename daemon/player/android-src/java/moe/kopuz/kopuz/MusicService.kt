@@ -15,18 +15,20 @@ class MusicService : Service() {
         private const val EXTRA_PLAYING = "kopuz_playing"
 
         /** Start/refresh the foreground service, carrying the current playing state. */
-        fun update(context: Context, playing: Boolean) {
+        fun update(context: Context, playing: Boolean, startForeground: Boolean = true): Boolean {
             if (playing) AppHost.requestBatteryExemptionOnce()
-            try {
+            return try {
                 val intent = Intent(context, MusicService::class.java)
                     .putExtra(EXTRA_PLAYING, playing)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (startForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
+                true
             } catch (e: Exception) {
                 e.printStackTrace()
+                false
             }
         }
 
@@ -36,12 +38,21 @@ class MusicService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notif = MediaSessionHelper.pendingNotification ?: run {
-            stopSelf()
+        val notif = MediaSessionHelper.pendingNotification
+        if (notif == null) {
+            // Android 8+ requires startForeground() after startForegroundService() even
+            // when stopping immediately, or AMS throws RemoteServiceException.
+            try {
+                startForeground(
+                    MediaSessionHelper.NOTIF_ID,
+                    MediaSessionHelper.fallbackNotification(this),
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-        // Must call startForeground within 5s of startForegroundService regardless of
-        // play state, or the system kills us with a ForegroundServiceDidNotStartInTime.
         try {
             startForeground(MediaSessionHelper.NOTIF_ID, notif)
         } catch (e: Exception) {
@@ -57,15 +68,6 @@ class MusicService : Service() {
         return START_STICKY
     }
 
-    /**
-     * Held while playing — the macOS side takes an IOKit no-idle-sleep
-     * assertion for the same reason. With the screen off and no lock, the CPU
-     * suspends: the loop that drains transport commands and advances the queue
-     * stops getting timer ticks, so the app goes deaf until something else
-     * wakes the device. Paused playback needs none of that (a notification tap
-     * wakes the process by itself), so onStartCommand releases the lock
-     * instead of burning battery; stopSession/onDestroy release it too.
-     */
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -83,7 +85,6 @@ class MusicService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep the service alive when the user swipes the app from recents.
         super.onTaskRemoved(rootIntent)
     }
 

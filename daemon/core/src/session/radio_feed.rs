@@ -16,6 +16,15 @@ pub(super) struct RadioFeed {
     fetch: Option<JoinHandle<()>>,
     /// The queue ran out while a page was on its way; play on once it lands.
     resume: bool,
+    /// Consecutive transient failures, driving retry backoff without wiping the cursor.
+    failures: u32,
+    pub(super) retry_after: Option<Instant>,
+}
+
+impl RadioFeed {
+    pub(super) fn clear_resume(&mut self) {
+        self.resume = false;
+    }
 }
 
 impl Drop for RadioFeed {
@@ -48,6 +57,8 @@ impl Session {
                 spent: HashSet::new(),
                 fetch: None,
                 resume: false,
+                failures: 0,
+                retry_after: None,
             }
         });
     }
@@ -64,12 +75,19 @@ impl Session {
     }
 
     pub(super) fn top_up_radio(&mut self) {
+        if self.offline.offline_mode() {
+            return;
+        }
         let len = self.model.len();
         let remaining = len.saturating_sub(self.model.current_position() + 1);
         let Some(feed) = self.radio_feed.as_mut() else {
             return;
         };
-        if feed.fetch.is_some() || len == 0 || remaining >= RADIO_LOW_WATER {
+        if feed.fetch.is_some()
+            || len == 0
+            || remaining >= RADIO_LOW_WATER
+            || feed.retry_after.is_some_and(|at| Instant::now() < at)
+        {
             return;
         }
         let (id, cursor) = (feed.id, feed.cursor.clone());
@@ -105,23 +123,59 @@ impl Session {
         };
         feed.fetch = None;
         let page = match result {
-            Ok(page) => page,
+            Ok(page) => {
+                feed.failures = 0;
+                feed.retry_after = None;
+                page
+            }
             Err(error) => {
-                tracing::warn!(%error, "radio top-up failed; the radio ends here");
-                self.set_radio_feed(None);
-                self.queue_dirty = true;
+                let permanent = matches!(
+                    error.code,
+                    api::ErrorCode::NotFound
+                        | api::ErrorCode::InvalidInput
+                        | api::ErrorCode::Unsupported
+                );
+                if permanent {
+                    tracing::warn!(%error, "radio top-up failed permanently; the radio ends here");
+                    self.set_radio_feed(None);
+                    self.queue_dirty = true;
+                } else {
+                    feed.failures = feed.failures.saturating_add(1);
+                    let backoff_secs = (5u64 << feed.failures.saturating_sub(1).min(4)).min(60);
+                    feed.retry_after = Some(Instant::now() + Duration::from_secs(backoff_secs));
+                    tracing::warn!(
+                        %error,
+                        backoff_secs,
+                        "radio top-up failed transiently; keeping cursor for retry"
+                    );
+                }
                 return;
             }
         };
         feed.spent.insert(cursor);
-        let fresh = fresh_tracks(self.model.items(), page.tracks);
+        let mut fresh = fresh_tracks(self.model.items(), page.tracks);
+        let had_unfiltered_new = !fresh.is_empty();
+        if self.settings.playback.skip_explicit {
+            fresh.retain(|track| !track.explicit);
+        }
         let next = page.more.filter(|more| !feed.spent.contains(more));
-        let resume = std::mem::take(&mut feed.resume);
         tracing::debug!(
             added = fresh.len(),
             more = next.is_some(),
             "radio topped up the queue"
         );
+        // If explicit filtering removed every new track on this page, keep paging
+        // to the unseen cursor (and keep `feed.resume` intact) instead of ending
+        // the radio prematurely.
+        if fresh.is_empty()
+            && had_unfiltered_new
+            && let Some(next) = next
+        {
+            feed.cursor = next;
+            self.top_up_radio();
+            return;
+        }
+        let resume = std::mem::take(&mut feed.resume);
         // A page with nothing new is a source going round in circles.
         match (next, fresh.is_empty()) {
             (Some(next), false) => feed.cursor = next,

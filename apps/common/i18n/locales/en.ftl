@@ -94,6 +94,7 @@ stream_quality = Streaming quality
 stream_quality_low = Low
 stream_quality_normal = Normal
 stream_quality_high = High
+autoplay = Autoplay
 autoplay_radio = Play a radio when the queue ends
 skip_explicit = Skip explicit tracks
 pause_watch_history = Pause watch history
@@ -174,6 +175,8 @@ update_downloading = Downloading Kopuz { $version }…
 update_restarting = Restarting to finish the update…
 update_failed = Unable to install Kopuz { $version }.
 update_retry = Try again
+check_for_updates = Check for updates
+update_up_to_date = Kopuz is up to date.
 
 # UI Actions & Buttons
 add_to_favorites = Add to Favorites
@@ -484,6 +487,8 @@ show_section = Show
 move_up = Move up
 move_down = Move down
 home_section_catalog = Recommendations
+home_section_speed_dial = Speed dial
+speed_dial_random = Random
 home_section_hero = Hero
 home_section_continue_listening = Continue Listening
 home_section_listen_now = Listen Now

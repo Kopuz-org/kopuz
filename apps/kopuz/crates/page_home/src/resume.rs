@@ -11,6 +11,7 @@ pub(crate) struct Resume {
     pub(crate) track: TrackInfo,
     left: usize,
     playing: bool,
+    loading: bool,
 }
 
 impl Resume {
@@ -21,10 +22,12 @@ impl Resume {
         let left = queue
             .len()
             .saturating_sub(queue.position().unwrap_or(0) as usize + 1);
+        let loading = PlayerModel::global(cx).read(cx).is_loading();
         Some(Self {
             track,
             left,
             playing,
+            loading,
         })
     }
 }
@@ -34,6 +37,7 @@ pub(crate) fn banner(resume: &Resume) -> AnyElement {
     ResumeCard::new("home-continue", &resume.track)
         .left(resume.left)
         .playing(resume.playing)
+        .loading(resume.loading)
         .on_toggle(|_, cx| PlayerModel::global(cx).update(cx, |player, cx| player.toggle(cx)))
         .into_any_element()
 }

@@ -491,6 +491,7 @@ stream_quality = Качество стриминга
 stream_quality_low = Низкое
 stream_quality_normal = Обычное
 stream_quality_high = Высокое
+autoplay = Автовоспроизведение
 autoplay_radio = Включать радио, когда очередь закончится
 skip_explicit = Пропускать треки с ненормативным содержанием
 pause_watch_history = Приостановить историю просмотра
@@ -515,6 +516,8 @@ show_section = Показать
 move_up = Переместить вверх
 move_down = Переместить вниз
 home_section_catalog = Рекомендации
+home_section_speed_dial = Быстрый доступ
+speed_dial_random = Случайный
 home_section_hero = Главное
 home_section_continue_listening = Продолжить прослушивание
 home_section_listen_now = Слушать сейчас
@@ -581,6 +584,8 @@ update_downloading = Загрузка Kopuz { $version }…
 update_restarting = Перезапуск для завершения обновления…
 update_failed = Не удалось установить Kopuz { $version }.
 update_retry = Повторить
+check_for_updates = Проверить обновления
+update_up_to_date = Установлена последняя версия Kopuz.
 
 volume_scroll_step = Шаг прокрутки громкости
 

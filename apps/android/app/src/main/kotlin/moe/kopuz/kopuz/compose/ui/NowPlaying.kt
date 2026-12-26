@@ -3,6 +3,7 @@
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.SelectAll
@@ -111,7 +112,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kopuz.v1.KopuzOuterClass.ConfigEdit
 import kopuz.v1.KopuzOuterClass.ConfigView
+import kopuz.v1.KopuzOuterClass.SettingKey
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
@@ -274,6 +277,9 @@ fun NowPlaying(
                                 queue, player?.queue?.takeIf { it.hasIndex() }?.index, cover,
                                 onJump = viewModel::jump, onRemove = viewModel::removeFromQueue,
                                 onMove = viewModel::moveQueue, onSave = actions?.saveSelection,
+                                autoplay = view?.config?.autoplayRadio == true,
+                                autoplayLocked = view?.locksList?.any { it.key == SettingKey.SETTING_KEY_AUTOPLAY_RADIO } == true,
+                                onToggleAutoplay = { on -> viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(on).build()) },
                             )
                             Pane.Lyrics -> LyricsView(track, player, viewModel, Modifier.fillMaxSize())
                             null -> if (track.isVideo) MusicVideo(track, player, viewModel, Modifier.fillMaxSize())
@@ -485,6 +491,9 @@ internal fun QueueSheet(
     onRemove: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
     onSave: ((List<TrackInfo>) -> Unit)?,
+    autoplay: Boolean = false,
+    autoplayLocked: Boolean = false,
+    onToggleAutoplay: ((Boolean) -> Unit)? = null,
 ) {
     val haptics = rememberHaptics()
     val kopuz = kopuzLook()
@@ -548,6 +557,19 @@ internal fun QueueSheet(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(t("queue_next_up") + " · " + upcoming, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (onToggleAutoplay != null) {
+                    IconToggleButton(
+                        checked = autoplay,
+                        enabled = !autoplayLocked,
+                        onCheckedChange = {
+                            haptics.toggle(it)
+                            onToggleAutoplay(it)
+                        },
+                        shapes = IconButtonDefaults.toggleableShapes(),
+                    ) {
+                        Icon(Icons.Rounded.AllInclusive, t("autoplay"))
+                    }
                 }
                 if (onSave != null) {
                     IconButton(onClick = { selected = queue.map { it.index }.toSet() }) {

@@ -21,11 +21,26 @@ import java.security.MessageDigest
 class CallerValidator(context: Context) {
     private val pm = context.packageManager
     private val platformKeys: Set<String> = signingKeys("android")
-    private val verdicts = HashMap<Pair<String, Int>, Boolean>()
+    private data class CacheKey(val packageName: String, val uid: Int, val updateTime: Long)
+    private val verdicts = object : LinkedHashMap<CacheKey, Boolean>(MAX_CACHED_VERDICTS + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, Boolean>?): Boolean =
+            size > MAX_CACHED_VERDICTS
+    }
 
     @Synchronized
-    fun isTrusted(packageName: String, uid: Int): Boolean =
-        verdicts.getOrPut(packageName to uid) { check(packageName, uid) }
+    fun isTrusted(packageName: String, uid: Int): Boolean {
+        if (uid == Process.myUid() || uid == Process.SYSTEM_UID) return true
+        val updateTime = lastUpdateTime(packageName)
+        if (updateTime < 0L) return false
+        val key = CacheKey(packageName, uid, updateTime)
+        return verdicts.getOrPut(key) { check(packageName, uid) }
+    }
+
+    private fun lastUpdateTime(packageName: String): Long = try {
+        pm.getPackageInfo(packageName, 0).lastUpdateTime
+    } catch (_: PackageManager.NameNotFoundException) {
+        -1L
+    }
 
     private fun check(packageName: String, uid: Int): Boolean {
         if (uid == Process.myUid() || uid == Process.SYSTEM_UID) return true
@@ -63,6 +78,8 @@ class CallerValidator(context: Context) {
     }
 
     companion object {
+        private const val MAX_CACHED_VERDICTS = 64
+
         private fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }

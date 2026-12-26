@@ -60,6 +60,10 @@ fn hub_tls_config() -> ClientTlsConfig {
     static PROVIDER: std::sync::Once = std::sync::Once::new();
     PROVIDER.call_once(|| {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
+            #[expect(
+                deprecated,
+                reason = "rustls 0.23.48 deprecated ring for lack of PQ; tonic tls uses ring"
+            )]
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
     });

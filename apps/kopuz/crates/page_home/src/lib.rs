@@ -8,6 +8,7 @@ mod ranked;
 mod resume;
 mod settings;
 mod shelf;
+mod speed_dial;
 
 pub use settings::register;
 
@@ -15,7 +16,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use api::{
-    AlbumPage, AlbumQuery, ArtistPage, Page, StatsView, Table, TrackFilter, TrackPage, TrackSort,
+    AlbumPage, AlbumQuery, ArtistPage, CatalogDetailRequest, CatalogItem, CatalogItemKind, Page,
+    StatsView, Table, TrackFilter, TrackPage, TrackSort,
 };
 use components::dialogs::{self, ConfirmKind};
 use components::format::t;
@@ -126,8 +128,11 @@ pub struct Home {
     // One scroller per shelf, kept across rebuilds so new data does not throw a row back to its start.
     scroll: HashMap<&'static str, ScrollHandle>,
     page: ScrollHandle,
+    windowed: components::scroll::Windowed,
     // The catalog section, and the source and page it was built for.
     catalog: Option<(String, CatalogViews)>,
+    catalog_history: Entity<Query<Vec<CatalogItem>>>,
+    catalog_history_page: Option<String>,
     // The feed Home last claimed the opening line of.
     handed: Option<gpui_kit::EntityId>,
     seed: u64,
@@ -139,6 +144,7 @@ pub struct Home {
     shared: Shared,
     frozen: bool,
     playing: bool,
+    loading: bool,
     track: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -235,6 +241,13 @@ impl Home {
                 cx,
             )
         });
+        let catalog_history = cx.new(|cx| {
+            Query::new(
+                &[Table::Servers, Table::Recents],
+                |_| async move { Ok(Vec::new()) },
+                cx,
+            )
+        });
 
         // Only what the shelves are derived from is observed: any notify at all redraws the page.
         let subscriptions = vec![
@@ -249,16 +262,22 @@ impl Home {
             cx.observe(&stats, |this, _, cx| this.rebuild(cx)),
             cx.observe(&played, |this, _, cx| this.rebuild(cx)),
             cx.observe(&genre, |this, _, cx| this.rebuild(cx)),
+            cx.observe(&catalog_history, |this, _, cx| this.rebuild(cx)),
             cx.observe(&PlaylistsModel::global(cx), |this, _, cx| this.rebuild(cx)),
-            cx.observe(&SourcesModel::global(cx), |this, _, cx| this.rebuild(cx)),
+            cx.observe(&SourcesModel::global(cx), |this, _, cx| {
+                this.sync_catalog_history(cx);
+                this.rebuild(cx);
+            }),
             cx.observe(&ForYouModel::global(cx), |this, _, cx| this.rebuild(cx)),
             cx.observe(&DownloadsModel::global(cx), |this, _, cx| this.rebuild(cx)),
             cx.observe(&PlayerModel::global(cx), |this: &mut Self, player, cx| {
                 let player = player.read(cx);
                 let playing = player.is_playing();
+                let loading = player.is_loading();
                 let track = player.track().map(|track| track.key.clone());
-                if playing != this.playing || track != this.track {
+                if playing != this.playing || loading != this.loading || track != this.track {
                     this.playing = playing;
+                    this.loading = loading;
                     this.track = track;
                     cx.notify();
                 }
@@ -284,7 +303,10 @@ impl Home {
                 .map(|name| (*name, ScrollHandle::default()))
                 .collect(),
             page: ScrollHandle::default(),
+            windowed: Default::default(),
             catalog: None,
+            catalog_history,
+            catalog_history_page: None,
             handed: None,
             seed: seed(),
             for_you: components::motion::Fade::hidden(),
@@ -292,6 +314,7 @@ impl Home {
             shared: Shared::default(),
             frozen: false,
             playing: PlayerModel::global(cx).read(cx).is_playing(),
+            loading: PlayerModel::global(cx).read(cx).is_loading(),
             track: PlayerModel::global(cx)
                 .read(cx)
                 .track()
@@ -300,7 +323,55 @@ impl Home {
         }
     }
 
+    fn sync_catalog_history(&mut self, cx: &mut Context<Self>) {
+        let page_id = SourcesModel::global(cx)
+            .read(cx)
+            .capabilities()
+            .pages
+            .iter()
+            .find(|page| matches!(&page.label, api::Text::Key(k) if k == "catalog_page_history"))
+            .map(|page| page.id.clone());
+        if page_id == self.catalog_history_page {
+            return;
+        }
+        self.catalog_history_page = page_id.clone();
+        self.catalog_history.update(cx, |query, cx| {
+            query.set_fetch(
+                move |client| {
+                    let page_id = page_id.clone();
+                    async move {
+                        let Some(id) = page_id else {
+                            return Ok(Vec::new());
+                        };
+                        let detail = client
+                            .catalog_detail(CatalogDetailRequest::page(id))
+                            .await?;
+                        let mut items: Vec<CatalogItem> = detail
+                            .tracks
+                            .into_iter()
+                            .map(|track| CatalogItem {
+                                kind: CatalogItemKind::Track,
+                                id: track.key.clone(),
+                                title: track.title.clone(),
+                                subtitle: (!track.artist.is_empty()).then(|| track.artist.clone()),
+                                artwork: track.artwork.clone(),
+                                track: Some(track),
+                                ..Default::default()
+                            })
+                            .collect();
+                        for shelf in detail.shelves {
+                            items.extend(shelf.items);
+                        }
+                        Ok(items)
+                    }
+                },
+                cx,
+            );
+        });
+    }
+
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.sync_catalog_history(cx);
         let mut playlists = PlaylistsModel::global(cx).read(cx).playlists().to_vec();
         if SourcesModel::global(cx).read(cx).offline_reads() {
             let downloads = DownloadsModel::global(cx);
@@ -329,6 +400,12 @@ impl Home {
             genre: self.genre.read(cx).value().and_then(|genre| genre.as_ref()),
             playlists: &playlists,
             for_you,
+            catalog_history: self
+                .catalog_history
+                .read(cx)
+                .value()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
             seed: self.seed,
         });
         if let Some(mix) = self
@@ -454,7 +531,10 @@ impl Render for Home {
             });
         let banner = match featured {
             true => None,
-            false => shared.resume.as_ref().map(resume::banner),
+            false => shared.resume.as_ref().map(|resume| {
+                self.windowed
+                    .section("resume-banner", window, || resume::banner(resume))
+            }),
         };
         let asks = arranged.iter().any(|row| {
             matches!(row.drawn, Some(Drawn::Shelf(index)) if self.shelves[index].name == "for_you")
@@ -474,9 +554,10 @@ impl Render for Home {
             cx.defer(move |cx| hand(false, cx));
         }
         let layout = store::layout(cx);
-        let (hero_height, listed) = (
+        let (hero_height, listed, show_speed_dial_random) = (
             layout.ui.hero_height,
             layout.ui.listen_now_style == ListenNowStyle::List,
+            self.catalog_history_page.is_some() || layout.home.speed_dial_random,
         );
         // Keys fetched for another album leave the heart off until this one's arrive.
         let hero_keys = match self.hero_tracks.read(cx).value() {
@@ -490,6 +571,7 @@ impl Render for Home {
             Some(chips) => v_flex().child(chips).child(row).into_any_element(),
             None => row,
         };
+        let windowed = self.windowed.clone();
         for row in &arranged {
             let drawn: Option<AnyElement> = match row.drawn {
                 None => None,
@@ -499,8 +581,10 @@ impl Render for Home {
                 Some(Drawn::Shelf(index)) => {
                     let shelf = &self.shelves[index];
                     let handle = self.scroll.get(shelf.name).cloned().unwrap_or_default();
-                    // A ranking is a list and a shelf is a row; `Form` is what says which a name gets.
-                    Some(match shelf.form {
+                    let mut build = |window: &mut Window, cx: &mut Context<Self>| match shelf.form {
+                        data::Form::SpeedDial => {
+                            speed_dial::grid(shelf, &shared.now, show_speed_dial_random, window, cx)
+                        }
                         data::Form::Featured => hero::hero(
                             hero::Hero {
                                 tile: shelf.tiles.first(),
@@ -528,6 +612,12 @@ impl Render for Home {
                             shelf::rows(shelf, &shared.now, window, cx)
                         }
                         _ => shelf::shelf(shelf, &handle, &shared.now, cards::tile_size(cx)),
+                    };
+                    Some(match editing || shelf.name == "for_you" {
+                        true => build(window, cx),
+                        false => {
+                            windowed.section_in(shelf.name, window, |window| build(window, cx))
+                        }
                     })
                 }
             };
@@ -608,7 +698,7 @@ impl Render for Home {
                 .pt(components::phone::PAGE_PAD)
                 .pb_16()
                 .gap_6(),
-            false => page.p(skin::arrangement().pages.padding).pb_32().gap_12(),
+            false => page.p(skin::arrangement().pages.padding).pb_24().gap_8(),
         })
         .child(heading)
         .children(banner)
@@ -703,6 +793,21 @@ impl Home {
                 false => "show_section",
             }))
             .on_click(move |_, _, cx| arrange(catalog, cx, |list| list.show(name, !shown)));
+        let speed_dial_random =
+            (name == "speed_dial" && self.catalog_history_page.is_none()).then(|| {
+                let on = store::layout(cx).home.speed_dial_random;
+                Button::new("home-edit-speed-dial-random")
+                    .small()
+                    .custom(match on {
+                        true => style::tint_button(cx.theme().primary, cx),
+                        false => style::soft_button(cx.theme().foreground, cx),
+                    })
+                    .icon(icons::icon(icons::DICES))
+                    .label(t("speed_dial_random"))
+                    .on_click(move |_, _, cx| {
+                        LayoutModel::edit(cx, |layout| layout.home.speed_dial_random = !on)
+                    })
+            });
         let listen_now = (name == "listen_now").then(|| {
             let cards = store::layout(cx).ui.listen_now_style == ListenNowStyle::Cards;
             Button::new("home-edit-listen-now-style")
@@ -773,6 +878,7 @@ impl Home {
                 h_flex()
                     .gap_1()
                     .items_center()
+                    .children(speed_dial_random)
                     .children(listen_now)
                     .children(hero_size)
                     .child(step(-1, icons::CHEVRON_UP, "move_up", !row.first))
@@ -822,8 +928,7 @@ fn pill(
 ) -> gpui_kit::component::button::Button {
     Button::new(id)
         .small()
-        .rounded_full()
-        .custom(style::raised_button(cx.theme().foreground, cx))
+        .custom(style::quiet_button(style::slate_400(cx), cx))
         .icon(icons::icon(glyph))
         .label(t(label))
 }

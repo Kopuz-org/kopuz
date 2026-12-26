@@ -15,7 +15,7 @@ use config::{
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight,
@@ -108,6 +108,7 @@ impl AppearanceSettings {
 
         let subscriptions = vec![
             cx.observe(&store::LayoutModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&store::UpdateModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe_in(&config, window, |this, _, window, cx| {
                 this.sync(window, cx);
                 cx.notify();
@@ -626,7 +627,7 @@ fn build_info(cx: &App) -> impl IntoElement {
         .rounded_xl()
         .border_1()
         .border_color(style::white(CARD_BORDER, cx))
-        .bg(style::black(CARD_BG, cx))
+        .bg(components::settings::panel_background(CARD_BG, cx))
         .child(
             v_flex()
                 .min_w_0()
@@ -646,18 +647,39 @@ fn build_info(cx: &App) -> impl IntoElement {
                         .child(utils::build_info::COMMIT),
                 ),
         )
-        .child(components::phone::touch_height(
-            Button::new("copy-build-info")
-                .ghost()
-                .small()
-                .icon(icons::icon(icons::COPY))
-                .tooltip(summary.clone())
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(summary.to_string()));
-                    store::Notices::info(t("playback_details_copied"), cx);
-                }),
-            cx,
-        ))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .when(!cfg!(target_os = "android"), |row| {
+                    let checking = store::UpdateModel::global(cx).read(cx).is_checking();
+                    row.child(components::phone::touch_height(
+                        Button::new("check-for-updates")
+                            .custom(style::soft_button(cx.theme().foreground, cx))
+                            .small()
+                            .icon(icons::icon(icons::REFRESH))
+                            .label(t("check_for_updates"))
+                            .disabled(checking)
+                            .on_click(|_, _, cx| {
+                                store::UpdateModel::global(cx)
+                                    .update(cx, |updates, cx| updates.check_now(cx));
+                            }),
+                        cx,
+                    ))
+                })
+                .child(components::phone::touch_height(
+                    Button::new("copy-build-info")
+                        .ghost()
+                        .small()
+                        .icon(icons::icon(icons::COPY))
+                        .tooltip(summary.clone())
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(summary.to_string()));
+                            store::Notices::info(t("playback_details_copied"), cx);
+                        }),
+                    cx,
+                )),
+        )
 }
 
 /// First-run setup sets far more than sources, so its way back in sits under General.

@@ -1,9 +1,9 @@
-use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::io::Read as _;
 use std::sync::{Mutex as StdMutex, OnceLock};
+use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use windows::core::{PCWSTR, Ref, w};
+use windows::core::{Ref, w};
 use windows::{
     Foundation::{TimeSpan, TypedEventHandler},
     Media::{
@@ -14,25 +14,18 @@ use windows::{
     },
     Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference},
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        },
-        System::WinRT::RoGetActivationFactory,
-        UI::{
-            Shell::{
-                ITaskbarList3, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_ENABLED, THBN_CLICKED,
-                THUMBBUTTON, TaskbarList,
-            },
-            WindowsAndMessaging::{
-                CallWindowProcW, CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_WNDPROC,
-                GetMessageW, HICON, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE, LoadImageW, MSG,
-                SetWindowLongPtrW, TranslateMessage, WINDOW_EX_STYLE, WM_COMMAND, WNDPROC,
-                WS_OVERLAPPED,
-            },
+        Foundation::HWND,
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+        System::WinRT::{ISystemMediaTransportControlsInterop, RoGetActivationFactory},
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DispatchMessageW, GetMessageW, MSG, TranslateMessage, WINDOW_EX_STYLE,
+            WS_OVERLAPPED,
         },
     },
 };
+
+const MAX_ARTWORK_BYTES: usize = 10 * 1024 * 1024;
+const ARTWORK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum SystemEvent {
@@ -51,9 +44,7 @@ struct Binding {
 }
 
 static SMTC: StdMutex<Option<Binding>> = StdMutex::new(None);
-/// The app's real window, once it has reported one; owns the taskbar buttons.
-static APP_HWND: AtomicIsize = AtomicIsize::new(0);
-/// The last state pushed, replayed onto SMTC when it moves to a new window.
+/// The last state pushed, replayed onto SMTC once the hidden window binds.
 static LAST_NOW_PLAYING: StdMutex<Option<NowPlaying>> = StdMutex::new(None);
 
 #[derive(Clone)]
@@ -87,10 +78,6 @@ fn get_tx() -> UnboundedSender<SystemEvent> {
         .clone()
 }
 
-pub fn poll_event() -> Option<SystemEvent> {
-    EVENT_RECEIVER.get()?.try_lock().ok()?.try_recv().ok()
-}
-
 pub async fn wait_event() -> Option<SystemEvent> {
     let _ = get_tx();
     if let Some(rx) = EVENT_RECEIVER.get() {
@@ -101,7 +88,7 @@ pub async fn wait_event() -> Option<SystemEvent> {
     }
 }
 
-/// A hidden top-level window for SMTC to bind to until the app has one.
+/// A hidden top-level window for SMTC to bind to.
 /// Owned by the calling thread, which must keep pumping messages.
 fn create_hidden_window() -> Option<HWND> {
     let hwnd = unsafe {
@@ -125,253 +112,6 @@ fn create_hidden_window() -> Option<HWND> {
         _ => None,
     }
 }
-
-const TASKBAR_PREV_ID: u32 = 0x4b01;
-const TASKBAR_PLAY_PAUSE_ID: u32 = 0x4b02;
-const TASKBAR_NEXT_ID: u32 = 0x4b03;
-
-static TASKBAR_HWND: AtomicIsize = AtomicIsize::new(0);
-static TASKBAR_PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
-static TASKBAR_BUTTONS_ADDED: AtomicBool = AtomicBool::new(false);
-static TASKBAR_SUBCLASS_LOCK: OnceLock<StdMutex<()>> = OnceLock::new();
-static TASKBAR_BUTTONS_LOCK: OnceLock<StdMutex<()>> = OnceLock::new();
-
-unsafe extern "system" fn taskbar_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    if msg == WM_COMMAND {
-        let command_id = (wparam.0 & 0xffff) as u32;
-        let notification_code = ((wparam.0 >> 16) & 0xffff) as u32;
-
-        if notification_code == THBN_CLICKED {
-            let event = match command_id {
-                TASKBAR_PREV_ID => Some(SystemEvent::Prev),
-                TASKBAR_PLAY_PAUSE_ID => Some(SystemEvent::Toggle),
-                TASKBAR_NEXT_ID => Some(SystemEvent::Next),
-                _ => None,
-            };
-
-            if let Some(event) = event {
-                let _ = get_tx().send(event);
-                return LRESULT(0);
-            }
-        }
-    }
-
-    call_taskbar_prev_wndproc(hwnd, msg, wparam, lparam)
-}
-
-fn call_taskbar_prev_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let prev = TASKBAR_PREV_WNDPROC.load(Ordering::Acquire);
-    if prev == 0 {
-        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-    }
-
-    let prev_proc: WNDPROC = unsafe { std::mem::transmute(prev) };
-    unsafe { CallWindowProcW(prev_proc, hwnd, msg, wparam, lparam) }
-}
-
-fn install_taskbar_subclass(hwnd: HWND) {
-    if hwnd.0.is_null() {
-        return;
-    }
-
-    let Ok(_guard) = TASKBAR_SUBCLASS_LOCK
-        .get_or_init(|| StdMutex::new(()))
-        .lock()
-    else {
-        return;
-    };
-
-    let installed_hwnd = TASKBAR_HWND.load(Ordering::Acquire);
-    if installed_hwnd == hwnd.0 as isize {
-        return;
-    }
-    if installed_hwnd != 0 {
-        tracing::debug!("taskbar subclass already installed for another HWND");
-        return;
-    }
-
-    let wndproc = taskbar_wndproc as *const () as isize;
-    let prev = unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc) };
-    if prev != 0 {
-        TASKBAR_PREV_WNDPROC.store(prev, Ordering::Release);
-        TASKBAR_HWND.store(hwnd.0 as isize, Ordering::Release);
-    }
-}
-
-fn fill_tip(buf: &mut [u16; 260], text: &str) {
-    for (idx, unit) in text.encode_utf16().take(buf.len() - 1).enumerate() {
-        buf[idx] = unit;
-    }
-}
-
-/// Loaded once per kind; a failed load is tried again on the next update.
-fn make_icon(kind: TaskbarIconKind) -> Option<HICON> {
-    static PREV_ICON: OnceLock<isize> = OnceLock::new();
-    static PLAY_ICON: OnceLock<isize> = OnceLock::new();
-    static PAUSE_ICON: OnceLock<isize> = OnceLock::new();
-    static NEXT_ICON: OnceLock<isize> = OnceLock::new();
-
-    let slot = match kind {
-        TaskbarIconKind::Previous => &PREV_ICON,
-        TaskbarIconKind::Play => &PLAY_ICON,
-        TaskbarIconKind::Pause => &PAUSE_ICON,
-        TaskbarIconKind::Next => &NEXT_ICON,
-    };
-    let raw = match slot.get() {
-        Some(raw) => *raw,
-        None => {
-            let icon_path = find_toolbar_icon(kind)?;
-            let mut wide_path: Vec<u16> = icon_path.as_os_str().encode_wide().collect();
-            wide_path.push(0);
-            let handle = unsafe {
-                LoadImageW(
-                    None,
-                    PCWSTR(wide_path.as_ptr()),
-                    IMAGE_ICON,
-                    0,
-                    0,
-                    LR_LOADFROMFILE | LR_DEFAULTSIZE,
-                )
-                .ok()?
-            };
-            *slot.get_or_init(|| handle.0 as isize)
-        }
-    };
-    Some(HICON(raw as *mut std::ffi::c_void))
-}
-
-fn find_toolbar_icon(kind: TaskbarIconKind) -> Option<std::path::PathBuf> {
-    let file_name = match kind {
-        TaskbarIconKind::Previous => "backward-step-solid-full.ico",
-        TaskbarIconKind::Play => "play-solid-full.ico",
-        TaskbarIconKind::Pause => "pause-solid-full.ico",
-        TaskbarIconKind::Next => "forward-step-solid-full.ico",
-    };
-
-    let mut bases = Vec::new();
-
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        bases.push(exe_dir.join("assets").join("toolbar_icons"));
-        bases.push(exe_dir.join("kopuz").join("assets").join("toolbar_icons"));
-    }
-
-    if let Ok(current_dir) = std::env::current_dir() {
-        bases.push(current_dir.join("assets").join("toolbar_icons"));
-        bases.push(
-            current_dir
-                .join("kopuz")
-                .join("assets")
-                .join("toolbar_icons"),
-        );
-    }
-
-    bases.push(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("apps")
-            .join("dioxus")
-            .join("kopuz")
-            .join("assets")
-            .join("toolbar_icons"),
-    );
-
-    bases
-        .into_iter()
-        .map(|base| base.join(file_name))
-        .find(|path| path.is_file())
-}
-
-#[derive(Clone, Copy)]
-enum TaskbarIconKind {
-    Previous,
-    Play,
-    Pause,
-    Next,
-}
-
-fn taskbar_button(id: u32, icon: HICON, tip: &str) -> THUMBBUTTON {
-    let mut button = THUMBBUTTON {
-        dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
-        iId: id,
-        iBitmap: 0,
-        hIcon: icon,
-        szTip: [0; 260],
-        dwFlags: THBF_ENABLED,
-    };
-    fill_tip(&mut button.szTip, tip);
-    button
-}
-
-fn create_taskbar_list() -> windows::core::Result<ITaskbarList3> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let taskbar: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
-        taskbar.HrInit()?;
-        Ok(taskbar)
-    }
-}
-
-fn setup_taskbar_buttons(hwnd: HWND, playing: bool) {
-    if hwnd.0.is_null() {
-        return;
-    }
-
-    install_taskbar_subclass(hwnd);
-
-    let Ok(_guard) = TASKBAR_BUTTONS_LOCK
-        .get_or_init(|| StdMutex::new(()))
-        .lock()
-    else {
-        return;
-    };
-
-    let result = (|| -> windows::core::Result<()> {
-        let taskbar = create_taskbar_list()?;
-        let Some(prev_icon) = make_icon(TaskbarIconKind::Previous) else {
-            return Ok(());
-        };
-        let Some(play_pause_icon) = make_icon(if playing {
-            TaskbarIconKind::Pause
-        } else {
-            TaskbarIconKind::Play
-        }) else {
-            return Ok(());
-        };
-        let Some(next_icon) = make_icon(TaskbarIconKind::Next) else {
-            return Ok(());
-        };
-        let play_pause_tip = if playing { "Pause" } else { "Play" };
-        let buttons = [
-            taskbar_button(TASKBAR_PREV_ID, prev_icon, "Previous"),
-            taskbar_button(TASKBAR_PLAY_PAUSE_ID, play_pause_icon, play_pause_tip),
-            taskbar_button(TASKBAR_NEXT_ID, next_icon, "Next"),
-        ];
-
-        unsafe {
-            if TASKBAR_BUTTONS_ADDED.load(Ordering::Acquire) {
-                taskbar.ThumbBarUpdateButtons(hwnd, &buttons)?;
-            } else {
-                taskbar.ThumbBarAddButtons(hwnd, &buttons)?;
-                TASKBAR_BUTTONS_ADDED.store(true, Ordering::Release);
-            }
-        }
-        Ok(())
-    })();
-
-    if let Err(e) = result {
-        tracing::warn!(error = ?e, "taskbar media buttons setup failed");
-    }
-}
-
-use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
 fn create_smtc(hwnd: HWND) -> windows::core::Result<SystemMediaTransportControls> {
     unsafe {
@@ -433,16 +173,15 @@ fn create_smtc(hwnd: HWND) -> windows::core::Result<SystemMediaTransportControls
     }
 }
 
-/// Bind SMTC to `hwnd`, retiring any previous binding. With `only_if_unbound`
-/// an existing binding wins, so the fallback never displaces the app window.
-fn bind_smtc(hwnd: HWND, only_if_unbound: bool) -> bool {
+fn bind_smtc(hwnd: HWND) -> bool {
     let Ok(mut slot) = SMTC.lock() else {
         return false;
     };
-    match slot.as_ref() {
-        Some(_) if only_if_unbound => return false,
-        Some(binding) if binding.hwnd == hwnd.0 as isize => return false,
-        _ => {}
+    if slot
+        .as_ref()
+        .is_some_and(|binding| binding.hwnd == hwnd.0 as isize)
+    {
+        return false;
     }
     match create_smtc(hwnd) {
         Ok(smtc) => {
@@ -475,43 +214,21 @@ pub fn init() {
                 tracing::warn!("could not create a window for SMTC");
                 return;
             };
-            if bind_smtc(hwnd, true) {
+            if bind_smtc(hwnd) {
                 replay_now_playing();
             }
 
             let mut msg = MSG::default();
 
             unsafe {
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                // GetMessageW returns -1 on error, 0 on WM_QUIT, >0 for a message.
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
             }
         });
     });
-}
-
-/// Move SMTC onto the app's window and give it taskbar thumb buttons. Call
-/// from the thread that owns the window, once it exists.
-pub fn attach_window(hwnd: isize) {
-    if hwnd == 0 {
-        return;
-    }
-    let _ = get_tx();
-
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
-    APP_HWND.store(hwnd, Ordering::Release);
-    let hwnd = HWND(hwnd as _);
-    bind_smtc(hwnd, false);
-    let playing = LAST_NOW_PLAYING
-        .lock()
-        .ok()
-        .and_then(|last| last.as_ref().map(|it| it.playing))
-        .unwrap_or(false);
-    setup_taskbar_buttons(hwnd, playing);
-    replay_now_playing();
 }
 
 fn replay_now_playing() {
@@ -532,8 +249,9 @@ fn replay_now_playing() {
 
 #[inline]
 fn secs_to_timespan(secs: f64) -> TimeSpan {
+    let clamped = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
     TimeSpan {
-        Duration: (secs * 10_000_000.0) as i64,
+        Duration: (clamped * 10_000_000.0) as i64,
     }
 }
 
@@ -541,10 +259,7 @@ fn stream_ref_from_bytes(bytes: &[u8]) -> Option<RandomAccessStreamReference> {
     let stream = InMemoryRandomAccessStream::new().ok()?;
     let writer = DataWriter::CreateDataWriter(&stream).ok()?;
     writer.WriteBytes(bytes).ok()?;
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .ok()?
-        .block_on(async { writer.StoreAsync().ok()?.await.ok() })?;
+    writer.StoreAsync().ok()?.join().ok()?;
     writer.DetachStream().ok()?;
     stream.Seek(0).ok()?;
     RandomAccessStreamReference::CreateFromStream(&stream).ok()
@@ -553,17 +268,28 @@ fn stream_ref_from_bytes(bytes: &[u8]) -> Option<RandomAccessStreamReference> {
 fn fetch_artwork_bytes(path: &str) -> Option<Vec<u8>> {
     if path.starts_with("http://") || path.starts_with("https://") {
         let resp = utils::http::blocking_builder()
+            .timeout(ARTWORK_TIMEOUT)
             .build()
             .ok()?
             .get(path)
             .send()
             .ok()?;
-        if resp.status().is_success() {
-            resp.bytes().ok().map(|b| b.to_vec())
-        } else {
-            None
+        if !resp.status().is_success() {
+            return None;
         }
+        let mut buf = Vec::new();
+        resp.take((MAX_ARTWORK_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .ok()?;
+        if buf.len() > MAX_ARTWORK_BYTES {
+            return None;
+        }
+        Some(buf)
     } else {
+        let meta = std::fs::metadata(path).ok()?;
+        if meta.len() > MAX_ARTWORK_BYTES as u64 {
+            return None;
+        }
         std::fs::read(path).ok()
     }
 }
@@ -596,6 +322,11 @@ fn load_thumbnail(art: String) {
             fetch_artwork_bytes(&art).and_then(|bytes| stream_ref_from_bytes(&bytes))
         else {
             tracing::debug!("SMTC artwork could not be loaded");
+            if let Ok(mut cache) = THUMBNAIL.lock()
+                && cache.as_ref().is_some_and(|(key, _)| *key == art)
+            {
+                *cache = None;
+            }
             return;
         };
         let Ok(mut cache) = THUMBNAIL.lock() else {
@@ -662,22 +393,28 @@ pub fn update_now_playing(
                 Some(None) => {}
                 None => load_thumbnail(art.to_string()),
             }
+        } else {
+            if let Ok(mut cache) = THUMBNAIL.lock() {
+                *cache = None;
+            }
+            let _ = updater.SetThumbnail(None);
         }
 
         let _ = updater.Update();
     }
 
-    let app_hwnd = APP_HWND.load(Ordering::Acquire);
-    if app_hwnd != 0 {
-        setup_taskbar_buttons(HWND(app_hwnd as _), playing);
-    }
-
-    if duration > 0.0
+    if duration.is_finite()
+        && duration > 0.0
         && let Ok(timeline) = SystemMediaTransportControlsTimelineProperties::new()
     {
+        let clamped_position = if position.is_finite() {
+            position.clamp(0.0, duration)
+        } else {
+            0.0
+        };
         let _ = timeline.SetStartTime(secs_to_timespan(0.0));
         let _ = timeline.SetEndTime(secs_to_timespan(duration));
-        let _ = timeline.SetPosition(secs_to_timespan(position));
+        let _ = timeline.SetPosition(secs_to_timespan(clamped_position));
         let _ = timeline.SetMinSeekTime(secs_to_timespan(0.0));
         let _ = timeline.SetMaxSeekTime(secs_to_timespan(duration));
         let _ = smtc.UpdateTimelineProperties(&timeline);
