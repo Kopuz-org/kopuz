@@ -12,7 +12,7 @@
   <summary>Hi-Res multi-backend music player</summary>
   <description>
     <p>
-      Kopuz is a fast, modern music player built with Rust and the Dioxus framework.
+      Kopuz is a fast, modern music player built with Rust and GPUI.
       It scans your local music folders and organizes them into a browsable library
       by artist and album. Features include full playback controls, an immersive
       fullscreen player, dynamic theming, and system media integration. And also
