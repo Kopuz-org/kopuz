@@ -109,6 +109,10 @@ async fn connect_tls(
     address: SocketAddr,
     timeout: Duration,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
+    #[expect(
+        deprecated,
+        reason = "rustls 0.23.48 deprecated ring for lack of PQ; kopuz uses the ring provider"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
