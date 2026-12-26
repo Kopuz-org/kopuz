@@ -117,6 +117,10 @@ impl PlayerModel {
             ApiEvent::Resync => {
                 self.revision = None;
                 self.resynced_for = None;
+                self.optimistic_until_rev = None;
+                if self.pending_playback_cmds == 0 {
+                    self.optimistic_playing = None;
+                }
                 self.refetch(cx);
             }
             _ => {}
