@@ -447,6 +447,15 @@ impl ReadStore for Native {
         cfg_store::play_history(&self.pool(), source).await
     }
 
+    async fn listening_recap(
+        &self,
+        source: Option<&crate::Source>,
+        window: crate::RecapWindow,
+        top: u32,
+    ) -> Result<crate::ListeningRecap, DbError> {
+        listens::recap(&self.pool(), source, window, top).await
+    }
+
     async fn recent_listens(
         &self,
         source: Option<&crate::Source>,
