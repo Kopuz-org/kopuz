@@ -459,6 +459,44 @@ enum SessionCmd {
     MixAheadReady,
 }
 
+/// Coordinates off-actor queue materialization without blocking transport
+/// commands (`Play`/`Pause`/`Stop`/`Seek`):
+/// - `replace_tx` advances on every Replace, Stop, Restore, Adopt, or source
+///   switch so any in-flight materialization aborts immediately via `select!`.
+/// - `serialize` orders queue mutations (Replace, Append, PlayNext, Edit) so a
+///   later additive edit waits for an earlier Replace instead of being erased.
+struct QueueCoordinator {
+    replace_tx: watch::Sender<u64>,
+    serialize: tokio::sync::Mutex<()>,
+}
+
+impl QueueCoordinator {
+    fn new() -> Self {
+        let (replace_tx, _) = watch::channel(0u64);
+        Self {
+            replace_tx,
+            serialize: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    fn current_gen(&self) -> u64 {
+        *self.replace_tx.borrow()
+    }
+
+    fn bump_replace(&self) -> u64 {
+        let mut next = 0;
+        self.replace_tx.send_modify(|g| {
+            *g = g.wrapping_add(1);
+            next = *g;
+        });
+        next
+    }
+
+    fn subscribe(&self) -> watch::Receiver<u64> {
+        self.replace_tx.subscribe()
+    }
+}
+
 #[derive(Clone)]
 pub struct SessionHandle {
     cmd_tx: mpsc::UnboundedSender<SessionCmd>,
@@ -477,13 +515,7 @@ pub struct SessionHandle {
     /// Updated by the actor immediately after `sources_tx` publishes an adopted
     /// source switch, binding off-actor materialization to the adopted source.
     adopted_source_rx: watch::Receiver<(config::Source, u64)>,
-    /// Incremented on every Replace / Stop / Clear / Restore so superseded
-    /// off-actor materializations cannot overwrite newer playback.
-    replace_gen: Arc<AtomicU64>,
-    /// Active off-actor `Replace` generations so later additive edits wait for
-    /// an earlier in-flight replacement instead of being erased when it commits.
-    in_flight_replaces: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
-    replace_done: Arc<tokio::sync::Notify>,
+    queue_coord: Arc<QueueCoordinator>,
     /// Shared output-device selection counter enforced at external attach time.
     device_pick: Arc<AtomicU64>,
 }
@@ -544,11 +576,7 @@ impl SessionHandle {
         )));
         let (adopted_source_tx, adopted_source_rx) =
             watch::channel((services.sources.active.clone(), 0u64));
-        let replace_gen = Arc::new(AtomicU64::new(0));
-        let in_flight_replaces = Arc::new(std::sync::Mutex::new(
-            std::collections::BTreeSet::<u64>::new(),
-        ));
-        let replace_done = Arc::new(tokio::sync::Notify::new());
+        let queue_coord = Arc::new(QueueCoordinator::new());
         let device_pick = Arc::new(AtomicU64::new(0));
 
         let mut session = Session {
@@ -617,8 +645,7 @@ impl SessionHandle {
             rounds_seen: 0,
             source_state: Arc::clone(&source_state),
             adopted_source_tx,
-            replace_gen: Arc::clone(&replace_gen),
-            replace_done: Arc::clone(&replace_done),
+            queue_coord: Arc::clone(&queue_coord),
             device_pick: Arc::clone(&device_pick),
         };
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
@@ -638,9 +665,7 @@ impl SessionHandle {
             meter,
             source_state,
             adopted_source_rx,
-            replace_gen,
-            in_flight_replaces,
-            replace_done,
+            queue_coord,
             device_pick,
         }
     }
@@ -736,8 +761,7 @@ impl SessionHandle {
         if state.0 != *active {
             state.0 = active.clone();
             state.1 = state.1.wrapping_add(1);
-            self.replace_gen.fetch_add(1, Ordering::AcqRel);
-            self.replace_done.notify_waiters();
+            self.queue_coord.bump_replace();
         }
         state.1
     }
@@ -764,26 +788,21 @@ impl SessionHandle {
         Ok(adopted)
     }
 
-    async fn wait_for_in_flight_replaces(&self, barrier_gen: u64) -> Result<(), ApiError> {
-        loop {
-            let notified = self.replace_done.notified();
-            tokio::pin!(notified);
-            if self.replace_gen.load(Ordering::Acquire) != barrier_gen {
-                return Err(ApiError::new(
-                    api::ErrorCode::Conflict,
-                    "queue was replaced while preparing edit",
-                ));
-            }
-            let pending = self
-                .in_flight_replaces
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .any(|&g| g <= barrier_gen);
-            if !pending {
-                return Ok(());
-            }
-            notified.await;
+    /// Run a future while `queue_coord.replace_tx` stays at `expected_gen`,
+    /// cancelling immediately if a newer Replace, Stop, or source switch arrives.
+    async fn run_cancellable<T>(
+        &self,
+        expected_gen: u64,
+        fut: impl std::future::Future<Output = Result<T, ApiError>>,
+    ) -> Result<T, ApiError> {
+        let mut cancel_rx = self.queue_coord.subscribe();
+        tokio::select! {
+            biased;
+            _ = cancel_rx.wait_for(|&g| g != expected_gen) => Err(ApiError::new(
+                api::ErrorCode::Conflict,
+                "queue was replaced while preparing command",
+            )),
+            res = fut => res,
         }
     }
 
@@ -795,59 +814,43 @@ impl SessionHandle {
                 "start_index and shuffle apply to mode \"replace\" only",
             ));
         }
-        struct ReplaceGuard {
-            generation: u64,
-            in_flight: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
-            done: Arc<tokio::sync::Notify>,
-        }
-        impl Drop for ReplaceGuard {
-            fn drop(&mut self) {
-                self.in_flight
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove(&self.generation);
-                self.done.notify_waiters();
-            }
-        }
-        let (replace_gen, _replace_guard, barrier_gen) = if request.mode == QueueMode::Replace {
-            let generation = self.replace_gen.fetch_add(1, Ordering::AcqRel) + 1;
-            self.in_flight_replaces
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(generation);
-            self.replace_done.notify_waiters();
-            let guard = ReplaceGuard {
-                generation,
-                in_flight: Arc::clone(&self.in_flight_replaces),
-                done: Arc::clone(&self.replace_done),
-            };
-            (Some(generation), Some(guard), None)
+        let my_gen = if request.mode == QueueMode::Replace {
+            self.queue_coord.bump_replace()
         } else {
-            let barrier = self.replace_gen.load(Ordering::Acquire);
-            (Some(barrier), None, Some(barrier))
+            self.queue_coord.current_gen()
         };
-        let source_prep = self.wait_for_adopted_source().await?;
+        let _serialize = self.queue_coord.serialize.lock().await;
+        if self.queue_coord.current_gen() != my_gen {
+            return Err(ApiError::new(
+                api::ErrorCode::Conflict,
+                "queue was replaced while preparing command",
+            ));
+        }
+        let source_prep = self
+            .run_cancellable(my_gen, self.wait_for_adopted_source())
+            .await?;
         // Materialize off-actor so slow remote fetches never wedge transport
         // commands, sleep timers, or engine events in `Session::run`.
-        let page = tokio::time::timeout(
-            MATERIALIZE_TIMEOUT,
-            self.materializer.materialize_queue(&request.context),
-        )
-        .await
-        .map_err(|_| {
-            ApiError::new(
-                api::ErrorCode::SourceUnreachable,
-                "queue materialization timed out",
-            )
-        })??;
-        if let Some(barrier) = barrier_gen {
-            self.wait_for_in_flight_replaces(barrier).await?;
-        }
+        let page = self
+            .run_cancellable(my_gen, async {
+                tokio::time::timeout(
+                    MATERIALIZE_TIMEOUT,
+                    self.materializer.materialize_queue(&request.context),
+                )
+                .await
+                .map_err(|_| {
+                    ApiError::new(
+                        api::ErrorCode::SourceUnreachable,
+                        "queue materialization timed out",
+                    )
+                })?
+            })
+            .await?;
         self.request(|reply| SessionCmd::SetQueue {
             request,
             page,
             source_prep,
-            replace_gen,
+            replace_gen: Some(my_gen),
             reply,
         })
         .await
@@ -858,23 +861,37 @@ impl SessionHandle {
     }
 
     pub async fn queue_edit(&self, edit: QueueEdit) -> Result<CommandAck, ApiError> {
-        let barrier_gen = self.replace_gen.load(Ordering::Acquire);
+        let barrier_gen = self.queue_coord.current_gen();
+        let _serialize = self.queue_coord.serialize.lock().await;
+        if self.queue_coord.current_gen() != barrier_gen {
+            return Err(ApiError::new(
+                api::ErrorCode::Conflict,
+                "queue was replaced while preparing edit",
+            ));
+        }
         // Capture the adopted source identity and epoch from the same state the
         // materializer reads so source A's tracks can never enter source B's queue.
         let (materialized, source_prep) = match &edit {
             QueueEdit::Insert { keys, .. } => {
-                let prep = self.wait_for_adopted_source().await?;
-                let tracks = self.materialize_keys_off_actor(keys.clone()).await?;
+                let prep = self
+                    .run_cancellable(barrier_gen, self.wait_for_adopted_source())
+                    .await?;
+                let tracks = self
+                    .run_cancellable(barrier_gen, self.materialize_keys_off_actor(keys.clone()))
+                    .await?;
                 (Some(tracks), Some(prep))
             }
             QueueEdit::ReplaceUpcoming { keys } if !keys.is_empty() => {
-                let prep = self.wait_for_adopted_source().await?;
-                let tracks = self.materialize_keys_off_actor(keys.clone()).await?;
+                let prep = self
+                    .run_cancellable(barrier_gen, self.wait_for_adopted_source())
+                    .await?;
+                let tracks = self
+                    .run_cancellable(barrier_gen, self.materialize_keys_off_actor(keys.clone()))
+                    .await?;
                 (Some(tracks), Some(prep))
             }
             _ => (None, None),
         };
-        self.wait_for_in_flight_replaces(barrier_gen).await?;
         self.request(|reply| SessionCmd::Edit {
             edit,
             materialized,
@@ -1371,8 +1388,7 @@ struct Session {
     rounds_seen: u64,
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
     adopted_source_tx: watch::Sender<(config::Source, u64)>,
-    replace_gen: Arc<AtomicU64>,
-    replace_done: Arc<tokio::sync::Notify>,
+    queue_coord: Arc<QueueCoordinator>,
     device_pick: Arc<AtomicU64>,
 }
 
@@ -1466,8 +1482,7 @@ impl Session {
                         api::ErrorCode::Conflict,
                         "source changed while preparing queue",
                     ))
-                } else if replace_gen.is_some_and(|g| g != self.replace_gen.load(Ordering::Acquire))
-                {
+                } else if replace_gen.is_some_and(|g| g != self.queue_coord.current_gen()) {
                     Err(ApiError::new(
                         api::ErrorCode::Conflict,
                         "queue replacement was superseded by a newer command",
@@ -1500,8 +1515,7 @@ impl Session {
                         api::ErrorCode::Conflict,
                         "source changed while preparing queue edit",
                     ))
-                } else if replace_gen.is_some_and(|g| g != self.replace_gen.load(Ordering::Acquire))
-                {
+                } else if replace_gen.is_some_and(|g| g != self.queue_coord.current_gen()) {
                     Err(ApiError::new(
                         api::ErrorCode::Conflict,
                         "queue was replaced while preparing edit",
@@ -1522,8 +1536,7 @@ impl Session {
                 result,
             } => self.apply_radio_page(feed, cursor, *result, state_tx),
             SessionCmd::RestoreQueue(snapshot, reply) => {
-                self.replace_gen.fetch_add(1, Ordering::AcqRel);
-                self.replace_done.notify_waiters();
+                self.queue_coord.bump_replace();
                 self.replaced = None;
                 let result = self.handle_restore(*snapshot, state_tx);
                 let _ = reply.send(result);
@@ -1539,8 +1552,7 @@ impl Session {
                 let result = match current {
                     true => {
                         let preserve_unread = self.queue_unread;
-                        self.replace_gen.fetch_add(1, Ordering::AcqRel);
-                        self.replace_done.notify_waiters();
+                        self.queue_coord.bump_replace();
                         self.replaced = None;
                         match self.handle_restore(*snapshot, state_tx) {
                             Ok(ack) if preserve_unread => {
@@ -1916,7 +1928,7 @@ impl Session {
                 return Ok(self.publish(state_tx, false));
             }
             if matches!(command, PlayerCommand::Stop) {
-                self.replace_gen.fetch_add(1, Ordering::AcqRel);
+                self.queue_coord.bump_replace();
             }
             if let PlayerCommand::Seek { position_ms, .. } = &command
                 && let Some(external) = self.external.as_mut()
@@ -1955,8 +1967,7 @@ impl Session {
             PlayerCommand::Next => self.play_next(false, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => {
-                self.replace_gen.fetch_add(1, Ordering::AcqRel);
-                self.replace_done.notify_waiters();
+                self.queue_coord.bump_replace();
                 self.stop(state_tx);
             }
             PlayerCommand::Seek { position_ms, .. } => self.seek(position_ms, state_tx)?,
