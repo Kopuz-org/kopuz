@@ -26,6 +26,7 @@ pub struct VideoService {
     streams: Mutex<HashMap<String, (VideoStream, Instant)>>,
 }
 
+#[derive(Debug)]
 enum Failure {
     Api(ApiError),
     /// The remote's own refusal; 403 and 410 mean the URL went stale.
@@ -155,18 +156,121 @@ impl VideoService {
             ))
         };
         let response = request.send().await.map_err(unreachable)?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(Failure::Status(status));
-        }
-        let total = response
+        let (total, bytes) =
+            read_bounded_chunk(response, start, length, stream.content_length).await?;
+        Ok(chunk(total, bytes))
+    }
+}
+
+/// Validates the range response status and reads at most `length` bytes so a
+/// server ignoring `Range` (returning `200 OK` with a whole file) neither
+/// corrupts non-zero offsets nor buffers an unbounded body into RAM.
+async fn read_bounded_chunk(
+    mut response: reqwest::Response,
+    start: u64,
+    length: u64,
+    fallback_total: Option<u64>,
+) -> Result<(Option<u64>, Vec<u8>), Failure> {
+    let status = response.status();
+    let partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
+    if !(partial || (status == reqwest::StatusCode::OK && start == 0)) {
+        return Err(Failure::Status(status));
+    }
+    let total = if partial {
+        response
             .headers()
             .get(reqwest::header::CONTENT_RANGE)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.rsplit('/').next())
             .and_then(|total| total.parse().ok())
-            .or(stream.content_length);
-        let bytes = response.bytes().await.map_err(unreachable)?;
-        Ok(chunk(total, bytes.to_vec()))
+    } else {
+        response.content_length()
+    }
+    .or(fallback_total);
+
+    let limit = usize::try_from(length.min(MAX_CHUNK)).unwrap_or(MAX_CHUNK as usize);
+    let mut bytes = Vec::with_capacity(limit.min(64 * 1024));
+    while bytes.len() < limit {
+        let Some(chunk) = response.chunk().await.map_err(|_| {
+            Failure::Api(ApiError::new(
+                api::ErrorCode::SourceUnreachable,
+                "the video stream could not be reached",
+            ))
+        })?
+        else {
+            break;
+        };
+        let remaining = limit - bytes.len();
+        let take = chunk.len().min(remaining);
+        bytes.extend_from_slice(&chunk[..take]);
+        if take < chunk.len() {
+            break;
+        }
+    }
+    Ok((total, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn serve_once(response: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream.write_all(&response).await;
+            }
+        });
+        format!("http://{addr}/video")
+    }
+
+    #[tokio::test]
+    async fn rejects_200_ok_when_nonzero_offset_requested() {
+        let url = serve_once(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n0123456789abcdef"
+                .to_vec(),
+        )
+        .await;
+        let resp = utils::http::client().get(&url).send().await.expect("send");
+        let err = read_bounded_chunk(resp, 10, 4, None).await.unwrap_err();
+        assert!(matches!(err, Failure::Status(reqwest::StatusCode::OK)));
+    }
+
+    #[tokio::test]
+    async fn caps_body_bytes_to_requested_length() {
+        let body = vec![b'x'; 2048];
+        let mut raw = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2047/4096\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&body);
+        let url = serve_once(raw).await;
+        let resp = utils::http::client().get(&url).send().await.expect("send");
+        let (total, bytes) = read_bounded_chunk(resp, 0, 128, None).await.expect("chunk");
+        assert_eq!(total, Some(4096));
+        assert_eq!(bytes.len(), 128);
+    }
+
+    #[tokio::test]
+    async fn accepts_200_ok_at_offset_zero_and_caps_to_length() {
+        let body = vec![b'a'; 1024];
+        let mut raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&body);
+        let url = serve_once(raw).await;
+        let resp = utils::http::client().get(&url).send().await.expect("send");
+        let (total, bytes) = read_bounded_chunk(resp, 0, 64, None).await.expect("chunk");
+        assert_eq!(total, Some(1024));
+        assert_eq!(bytes.len(), 64);
     }
 }

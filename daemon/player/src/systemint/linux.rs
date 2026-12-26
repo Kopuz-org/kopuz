@@ -70,19 +70,16 @@ pub fn set_identity(name: String, desktop_entry: String) {
     let _ = IDENTITY.set((name, desktop_entry));
 }
 
-static TX: OnceLock<UnboundedSender<SystemEvent>> = OnceLock::new();
+const DIRTY_METADATA: u8 = 1 << 0;
+const DIRTY_STATUS: u8 = 1 << 1;
+const DIRTY_SHUFFLE: u8 = 1 << 2;
+const DIRTY_LOOP: u8 = 1 << 3;
+const DIRTY_VOLUME: u8 = 1 << 4;
+const DIRTY_SEEKED: u8 = 1 << 5;
+
 static RX: OnceLock<tokio::sync::Mutex<UnboundedReceiver<SystemEvent>>> = OnceLock::new();
 static STATE: OnceLock<Arc<Mutex<MprisState>>> = OnceLock::new();
-static NOTIFY: OnceLock<tokio::sync::mpsc::UnboundedSender<bool>> = OnceLock::new();
-
-fn tx() -> UnboundedSender<SystemEvent> {
-    TX.get_or_init(|| {
-        let (tx, rx) = unbounded_channel();
-        RX.set(tokio::sync::Mutex::new(rx)).ok();
-        tx
-    })
-    .clone()
-}
+static NOTIFY: OnceLock<tokio::sync::mpsc::UnboundedSender<u8>> = OnceLock::new();
 
 fn state() -> Arc<Mutex<MprisState>> {
     STATE
@@ -99,9 +96,11 @@ fn state() -> Arc<Mutex<MprisState>> {
         .clone()
 }
 
-fn notify() {
-    if let Some(tx) = NOTIFY.get() {
-        let _ = tx.send(true);
+fn notify(dirty: u8) {
+    if dirty != 0
+        && let Some(tx) = NOTIFY.get()
+    {
+        let _ = tx.send(dirty);
     }
 }
 
@@ -164,7 +163,18 @@ impl PlayerInterface for P {
         Ok(())
     }
     async fn stop(&self) -> fdo::Result<()> {
+        let changed = if let Ok(mut s) = self.0.lock() {
+            let changed = s.status != PlaybackStatus::Stopped;
+            s.status = PlaybackStatus::Stopped;
+            s.position = Time::ZERO;
+            changed
+        } else {
+            false
+        };
         self.1.send(SystemEvent::Pause).ok();
+        if changed {
+            notify(DIRTY_STATUS);
+        }
         Ok(())
     }
     async fn play(&self) -> fdo::Result<()> {
@@ -173,13 +183,31 @@ impl PlayerInterface for P {
     }
     async fn seek(&self, offset: Time) -> fdo::Result<()> {
         let current = self.0.lock().map(|s| s.position).unwrap_or(Time::ZERO);
-        let target = (current.as_micros() + offset.as_micros()).max(0);
+        let target = current
+            .as_micros()
+            .saturating_add(offset.as_micros())
+            .max(0);
         self.1.send(SystemEvent::Seek(target as f64 / 1e6)).ok();
         Ok(())
     }
-    async fn set_position(&self, _: mpris_server::TrackId, position: Time) -> fdo::Result<()> {
-        let target = position.as_micros().max(0);
-        self.1.send(SystemEvent::Seek(target as f64 / 1e6)).ok();
+    async fn set_position(
+        &self,
+        track_id: mpris_server::TrackId,
+        position: Time,
+    ) -> fdo::Result<()> {
+        if track_id.as_str() != TRACK_ID || position.as_micros() < 0 {
+            return Ok(());
+        }
+        if let Ok(s) = self.0.lock()
+            && let Some(length) = s.metadata.length()
+            && length.as_micros() > 0
+            && position.as_micros() > length.as_micros()
+        {
+            return Ok(());
+        }
+        self.1
+            .send(SystemEvent::Seek(position.as_micros() as f64 / 1e6))
+            .ok();
         Ok(())
     }
     async fn open_uri(&self, _: String) -> fdo::Result<()> {
@@ -205,7 +233,7 @@ impl PlayerInterface for P {
             s.repeat = repeat;
         }
         self.1.send(SystemEvent::SetRepeat(repeat)).ok();
-        notify();
+        notify(DIRTY_LOOP);
         Ok(())
     }
     async fn rate(&self) -> fdo::Result<f64> {
@@ -222,7 +250,7 @@ impl PlayerInterface for P {
             s.shuffle = shuffle;
         }
         self.1.send(SystemEvent::SetShuffle(shuffle)).ok();
-        notify();
+        notify(DIRTY_SHUFFLE);
         Ok(())
     }
     async fn metadata(&self) -> fdo::Result<Metadata> {
@@ -245,7 +273,7 @@ impl PlayerInterface for P {
             s.volume = volume;
         }
         self.1.send(SystemEvent::SetVolume(volume)).ok();
-        notify();
+        notify(DIRTY_VOLUME);
         Ok(())
     }
     async fn position(&self) -> fdo::Result<Time> {
@@ -279,32 +307,55 @@ impl PlayerInterface for P {
 
 pub fn update_position(position: f64) {
     setup();
-    if let Ok(mut s) = state().lock() {
-        s.position = Time::from_micros((position * 1e6) as i64);
+    if !position.is_finite() {
+        return;
     }
+    if let Ok(mut s) = state().lock() {
+        s.position = Time::from_micros((position.max(0.0) * 1e6) as i64);
+    }
+}
+
+/// Emit MPRIS `Seeked` after an explicit seek to `position` seconds.
+pub fn notify_seeked(position: f64) {
+    setup();
+    if !position.is_finite() {
+        return;
+    }
+    if let Ok(mut s) = state().lock() {
+        s.position = Time::from_micros((position.max(0.0) * 1e6) as i64);
+    }
+    notify(DIRTY_SEEKED);
 }
 
 /// Push the current shuffle / repeat state (changed in the UI) to MPRIS
 /// clients so their toggles stay in sync with Kopuz.
 pub fn update_modes(shuffle: bool, repeat: RepeatMode) {
     setup();
-    let changed = if let Ok(mut s) = state().lock() {
-        let changed = s.shuffle != shuffle || s.repeat != repeat;
-        s.shuffle = shuffle;
-        s.repeat = repeat;
-        changed
+    let dirty = if let Ok(mut s) = state().lock() {
+        let mut dirty = 0;
+        if s.shuffle != shuffle {
+            s.shuffle = shuffle;
+            dirty |= DIRTY_SHUFFLE;
+        }
+        if s.repeat != repeat {
+            s.repeat = repeat;
+            dirty |= DIRTY_LOOP;
+        }
+        dirty
     } else {
-        false
+        0
     };
-    if changed {
-        notify();
-    }
+    notify(dirty);
 }
 
 /// Push the output level (0.0 when muted) to MPRIS clients so their volume
 /// sliders follow the one in Kopuz.
 pub fn update_volume(volume: f64) {
     setup();
+    if !volume.is_finite() {
+        return;
+    }
+    let volume = volume.clamp(0.0, 1.0);
     let changed = if let Ok(mut s) = state().lock() {
         let changed = s.volume != volume;
         s.volume = volume;
@@ -313,7 +364,7 @@ pub fn update_volume(volume: f64) {
         false
     };
     if changed {
-        notify();
+        notify(DIRTY_VOLUME);
     }
 }
 
@@ -388,72 +439,80 @@ async fn reclaim(conn: &mpris_server::zbus::Connection, name: &str) {
 fn setup() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
+        let (tx, rx) = unbounded_channel();
+        RX.set(tokio::sync::Mutex::new(rx)).ok();
         let (ntx, mut nrx) = tokio::sync::mpsc::unbounded_channel();
         NOTIFY.set(ntx).ok();
         let st = state();
 
-        let events = tx();
         std::thread::spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
+            let rt = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .unwrap()
-                .block_on(async {
-                    let Some((srv, name)) = register(&st, &events).await else {
-                        return;
-                    };
-                    let mut owners = owner_changes(srv.connection(), &name).await;
-                    loop {
-                        let seeked = tokio::select! {
-                            seeked = nrx.recv() => match seeked {
-                                Some(seeked) => seeked,
-                                None => break,
-                            },
-                            freed = name_freed(&mut owners) => {
-                                if freed {
-                                    reclaim(srv.connection(), &name).await;
-                                }
-                                continue;
+            {
+                Ok(rt) => rt,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to create MPRIS runtime; media keys are off");
+                    return;
+                }
+            };
+            rt.block_on(async {
+                let Some((srv, name)) = register(&st, &tx).await else {
+                    return;
+                };
+                let mut owners = owner_changes(srv.connection(), &name).await;
+                loop {
+                    let mut dirty = tokio::select! {
+                        dirty = nrx.recv() => match dirty {
+                            Some(dirty) => dirty,
+                            None => break,
+                        },
+                        freed = name_freed(&mut owners) => {
+                            if freed {
+                                reclaim(srv.connection(), &name).await;
                             }
-                        };
-                        if seeked {
-                            let (metadata, status, position, shuffle, repeat, volume) =
-                                match st.lock() {
-                                    Ok(s) => (
-                                        s.metadata.clone(),
-                                        s.status,
-                                        s.position,
-                                        s.shuffle,
-                                        s.repeat.to_mpris(),
-                                        s.volume,
-                                    ),
-                                    Err(_) => continue,
-                                };
-                            srv.properties_changed([
-                                Property::Metadata(metadata),
-                                Property::PlaybackStatus(status),
-                                Property::Shuffle(shuffle),
-                                Property::LoopStatus(repeat),
-                                Property::Volume(volume),
-                            ])
+                            continue;
+                        }
+                    };
+                    while let Ok(more) = nrx.try_recv() {
+                        dirty |= more;
+                    }
+                    let (props, seeked_pos) = match st.lock() {
+                        Ok(s) => {
+                            let mut props = Vec::new();
+                            if dirty & DIRTY_METADATA != 0 {
+                                props.push(Property::Metadata(s.metadata.clone()));
+                            }
+                            if dirty & DIRTY_STATUS != 0 {
+                                props.push(Property::PlaybackStatus(s.status));
+                            }
+                            if dirty & DIRTY_SHUFFLE != 0 {
+                                props.push(Property::Shuffle(s.shuffle));
+                            }
+                            if dirty & DIRTY_LOOP != 0 {
+                                props.push(Property::LoopStatus(s.repeat.to_mpris()));
+                            }
+                            if dirty & DIRTY_VOLUME != 0 {
+                                props.push(Property::Volume(s.volume));
+                            }
+                            let seeked_pos = (dirty & DIRTY_SEEKED != 0).then_some(s.position);
+                            (props, seeked_pos)
+                        }
+                        Err(_) => continue,
+                    };
+                    if !props.is_empty() {
+                        srv.properties_changed(props).await.ok();
+                    }
+                    if let Some(position) = seeked_pos {
+                        srv.emit(mpris_server::Signal::Seeked { position })
                             .await
                             .ok();
-                            srv.emit(mpris_server::Signal::Seeked { position })
-                                .await
-                                .ok();
-                        }
                     }
-                    tracing::warn!(
-                        "MPRIS notifier stopped; this process no longer publishes state"
-                    );
-                });
+                }
+                tracing::warn!("MPRIS notifier stopped; this process no longer publishes state");
+            });
         });
     });
-}
-
-pub fn poll_event() -> Option<SystemEvent> {
-    setup();
-    RX.get()?.try_lock().ok()?.try_recv().ok()
 }
 
 /// Park until the MPRIS handlers hand over a control event. The zbus
@@ -464,6 +523,22 @@ pub async fn wait_event() -> Option<SystemEvent> {
     let rx = RX.get()?;
     let mut guard = rx.lock().await;
     guard.recv().await
+}
+
+/// Convert a filesystem path to a properly percent-encoded `file://` URI.
+fn file_path_to_url(path: &str) -> String {
+    let mut out = String::with_capacity("file://".len() + path.len());
+    out.push_str("file://");
+    for &byte in path.as_bytes() {
+        let safe = byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'.' | b'_' | b'~');
+        if safe {
+            out.push(byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -478,12 +553,12 @@ pub fn update_now_playing(
     artwork_path: Option<&str>,
 ) {
     setup();
-    if let Ok(mut s) = state().lock() {
+    let dirty = if let Ok(mut s) = state().lock() {
         let mut b = Metadata::builder()
             .title(title)
             .artist([artist])
             .album(album)
-            .length(Time::from_micros((duration * 1e6) as i64));
+            .length(Time::from_micros((duration.max(0.0) * 1e6) as i64));
         if let Ok(trackid) = mpris_server::TrackId::try_from(TRACK_ID) {
             b = b.trackid(trackid);
         }
@@ -495,22 +570,51 @@ pub fn update_now_playing(
                 {
                     art.to_string()
                 } else if art.starts_with('/') {
-                    format!("file://{art}")
+                    file_path_to_url(art)
                 } else {
-                    format!(
-                        "file://{}/{art}",
-                        std::env::current_dir().unwrap_or_default().display()
-                    )
+                    let abs = std::env::current_dir()
+                        .unwrap_or_default()
+                        .join(art)
+                        .to_string_lossy()
+                        .into_owned();
+                    file_path_to_url(&abs)
                 },
             );
         }
-        s.metadata = b.build();
-        s.status = if playing {
+        let metadata = b.build();
+        let status = if playing {
             PlaybackStatus::Playing
         } else {
             PlaybackStatus::Paused
         };
-        s.position = Time::from_micros((position * 1e6) as i64);
+        let mut dirty = 0;
+        if s.metadata != metadata {
+            s.metadata = metadata;
+            dirty |= DIRTY_METADATA;
+        }
+        if s.status != status {
+            s.status = status;
+            dirty |= DIRTY_STATUS;
+        }
+        if position.is_finite() {
+            s.position = Time::from_micros((position.max(0.0) * 1e6) as i64);
+        }
+        dirty
+    } else {
+        0
+    };
+    notify(dirty);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_path_to_url;
+
+    #[test]
+    fn file_path_to_url_percent_encodes_reserved_characters() {
+        assert_eq!(
+            file_path_to_url("/home/user/My Music/100% #1?cover.jpg"),
+            "file:///home/user/My%20Music/100%25%20%231%3Fcover.jpg"
+        );
     }
-    NOTIFY.get().map(|tx| tx.send(true));
 }

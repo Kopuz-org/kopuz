@@ -111,8 +111,16 @@ pub trait AudioSink: Send {
     fn flush(&mut self) {}
     /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
     fn set_device(&mut self, _device: Option<String>) {}
+    /// The configured preferred device id, for rollback initialization.
+    fn preferred_device(&self) -> Option<String> {
+        None
+    }
     /// Whether the next `open` should hold its device alone.
     fn set_exclusive(&mut self, _exclusive: bool) {}
+    /// Whether exclusive mode was requested in configuration, for rollback initialization.
+    fn exclusive_requested(&self) -> bool {
+        self.exclusive()
+    }
     /// The next `open` holds a hardware device alone, so it must run at the source's rate.
     fn exclusive(&self) -> bool {
         false
@@ -243,6 +251,8 @@ pub struct CpalSink {
     route: crate::output::OutputRoute,
     /// How the open stream's device was picked, decided when it opened.
     pick: crate::output::Pick,
+    /// Monotonic stream generation; `err_fn` ignores callbacks from superseded/closed streams.
+    stream_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CpalSink {
@@ -278,6 +288,7 @@ impl CpalSink {
             watcher_stop,
             follow_default,
             latency_micros: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stream_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
 
@@ -287,11 +298,16 @@ impl CpalSink {
         let mut stream_config = supported_config.config();
         stream_config.buffer_size = match supported_config.buffer_size() {
             cpal::SupportedBufferSize::Range { min, max } => {
-                #[cfg(target_os = "android")]
-                let target = 2048u32.clamp(*min, *max);
-                #[cfg(not(target_os = "android"))]
-                let target = 512u32.clamp(*min, *max);
-                cpal::BufferSize::Fixed(target)
+                // Target ~40–45 ms of hardware buffer so music playback rides
+                // through CPU spikes without XRuns (512 frames @ 48 kHz was ~10.7 ms).
+                let target = if stream_config.sample_rate > 96_000 {
+                    8192u32
+                } else if stream_config.sample_rate > 48_000 {
+                    4096u32
+                } else {
+                    2048u32
+                };
+                cpal::BufferSize::Fixed(target.clamp(*min, *max))
             }
             cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
         };
@@ -312,22 +328,23 @@ impl CpalSink {
     fn reacquire(&mut self) -> Result<(DeviceCaps, crate::output::Pick), String> {
         let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
             .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
-        self.device = device;
-        self.caps = None;
-        self.follow_default
-            .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
-        let caps = match DeviceCaps::query(&self.device) {
+        let caps = match DeviceCaps::query(&device) {
             Ok(caps) => caps,
             // A raw hw: device admits one opener, and that may be the stream being replaced.
             Err(e) if e.kind() == cpal::ErrorKind::DeviceBusy && self.stream.is_some() => {
+                self.stream_gen
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 self.stream = None;
                 self.running = false;
                 self.config = None;
-                DeviceCaps::query(&self.device)
+                DeviceCaps::query(&device)
                     .map_err(|e| PlayerInitError::OutputStream(e).to_string())?
             }
             Err(e) => return Err(PlayerInitError::OutputStream(e).to_string()),
         };
+        self.device = device;
+        self.follow_default
+            .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
         self.caps = Some(caps.clone());
         Ok((caps, pick))
     }
@@ -492,6 +509,18 @@ impl AudioSink for CpalSink {
         let on_event = self.on_event.clone();
         let latency_micros = self.latency_micros.clone();
 
+        // Advance generation and drop the prior stream before opening the new
+        // one so same-card ALSA switches don't hit EBUSY and dying callbacks
+        // cannot emit spurious DeviceLost/StreamStalled events.
+        let gen_id = self
+            .stream_gen
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        let stream_gen = self.stream_gen.clone();
+        self.stream = None;
+        self.running = false;
+        self.config = None;
+
         self.latency_micros
             .store(0, std::sync::atomic::Ordering::Relaxed);
         let stream = self
@@ -524,6 +553,9 @@ impl AudioSink for CpalSink {
                     write_converted(data, samples);
                 },
                 move |err: cpal::Error| {
+                    if stream_gen.load(std::sync::atomic::Ordering::Acquire) != gen_id {
+                        return;
+                    }
                     let event = match err.kind() {
                         cpal::ErrorKind::DeviceNotAvailable => SinkEvent::DeviceLost,
 
@@ -533,9 +565,20 @@ impl AudioSink for CpalSink {
                         }
 
                         cpal::ErrorKind::DeviceChanged => {
-                            tracing::info!("audio stream rerouted by the backend");
-                            on_event(SinkEvent::Rerouted);
-                            return;
+                            #[cfg(target_os = "windows")]
+                            {
+                                tracing::info!(
+                                    "WASAPI default output device changed; rebuilding stream"
+                                );
+                                on_event(SinkEvent::DefaultDeviceChanged);
+                                return;
+                            }
+                            #[cfg(not(target_os = "windows"))]
+                            {
+                                tracing::info!("audio stream rerouted by the backend");
+                                on_event(SinkEvent::Rerouted);
+                                return;
+                            }
                         }
 
                         _ => SinkEvent::StreamStalled,
@@ -582,6 +625,8 @@ impl AudioSink for CpalSink {
     }
 
     fn close(&mut self) {
+        self.stream_gen
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.stream = None;
         self.running = false;
         self.config = None;
@@ -591,8 +636,16 @@ impl AudioSink for CpalSink {
         self.preferred = device;
     }
 
+    fn preferred_device(&self) -> Option<String> {
+        self.preferred.clone()
+    }
+
     fn set_exclusive(&mut self, exclusive: bool) {
         self.exclusive = exclusive;
+    }
+
+    fn exclusive_requested(&self) -> bool {
+        self.exclusive
     }
 
     fn exclusive(&self) -> bool {
@@ -749,5 +802,50 @@ mod tests {
         );
         assert!(choose_config_for(&caps, None, false).is_err());
         assert!(choose_config_for(&caps, None, true).is_err());
+    }
+
+    #[test]
+    fn preferred_buffer_scales_with_sample_rate_and_clamps_to_device_range() {
+        let cfg_48k = cpal::SupportedStreamConfig::new(
+            2,
+            48_000,
+            cpal::SupportedBufferSize::Range {
+                min: 128,
+                max: 16_384,
+            },
+            cpal::SampleFormat::F32,
+        );
+        assert_eq!(
+            CpalSink::preferred_stream_config(&cfg_48k).buffer_size,
+            cpal::BufferSize::Fixed(2048)
+        );
+
+        let cfg_96k = cpal::SupportedStreamConfig::new(
+            2,
+            96_000,
+            cpal::SupportedBufferSize::Range {
+                min: 128,
+                max: 16_384,
+            },
+            cpal::SampleFormat::F32,
+        );
+        assert_eq!(
+            CpalSink::preferred_stream_config(&cfg_96k).buffer_size,
+            cpal::BufferSize::Fixed(4096)
+        );
+
+        let cfg_192k_tight = cpal::SupportedStreamConfig::new(
+            2,
+            192_000,
+            cpal::SupportedBufferSize::Range {
+                min: 128,
+                max: 4096,
+            },
+            cpal::SampleFormat::F32,
+        );
+        assert_eq!(
+            CpalSink::preferred_stream_config(&cfg_192k_tight).buffer_size,
+            cpal::BufferSize::Fixed(4096)
+        );
     }
 }

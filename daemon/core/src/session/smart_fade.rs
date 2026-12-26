@@ -27,7 +27,7 @@ pub(super) fn continues_album(current: &Track, next: &Track) -> bool {
         return false;
     }
     match (current.track_number, next.track_number) {
-        (Some(this), Some(following)) => following == this + 1,
+        (Some(this), Some(following)) => this.checked_add(1) == Some(following),
         _ => false,
     }
 }

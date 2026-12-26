@@ -16,6 +16,11 @@ pub struct PlayerModel {
     // This process's instant at which the daemon clock read `state.now_ms`.
     observed_at: Instant,
     optimistic_playing: Option<bool>,
+    /// Number of in-flight optimistic playback commands (toggle/play/pause);
+    /// keeps `optimistic_playing` intact until the newest command settles.
+    pending_playback_cmds: usize,
+    /// Minimum state revision that reflects the last optimistic playback command.
+    optimistic_until_rev: Option<u64>,
     revision: Option<u64>,
     // The unknown token already resynced for, so a stream of stale positions cannot spin on refetch.
     resynced_for: Option<u64>,
@@ -61,6 +66,8 @@ impl PlayerModel {
             state: PlayerState::default(),
             observed_at: Instant::now(),
             optimistic_playing: None,
+            pending_playback_cmds: 0,
+            optimistic_until_rev: None,
             revision: None,
             resynced_for: None,
             seeking: None,
@@ -110,6 +117,10 @@ impl PlayerModel {
             ApiEvent::Resync => {
                 self.revision = None;
                 self.resynced_for = None;
+                self.optimistic_until_rev = None;
+                if self.pending_playback_cmds == 0 {
+                    self.optimistic_playing = None;
+                }
                 self.refetch(cx);
             }
             _ => {}
@@ -138,7 +149,14 @@ impl PlayerModel {
             return;
         }
         self.observed_at = Instant::now();
-        self.optimistic_playing = None;
+        if self.pending_playback_cmds == 0
+            && self
+                .optimistic_until_rev
+                .is_none_or(|rev| self.revision.is_some_and(|cur| cur >= rev))
+        {
+            self.optimistic_playing = None;
+            self.optimistic_until_rev = None;
+        }
         // A whole state is the daemon's own answer, so there is nothing left to wait for.
         self.seeking = None;
         crate::notify(cx);
@@ -184,7 +202,7 @@ impl PlayerModel {
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.state.intent, Intent::Loading { .. })
+        is_foreground_loading(&self.state)
     }
 
     pub fn is_radio(&self) -> bool {
@@ -261,21 +279,66 @@ impl PlayerModel {
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.optimistic_playing = Some(!self.is_playing());
+        let target = !self.is_playing();
+        self.optimistic_playing = Some(target);
         crate::notify(cx);
-        self.command(PlayerCommand::Toggle, cx);
+        // Send the daemon's loading-aware Toggle so rapid clicks stay strictly
+        // parity-preserving even when earlier state events arrive mid-flight.
+        self.playback_command(PlayerCommand::Toggle, cx);
     }
 
     pub fn play(&mut self, cx: &mut Context<Self>) {
         self.optimistic_playing = Some(true);
         crate::notify(cx);
-        self.command(PlayerCommand::Play, cx);
+        self.playback_command(PlayerCommand::Play, cx);
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) {
         self.optimistic_playing = Some(false);
         crate::notify(cx);
-        self.command(PlayerCommand::Pause, cx);
+        self.playback_command(PlayerCommand::Pause, cx);
+    }
+
+    fn playback_command(&mut self, command: PlayerCommand, cx: &mut Context<Self>) {
+        self.pending_playback_cmds += 1;
+        self.optimistic_until_rev = None;
+        let call =
+            Link::global(cx).call(move |api| async move { api.player_command(command).await });
+        cx.spawn(async move |this, cx| {
+            let outcome = call.await;
+            let mut failed = None;
+            this.update(cx, |this, cx| {
+                this.pending_playback_cmds = this.pending_playback_cmds.saturating_sub(1);
+                match outcome {
+                    Ok(ack) => {
+                        if this.pending_playback_cmds == 0 {
+                            if this.revision.is_some_and(|cur| cur >= ack.rev) {
+                                this.optimistic_playing = None;
+                                this.optimistic_until_rev = None;
+                            } else {
+                                this.optimistic_until_rev = Some(ack.rev);
+                            }
+                            crate::notify(cx);
+                        }
+                    }
+                    Err(error) => {
+                        if this.pending_playback_cmds == 0 {
+                            this.optimistic_playing = None;
+                            this.optimistic_until_rev = None;
+                            this.seeking = None;
+                            this.refetch(cx);
+                            crate::notify(cx);
+                        }
+                        failed = Some(error);
+                    }
+                }
+            })
+            .ok();
+            if let Some(error) = failed {
+                cx.update(|cx| crate::Notices::failed(&error, cx));
+            }
+        })
+        .detach();
     }
 
     pub fn next(&mut self, cx: &mut Context<Self>) {
@@ -443,10 +506,11 @@ impl PlayerModel {
         })
     }
 
-    fn now_playing(&self) -> (Option<String>, bool) {
+    fn now_playing(&self) -> (Option<String>, bool, bool) {
         (
             self.track().map(|track| track.key.clone()),
             self.is_playing(),
+            self.is_loading(),
         )
     }
 }
@@ -548,6 +612,24 @@ impl Playhead {
     }
 }
 
+/// Whether `state` represents a foreground load that should display the
+/// transport loading spinner. A background preload (`from_token: Some`) while
+/// the outgoing track is actively playing suppresses the spinner, whereas a
+/// fresh load, a foreground remote switch (`Phase::Idle`), or a slow preload
+/// promoted after the outgoing track ended (`Phase::Ended`) shows it.
+fn is_foreground_loading(state: &PlayerState) -> bool {
+    match state.intent {
+        Intent::Loading {
+            from_token: None, ..
+        } => true,
+        Intent::Loading {
+            from_token: Some(_),
+            ..
+        } => state.phase != Phase::Playing,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,5 +706,39 @@ mod tests {
             state(1, "restarted daemon")
         ));
         assert_eq!(current.track.as_ref().unwrap().title, "restarted daemon");
+    }
+
+    #[test]
+    fn loading_indicator_distinguishes_foreground_loads_from_active_background_preloads() {
+        let mut s = PlayerState {
+            intent: Intent::Loading {
+                token: 2,
+                from_token: None,
+            },
+            phase: Phase::Idle,
+            ..Default::default()
+        };
+        assert!(is_foreground_loading(&s));
+
+        // Foreground remote track switch retains from_token but silences the engine (Idle).
+        s.intent = Intent::Loading {
+            token: 3,
+            from_token: Some(2),
+        };
+        s.phase = Phase::Idle;
+        assert!(is_foreground_loading(&s));
+
+        // Slow preload promoted to foreground after outgoing track ends.
+        s.phase = Phase::Ended;
+        assert!(is_foreground_loading(&s));
+
+        // Background preload while outgoing track is actively playing suppresses spinner.
+        s.phase = Phase::Playing;
+        assert!(!is_foreground_loading(&s));
+
+        // Committed playback never shows the spinner.
+        s.intent = Intent::Committed { token: 3 };
+        s.phase = Phase::Idle;
+        assert!(!is_foreground_loading(&s));
     }
 }

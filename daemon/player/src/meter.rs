@@ -3,7 +3,7 @@
 //! measures only while someone asks, and publishes each window through atomics.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 
 /// How much audio one published window covers.
 pub const WINDOW_SECONDS: f32 = 0.05;
@@ -32,13 +32,20 @@ pub struct Levels {
     pub high: f32,
 }
 
+#[derive(Debug, Default)]
+struct Slot {
+    /// Even when idle/complete, odd while the audio thread is writing `values`.
+    seq: AtomicU64,
+    values: [AtomicU32; 5],
+}
+
 /// Shared between the audio thread and whoever reads it.
 #[derive(Debug, Default)]
 pub struct AudioMeter {
     wanted: AtomicBool,
     windows: AtomicU64,
     /// The last [`KEPT`] windows, window `n` in slot `n % KEPT`.
-    cells: [[AtomicU32; 5]; KEPT],
+    slots: [Slot; KEPT],
 }
 
 impl AudioMeter {
@@ -67,9 +74,10 @@ impl AudioMeter {
         let windows = self.windows();
         let first = seen.max(windows.saturating_sub(READABLE));
         let mut levels: Vec<(u64, Levels)> = (first..windows)
-            .map(|window| (window, self.read(window)))
+            .filter_map(|window| self.read(window).map(|l| (window, l)))
             .collect();
         // A window the audio thread overwrote while it was read may be torn: drop it.
+        fence(Ordering::Acquire);
         let safe_from = self.windows().saturating_sub(READABLE);
         levels.retain(|(window, _)| *window >= safe_from);
         (
@@ -78,17 +86,26 @@ impl AudioMeter {
         )
     }
 
-    fn read(&self, window: u64) -> Levels {
-        let cells = &self.cells[(window % KEPT as u64) as usize];
+    fn read(&self, window: u64) -> Option<Levels> {
+        let slot = &self.slots[(window % KEPT as u64) as usize];
+        let s1 = slot.seq.load(Ordering::Acquire);
+        if s1 & 1 != 0 {
+            return None;
+        }
         let [level, peak, low, mid, high] =
-            std::array::from_fn(|index| f32::from_bits(cells[index].load(Ordering::Relaxed)));
-        Levels {
+            std::array::from_fn(|index| f32::from_bits(slot.values[index].load(Ordering::Relaxed)));
+        fence(Ordering::Acquire);
+        let s2 = slot.seq.load(Ordering::Acquire);
+        if s1 != s2 {
+            return None;
+        }
+        Some(Levels {
             level,
             peak,
             low,
             mid,
             high,
-        }
+        })
     }
 
     fn publish(&self, levels: Levels) {
@@ -100,10 +117,14 @@ impl AudioMeter {
             levels.mid,
             levels.high,
         ];
-        let cells = &self.cells[(window % KEPT as u64) as usize];
-        for (cell, value) in cells.iter().zip(values) {
+        let slot = &self.slots[(window % KEPT as u64) as usize];
+        let seq = slot.seq.load(Ordering::Relaxed);
+        slot.seq.store(seq.wrapping_add(1), Ordering::Relaxed);
+        fence(Ordering::Release);
+        for (cell, value) in slot.values.iter().zip(values) {
             cell.store(value.to_bits(), Ordering::Relaxed);
         }
+        slot.seq.store(seq.wrapping_add(2), Ordering::Release);
         self.windows.store(window + 1, Ordering::Release);
     }
 }

@@ -1,10 +1,7 @@
 package moe.kopuz.kopuz
 
-import android.util.Log
-
 /**
- * What the daemon and the playback service ask of the activity hosting the app. A frontend
- * registers itself in [current]; with none registered, the legacy app's activity answers.
+ * What the daemon and the playback service ask of the activity hosting the app.
  */
 interface AppHost {
     fun askBatteryExemption()
@@ -20,24 +17,15 @@ interface AppHost {
 
         @JvmStatic
         fun requestBatteryExemptionOnce() {
-            current?.askBatteryExemption() ?: legacy("requestBatteryExemptionOnce")
+            current?.askBatteryExemption()
         }
 
         @JvmStatic
         fun moveToBack() {
-            current?.sendToBack() ?: legacy("moveToBack")
+            current?.sendToBack()
         }
 
         @JvmStatic
-        fun pickFolder(): Boolean = current?.openFolderPicker() ?: (legacy("pickFolder") as? Boolean ?: false)
-
-        private const val LEGACY_ACTIVITY = "dev.dioxus.main.MainActivity"
-
-        private fun legacy(method: String): Any? = try {
-            Class.forName(LEGACY_ACTIVITY).getMethod(method).invoke(null)
-        } catch (error: ReflectiveOperationException) {
-            Log.w("kopuz", "no app host for $method", error)
-            null
-        }
+        fun pickFolder(): Boolean = current?.openFolderPicker() ?: false
     }
 }

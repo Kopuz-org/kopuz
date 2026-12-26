@@ -161,13 +161,25 @@ impl Session {
                     && self.pending_transition.is_none()
                     && self.player.session_token() == token =>
             {
-                if let (Some(track), Some(position)) = (self.model.current_track(), self.position) {
+                let recovery_ms = if let (Some(track), Some(position)) =
+                    (self.model.current_track(), self.position)
+                {
                     self.pending_resume = Some(super::PendingResumeState {
                         track_key: track.id.uid(),
                         position_ms: position.ms,
                     });
+                    Some(position.ms)
+                } else {
+                    None
+                };
+                let idx = self.model.current_position();
+                if self.start_load(idx, false) {
+                    if let Some(position_ms) = recovery_ms {
+                        self.pending_seek_notify = Some((self.intent.token(), position_ms));
+                    }
+                } else {
+                    self.fail_unresolvable(idx);
                 }
-                self.start_load(self.model.current_position(), false);
                 self.publish(state_tx, false);
             }
             EngineEvent::Loaded { token }
@@ -217,6 +229,18 @@ impl Session {
                 self.arm_transition();
                 self.publish(state_tx, false);
             }
+            EngineEvent::Seeked { token, position } if token == self.visible_token() => {
+                if self
+                    .pending_seek_notify
+                    .is_some_and(|(notify_token, _)| notify_token == token)
+                {
+                    self.pending_seek_notify = None;
+                }
+                let playing = self.phase == ApiPhase::Playing;
+                self.publish_position_anchor(state_tx, Some(token), Some(position), playing);
+                #[cfg(target_os = "linux")]
+                player::systemint::notify_seeked(position.as_secs_f64());
+            }
             EngineEvent::OutputChanged => {
                 self.publish(state_tx, false);
             }
@@ -231,7 +255,10 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 if resume && matches!(self.phase, ApiPhase::Playing | ApiPhase::Ended) {
-                    self.start_load(self.model.current_position(), false);
+                    let idx = self.model.current_position();
+                    if !self.start_load(idx, false) {
+                        self.fail_unresolvable(idx);
+                    }
                 }
                 self.publish(state_tx, false);
             }

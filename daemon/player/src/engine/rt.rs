@@ -189,6 +189,7 @@ pub(crate) struct RtState {
     eq: Equalizer,
     channel_mode: ChannelMode,
     volume: Arc<AtomicU32>,
+    volume_gain: GainRamp,
     duck_gain: GainRamp,
     paused: Arc<AtomicBool>,
     scratch_active: Vec<f32>,
@@ -218,6 +219,7 @@ impl RtState {
         let channels = channels.max(1);
         let mut eq = Equalizer::new(sample_rate, channels);
         eq.set_settings(eq_settings);
+        let initial_volume = f32::from_bits(volume.load(Ordering::Relaxed));
         Self {
             cmd_rx,
             retire_tx,
@@ -231,6 +233,11 @@ impl RtState {
             eq,
             channel_mode,
             volume,
+            volume_gain: GainRamp::new(if initial_volume.is_finite() {
+                initial_volume
+            } else {
+                1.0
+            }),
             duck_gain: GainRamp::new(1.0),
             paused,
             scratch_active: vec![0.0; SCRATCH_FRAMES * channels],
@@ -305,9 +312,8 @@ impl RtState {
                 ramp_frames,
             );
             let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
-            for sample in data[..read].iter_mut() {
-                *sample *= volume;
-            }
+            self.volume_gain
+                .apply(&mut data[..read], volume, channels, ramp_frames);
         }
         data[read..].fill(0.0);
         let next = self.next.as_ref();
@@ -568,6 +574,14 @@ impl RtState {
             if read < chunk_len {
                 break;
             }
+        }
+
+        if fade_completed.is_none()
+            && let Some(fade) = self.fade.as_ref()
+            && self.fading.as_ref().is_none_or(RtSession::drained)
+            && self.active.as_ref().is_none_or(RtSession::drained)
+        {
+            fade_completed = Some(fade.generation);
         }
 
         if let Some(generation) = fade_completed {

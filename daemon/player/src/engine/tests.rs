@@ -17,6 +17,8 @@ struct FakeShared {
     pause_calls: usize,
     open_calls: usize,
     fail_reopen: bool,
+    /// Optional device name that fails `open()` to test rollback paths.
+    fail_device: Option<String>,
     /// How long open() takes, as a slow network target does.
     open_delay: Duration,
     /// The `desired_sample_rate` passed to the most recent open().
@@ -51,6 +53,7 @@ impl Default for FakeShared {
             pause_calls: 0,
             open_calls: 0,
             fail_reopen: false,
+            fail_device: None,
             open_delay: Duration::ZERO,
             last_open_request: None,
             device_config: TEST_CONFIG,
@@ -130,7 +133,12 @@ impl AudioSink for FakeSink {
     ) -> Result<SinkConfig, String> {
         let delay = self.0.0.lock().unwrap().open_delay;
         std::thread::sleep(delay);
-        if self.0.0.lock().unwrap().fail_reopen {
+        let should_fail = {
+            let shared = self.0.0.lock().unwrap();
+            shared.fail_reopen
+                || (shared.fail_device.is_some() && shared.device == shared.fail_device)
+        };
+        if should_fail {
             self.close();
             return Err("device unavailable".into());
         }
@@ -683,6 +691,11 @@ fn opus_header_gain_is_independent_of_replay_gain_and_survives_seek() {
         let factory: SourceFactory =
             Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
         load(&engine, 1, factory, Duration::from_secs(2));
+        // Skip the opening onset block (frame 0 has +0.3 dB encoder transient)
+        // so both initial and post-seek readings measure the steady-state tone.
+        wait_until("Opus audio onset", || {
+            sink.pull(4096).into_iter().any(|s| s.abs() > 0.0)
+        });
         let mut peak = 0.0_f32;
         wait_until("Opus audio", || {
             peak = sink
@@ -1362,7 +1375,7 @@ fn status_reports_pending_and_fading() {
     }));
     wait_until("pending token 2 visible", || {
         let s = engine.status();
-        s.pending_token == Some(2) && s.transition_in_flight()
+        s.pending_token == Some(2) && (s.pending_token.is_some() || s.fading.is_some())
     });
     assert_eq!(engine.status().token, 1, "current session still token 1");
 
@@ -1371,7 +1384,7 @@ fn status_reports_pending_and_fading() {
         let s = engine.status();
         s.pending_token.is_none() && s.token == 2 && s.phase == Phase::Playing
     });
-    assert!(!engine.status().transition_in_flight());
+    assert!(engine.status().pending_token.is_none() && engine.status().fading.is_none());
     wait_until("audio from token 2", || {
         sink.pull(4096).iter().any(|s| *s != 0.0)
     });
@@ -1390,7 +1403,7 @@ fn status_reports_pending_and_fading() {
     wait_until("fading reports outgoing token 2", || {
         engine.status().fading.as_ref().map(|f| f.token) == Some(2)
     });
-    assert!(engine.status().transition_in_flight());
+    assert!(engine.status().fading.is_some());
 
     let fpos_before = engine.status().fading_position().unwrap_or_default();
     wait_until("fading position advances", || {
@@ -1414,7 +1427,7 @@ fn status_reports_pending_and_fading() {
     wait_until("fading cleared after switch", || {
         engine.status().fading.is_none()
     });
-    assert!(!engine.status().transition_in_flight());
+    assert!(engine.status().pending_token.is_none() && engine.status().fading.is_none());
 
     engine.shutdown();
 }
@@ -2044,8 +2057,9 @@ fn default_device_change_migrates_seekable_session() {
 }
 
 #[test]
-fn default_device_change_leaves_radio_alone() {
+fn default_device_change_interrupts_non_seekable_stream_for_reload() {
     let (sink, engine, actor_tx) = spawn_engine_with_tx();
+    let mut events = engine_subscribe(&engine);
 
     let frames = TEST_CONFIG.sample_rate as usize * 10;
     let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
@@ -2063,15 +2077,92 @@ fn default_device_change_leaves_radio_alone() {
     let opens_before = sink.open_calls();
 
     let _ = actor_tx.send(super::actor::ActorMsg::DefaultDeviceChanged);
-    std::thread::sleep(Duration::from_millis(400));
 
-    assert_eq!(
-        sink.open_calls(),
-        opens_before,
-        "a live stream must not be migrated (it cannot re-seek)"
+    wait_until("reopened on new default device", || {
+        sink.open_calls() > opens_before
+    });
+    let mut seen = Vec::new();
+    wait_until("non-seekable stream emits Interrupted", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Interrupted {
+            token: 1,
+            resume: true,
+        })
+    });
+    assert!(
+        !seen.iter().any(|e| matches!(e, Event::Error { .. })),
+        "default device change on non-seekable stream must emit Interrupted, not Error: {seen:?}"
     );
+
+    engine.shutdown();
+}
+
+#[test]
+fn manual_output_device_switch_on_non_seekable_emits_interrupted() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+
+    let frames = TEST_CONFIG.sample_rate as usize * 10;
+    let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "wav",
+        ))
+    });
+    load(&engine, 1, factory, Duration::from_secs(u64::MAX / 2));
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("audio flowing", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    let opens_before = sink.open_calls();
+
+    engine.send(Command::SetOutputDevice(Some("pipewire:headset".into())));
+    wait_until("stream reopened on new device", || {
+        sink.open_calls() > opens_before
+    });
+    assert_eq!(
+        sink.0.lock().unwrap().opened_on.as_deref(),
+        Some("pipewire:headset")
+    );
+
+    let mut seen = Vec::new();
+    wait_until("non-seekable stream emits Interrupted", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Interrupted {
+            token: 1,
+            resume: true,
+        })
+    });
+    assert!(
+        !seen.iter().any(|e| matches!(e, Event::Error { .. })),
+        "switching output on non-seekable stream must not kill playback with Error: {seen:?}"
+    );
+
+    engine.shutdown();
+}
+
+#[test]
+fn manual_output_device_switch_rolls_back_when_target_fails() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(20.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("audio flowing", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    let opens_before = sink.open_calls();
+
+    // Fail opening only the broken target device; rolling back to None succeeds.
+    sink.0.lock().unwrap().fail_device = Some("alsa:broken".into());
+    engine.send(Command::SetOutputDevice(Some("alsa:broken".into())));
+
+    wait_until("rolled back to previous working device", || {
+        sink.open_calls() > opens_before
+    });
+    assert_eq!(sink.0.lock().unwrap().opened_on, None);
     assert_eq!(engine.status().phase, Phase::Playing);
-    wait_until("radio audio continues", || {
+    wait_until("audio resumes after rollback", || {
         sink.pull(4096).iter().any(|s| *s != 0.0)
     });
 
@@ -4473,6 +4564,135 @@ fn a_target_paused_from_its_own_controls_pauses_the_player() {
     wait_until("playing again", || {
         target.pull(4096);
         engine.status().phase == Phase::Playing
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn crossfade_completes_when_both_tracks_drain_before_fade_duration() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    // Two very short tracks with a much longer crossfade window (5s).
+    let (f1, d1) = wav_factory(0.3);
+    load(&engine, 1, f1, d1);
+    wait_until("track 1 playing", || {
+        engine.status().phase == Phase::Playing
+    });
+
+    let (f2, d2) = wav_factory(0.2);
+    load_with(
+        &engine,
+        2,
+        f2,
+        d2,
+        Transition::Crossfade(Duration::from_secs(5)),
+    );
+    wait_until("fading active", || engine.status().fading.is_some());
+
+    wait_until("fade retires and track 2 switches then ends", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::TrackSwitched {
+            token: 2,
+            from_token: 1,
+        }) && seen.contains(&Event::Ended { token: 2 })
+    });
+    assert!(
+        engine.status().fading.is_none(),
+        "fading must clear once both tracks drain"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn set_volume_nan_is_ignored_and_audio_stays_finite() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("non-silent audio", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+
+    engine.send(Command::SetVolume(f32::NAN));
+    engine.send(Command::SetVolume(f32::INFINITY));
+    std::thread::sleep(Duration::from_millis(50));
+
+    let samples = sink.pull(4096);
+    assert!(
+        samples.iter().all(|s| s.is_finite()),
+        "NaN/Inf volume must not poison output samples"
+    );
+    assert!(
+        samples.iter().any(|s| s.abs() > 0.01),
+        "valid volume should stay active after ignoring NaN"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn changing_speed_does_not_revive_ended_track_or_abort_crossfade() {
+    let (sink, engine) = spawn_engine();
+    let (f1, d1) = wav_factory(0.2);
+    load(&engine, 1, f1, d1);
+    wait_until("track 1 ended", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+
+    engine.send(Command::SetSpeed(1.5));
+    wait_until("speed updated while ended", || {
+        engine.status().speed_permille == 1_500
+    });
+    assert_eq!(
+        engine.status().phase,
+        Phase::Ended,
+        "changing speed on an ended track must not revive playback"
+    );
+
+    // Now test speed change mid-crossfade.
+    let (f2, d2) = wav_factory(10.0);
+    load(&engine, 2, f2, d2);
+    wait_until("track 2 playing", || {
+        engine.status().phase == Phase::Playing
+    });
+    let (f3, d3) = wav_factory(10.0);
+    load_with(
+        &engine,
+        3,
+        f3,
+        d3,
+        Transition::Crossfade(Duration::from_secs(3)),
+    );
+    wait_until("fading active", || engine.status().fading.is_some());
+
+    engine.send(Command::SetSpeed(1.25));
+    wait_until("speed updated mid-fade", || {
+        engine.status().speed_permille == 1_250
+    });
+    assert!(
+        engine.status().fading.is_some(),
+        "changing speed mid-crossfade must not silently abort the fade"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn seek_on_unknown_zero_duration_track_is_not_clamped_to_zero() {
+    let (sink, engine) = spawn_engine();
+    let (factory, _) = wav_factory(10.0);
+    load(&engine, 1, factory, Duration::ZERO);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("audio", || sink.pull(4096).iter().any(|s| *s != 0.0));
+
+    engine.send(Command::Seek {
+        position: Duration::from_secs(4),
+        token: Some(1),
+    });
+    wait_until("seek lands at 4s on unknown-duration track", || {
+        engine.status().position() >= Duration::from_secs(3)
     });
     engine.shutdown();
 }

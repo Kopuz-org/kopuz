@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -342,15 +343,18 @@ impl RenderOnce for IconButton {
         };
         let name = self.label.or_else(|| self.tooltip.clone());
         let dotted = self.lit && self.mark && self.tone != IconTone::Accent;
+        // Render the spinner as a child so loading buttons stay clickable to pause or cancel.
         let button = Button::new(SharedString::from(format!("{id}-button")))
             .custom(style::bare_button(arriving, cx))
-            .icon(icons::icon(self.icon))
+            .when(!self.loading, |button| button.icon(icons::icon(self.icon)))
+            .when(self.loading, |button| {
+                button.child(Spinner::new().with_size(glyph).color(arriving))
+            })
             .with_size(glyph / 0.75)
             .size(inner)
             .w(inner_width)
             .rounded(corner)
             .disabled(self.disabled)
-            .loading(self.loading)
             .when_some(name, |button, name| button.accessibility_label(name))
             .when_some(self.toggled, |button, on| button.toggled(on))
             .when_some(self.tooltip, |button, tip| match &self.action {

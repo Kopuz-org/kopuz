@@ -227,8 +227,8 @@ impl Player {
         const END_GUARD: Duration = Duration::from_millis(2000);
         match &self.now_playing {
             Some(meta) if meta.duration > END_GUARD => time.min(meta.duration - END_GUARD),
-            Some(_) => Duration::ZERO,
-            None => time,
+            Some(meta) if !meta.duration.is_zero() => time.min(meta.duration),
+            _ => time,
         }
     }
 
@@ -247,6 +247,10 @@ impl Player {
 
     pub fn can_resume(&self) -> bool {
         matches!(self.status().phase, Phase::Playing | Phase::Paused)
+    }
+
+    pub fn is_seekable(&self) -> bool {
+        self.status().seekable
     }
 
     pub fn stop(&mut self) {
@@ -271,6 +275,10 @@ impl Player {
     }
 
     pub fn set_speed(&self, speed: f32) {
+        if !speed.is_finite() {
+            return;
+        }
+        let speed = speed.clamp(0.5, 2.0);
         self.engine.send(Command::SetSpeed(speed));
         self.speed
             .store(speed.to_bits(), std::sync::atomic::Ordering::Relaxed);

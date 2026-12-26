@@ -10,6 +10,7 @@ mod actor;
 mod deck;
 mod filter;
 mod mix;
+mod resample;
 mod rt;
 mod sink;
 #[cfg(test)]
@@ -225,7 +226,6 @@ pub enum Command {
     },
     /// Bring the output back to this machine's device.
     PlayHere,
-    SetDuration(Duration),
     Subscribe(tokio::sync::mpsc::UnboundedSender<Event>),
     Shutdown,
 }
@@ -277,6 +277,11 @@ pub enum Event {
     Error {
         token: u64,
         message: Failure,
+    },
+    /// An accepted seek landed on the visible session at `position`.
+    Seeked {
+        token: u64,
+        position: Duration,
     },
     /// The sink moved to another device, or the one it holds was described anew.
     OutputChanged,
@@ -369,6 +374,7 @@ pub struct FadingStatus {
     pub token: u64,
     pub duration: Duration,
     pub(crate) base_micros: u64,
+    pub(crate) base_samples: u64,
     pub(crate) played_samples: Arc<AtomicU64>,
     pub(crate) drift_micros: Arc<MixDrift>,
 }
@@ -380,6 +386,7 @@ pub struct EngineStatus {
     pub token: u64,
     pub phase: Phase,
     pub paused: bool,
+    pub seekable: bool,
     pub duration: Duration,
     /// A load is resolving (probe/network); its token. The current session
     /// keeps playing until it lands.
@@ -388,6 +395,7 @@ pub struct EngineStatus {
     /// `TrackSwitched` (fade completion) or when a seek cancels the fade.
     pub fading: Option<FadingStatus>,
     pub(crate) base_micros: u64,
+    pub(crate) base_samples: u64,
     pub(crate) played_samples: Arc<AtomicU64>,
     /// Source time a planned mix's speed curve moved the track past `played`.
     pub(crate) drift_micros: Arc<MixDrift>,
@@ -405,6 +413,7 @@ pub(crate) const SPEED_NORMAL: u32 = 1_000;
 /// current and fading sessions.
 fn position_from(
     base_micros: u64,
+    base_samples: u64,
     played: u64,
     drift: &MixDrift,
     channels: u32,
@@ -412,9 +421,10 @@ fn position_from(
     speed_permille: u32,
     duration: Duration,
 ) -> Duration {
+    let delta = played.saturating_sub(base_samples);
     let micros = if channels > 0 && sample_rate > 0 {
         base_micros
-            + (played * 1_000 * u64::from(speed_permille.max(1)))
+            + (delta * 1_000 * u64::from(speed_permille.max(1)))
                 / (channels as u64 * sample_rate as u64)
     } else {
         base_micros
@@ -436,10 +446,12 @@ impl EngineStatus {
             token: 0,
             phase: Phase::Idle,
             paused: false,
+            seekable: true,
             duration: Duration::ZERO,
             pending_token: None,
             fading: None,
             base_micros: 0,
+            base_samples: 0,
             played_samples: Arc::new(AtomicU64::new(0)),
             drift_micros: Arc::default(),
             channels: 0,
@@ -460,18 +472,13 @@ impl EngineStatus {
         Duration::from_micros(self.output_latency_micros.load(Ordering::Relaxed))
     }
 
-    /// True while a load is resolving or a crossfade is mixing out — the single
-    /// source of truth the UI gates its transition handling on.
-    pub fn transition_in_flight(&self) -> bool {
-        self.pending_token.is_some() || self.fading.is_some()
-    }
-
     pub fn position(&self) -> Duration {
         if self.phase == Phase::Idle {
             return Duration::ZERO;
         }
         position_from(
             self.base_micros,
+            self.base_samples,
             self.played_samples.load(Ordering::Relaxed),
             &self.drift_micros,
             self.channels,
@@ -488,6 +495,7 @@ impl EngineStatus {
         let fading = self.fading.as_ref()?;
         Some(position_from(
             fading.base_micros,
+            fading.base_samples,
             fading.played_samples.load(Ordering::Relaxed),
             &fading.drift_micros,
             self.channels,

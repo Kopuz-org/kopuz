@@ -41,6 +41,9 @@ objc2-media-player = { workspace = true, features = [
   "MPRemoteCommandCenter",
   "MPRemoteCommand",
   "MPRemoteCommandEvent",
+  "block2",
+  "objc2-app-kit",
+  "objc2-core-foundation",
 ] }
 objc2-app-kit = { workspace = true, features = ["NSImage"] }
 objc2-av-foundation = { workspace = true, features = [

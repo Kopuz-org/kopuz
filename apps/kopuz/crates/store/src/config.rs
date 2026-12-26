@@ -178,9 +178,20 @@ impl ConfigModel {
         cx.background_executor().spawn(settle(writing, send))
     }
 
+    fn save_delay(&self) -> Duration {
+        if self.pending.iter().any(is_immediate) {
+            Duration::ZERO
+        } else {
+            SAVE_DELAY
+        }
+    }
+
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
+        let delay = self.save_delay();
         self._save = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_DELAY).await;
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
             let Ok(call) = this.update(cx, |this, cx| {
                 let edits = std::mem::take(&mut this.pending);
                 this.in_flight = edits.clone();
@@ -292,6 +303,16 @@ impl ConfigModel {
             self.schedule_save(cx);
         }
     }
+}
+
+/// Output device switches are discrete picks rather than slider drags; send them at once.
+fn is_immediate(edit: &SettingsEdit) -> bool {
+    matches!(
+        edit,
+        SettingsEdit::Playback(
+            config::PlaybackEdit::OutputDevice(_) | config::PlaybackEdit::ExclusiveOutput(_)
+        )
+    )
 }
 
 /// What a locked row cites as the layer pinning it.
