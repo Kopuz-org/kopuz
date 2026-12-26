@@ -263,7 +263,7 @@ impl<R: Receivers> TargetBackend for AirPlay<R> {
         let credentials = stored.as_ref().map(|(_, parsed)| parsed);
         let connected = self
             .receivers
-            .connect(&device, credentials, link, id.to_string())
+            .connect(&device, credentials, link.clone(), id.to_string())
             .await;
         match connected {
             Ok(sink) => Ok(sink),
@@ -283,13 +283,30 @@ impl<R: Receivers> TargetBackend for AirPlay<R> {
                     .map_err(|error| {
                         ApiError::internal(format!("could not drop the pairing: {error}"))
                     })?;
+                if !device.needs_pin && airplay::refused(&reason) {
+                    return self
+                        .receivers
+                        .connect(&device, None, link, id.to_string())
+                        .await
+                        .map_err(|reason| {
+                            ApiError::internal(format!(
+                                "could not play on {}: {reason}",
+                                device.name
+                            ))
+                        });
+                }
                 let why = if airplay::changed(&reason) {
                     "was reset or replaced since it was paired"
                 } else {
                     "no longer knows this computer"
                 };
+                let next = if device.needs_pin {
+                    "pair with it again"
+                } else {
+                    "try connecting again"
+                };
                 Err(ApiError::invalid_input(format!(
-                    "{} {why}; pair with it again",
+                    "{} {why}; {next}",
                     device.name
                 )))
             }
@@ -325,6 +342,9 @@ mod tests {
         held: Mutex<Option<Arc<tokio::sync::Notify>>>,
         /// Why connecting fails.
         refusal: Mutex<String>,
+        /// Allow transient (`credentials == None`) connects to succeed.
+        allow_transient: std::sync::atomic::AtomicBool,
+        transient_connects: AtomicUsize,
     }
 
     #[async_trait::async_trait]
@@ -347,10 +367,14 @@ mod tests {
         async fn connect(
             &self,
             _device: &Device,
-            _credentials: Option<&Credentials>,
+            credentials: Option<&Credentials>,
             _link: TargetLink,
             _route: String,
         ) -> Result<Box<dyn AudioSink>, String> {
+            if credentials.is_none() && self.allow_transient.load(Ordering::SeqCst) {
+                self.transient_connects.fetch_add(1, Ordering::SeqCst);
+                return Ok(Box::new(player::engine::NullSink::new()));
+            }
             Err(self.refusal.lock().unwrap().clone())
         }
 
@@ -393,6 +417,8 @@ mod tests {
                 starts: AtomicUsize::new(0),
                 held: Mutex::new(None),
                 refusal: Mutex::new("no receiver answers in tests".into()),
+                allow_transient: std::sync::atomic::AtomicBool::new(false),
+                transient_connects: AtomicUsize::new(0),
             },
             credentials,
         ))
@@ -552,5 +578,31 @@ mod tests {
             .await
             .expect_err("no backend owns it");
         assert_eq!(unknown.code, ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn an_open_receiver_with_stale_credentials_falls_back_to_transient_connect() {
+        let (credentials, _database, _dir) = store().await;
+        credentials
+            .update(|held| {
+                held.airplay.insert("TV".into(), paired().to_string());
+            })
+            .await
+            .unwrap();
+        let airplay = backend(credentials.clone());
+        *airplay.receivers.refusal.lock().unwrap() =
+            format!("pair-verify failed: {}", airplay::REFUSED);
+        airplay
+            .receivers
+            .allow_transient
+            .store(true, Ordering::SeqCst);
+
+        let connected = airplay.connect("airplay:TV", TargetLink::detached()).await;
+        assert!(connected.is_ok(), "transient fallback should succeed");
+        assert!(credentials.snapshot().airplay.is_empty());
+        assert_eq!(
+            airplay.receivers.transient_connects.load(Ordering::SeqCst),
+            1
+        );
     }
 }

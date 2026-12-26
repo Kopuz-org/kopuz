@@ -14,7 +14,8 @@ pub(crate) const FRAMES: usize = 352;
 /// One ALAC frame holding `samples` (interleaved stereo, `FRAMES` frames) uncompressed: the
 /// "escape" form every ALAC decoder reads, so no encoder is needed.
 pub(crate) fn alac(samples: &[i16]) -> Vec<u8> {
-    let mut bits = Bits::default();
+    let capacity = (23 + samples.len() * 16 + 3).div_ceil(8);
+    let mut bits = Bits::with_capacity(capacity);
     // A channel pair element, instance 0, 12 unused bits, no sample count (a full frame),
     // nothing shifted, uncompressed.
     bits.push(1, 3);
@@ -31,13 +32,19 @@ pub(crate) fn alac(samples: &[i16]) -> Vec<u8> {
     bits.bytes
 }
 
-#[derive(Default)]
 struct Bits {
     bytes: Vec<u8>,
     used: u32,
 }
 
 impl Bits {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+            used: 0,
+        }
+    }
+
     /// The low `count` bits of `value`, most significant first.
     fn push(&mut self, value: u32, count: u32) {
         for bit in (0..count).rev() {

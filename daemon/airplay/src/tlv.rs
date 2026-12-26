@@ -40,7 +40,6 @@ impl Items {
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut items: Vec<(u8, Vec<u8>)> = Vec::new();
         let mut rest = bytes;
-        let mut previous = None;
         while !rest.is_empty() {
             let [kind, length, tail @ ..] = rest else {
                 return Err("a TLV item is cut short".to_string());
@@ -50,12 +49,9 @@ impl Items {
                 .get(..length)
                 .ok_or_else(|| "a TLV value is cut short".to_string())?;
             match items.last_mut() {
-                Some((last, joined)) if previous == Some(*kind) && *last == *kind => {
-                    joined.extend_from_slice(value)
-                }
+                Some((last, joined)) if *last == *kind => joined.extend_from_slice(value),
                 _ => items.push((*kind, value.to_vec())),
             }
-            previous = Some(*kind);
             rest = &tail[length..];
         }
         Ok(Self(items))

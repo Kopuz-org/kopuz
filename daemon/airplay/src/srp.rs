@@ -98,10 +98,21 @@ pub(crate) struct Answer {
     expected: Vec<u8>,
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff = std::hint::black_box(diff | (x ^ y));
+    }
+    diff == 0
+}
+
 impl Answer {
     /// Checks M2, the receiver's proof that it derived the same key.
     pub(crate) fn verify(&self, proof: &[u8]) -> Result<(), String> {
-        if proof == self.expected {
+        if constant_time_eq(proof, &self.expected) {
             Ok(())
         } else {
             Err("the receiver's SRP proof does not match".to_string())
@@ -124,9 +135,12 @@ impl Client {
 
     /// Answers the receiver's salt and public key B with the PIN.
     pub(crate) fn answer(&self, salt: &[u8], server: &[u8], pin: &str) -> Result<Answer, String> {
+        if server.is_empty() || server.len() > LENGTH {
+            return Err("the receiver sent an invalid SRP public key".to_string());
+        }
         let Group { n, g, k } = &self.group;
         let b = number(server);
-        if (&b % n) == BigUint::ZERO {
+        if b == BigUint::ZERO || &b >= n {
             return Err("the receiver sent an invalid SRP public key".to_string());
         }
         let u = number(&hash(&[&pad(&self.public), &pad(&b)]));
@@ -136,7 +150,7 @@ impl Client {
         let x = private_key(salt, pin);
         // S = (B - k * g^x) ^ (a + u * x) mod N, with the subtraction kept non-negative.
         let kgx = (k * g.modpow(&x, n)) % n;
-        let base = ((&b % n) + n - kgx) % n;
+        let base = (&b + n - kgx) % n;
         let secret = base.modpow(&(&self.private + &u * &x), n);
         let key = hash(&[&secret.to_bytes_be()]);
         let proof = client_proof(&self.group, salt, &self.public, &b, &key);
@@ -265,8 +279,36 @@ mod tests {
     #[test]
     fn a_zero_public_key_is_refused() {
         let client = Client::new(&hex(CLIENT_PRIVATE));
+        assert!(client.answer(&hex(SALT), &[], "3939").is_err());
         assert!(client.answer(&hex(SALT), &[0], "3939").is_err());
         let n = BigUint::parse_bytes(PRIME.as_bytes(), 16).unwrap();
         assert!(client.answer(&hex(SALT), &n.to_bytes_be(), "3939").is_err());
+    }
+
+    #[test]
+    fn oversized_or_out_of_range_server_public_keys_are_refused() {
+        let client = Client::new(&hex(CLIENT_PRIVATE));
+        assert!(
+            client
+                .answer(&hex(SALT), &[0x01; LENGTH + 1], "3939")
+                .is_err(),
+            "keys larger than the 3072-bit group length must be rejected"
+        );
+        assert!(
+            client
+                .answer(&hex(SALT), &[0x00; LENGTH + 1], "3939")
+                .is_err(),
+            "zero-padded oversized keys must be rejected"
+        );
+        assert!(
+            client.answer(&hex(SALT), &[0xFF; LENGTH], "3939").is_err(),
+            "keys >= N must be rejected"
+        );
+        let n_plus_one = BigUint::parse_bytes(PRIME.as_bytes(), 16).unwrap() + BigUint::from(1u32);
+        assert!(
+            client
+                .answer(&hex(SALT), &n_plus_one.to_bytes_be(), "3939")
+                .is_err()
+        );
     }
 }

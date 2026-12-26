@@ -1,6 +1,6 @@
 //! Finds AirPlay 2 receivers on the LAN over mDNS (`_airplay._tcp`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::net::{IpAddr, SocketAddr, SocketAddrV6, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -22,6 +22,10 @@ const ONE_TIME_PAIRING: u64 = 0x200;
 const PASSWORD: u64 = 0x80;
 /// How long a receiver has to say its name, from connecting to the last byte.
 const INFO_WAIT: Duration = Duration::from_secs(3);
+/// Maximum concurrent `GET /info` probe threads.
+const MAX_INFO_PROBES: usize = 4;
+/// How long cached local interface addresses stay fresh on the browse thread.
+const LOCAL_ADDR_TTL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -53,15 +57,28 @@ impl From<&ScopedIp> for Scoped {
     }
 }
 
+fn strip_hex_prefix(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text)
+}
+
 /// `0x1234` or `0xLOW,0xHIGH` as one 64-bit value.
 fn hex_flags(text: &str) -> Option<u64> {
     let mut parts = text.split(',');
-    let low = u64::from_str_radix(parts.next()?.trim().trim_start_matches("0x"), 16).ok()?;
-    let high = match parts.next() {
-        Some(high) => u64::from_str_radix(high.trim().trim_start_matches("0x"), 16).ok()?,
-        None => 0,
-    };
-    Some(high << 32 | low)
+    let first = strip_hex_prefix(parts.next()?);
+    match parts.next() {
+        None => u64::from_str_radix(first, 16).ok(),
+        Some(second) => {
+            if parts.next().is_some() {
+                return None;
+            }
+            let low = u32::from_str_radix(first, 16).ok()?;
+            let high = u32::from_str_radix(strip_hex_prefix(second), 16).ok()?;
+            Some((u64::from(high) << 32) | u64::from(low))
+        }
+    }
 }
 
 /// A receiver from one resolved mDNS answer, or `None` for one this sender cannot play on:
@@ -213,6 +230,21 @@ struct Found {
     /// Each receiver's own name by id, once asked.
     names: HashMap<String, String>,
     asked: HashSet<String>,
+    pending_probes: VecDeque<(String, SocketAddr)>,
+    active_probes: usize,
+    stopped: bool,
+}
+
+impl Found {
+    fn remove(&mut self, fullname: &str) {
+        if let Some(removed) = self.devices.remove(fullname)
+            && !self.devices.values().any(|device| device.id == removed.id)
+        {
+            self.names.remove(&removed.id);
+            self.asked.remove(&removed.id);
+            self.pending_probes.retain(|(id, _)| id != &removed.id);
+        }
+    }
 }
 
 /// Browses for receivers as long as it lives.
@@ -230,12 +262,16 @@ impl Discovery {
         std::thread::Builder::new()
             .name("kopuz-airplay-browse".to_string())
             .spawn(move || {
-                // Ends when the daemon shuts down and closes the channel.
+                let mut local = local_addresses();
+                let mut local_at = Instant::now();
                 while let Ok(event) = events.recv() {
                     match event {
                         ServiceEvent::ServiceResolved(service) => {
+                            if local_at.elapsed() >= LOCAL_ADDR_TTL {
+                                local = local_addresses();
+                                local_at = Instant::now();
+                            }
                             let addresses = service.get_addresses().iter().map(Scoped::from);
-                            let local = local_addresses();
                             let Some(device) = device(&service.fullname, service.port, addresses, &local, |key| {
                                 service.get_property_val_str(key)
                             }) else {
@@ -243,14 +279,12 @@ impl Discovery {
                                 continue;
                             };
                             let Ok(mut found) = into.lock() else { return };
-                            if found.asked.insert(device.id.clone()) {
-                                ask_name(&into, &device);
-                            }
+                            queue_probe(&into, &mut found, device.id.clone(), device.address);
                             found.devices.insert(service.fullname.clone(), device);
                         }
                         ServiceEvent::ServiceRemoved(_, fullname) => {
                             let Ok(mut found) = into.lock() else { return };
-                            found.devices.remove(&fullname);
+                            found.remove(&fullname);
                         }
                         _ => {}
                     }
@@ -267,37 +301,76 @@ impl Discovery {
             .map(|found| listed(&found.devices, &found.names))
             .unwrap_or_default()
     }
-
-    pub fn find(&self, id: &str) -> Option<Device> {
-        self.devices().into_iter().find(|device| device.id == id)
-    }
 }
 
 /// Asks the receiver its name off the browse thread; until it answers, the instance name stands.
-fn ask_name(found: &Arc<Mutex<Found>>, device: &Device) {
-    let (found, id, address) = (found.clone(), device.id.clone(), device.address);
+fn queue_probe(shared: &Arc<Mutex<Found>>, found: &mut Found, id: String, address: SocketAddr) {
+    if found.stopped || !found.asked.insert(id.clone()) {
+        return;
+    }
+    found.pending_probes.push_back((id, address));
+    if found.active_probes >= MAX_INFO_PROBES {
+        return;
+    }
+    found.active_probes += 1;
+    let shared = shared.clone();
     let spawned = std::thread::Builder::new()
         .name("kopuz-airplay-info".to_string())
-        .spawn(move || match own_name(address, INFO_WAIT) {
+        .spawn(move || run_probes(&shared));
+    if let Err(error) = spawned {
+        tracing::debug!(%error, "could not ask an AirPlay receiver its name");
+        found.active_probes = found.active_probes.saturating_sub(1);
+        if found.active_probes == 0 {
+            for (pending_id, _) in found.pending_probes.drain(..) {
+                found.asked.remove(&pending_id);
+            }
+        }
+    }
+}
+
+fn run_probes(shared: &Arc<Mutex<Found>>) {
+    loop {
+        let next = {
+            let Ok(mut found) = shared.lock() else {
+                return;
+            };
+            if found.stopped {
+                found.active_probes = found.active_probes.saturating_sub(1);
+                return;
+            }
+            match found.pending_probes.pop_front() {
+                Some(item) => item,
+                None => {
+                    found.active_probes = found.active_probes.saturating_sub(1);
+                    return;
+                }
+            }
+        };
+        let (id, address) = next;
+        match own_name(address, INFO_WAIT) {
             Ok(name) => {
-                if let Ok(mut found) = found.lock() {
+                if let Ok(mut found) = shared.lock()
+                    && found.asked.contains(&id)
+                {
                     found.names.insert(id, name);
                 }
             }
             Err(error) => {
                 tracing::debug!(%id, %error, "AirPlay receiver did not give its name");
-                if let Ok(mut found) = found.lock() {
+                if let Ok(mut found) = shared.lock() {
                     found.asked.remove(&id);
                 }
             }
-        });
-    if let Err(error) = spawned {
-        tracing::debug!(%error, "could not ask an AirPlay receiver its name");
+        }
     }
 }
 
 impl Drop for Discovery {
     fn drop(&mut self) {
+        if let Ok(mut found) = self.found.lock() {
+            found.stopped = true;
+            found.pending_probes.clear();
+        }
         let _ = self.daemon.shutdown();
     }
 }
@@ -501,7 +574,32 @@ mod tests {
             hex_flags("0x4A7FCA00,0x3C356BD0"),
             Some(0x3C356BD0_4A7FCA00)
         );
+        assert_eq!(
+            hex_flags("0X4A7FCA00,0X3C356BD0"),
+            Some(0x3C356BD0_4A7FCA00)
+        );
         assert_eq!(hex_flags("0x644"), Some(0x644));
+        assert_eq!(hex_flags("0X644"), Some(0x644));
+        assert_eq!(hex_flags("0x1,0x100000000"), None);
+        assert_eq!(hex_flags("0x100000000,0x1"), None);
+        assert_eq!(hex_flags("0x1,0x2,0x3"), None);
         assert_eq!(hex_flags("nope"), None);
+    }
+
+    #[test]
+    fn removing_a_service_prunes_cached_name_and_probe_state() {
+        let fullname = "Bedroom._airplay._tcp.local.";
+        let dev = at(fullname, "192.168.86.30", HOMEPOD);
+        let id = dev.id.clone();
+        let mut found = Found::default();
+        found.devices.insert(fullname.to_string(), dev.clone());
+        found.names.insert(id.clone(), "Old Name".to_string());
+        found.asked.insert(id.clone());
+        found.pending_probes.push_back((id.clone(), dev.address));
+
+        found.remove(fullname);
+        assert!(!found.names.contains_key(&id));
+        assert!(!found.asked.contains(&id));
+        assert!(found.pending_probes.is_empty());
     }
 }

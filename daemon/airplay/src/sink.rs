@@ -196,9 +196,23 @@ impl AirPlaySink {
         })?);
         let playing_at_connect = link.now_playing();
         let pump_link = link.clone();
-        let (session, stream) = Session::start(device, credentials, ports, link, timing).await?;
+        let (session, stream) = match Session::start(device, credentials, ports, link, timing).await
+        {
+            Ok(started) => started,
+            Err(error) => {
+                threads.feed.stop.store(true, Ordering::Relaxed);
+                let _ = tokio::task::spawn_blocking(move || drop(threads)).await;
+                return Err(error);
+            }
+        };
         let session = Arc::new(session);
-        let next = Arc::new(AtomicU64::new(0));
+        let [a, b, c, d, e, f, g, h, i, j] = crypto::random::<10>()?;
+        let origin = u32::from_be_bytes([a, b, c, d]);
+        let ssrc = u32::from_be_bytes([e, f, g, h]);
+        let sequence = u16::from_be_bytes([i, j]);
+        let next = Arc::new(AtomicU64::new(
+            (u64::from(sequence) << 32) | u64::from(origin),
+        ));
         let data = bind()?;
         data.connect(stream.data)
             .map_err(|error| error.to_string())?;
@@ -216,6 +230,9 @@ impl AirPlaySink {
                 clock,
                 backlog,
                 next: next.clone(),
+                origin,
+                ssrc,
+                sequence,
             };
             Box::new(move || pump.run())
         })?);
@@ -243,7 +260,16 @@ impl AirPlaySink {
 
     /// The receiver's own volume, from 0 (muted) to 1.
     pub fn set_volume(&self, level: f32) {
-        self.session.set_volume(level);
+        if !level.is_finite() {
+            return;
+        }
+        self.session.set_volume(level.clamp(0.0, 1.0));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn next_rtp_info(&self) -> (u16, u32) {
+        let next = self.next.load(Ordering::Relaxed);
+        ((next >> 32) as u16, next as u32)
     }
 
     fn replace_callback(&self, callback: Option<DataCallback>) {
@@ -291,7 +317,7 @@ fn resend_lost(feed: &Feed, socket: &UdpSocket, backlog: &Mutex<Backlog>, receiv
         };
         let bounded = count.min(MAX_RETRANSMIT);
         let packets: Vec<Vec<u8>> = {
-            let Ok(backlog) = backlog.lock() else { return };
+            let backlog = backlog.lock().unwrap_or_else(PoisonError::into_inner);
             (0..bounded)
                 .filter_map(|i| backlog.get(first.wrapping_add(i)).map(rtp::resend))
                 .collect()
@@ -351,6 +377,9 @@ struct Pump {
     clock: Clock,
     backlog: Arc<Mutex<Backlog>>,
     next: Arc<AtomicU64>,
+    origin: u32,
+    ssrc: u32,
+    sequence: u16,
 }
 
 enum Gathered {
@@ -372,18 +401,14 @@ struct At {
 
 impl Pump {
     fn run(self) {
-        let Ok([a, b, c, d, e, f, g, h, i, j]) = crypto::random::<10>() else {
-            return;
-        };
-        let origin = u32::from_be_bytes([a, b, c, d]);
-        let ssrc = u32::from_be_bytes([e, f, g, h]);
-        let mut sequence = u16::from_be_bytes([i, j]);
+        let origin = self.origin;
+        let ssrc = self.ssrc;
+        let mut sequence = self.sequence;
         let stamp = |packet: u64| origin.wrapping_add((packet * FRAMES as u64) as u32);
         let mut nonce: u64 = 0;
         let start = Instant::now();
         let period = Duration::from_secs_f64(FRAMES as f64 / f64::from(RATE));
         let packets_per_second = u64::from(RATE) / FRAMES as u64;
-        // The packet due now, and the next one to send: behind it while a packet waits.
         let mut tick: u64 = 0;
         let mut position: u64 = 0;
         let mut first = true;
@@ -398,7 +423,6 @@ impl Pump {
             let now = Instant::now();
             match due.checked_duration_since(now) {
                 Some(wait) => std::thread::sleep(wait),
-                // Fell behind (a suspended machine, a stalled thread): skip ahead instead of bursting.
                 None if now - due > period * BEHIND as u32 => {
                     tick = (now - start).as_secs_f64().div_euclid(period.as_secs_f64()) as u64;
                     continue;
@@ -416,6 +440,9 @@ impl Pump {
             let frozen = self.freezes.try_recv().ok();
             {
                 let Ok(mut slot) = self.feed.slot.lock() else {
+                    tracing::warn!("AirPlay audio feed lock poisoned");
+                    self.link
+                        .lost("AirPlay audio stream lost due to a poisoned lock".to_string());
                     return;
                 };
                 if slot.epoch != epoch {
@@ -427,15 +454,19 @@ impl Pump {
                     sequence,
                     timestamp: stamp(position),
                 };
-                if self.feed.flush.swap(false, Ordering::Relaxed) {
+                let mut flushed = false;
+                if self.feed.flush.swap(false, Ordering::AcqRel) {
                     timeline.flush();
                     self.session.flush(sequence, stamp(position));
+                    flushed = true;
                 }
                 let playing = frozen.is_none() && self.feed.playing.load(Ordering::Acquire);
                 if !playing {
                     if was_playing {
                         timeline.pause(frame);
-                        self.session.flush(sequence, stamp(position));
+                        if !flushed {
+                            self.session.flush(sequence, stamp(position));
+                        }
                         was_playing = false;
                     }
                     self.service(&mut slot, &mut timeline, at(position, sequence));
@@ -460,7 +491,6 @@ impl Pump {
                             Gathered::Behind => continue,
                             Gathered::Waiting => break,
                             Gathered::Closed => {
-                                // Nothing to send, and what the receiver holds plays out.
                                 position = tick + 1;
                                 break;
                             }
@@ -480,9 +510,10 @@ impl Pump {
                         tracing::warn!(%reason, "AirPlay stream lost");
                         self.link.lost(reason);
                     }
-                    if let Ok(mut backlog) = self.backlog.lock() {
-                        backlog.keep(sequence, rtp);
-                    }
+                    self.backlog
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .keep(sequence, rtp);
                     timeline.send(position * FRAMES as u64, packet);
                     was_playing = true;
                     first = false;
@@ -653,10 +684,12 @@ impl AudioSink for AirPlaySink {
     }
 
     fn flush(&mut self) {
-        self.feed.flush.store(true, Ordering::Relaxed);
+        self.feed.flush.store(true, Ordering::Release);
     }
 
     fn close(&mut self) {
+        self.feed.playing.store(false, Ordering::Release);
+        self.feed.flush.store(true, Ordering::Release);
         self.replace_callback(None);
         self.config = None;
     }

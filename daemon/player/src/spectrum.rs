@@ -8,7 +8,7 @@
 
 use std::f32::consts::PI;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence};
 
 /// Samples analyzed per FFT window (power of two).
 pub const FFT_SIZE: usize = 1024;
@@ -42,6 +42,12 @@ pub struct SpectrumSnapshot {
 #[derive(Debug)]
 pub struct AudioSpectrum {
     listeners: AtomicUsize,
+    /// Non-blocking single-writer guard so overlapping callbacks across sink rebuilds
+    /// never interleave writes into the same ring slots.
+    writing: AtomicBool,
+    /// End index reserved BEFORE writing into `ring`; `snapshot()` checks this after
+    /// copying so a preempted reader detects overwritten slots and retries cleanly.
+    write_head: AtomicU64,
     write_pos: AtomicU64,
     sample_rate: AtomicU32,
     ring: Box<[AtomicU32; RING_SIZE]>,
@@ -57,6 +63,8 @@ impl Default for AudioSpectrum {
             .expect("ring length matches RING_SIZE");
         Self {
             listeners: AtomicUsize::new(0),
+            writing: AtomicBool::new(false),
+            write_head: AtomicU64::new(0),
             write_pos: AtomicU64::new(0),
             sample_rate: AtomicU32::new(48_000),
             ring,
@@ -88,16 +96,33 @@ impl AudioSpectrum {
     /// Copy the latest `FFT_SIZE` mono samples written after `since` into `out`,
     /// padding the front with silence, and return `(write_pos, sample_rate)`.
     pub fn snapshot(&self, out: &mut [f32; FFT_SIZE], since: u64) -> (u64, u32) {
-        let pos = self.write_pos.load(Ordering::Acquire);
-        let rate = self.sample_rate.load(Ordering::Relaxed);
-        let available = pos.saturating_sub(since).min(FFT_SIZE as u64) as usize;
-        let pad = FFT_SIZE - available;
-        out[..pad].fill(0.0);
-        let first = pos - available as u64;
-        for (i, slot) in out[pad..].iter_mut().enumerate() {
-            let idx = ((first + i as u64) as usize) & RING_MASK;
-            *slot = f32::from_bits(self.ring[idx].load(Ordering::Relaxed));
+        const MAX_ATTEMPTS: usize = 4;
+        let mut pos = 0;
+        let mut rate = 48_000;
+        for _ in 0..MAX_ATTEMPTS {
+            pos = self.write_pos.load(Ordering::Acquire);
+            rate = self.sample_rate.load(Ordering::Relaxed);
+            let available = pos.saturating_sub(since).min(FFT_SIZE as u64) as usize;
+            if available == 0 {
+                out.fill(0.0);
+                return (pos, rate);
+            }
+            let pad = FFT_SIZE - available;
+            out[..pad].fill(0.0);
+            let first = pos.wrapping_sub(available as u64);
+            for (i, slot) in out[pad..].iter_mut().enumerate() {
+                let idx = (first.wrapping_add(i as u64) as usize) & RING_MASK;
+                *slot = f32::from_bits(self.ring[idx].load(Ordering::Relaxed));
+            }
+            fence(Ordering::Acquire);
+            let head = self.write_head.load(Ordering::Acquire);
+            if head.wrapping_sub(first) <= RING_SIZE as u64
+                && self.sample_rate.load(Ordering::Relaxed) == rate
+            {
+                return (pos, rate);
+            }
         }
+        out.fill(0.0);
         (pos, rate)
     }
 }
@@ -141,14 +166,39 @@ impl SpectrumTap {
         if !self.spectrum.wanted() || samples.is_empty() {
             return;
         }
+        let channels = self.channels;
+        let frame_count = (samples.len() / channels) as u64;
+        if frame_count == 0 {
+            return;
+        }
+        if self
+            .spectrum
+            .writing
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        struct WriteRelease<'a>(&'a AtomicBool);
+        impl Drop for WriteRelease<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = WriteRelease(&self.spectrum.writing);
+
+        let start = self.spectrum.write_pos.load(Ordering::Relaxed);
+        let end = start.wrapping_add(frame_count);
+        self.spectrum.write_head.store(end, Ordering::Relaxed);
+        fence(Ordering::Release);
+
         if self.spectrum.sample_rate.load(Ordering::Relaxed) != self.sample_rate {
             self.spectrum
                 .sample_rate
                 .store(self.sample_rate, Ordering::Relaxed);
         }
-        let channels = self.channels;
         let inv_channels = 1.0 / channels as f32;
-        let mut pos = self.spectrum.write_pos.load(Ordering::Relaxed);
+        let mut pos = start;
         for frame in samples.chunks_exact(channels) {
             let mono = frame.iter().sum::<f32>() * inv_channels;
             // One NaN would stay in the smoothed bands for good.
@@ -157,7 +207,7 @@ impl SpectrumTap {
             self.spectrum.ring[idx].store(mono.to_bits(), Ordering::Relaxed);
             pos = pos.wrapping_add(1);
         }
-        self.spectrum.write_pos.store(pos, Ordering::Release);
+        self.spectrum.write_pos.store(end, Ordering::Release);
     }
 }
 
@@ -219,6 +269,9 @@ impl SpectrumAnalyzer {
         }
         let raw_level = (sq / FFT_SIZE as f32).sqrt().min(1.0);
         self.level = smooth(self.level, raw_level, 0.55, 0.22);
+        if self.level < 0.002 {
+            self.level = 0.0;
+        }
 
         let wave_start = FFT_SIZE / 2;
         let stride = (FFT_SIZE - wave_start) / WAVEFORM_POINTS;
@@ -233,6 +286,9 @@ impl SpectrumAnalyzer {
             }
             let target = peak.clamp(-1.0, 1.0);
             *dst += (target - *dst) * 0.65;
+            if dst.abs() < 0.003 {
+                *dst = 0.0;
+            }
         }
 
         for i in 0..FFT_SIZE {
@@ -287,6 +343,9 @@ impl SpectrumAnalyzer {
             let mapped = ((db + 56.0) / 52.0).clamp(0.0, 1.0).powf(1.15);
 
             self.smoothed[band] = smooth(self.smoothed[band], mapped, 0.72, 0.24);
+            if self.smoothed[band] < 0.003 {
+                self.smoothed[band] = 0.0;
+            }
         }
 
         self.frame()
@@ -480,5 +539,80 @@ mod tests {
         tap.push(&[f32::NAN; 64]);
         let snap = analyzer.step(&spectrum);
         assert!(snap.bands.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn streaming_digital_silence_settles_active_without_subnormals() {
+        let spectrum = AudioSpectrum::new();
+        let _guard = spectrum.watch();
+        let mut tap = SpectrumTap::new(Arc::clone(&spectrum), 2, RATE);
+        let mut analyzer = SpectrumAnalyzer::new(16, &spectrum);
+
+        tap.push(&sine(440.0, 0.8, 2048));
+        assert!(analyzer.step(&spectrum).active);
+
+        let silence = vec![0.0_f32; 2048 * 2];
+        let mut last = SpectrumSnapshot::default();
+        for _ in 0..32 {
+            tap.push(&silence);
+            last = analyzer.step(&spectrum);
+        }
+        assert!(
+            !last.active,
+            "streaming silence should settle active to false"
+        );
+        assert!(last.bands.iter().all(|&v| v == 0.0));
+        assert!(last.waveform.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn snapshot_detects_writer_overrun_and_returns_silence() {
+        let spectrum = AudioSpectrum::new();
+        let _guard = spectrum.watch();
+        let mut tap = SpectrumTap::new(Arc::clone(&spectrum), 1, 384_000);
+        tap.push(&[0.5_f32; FFT_SIZE]);
+
+        spectrum.write_head.store(
+            spectrum.write_pos() + RING_SIZE as u64 + 64,
+            Ordering::Release,
+        );
+        let mut out = [1.0_f32; FFT_SIZE];
+        let (_, rate) = spectrum.snapshot(&mut out, 0);
+        assert_eq!(rate, 384_000);
+        assert!(
+            out.iter().all(|&s| s == 0.0),
+            "overrun must not return a torn frame"
+        );
+    }
+
+    #[test]
+    fn concurrent_writers_do_not_corrupt_write_pos() {
+        let spectrum = AudioSpectrum::new();
+        let _guard = spectrum.watch();
+        let mut tap_a = SpectrumTap::new(Arc::clone(&spectrum), 2, RATE);
+        let mut tap_b = SpectrumTap::new(Arc::clone(&spectrum), 2, RATE);
+        let samples = sine(440.0, 0.5, 512);
+
+        std::thread::scope(|scope| {
+            let s1 = &samples;
+            let s2 = &samples;
+            scope.spawn(move || {
+                for _ in 0..200 {
+                    tap_a.push(s1);
+                }
+            });
+            scope.spawn(move || {
+                for _ in 0..200 {
+                    tap_b.push(s2);
+                }
+            });
+        });
+
+        let pos = spectrum.write_pos();
+        assert!(
+            pos >= 512 && pos.is_multiple_of(512),
+            "unexpected write_pos {pos}"
+        );
+        assert_eq!(spectrum.write_head.load(Ordering::Acquire), pos);
     }
 }

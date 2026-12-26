@@ -265,6 +265,14 @@ impl QueueModel {
 
     /// The tracks stepped over stay out of history, and so does one that only starts over.
     pub fn advance_next_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
+        self.advance_where(playable, true)
+    }
+
+    fn advance_where(
+        &mut self,
+        playable: impl Fn(&Track) -> bool,
+        record_history: bool,
+    ) -> NextOutcome {
         let queue_len = if self.shuffle {
             self.repair_shuffle_order();
             self.shuffle_order.len()
@@ -282,23 +290,43 @@ impl QueueModel {
             && self.current + 1 >= queue_len
             && queue_len >= 3
         {
+            let _ = self.ensure_next_round();
+            let has_playable = self.next_round.as_deref().is_some_and(|round| {
+                round
+                    .iter()
+                    .any(|&phys| self.items.get(phys).is_some_and(&playable))
+            });
+            if !has_playable {
+                return NextOutcome::EndOfQueue;
+            }
             self.install_next_round();
             for idx in 1..queue_len {
                 if self.track_at(idx).is_some_and(&playable) {
-                    self.push_history_dedup();
+                    if record_history {
+                        self.push_history_dedup();
+                    }
                     self.current = idx;
                     return NextOutcome::Play(idx);
                 }
             }
             if self.track_at(0).is_some_and(&playable) {
-                self.push_history_dedup();
+                if record_history {
+                    self.push_history_dedup();
+                }
                 self.current = 0;
                 return NextOutcome::Play(0);
             }
             return NextOutcome::EndOfQueue;
         }
         let outcome = self.peek_next_where(playable);
-        self.take(outcome)
+        if record_history {
+            self.take(outcome)
+        } else {
+            if let NextOutcome::Play(idx) = outcome {
+                self.current = idx;
+            }
+            outcome
+        }
     }
 
     /// [`Self::peek_next_where`] for leaving the current track: Repeat Track moves on too, and wraps as Repeat Queue does.
@@ -314,8 +342,24 @@ impl QueueModel {
 
     /// The step [`Self::peek_skip_where`] reports, taken.
     pub fn advance_skip_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
-        let outcome = self.peek_skip_where(playable);
-        self.take(outcome)
+        let mode = self.loop_mode;
+        if mode == LoopMode::Track {
+            self.loop_mode = LoopMode::Queue;
+        }
+        let outcome = self.advance_where(playable, true);
+        self.loop_mode = mode;
+        outcome
+    }
+
+    /// Like [`Self::advance_skip_where`], but the track being left never played and stays out of history.
+    pub fn step_over_skip_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
+        let mode = self.loop_mode;
+        if mode == LoopMode::Track {
+            self.loop_mode = LoopMode::Queue;
+        }
+        let outcome = self.advance_where(playable, false);
+        self.loop_mode = mode;
+        outcome
     }
 
     fn take(&mut self, outcome: NextOutcome) -> NextOutcome {
@@ -1631,6 +1675,52 @@ mod tests {
             m.track_at(next_pos).expect("next after incoming").title,
             "t4",
             "PlayNext track must remain immediately after the incoming track once the pinned round commits"
+        );
+    }
+
+    #[test]
+    fn advance_skip_where_installs_next_round_on_shuffle_wrap() {
+        for mode in [LoopMode::Queue, LoopMode::Track] {
+            let mut m = model(8);
+            m.set_shuffle(true);
+            m.set_loop_mode(mode);
+            m.jump_to_position(7);
+            let last_phys = m.physical_index_of(7).expect("last");
+
+            let NextOutcome::Play(pos) = m.advance_skip_where(|_| true) else {
+                panic!("expected wraparound play for {mode:?}");
+            };
+            assert_eq!(m.loop_mode(), mode);
+            assert_eq!(m.rounds(), 1, "skip wrap must install a new shuffle round");
+            assert_eq!(m.shuffle_order()[0], last_phys);
+            assert_eq!(pos, 1);
+            assert_eq!(m.current_position(), 1);
+            assert_eq!(m.history(), &[0]);
+        }
+    }
+
+    #[test]
+    fn step_over_skip_where_installs_next_round_without_recording_broken_track() {
+        let mut m = model(6);
+        m.set_shuffle(true);
+        m.set_loop_mode(LoopMode::Queue);
+        m.jump_to_position(5);
+        let last_phys = m.physical_index_of(5).expect("last");
+
+        assert_eq!(m.step_over_skip_where(|_| false), NextOutcome::EndOfQueue);
+        assert_eq!(m.rounds(), 0);
+        assert_eq!(m.current_position(), 5);
+
+        let NextOutcome::Play(pos) = m.step_over_skip_where(|_| true) else {
+            panic!("expected wraparound play");
+        };
+        assert_eq!(m.rounds(), 1);
+        assert_eq!(m.shuffle_order()[0], last_phys);
+        assert_eq!(pos, 1);
+        assert_eq!(m.current_position(), 1);
+        assert!(
+            m.history().is_empty(),
+            "a skipped broken track must stay out of history"
         );
     }
 }

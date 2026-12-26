@@ -159,8 +159,13 @@ async fn finish_srp(
     server: &[u8],
     pin: &str,
 ) -> Result<srp::Answer, String> {
-    let client = srp::Client::new(&crypto::random::<32>()?);
-    let answer = client.answer(salt, server, pin)?;
+    let (salt, server, pin) = (salt.to_vec(), server.to_vec(), pin.to_string());
+    let answer = tokio::task::spawn_blocking(move || {
+        let client = srp::Client::new(&crypto::random::<32>()?);
+        client.answer(&salt, &server, &pin)
+    })
+    .await
+    .map_err(|error| format!("SRP computation failed: {error}"))??;
     let m4 = post(
         connection,
         "/pair-setup",
@@ -325,6 +330,9 @@ impl Pairing {
         )?;
         let inner = Items::decode(&inner)?;
         let receiver_id = inner.require(tlv::IDENTIFIER, "pair-setup M6")?.to_vec();
+        if receiver_id.is_empty() {
+            return Err("pair-setup M6 has an empty receiver identifier".to_string());
+        }
         let receiver_key: [u8; 32] = inner
             .require(tlv::PUBLIC_KEY, "pair-setup M6")?
             .try_into()

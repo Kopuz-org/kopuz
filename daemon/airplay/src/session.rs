@@ -2,11 +2,12 @@
 //! realtime audio stream, then FLUSH, volume and keep-alive requests until TEARDOWN.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use player::engine::{NowPlaying, TargetLink};
 use plist::{Dictionary, Value};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::Notify;
 
 use crate::crypto;
 use crate::discovery::Device;
@@ -21,6 +22,8 @@ const REALTIME: u64 = 96;
 const ALAC_44100_16_2: u64 = 0x40000;
 /// `ct`, the compression type: ALAC.
 const ALAC: u64 = 2;
+/// Maximum artwork payload forwarded to the receiver over the control channel.
+const MAX_ARTWORK_BYTES: usize = 2 * 1024 * 1024;
 
 /// Why a receiver lets the stream's SETUP time out: no answer reached it on the timing port.
 pub(crate) const UNTIMED: &str = "the receiver never took the stream: it checks this computer's \
@@ -61,24 +64,74 @@ pub(crate) struct Ports {
     pub control: u16,
 }
 
-enum Command {
-    /// Drop queued audio from this packet on.
+struct Show {
+    sequence: u16,
+    timestamp: u32,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Pending {
+    closed: bool,
+    flush: Option<(u16, u32)>,
+    volume: Option<f32>,
+    metadata: Option<Show>,
+    artwork: Option<Show>,
+}
+
+enum Action {
+    Close,
     Flush { sequence: u16, timestamp: u32 },
-    /// In dB, -30 to 0, or -144 for muted.
     Volume(f32),
-    /// Track details or artwork for what plays from this packet on.
-    Show {
-        sequence: u16,
-        timestamp: u32,
-        content_type: &'static str,
-        body: Vec<u8>,
-    },
+    Show(Show),
+}
+
+#[derive(Default)]
+struct Mailbox {
+    pending: Mutex<Pending>,
+    wake: Notify,
+}
+
+impl Mailbox {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn take_next(&self) -> Option<Action> {
+        let mut pending = self.lock();
+        if pending.closed {
+            return Some(Action::Close);
+        }
+        if let Some((sequence, timestamp)) = pending.flush.take() {
+            return Some(Action::Flush {
+                sequence,
+                timestamp,
+            });
+        }
+        if let Some(db) = pending.volume.take() {
+            return Some(Action::Volume(db));
+        }
+        if let Some(show) = pending.metadata.take() {
+            return Some(Action::Show(show));
+        }
+        if let Some(show) = pending.artwork.take() {
+            return Some(Action::Show(show));
+        }
+        None
+    }
 }
 
 /// A running session. Dropping it tears the stream down, ahead of any command still queued.
 pub(crate) struct Session {
-    commands: mpsc::UnboundedSender<Command>,
-    _closed: oneshot::Sender<()>,
+    mailbox: Arc<Mailbox>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.mailbox.lock().closed = true;
+        self.mailbox.wake.notify_one();
+    }
 }
 
 /// `address` at another port, keeping the interface a link-local IPv6 address needs.
@@ -158,54 +211,61 @@ impl Session {
         };
         connection.exchange(Request::new("RECORD", &uri)).await?;
 
-        let (commands, received) = mpsc::unbounded_channel();
-        let (closed, on_close) = oneshot::channel();
-        tokio::spawn(run(
-            connection, uri, received, on_close, events, link, timing,
-        ));
-        Ok((
-            Self {
-                commands,
-                _closed: closed,
-            },
-            stream,
-        ))
+        let mailbox = Arc::new(Mailbox::default());
+        tokio::spawn(run(connection, uri, mailbox.clone(), events, link, timing));
+        Ok((Self { mailbox }, stream))
     }
 
     pub(crate) fn flush(&self, sequence: u16, timestamp: u32) {
-        let _ = self.commands.send(Command::Flush {
-            sequence,
-            timestamp,
-        });
+        self.mailbox.lock().flush = Some((sequence, timestamp));
+        self.mailbox.wake.notify_one();
     }
 
     /// `level` from 0 (muted) to 1, mapped onto the receiver's -30 to 0 dB.
     pub(crate) fn set_volume(&self, level: f32) {
+        if !level.is_finite() {
+            return;
+        }
         let level = level.clamp(0.0, 1.0);
         let db = if level == 0.0 {
             -144.0
         } else {
             -30.0 + 30.0 * level
         };
-        let _ = self.commands.send(Command::Volume(db));
+        self.mailbox.lock().volume = Some(db);
+        self.mailbox.wake.notify_one();
     }
 
     /// Has the receiver show `info` from the packet `(sequence, timestamp)` on.
     pub(crate) fn now_playing(&self, info: &NowPlaying, sequence: u16, timestamp: u32) {
-        let _ = self.commands.send(Command::Show {
+        let metadata = Show {
             sequence,
             timestamp,
             content_type: "application/x-dmap-tagged",
             body: track(info),
-        });
-        if let Some(artwork) = &info.artwork {
-            let _ = self.commands.send(Command::Show {
+        };
+        let artwork = match &info.artwork {
+            Some(artwork) if artwork.bytes.len() <= MAX_ARTWORK_BYTES => Some(Show {
                 sequence,
                 timestamp,
                 content_type: artwork.mime,
                 body: artwork.bytes.to_vec(),
-            });
-        }
+            }),
+            Some(artwork) => {
+                tracing::debug!(
+                    bytes = artwork.bytes.len(),
+                    limit = MAX_ARTWORK_BYTES,
+                    "AirPlay artwork exceeds size cap; skipping"
+                );
+                None
+            }
+            None => None,
+        };
+        let mut pending = self.mailbox.lock();
+        pending.metadata = Some(metadata);
+        pending.artwork = artwork;
+        drop(pending);
+        self.mailbox.wake.notify_one();
     }
 }
 
@@ -331,9 +391,8 @@ async fn acknowledge(events: &mut Connection, request: &Message) -> Result<(), S
     events.write(&response.encode()).await
 }
 
-async fn teardown(connection: &mut Connection, uri: &str, timing: Timing) {
-    let teardown = connection.send(Request::new("TEARDOWN", uri));
-    if let Ok(Err(error)) = tokio::time::timeout(timing.request, teardown).await {
+async fn teardown(connection: &mut Connection, uri: &str) {
+    if let Err(error) = connection.send(Request::new("TEARDOWN", uri)).await {
         tracing::debug!(%error, "AirPlay teardown");
     }
 }
@@ -341,54 +400,63 @@ async fn teardown(connection: &mut Connection, uri: &str, timing: Timing) {
 async fn run(
     mut connection: Connection,
     uri: String,
-    mut commands: mpsc::UnboundedReceiver<Command>,
-    mut closed: oneshot::Receiver<()>,
+    mailbox: Arc<Mailbox>,
     mut events: Connection,
     link: TargetLink,
     timing: Timing,
 ) {
     let mut feedback = tokio::time::interval(timing.feedback);
+    feedback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     feedback.tick().await;
     let lost = |reason: String| {
         tracing::warn!(%reason, "AirPlay session ended");
         link.lost(reason);
     };
     loop {
-        let request = tokio::select! {
-            biased;
-            _ = &mut closed => return teardown(&mut connection, &uri, timing).await,
-            command = commands.recv() => match command {
-                Some(Command::Flush { sequence, timestamp }) => Request::new("FLUSH", &uri)
+        let request = if let Some(action) = mailbox.take_next() {
+            match action {
+                Action::Close => return teardown(&mut connection, &uri).await,
+                Action::Flush {
+                    sequence,
+                    timestamp,
+                } => Request::new("FLUSH", &uri)
                     .header("RTP-Info", format!("seq={sequence};rtptime={timestamp}")),
-                Some(Command::Volume(db)) => Request::new("SET_PARAMETER", &uri)
-                    .body("text/parameters", format!("volume: {db:.6}\r\n").into_bytes()),
-                Some(Command::Show { sequence, timestamp, content_type, body }) => {
-                    Request::new("SET_PARAMETER", &uri)
-                        .header("RTP-Info", format!("seq={sequence};rtptime={timestamp}"))
-                        .body(content_type, body)
-                }
-                None => return teardown(&mut connection, &uri, timing).await,
-            },
-            _ = feedback.tick() => Request::new("POST", "/feedback"),
-            request = events.read() => {
-                match request {
-                    Ok(request) => {
-                        tracing::debug!(start = %request.start, "AirPlay receiver event");
-                        let acknowledged =
-                            tokio::time::timeout(timing.request, acknowledge(&mut events, &request));
-                        match acknowledged.await {
-                            Ok(Ok(())) => {}
-                            Ok(Err(error)) => return lost(format!("the event channel: {error}")),
-                            Err(_) => {
-                                return lost(
-                                    "the event channel stopped taking acknowledgements".to_string(),
-                                );
+                Action::Volume(db) => Request::new("SET_PARAMETER", &uri).body(
+                    "text/parameters",
+                    format!("volume: {db:.6}\r\n").into_bytes(),
+                ),
+                Action::Show(show) => Request::new("SET_PARAMETER", &uri)
+                    .header(
+                        "RTP-Info",
+                        format!("seq={};rtptime={}", show.sequence, show.timestamp),
+                    )
+                    .body(show.content_type, show.body),
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _ = mailbox.wake.notified() => continue,
+                _ = feedback.tick() => Request::new("POST", "/feedback"),
+                request = events.read() => {
+                    match request {
+                        Ok(request) => {
+                            tracing::debug!(start = %request.start, "AirPlay receiver event");
+                            let acknowledged =
+                                tokio::time::timeout(timing.request, acknowledge(&mut events, &request));
+                            match acknowledged.await {
+                                Ok(Ok(())) => {}
+                                Ok(Err(error)) => return lost(format!("the event channel: {error}")),
+                                Err(_) => {
+                                    return lost(
+                                        "the event channel stopped taking acknowledgements".to_string(),
+                                    );
+                                }
                             }
                         }
+                        Err(error) => return lost(format!("the event channel: {error}")),
                     }
-                    Err(error) => return lost(format!("the event channel: {error}")),
+                    continue;
                 }
-                continue;
             }
         };
         let what = format!("{} {}", request.method, request.uri);

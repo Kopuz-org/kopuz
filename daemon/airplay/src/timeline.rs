@@ -81,7 +81,9 @@ impl Partial {
 
     /// Appends what one callback handed over; `successor` is its `gapless_pcm`.
     pub(crate) fn append(&mut self, samples: &[f32], successor: Option<u64>) {
-        let samples = &samples[..samples.len().min(self.room())];
+        let len = samples.len().min(self.room());
+        let aligned = len - (len % CHANNELS);
+        let samples = &samples[..aligned];
         if let Some(token) = successor
             && !samples.is_empty()
             && self.successor.is_none()
@@ -495,5 +497,25 @@ mod tests {
         timeline.flush();
         assert_eq!(timeline.unheard_frames(LATE + at(90)), 0);
         assert!(timeline.drained(LATE + at(90)));
+    }
+
+    #[test]
+    fn partial_append_aligns_odd_sample_counts_to_whole_stereo_frames() {
+        let mut partial = Partial::default();
+        partial.append(&[0.25, -0.25, 0.5, -0.5, 0.99], None);
+        assert_eq!(partial.filled, 4);
+        assert_eq!(partial.frames(), 2);
+        partial.append(&[0.75, -0.75], Some(42));
+        assert_eq!(partial.filled, 6);
+        assert_eq!(partial.successor, Some((42, 2)));
+        let packet = partial.take();
+        assert_eq!(packet.audio, 3);
+        assert_eq!(
+            packet.samples[4..6],
+            [
+                (0.75 * f32::from(i16::MAX)) as i16,
+                (-0.75 * f32::from(i16::MAX)) as i16
+            ]
+        );
     }
 }

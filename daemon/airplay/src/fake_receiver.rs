@@ -1073,9 +1073,14 @@ async fn a_lost_packet_is_sent_again() {
 async fn the_volume_goes_to_the_receiver_in_decibels() {
     let fake = Fake::start(Behaviour::Plays, None).await;
     let sink = connect(&fake, None, &TargetLink::detached()).await.unwrap();
+    sink.set_volume(f32::NAN);
     sink.set_volume(0.5);
+    until("first volume arrives", || {
+        fake.seen.parameters.lock().unwrap().len() == 1
+    })
+    .await;
     sink.set_volume(0.0);
-    until("both volumes arrive", || {
+    until("second volume arrives", || {
         fake.seen.parameters.lock().unwrap().len() == 2
     })
     .await;
@@ -1246,4 +1251,86 @@ async fn dropping_the_sink_tears_down_ahead_of_queued_commands() {
         dropped.elapsed()
     );
     assert!(fake.seen.parameters.lock().unwrap().len() < 20);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_a_playing_sink_flushes_the_receiver() {
+    let fake = Fake::start(Behaviour::Plays, None).await;
+    let mut sink = connect(&fake, None, &TargetLink::detached()).await.unwrap();
+    sink.open(None, tone()).unwrap();
+    until("the receiver hears the tone", || {
+        fake.heard() > FRAMES * CHANNELS * 20
+    })
+    .await;
+
+    sink.close();
+    until("close flushes the receiver", || fake.flushes() >= 1).await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let after_close = fake.heard();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(fake.heard(), after_close, "no audio sent after close");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rapid_volume_updates_coalesce_and_flush_jumps_ahead() {
+    let fake = Fake::start(Behaviour::SlowParameters, None).await;
+    let mut sink = connect(&fake, None, &TargetLink::detached()).await.unwrap();
+    sink.set_volume(0.1);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    for step in 2..=10 {
+        sink.set_volume(step as f32 / 10.0);
+    }
+    sink.flush();
+
+    until("flush completes promptly", || fake.flushes() == 1).await;
+    until("latest coalesced volume arrives", || {
+        fake.seen
+            .parameters
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|last| last == "volume: 0.000000")
+    })
+    .await;
+    let requests = fake.requests();
+    let flush_idx = requests
+        .iter()
+        .position(|req| req.starts_with("FLUSH "))
+        .expect("flush request");
+    let last_param = requests
+        .iter()
+        .rposition(|req| req.starts_with("SET_PARAMETER "))
+        .expect("set_parameter request");
+    let param_count = fake.seen.parameters.lock().unwrap().len();
+    assert!(
+        param_count <= 3,
+        "expected coalesced volume updates, saw {param_count}"
+    );
+    assert!(
+        flush_idx < last_param,
+        "flush should be prioritized ahead of coalesced parameters: {requests:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn initial_now_playing_uses_seeded_sequence_and_origin() {
+    let fake = Fake::start(Behaviour::Plays, None).await;
+    let mut sink = connect(&fake, None, &TargetLink::detached()).await.unwrap();
+    let (seq, rtptime) = sink.next_rtp_info();
+    assert!(seq != 0 || rtptime != 0);
+    sink.now_playing(&player::engine::NowPlaying {
+        title: "Opening".into(),
+        artist: "Artist".into(),
+        album: "Album".into(),
+        artwork: None,
+    });
+    until("metadata arrives", || {
+        fake.seen.parameters.lock().unwrap().len() == 1
+    })
+    .await;
+    let shown = fake.seen.parameters.lock().unwrap()[0].clone();
+    assert!(
+        shown.contains(&format!("at seq={seq};rtptime=")),
+        "expected seeded sequence {seq}, got {shown}"
+    );
 }

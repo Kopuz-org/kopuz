@@ -1503,8 +1503,10 @@ impl Session {
                     self.sleep = None;
                     let _ = self.handle_player_command(PlayerCommand::Pause, &state_tx);
                 }
-                _ = sponsors.ready(), if self.phase == ApiPhase::Playing => {
-                    sponsors.skip(&mut self, &state_tx);
+                _ = sponsors.ready(), if sponsors.is_active() => {
+                    if self.phase == ApiPhase::Playing {
+                        sponsors.skip(&mut self, &state_tx);
+                    }
                 }
                 _ = tokio::time::sleep_until(radio_retry.unwrap_or(self.epoch).into()), if radio_retry.is_some() => {
                     if let Some(feed) = self.radio_feed.as_mut() {
@@ -3921,7 +3923,7 @@ impl Session {
         let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
         let NextOutcome::Play(idx) = self
             .model
-            .peek_skip_where(|track| playable(track) && !broken.contains(&track.id.uid()))
+            .step_over_skip_where(|track| playable(track) && !broken.contains(&track.id.uid()))
         else {
             if self.radio_feed.is_some() {
                 self.moving_on = Some(broken);
@@ -3938,7 +3940,6 @@ impl Session {
                 )),
             });
         }
-        self.model.step_over_to(idx);
         if self.start_load(idx, false) {
             self.moving_on = Some(broken);
         }

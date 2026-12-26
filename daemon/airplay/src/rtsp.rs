@@ -161,6 +161,8 @@ pub(crate) struct Connection {
     secure: Option<Secure>,
     /// Plaintext read past the last message.
     buffer: Vec<u8>,
+    /// Reusable scratch buffer for socket reads.
+    read_buf: Vec<u8>,
     cseq: u32,
     /// Identifies this sender to the receiver across its requests.
     dacp_id: String,
@@ -190,6 +192,7 @@ impl Connection {
             stream,
             secure: None,
             buffer: Vec::new(),
+            read_buf: Vec::new(),
             cseq: 0,
             dacp_id: format!("{:016X}", u64::from_be_bytes([a, b, c, d, e, f, g, h])),
             active_remote: u32::from_be_bytes([i, j, k, l]),
@@ -269,7 +272,9 @@ impl Connection {
 
     /// The next whole message from the receiver.
     pub(crate) async fn read(&mut self) -> Result<Message, String> {
-        let mut chunk = vec![0u8; 16 * 1024];
+        if self.read_buf.is_empty() {
+            self.read_buf.resize(16 * 1024, 0);
+        }
         loop {
             if let Some((message, used)) = Message::parse(&self.buffer)? {
                 self.buffer.drain(..used);
@@ -277,7 +282,7 @@ impl Connection {
             }
             let read = self
                 .stream
-                .read(&mut chunk)
+                .read(&mut self.read_buf)
                 .await
                 .map_err(|error| error.to_string())?;
             if read == 0 {
@@ -285,10 +290,10 @@ impl Connection {
             }
             match self.secure.as_mut() {
                 Some(secure) => {
-                    let plain = secure.open(&chunk[..read])?;
+                    let plain = secure.open(&self.read_buf[..read])?;
                     self.buffer.extend(plain);
                 }
-                None => self.buffer.extend_from_slice(&chunk[..read]),
+                None => self.buffer.extend_from_slice(&self.read_buf[..read]),
             }
         }
     }

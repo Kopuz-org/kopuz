@@ -5,7 +5,11 @@
 //! retain the last successful palette until the next complete write.
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+
+/// Upper bound on palette file size; real matugen/pywal JSON files are a few KiB.
+const MAX_PALETTE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Theme id the palette is injected under, and the value `Settings::ui.theme` carries while a generator drives the colours.
 pub const THEME_ID: &str = "live";
@@ -78,13 +82,47 @@ fn pywal_path() -> Option<PathBuf> {
 /// fixed-width hex, so a stamp would rest entirely on the filesystem's mtime
 /// resolution and miss two wallpapers picked inside the same tick.
 pub fn read(path: &Path) -> Option<String> {
-    match std::fs::read_to_string(path) {
-        Ok(raw) => Some(raw),
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
         Err(e) => {
             tracing::debug!("live palette {} unreadable: {e}", path.display());
-            None
+            return None;
         }
+    };
+    if !meta.is_file() {
+        tracing::debug!("live palette {} is not a regular file", path.display());
+        return None;
     }
+    if meta.len() > MAX_PALETTE_BYTES {
+        tracing::debug!(
+            "live palette {} exceeds {} bytes ({} bytes)",
+            path.display(),
+            MAX_PALETTE_BYTES,
+            meta.len()
+        );
+        return None;
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::debug!("live palette {} unreadable: {e}", path.display());
+            return None;
+        }
+    };
+    let mut raw = String::new();
+    if let Err(e) = file.take(MAX_PALETTE_BYTES + 1).read_to_string(&mut raw) {
+        tracing::debug!("live palette {} unreadable: {e}", path.display());
+        return None;
+    }
+    if raw.len() as u64 > MAX_PALETTE_BYTES {
+        tracing::debug!(
+            "live palette {} grew past {} bytes",
+            path.display(),
+            MAX_PALETTE_BYTES
+        );
+        return None;
+    }
+    Some(raw)
 }
 
 /// Material and Kopuz use "surface" for different purposes. Keep the original
@@ -174,6 +212,7 @@ pub fn decode(raw: &str, dark: bool) -> serde_json::Result<Palette> {
         vars
     } else {
         let mode = if dark { "dark" } else { "light" };
+        let fallback = if dark { "light" } else { "dark" };
         let colors = value
             .get("colors")
             .filter(|v| v.is_object())
@@ -181,12 +220,14 @@ pub fn decode(raw: &str, dark: bool) -> serde_json::Result<Palette> {
         let scheme = colors
             .get(mode)
             .or_else(|| colors.get("default"))
+            .or_else(|| colors.get(fallback))
             .unwrap_or(colors);
         let mut vars = HashMap::new();
         for (key, color) in scheme.as_object().into_iter().flatten() {
             let color = color
                 .get(mode)
                 .or_else(|| color.get("default"))
+                .or_else(|| color.get(fallback))
                 .unwrap_or(color);
             let Some(hex) = color
                 .get("color")
@@ -252,24 +293,6 @@ fn pywal_vars(value: &serde_json::Value) -> Option<HashMap<String, String>> {
             })
             .collect(),
     )
-}
-
-/// CSS for the palette, empty when there is nothing usable to inject.
-///
-/// The `:root` prefix is what lets the default theme sit underneath as a
-/// fallback for missing vars: both are plain `.theme-*` rules otherwise, so
-/// which one won would come down to the order things land in `<head>`.
-pub fn to_css(vars: &HashMap<String, String>) -> String {
-    if vars.is_empty() {
-        return String::new();
-    }
-    crate::themes::Theme {
-        id: THEME_ID.to_string(),
-        name: String::new(),
-        kind: crate::themes::ThemeKind::Dark,
-        vars: vars.clone(),
-    }
-    .to_css_for(&format!(":root .theme-{THEME_ID}"))
 }
 
 #[cfg(test)]
@@ -364,20 +387,30 @@ mod tests {
     }
 
     #[test]
-    fn known_vars_reach_the_css_and_unknown_ones_do_not() {
-        let vars = HashMap::from([
-            ("bg".to_string(), "#101010".to_string()),
-            ("name".to_string(), "Whatever".to_string()),
-        ]);
-        let css = to_css(&vars);
-        assert!(css.starts_with(":root .theme-live {"));
-        assert!(css.contains("--color-black: #101010;"));
-        assert!(!css.contains("Whatever"));
+    fn dark_only_palettes_fall_back_when_decoded_as_light() {
+        let raw = r##"{"colors":{"dark":{"primary":"#deafbe","surface":"#121212"}}}"##;
+        let palette = decode(raw, false).unwrap();
+        assert_eq!(palette.vars["accent"], "#deafbe");
+        assert_eq!(palette.roles["primary"], "#deafbe");
     }
 
     #[test]
-    fn an_empty_palette_injects_nothing() {
-        assert!(to_css(&HashMap::new()).is_empty());
+    fn read_rejects_directories_and_oversized_files() {
+        let dir =
+            std::env::temp_dir().join(format!("kopuz-live-theme-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        assert!(read(&dir).is_none(), "directories must not be read");
+
+        let big = dir.join("big.json");
+        let payload = vec![b' '; (MAX_PALETTE_BYTES + 16) as usize];
+        std::fs::write(&big, payload).unwrap();
+        assert!(read(&big).is_none(), "oversized files must be rejected");
+
+        let ok = dir.join("ok.json");
+        std::fs::write(&ok, r##"{"bg":"#101010"}"##).unwrap();
+        assert_eq!(read(&ok).as_deref(), Some(r##"{"bg":"#101010"}"##));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
