@@ -30,9 +30,10 @@ Rectangle {
                 wrapMode: Text.Wrap
             }
             TextButton {
+                objectName: "copyHostCommand"
                 kind: "tonal"
                 text: Api.t("copy")
-                onClicked: Nav.copy(callout.command)
+                onClicked: Nav.copy(callout.command, Api.t("qt_copied"))
             }
         }
     }

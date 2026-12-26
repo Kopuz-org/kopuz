@@ -55,6 +55,7 @@ FocusScope {
             enter.stop()
             target.opacity = 1
             target.shift.x = 0
+            target.shift.y = 0
         }
         selected = target
         order.push(target)
@@ -63,20 +64,39 @@ FocusScope {
         if (!frozen && changed && Theme.spatial) {
             fade.target = target
             slide.target = target.shift
-            slide.from = direction * (Api.rtl ? -1 : 1) * Theme.spacing.large
+            slideY.target = target.shift
+            const travel = Theme.material ? Math.min(110, Math.max(48, Math.round(host.width / 7))) : Theme.spacing.large
+            slide.from = direction * (Api.rtl ? -1 : 1) * travel
+            slideY.from = direction === 0 && Theme.material ? 14 : 0
             enter.start()
         }
     }
     ParallelAnimation {
         id: enter
-        NumberAnimation { id: fade; property:"opacity"; from:0; to:1; duration:Theme.anim.small }
+        NumberAnimation {
+            id: fade
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.material ? Theme.anim.fastEffects : Theme.anim.small
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastEffects
+        }
         NumberAnimation {
             id: slide
             property: "x"
             to: 0
             duration: Theme.anim.defaultSpatial
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.curve.emphasizedDecel
+            easing.bezierCurve: Theme.material ? Theme.curve.defaultSpatial : Theme.curve.emphasizedDecel
+        }
+        NumberAnimation {
+            id: slideY
+            property: "y"
+            to: 0
+            duration: Theme.anim.defaultSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.defaultSpatial
         }
     }
 
@@ -155,7 +175,9 @@ FocusScope {
         property: "opacity"
         from: 1
         to: 0
-        duration: Theme.anim.normal
+        duration: Theme.anim.effects
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.curve.effects
         onFinished: {
             host.release()
             cover.opacity = 1

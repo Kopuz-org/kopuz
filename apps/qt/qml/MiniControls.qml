@@ -12,9 +12,17 @@ Rectangle {
     readonly property real buttonSize: Math.min(Theme.spacing.large * 2, height * 0.28)
     signal expand()
 
+    Rectangle {
+        anchors.fill: parent
+        visible: UiPrefs.values.backdrop === "palette"
+        gradient: Gradient {
+            GradientStop { position: 0; color: Theme.primaryContainer }
+            GradientStop { position: 1; color: Theme.surfaceContainer }
+        }
+    }
     Backdrop {
         anchors.fill: parent
-        image: Api.art(mini.song?.artwork || null, false)
+        image: UiPrefs.values.backdrop === "artwork" ? Api.art(mini.song?.artwork || null, false) : ""
         blurPixels: Theme.spacing.larger
         darkening: 0.72
     }
@@ -90,6 +98,7 @@ Rectangle {
             }
             IconButton {
                 icon: "previous"
+                kind: Theme.material ? "tonal" : "standard"
                 size: mini.buttonSize
                 tip: Commands.tip("player.previous", Api.t("previous_track"))
                 disabled: !mini.song
@@ -98,6 +107,7 @@ Rectangle {
             PlayBlob { size: mini.buttonSize; disabled: !mini.song }
             IconButton {
                 icon: "next"
+                kind: Theme.material ? "tonal" : "standard"
                 size: mini.buttonSize
                 tip: Commands.tip("player.next", Api.t("next_track"))
                 disabled: !mini.song

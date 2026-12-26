@@ -2,22 +2,27 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
-RowLayout {
+GridLayout {
     id: row
     LayoutMirroring.enabled: false
     LayoutMirroring.childrenInherit: true
+    property bool active: true
     property bool clocks: true
+    property bool large: false
     property color ink: Theme.m3onSurfaceVariant
     property bool remaining: false
     property real factor: 1
     property real hit: Theme.spacing.large * factor
+    readonly property bool stackedClocks: large && Theme.material
     readonly property real reading: playhead.shown
     readonly property int readingSec: Math.floor(reading / 1000)
     readonly property string trailing: remaining && Store.durationMs > 0
         ? "-" + Api.clock(Math.max(0, Store.durationMs - readingSec * 1000)) : Api.clock(Store.durationMs)
     Layout.fillWidth: true
-    spacing: Theme.spacing.small * factor
-    Playhead { id: playhead; active: row.visible && Desktop.showing(row.Window.window) }
+    columns: stackedClocks ? 2 : 3
+    columnSpacing: stackedClocks ? 0 : Theme.spacing.small * factor
+    rowSpacing: 0
+    Playhead { id: playhead; active: row.active && row.visible && Desktop.showing(row.Window.window) }
     TextMetrics {
         id: metrics
         font: elapsed.font
@@ -60,8 +65,12 @@ RowLayout {
     AppText {
         id: elapsed
         visible: row.clocks
-        Layout.preferredWidth: Math.ceil(metrics.advanceWidth)
-        horizontalAlignment: Text.AlignRight
+        Layout.row: row.stackedClocks ? 1 : 0
+        Layout.column: 0
+        Layout.fillWidth: row.stackedClocks
+        Layout.preferredWidth: row.stackedClocks ? -1 : Math.ceil(metrics.advanceWidth)
+        Layout.alignment: row.stackedClocks ? Qt.AlignLeft : Qt.AlignVCenter
+        horizontalAlignment: row.stackedClocks ? Text.AlignLeft : Text.AlignRight
         text: Api.clock(row.readingSec * 1000)
         color: row.ink
         font.pixelSize: Math.round(Theme.font.small * row.factor)
@@ -70,13 +79,18 @@ RowLayout {
     WavySlider {
         id: seek
         objectName: "seekSlider"
+        Layout.row: 0
+        Layout.column: row.stackedClocks ? 0 : 1
+        Layout.columnSpan: row.stackedClocks ? 2 : 1
         Layout.fillWidth: true
+        Layout.alignment: Qt.AlignVCenter
         Layout.minimumWidth: Theme.spacing.extraLarge
         label: Api.t("seek_position")
         hit: row.hit
+        large: row.large
         value: playhead.fraction
         active: Theme.primaryIndicator
-        wavy: Store.playing
+        wavy: Store.playing && row.active
         disabled: !Store.canSeek
         scanning: Store.opening
         keyStep: Store.durationMs > 0 ? Math.min(1, 5000 / Store.durationMs) : 0
@@ -96,8 +110,12 @@ RowLayout {
     }
     AppText {
         visible: row.clocks
-        Layout.preferredWidth: Math.ceil(metrics.advanceWidth)
-        Layout.fillHeight: true
+        Layout.row: row.stackedClocks ? 1 : 0
+        Layout.column: row.stackedClocks ? 1 : 2
+        Layout.preferredWidth: row.stackedClocks ? -1 : Math.ceil(metrics.advanceWidth)
+        Layout.fillHeight: !row.stackedClocks
+        Layout.alignment: row.stackedClocks ? Qt.AlignRight : Qt.AlignVCenter
+        horizontalAlignment: row.stackedClocks ? Text.AlignRight : Text.AlignLeft
         verticalAlignment: Text.AlignVCenter
         text: row.trailing
         color: row.ink

@@ -66,6 +66,7 @@ Row {
                     artwork: cells.track.artwork || null
                 }
                 Rectangle {
+                    objectName: "offlineMark"
                     readonly property bool downloaded: !!cells.track.offline || Store.downloads.has(cells.track.key)
                     visible: downloaded || !!cells.track.cached
                     anchors.right: parent.right
@@ -73,21 +74,18 @@ Row {
                     radius: width / 2
                     width: Theme.font.larger
                     height: width
-                    color: Theme.surfaceContainerHighest
+                    color: downloaded ? Theme.primary : Theme.surfaceContainerHighest
+                    Accessible.role: Accessible.Indicator
+                    Accessible.name: Api.t(downloaded ? "offline_mark" : "cached_mark")
                     Icon {
                         anchors.centerIn: parent
                         name: parent.downloaded ? "check" : "save"
                         size: Theme.font.smaller
+                        color: parent.downloaded ? Theme.m3onPrimary : Theme.m3onSurface
                     }
                     HoverHandler { id: mark }
                     Tooltip { shown: mark.hovered; text: Api.t(parent.downloaded ? "offline_mark" : "cached_mark") }
                 }
-            }
-            AppText {
-                visible: cell.field === "plays" && !!cells.table.stats.listenCounts?.[cells.track.uid]
-                text: "🔥"
-                color: cells.row.ink
-                font.pixelSize: Theme.font.smaller
             }
             ColumnLayout {
                 Layout.fillWidth: true

@@ -67,6 +67,8 @@ TestCase {
             const blank = list.children.filter(child => child.loaded === false
                 && child.mapToItem(view, 0, 0).y + child.height > 0 && child.mapToItem(view, 0, 0).y < view.height)
             compare(blank.length, 0)
+            const built = list.children.filter(child => !!child.trackRow).length
+            verify(built < 120, "built " + built)
         }
     }
 

@@ -1,4 +1,6 @@
+use std::io::Read as _;
 use std::pin::Pin;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -188,7 +190,16 @@ impl cxx_qt::Initialize for qobject::Daemon {
             link.runtime.spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    let update = tokio::task::block_in_place(|| files.refresh(&path));
+                    let path_clone = path.clone();
+                    let Ok((next_files, update)) = tokio::task::spawn_blocking(move || {
+                        let update = files.refresh(&path_clone);
+                        (files, update)
+                    })
+                    .await
+                    else {
+                        break;
+                    };
+                    files = next_files;
                     if let Some(snapshot) = update
                         && thread
                             .queue(move |mut daemon| {
@@ -205,20 +216,19 @@ impl cxx_qt::Initialize for qobject::Daemon {
         {
             let thread = self.qt_thread();
             link.runtime.spawn(async move {
-                let result = crate::portal::follow(|settings| {
-                    queue(&thread, move |mut daemon| {
-                        daemon.as_mut().set_portal(QString::from(settings));
-                    });
+                crate::portal::follow(|settings| {
+                    thread
+                        .queue(move |mut daemon| {
+                            daemon.as_mut().set_portal(QString::from(settings));
+                        })
+                        .is_ok()
                 })
                 .await;
-                if let Err(error) = result {
-                    tracing::debug!(%error, "desktop settings portal unavailable");
-                }
             });
         }
         let thread = self.qt_thread();
         link.runtime.spawn(async move {
-            crate::server::set_compatible(false);
+            set_connected_state(false);
             let base = match crate::server::start(link).await {
                 Ok(base) => base,
                 Err(error) => {
@@ -243,6 +253,90 @@ fn queue(
 static RETRY: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static OWNED: AtomicBool = AtomicBool::new(false);
 const PROBE: Duration = Duration::from_secs(3);
+const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BASE64_BYTES: usize = 24 * 1024 * 1024;
+
+fn connected_tx() -> &'static tokio::sync::watch::Sender<bool> {
+    static CONNECTED: OnceLock<tokio::sync::watch::Sender<bool>> = OnceLock::new();
+    CONNECTED.get_or_init(|| tokio::sync::watch::channel(false).0)
+}
+
+fn set_connected_state(connected: bool) {
+    crate::server::set_compatible(connected);
+    connected_tx().send_replace(connected);
+}
+
+fn buffer_ready(
+    last: Option<tokio::time::Instant>,
+    now: tokio::time::Instant,
+    interval: Duration,
+) -> bool {
+    last.is_none_or(|at| now.saturating_duration_since(at) >= interval)
+}
+
+fn open_regular_sync(path: &str) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "x86",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(0o4000);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(0x0004);
+    }
+    options.open(path)
+}
+
+fn read_bounded_sync(path: &str, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if meta.len() > max_bytes as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    let file = open_regular_sync(path)?;
+    let info = file.metadata()?;
+    if !info.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if info.len() > max_bytes as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    let mut bytes = Vec::with_capacity((info.len() as usize).min(1024 * 1024));
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    Ok(bytes)
+}
 
 pub(crate) fn pause_on_quit() {
     if OWNED.load(Ordering::Acquire)
@@ -275,13 +369,24 @@ async fn probe(link: &Link) -> Result<String, String> {
 
 type Thread = CxxQtThread<qobject::Daemon>;
 
-async fn connect(link: &Link, thread: &Thread, attempt: i32) -> Result<(), (&'static str, String)> {
+async fn connect(
+    link: &Link,
+    thread: &Thread,
+    attempt: i32,
+    replaced: &mut bool,
+) -> Result<(), (&'static str, String)> {
     let mut status = probe(link).await;
     if status.is_err()
         && link.managed
         && let client::Address::Socket(socket) = &link.address
     {
-        if client::launch::socket_taken(socket) {
+        let taken = tokio::task::spawn_blocking({
+            let socket = socket.clone();
+            move || client::launch::socket_taken(&socket)
+        })
+        .await
+        .unwrap_or(false);
+        if taken {
             return Err(("blocked", i18n::t("daemon_not_answering")));
         }
         report(thread, "starting", "", attempt);
@@ -293,6 +398,26 @@ async fn connect(link: &Link, thread: &Thread, attempt: i32) -> Result<(), (&'st
     }
     let status = status.map_err(|reason| ("failed", reason))?;
     let phase = protocol(&status);
+    if phase == "daemon_older"
+        && !*replaced
+        && link.managed
+        && let client::Address::Socket(socket) = &link.address
+    {
+        *replaced = true;
+        report(thread, "starting", "", attempt);
+        if client::launch::stop(socket.clone()).await {
+            client::launch::start(socket.clone(), || async { probe(link).await.is_ok() })
+                .await
+                .map_err(|reason| ("failed", reason))?;
+            OWNED.store(true, Ordering::Release);
+            let status = probe(link).await.map_err(|reason| ("failed", reason))?;
+            let phase = protocol(&status);
+            if phase == "connected" {
+                return Ok(());
+            }
+            return Err((phase, String::new()));
+        }
+    }
     if phase != "connected" {
         return Err((phase, String::new()));
     }
@@ -302,10 +427,11 @@ async fn connect(link: &Link, thread: &Thread, attempt: i32) -> Result<(), (&'st
 async fn follow(link: &'static Link, thread: Thread, base: String) {
     let mut attempt: i32 = 0;
     let mut published_base = false;
+    let mut replaced = false;
     loop {
         attempt = attempt.saturating_add(1);
         let result = async {
-            connect(link, &thread, attempt).await?;
+            connect(link, &thread, attempt, &mut replaced).await?;
             timeout(PROBE, link.stream("Subscribe", "{}"))
                 .await
                 .map_err(|_| ("blocked", i18n::t("daemon_not_answering")))?
@@ -315,7 +441,8 @@ async fn follow(link: &'static Link, thread: Thread, base: String) {
         match result {
             Ok(mut events) => {
                 attempt = 0;
-                crate::server::set_compatible(true);
+                replaced = false;
+                set_connected_state(true);
                 if !published_base {
                     published_base = true;
                     let base = QString::from(base.as_str());
@@ -324,13 +451,13 @@ async fn follow(link: &'static Link, thread: Thread, base: String) {
                 report(&thread, "connected", "", attempt);
                 let mut reason = i18n::t("daemon_unreachable");
                 let mut pending_buffered: Option<prost_reflect::DynamicMessage> = None;
-                let mut last_buffered = tokio::time::Instant::now() - Duration::from_secs(1);
+                let mut last_buffered: Option<tokio::time::Instant> = None;
                 let buffer_interval = Duration::from_millis(120);
                 let flush_buffered = |pending: &mut Option<prost_reflect::DynamicMessage>,
-                                      last: &mut tokio::time::Instant|
+                                      last: &mut Option<tokio::time::Instant>|
                  -> Result<(), String> {
                     if let Some(event) = pending.take() {
-                        *last = tokio::time::Instant::now();
+                        *last = Some(tokio::time::Instant::now());
                         let json = to_json(&event).map_err(|error| error.message)?;
                         let json = QString::from(json);
                         queue(&thread, move |mut daemon| daemon.as_mut().received(json));
@@ -338,9 +465,10 @@ async fn follow(link: &'static Link, thread: Thread, base: String) {
                     Ok(())
                 };
                 loop {
-                    let flush_deadline = pending_buffered
-                        .as_ref()
-                        .map(|_| last_buffered + buffer_interval);
+                    let flush_deadline = pending_buffered.as_ref().map(|_| {
+                        last_buffered
+                            .map_or_else(tokio::time::Instant::now, |at| at + buffer_interval)
+                    });
                     let next = tokio::select! {
                         biased;
                         () = async {
@@ -376,8 +504,8 @@ async fn follow(link: &'static Link, thread: Thread, base: String) {
                     };
                     if event.has_field_by_name("buffered") {
                         let now = tokio::time::Instant::now();
-                        if now.duration_since(last_buffered) >= buffer_interval {
-                            last_buffered = now;
+                        if buffer_ready(last_buffered, now, buffer_interval) {
+                            last_buffered = Some(now);
                             pending_buffered = None;
                             let json = match to_json(event) {
                                 Ok(json) => QString::from(json),
@@ -406,12 +534,12 @@ async fn follow(link: &'static Link, thread: Thread, base: String) {
                     queue(&thread, move |mut daemon| daemon.as_mut().received(json));
                 }
                 let _ = flush_buffered(&mut pending_buffered, &mut last_buffered);
-                crate::server::set_compatible(false);
+                set_connected_state(false);
                 OWNED.store(false, Ordering::Release);
                 report(&thread, "failed", &reason, attempt);
             }
             Err((phase, reason)) => {
-                crate::server::set_compatible(false);
+                set_connected_state(false);
                 OWNED.store(false, Ordering::Release);
                 report(&thread, phase, &reason, attempt);
             }
@@ -560,7 +688,14 @@ impl qobject::Daemon {
         let bands = bands.clamp(8, 64) as u32;
         let fps = fps.clamp(10, 60) as u32;
         let task = link.runtime.spawn(async move {
+            let mut connected = connected_tx().subscribe();
             loop {
+                if !*connected.borrow_and_update() {
+                    if connected.changed().await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
                 match link.watch_spectrum(bands, fps).await {
                     Ok(mut stream) => {
                         while let Some(item) = stream.next().await {
@@ -596,7 +731,14 @@ impl qobject::Daemon {
                         tracing::debug!(%error.message, "spectrum stream unavailable");
                     }
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::select! {
+                    changed = connected.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                }
             }
         });
         self.spectrum.replace(Some(task));
@@ -627,7 +769,7 @@ impl qobject::Daemon {
     }
 
     fn read_text(&self, path: &QString) -> QString {
-        match std::fs::read(path.to_string()) {
+        match read_bounded_sync(&path.to_string(), MAX_TEXT_BYTES) {
             Ok(bytes) => QString::from(String::from_utf8_lossy(&bytes).as_ref()),
             Err(error) => {
                 tracing::warn!(%error, "could not read a file");
@@ -647,13 +789,12 @@ impl qobject::Daemon {
         }
         let bytes = bytes.as_slice();
         let path = path.to_string();
-        // Both slices live across the synchronous Qt call on the GUI thread.
         unsafe { kopuz_export_image(bytes.as_ptr(), bytes.len(), path.as_ptr(), path.len()) }
     }
 
     fn read_base64(&self, path: &QString) -> QString {
         use base64::Engine as _;
-        match std::fs::read(path.to_string()) {
+        match read_bounded_sync(&path.to_string(), MAX_BASE64_BYTES) {
             Ok(bytes) => QString::from(base64::engine::general_purpose::STANDARD.encode(bytes)),
             Err(error) => {
                 tracing::warn!(%error, "could not read a file");
@@ -701,6 +842,8 @@ impl qobject::Daemon {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     #[test]
     fn mismatch_names_the_peer_to_update() {
         for (revision, expected) in [
@@ -712,5 +855,27 @@ mod tests {
             assert_eq!(super::protocol(&status.to_string()), expected);
         }
         assert_eq!(super::protocol("{}"), "daemon_older");
+    }
+
+    #[test]
+    fn buffer_throttle_handles_initial_and_elapsed_instants() {
+        let now = tokio::time::Instant::now();
+        let interval = Duration::from_millis(120);
+        assert!(super::buffer_ready(None, now, interval));
+        assert!(!super::buffer_ready(Some(now), now, interval));
+        assert!(super::buffer_ready(Some(now), now + interval, interval));
+    }
+
+    #[test]
+    fn bounded_sync_read_enforces_limit_and_regular_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir_path = temp.path().to_string_lossy().into_owned();
+        assert!(super::read_bounded_sync(&dir_path, 64).is_err());
+
+        let file = temp.path().join("sample.txt");
+        std::fs::write(&file, b"hello world").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        assert_eq!(super::read_bounded_sync(&path, 11).unwrap(), b"hello world");
+        assert!(super::read_bounded_sync(&path, 10).is_err());
     }
 }

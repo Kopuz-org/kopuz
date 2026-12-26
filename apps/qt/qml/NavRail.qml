@@ -27,7 +27,13 @@ Rectangle {
     }
     implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
-    Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+    Behavior on implicitWidth {
+        NumberAnimation {
+            duration: Theme.anim.defaultSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.defaultSpatial
+        }
+    }
 
     readonly property var browse: Nav.sourcePages
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
@@ -51,7 +57,7 @@ Rectangle {
                 objectName: visible ? "toggleRail" : ""
                 Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
                 Layout.leftMargin: rail.expanded ? 4 : 0
-                icon: "menu"
+                icon: rail.expanded ? "menu_open" : "menu"
                 tip: rail.expanded ? Api.t("qt_collapse") : Api.t("qt_expand")
                 size: rail.compactHeight && !rail.expanded ? 36 : 44
                 onClicked: UiPrefs.set("railExpanded", !rail.expanded)
@@ -247,13 +253,39 @@ Rectangle {
             anchors.centerIn: parent
             visible: item.stacked
             spacing: 4
-            Rectangle {
+            Item {
                 width: 56
                 height: 32
                 anchors.horizontalCenter: parent.horizontalCenter
-                radius: 16
-                color: item.selected ? Theme.secondaryContainer : "transparent"
-                Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: item.selected ? 56 : 24
+                    height: 32
+                    radius: 16
+                    color: Theme.secondaryContainer
+                    opacity: item.selected ? 1 : 0
+                    Behavior on width {
+                        NumberAnimation {
+                            duration: Theme.anim.fastSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastSpatial
+                        }
+                    }
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Theme.anim.fastEffects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastEffects
+                        }
+                    }
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Theme.anim.effects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.effects
+                        }
+                    }
+                }
                 Icon {
                     anchors.centerIn: parent
                     name: item.icon
@@ -278,8 +310,37 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             radius: height / 2
-            color: !item.stacked && item.selected ? Theme.secondaryContainer : "transparent"
-            Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+            color: "transparent"
+            Rectangle {
+                visible: !item.stacked
+                anchors.centerIn: parent
+                width: item.selected ? parent.width : Math.round(parent.width * 0.72)
+                height: parent.height
+                radius: height / 2
+                color: Theme.secondaryContainer
+                opacity: item.selected ? 1 : 0
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Theme.anim.fastEffects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastEffects
+                    }
+                }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
+            }
             StateLayer {
                 id: target
                 focusable: !item.roving

@@ -78,7 +78,7 @@ Item {
     Timer {
         interval: view.trackingOnly ? 120 : 33
         repeat: true
-        running: view.synced && view.observing && Store.playing
+        running: view.synced && view.observing && Store.playing && (view.trackingOnly || Desktop.showing(view.Window.window))
         triggeredOnStart: true
         onTriggered: view.updatePosition()
     }

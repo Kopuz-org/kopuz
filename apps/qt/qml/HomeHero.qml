@@ -53,18 +53,18 @@ Item {
             if (request && request === hero.request) hero.seed = value
         }
     }
-    // Keep cover tints in a mid-lightness band so dark covers stay vivid and bright covers keep contrast.
+    readonly property bool tinted: Theme.accentMode !== "off" || Theme.ambient !== "off"
     readonly property color tint: {
         const color = seed ? Qt.color(seed) : Theme.primary
         const l = Math.max(0.45, Math.min(0.55, color.hslLightness))
         if (Math.abs(color.hslLightness - l) < 0.001) return color
         return Qt.hsla(Math.max(0, color.hslHue), color.hslSaturation, l, 1)
     }
-    readonly property color leadingGround: Theme.mix(Theme.scrim, tint, 0.55)
-    readonly property color ground: Theme.mix(Theme.scrim, tint, 0.36)
+    readonly property color leadingGround: tinted ? Theme.mix(Theme.scrim, tint, 0.55) : Theme.surfaceContainerLow
+    readonly property color ground: tinted ? Theme.mix(Theme.scrim, tint, 0.36) : Theme.surfaceContainerLow
     readonly property color ink: Theme.readable(Theme.m3onSurface, ground, 7)
-    readonly property color playFill: Theme.readable(tint, ground, 4.5)
-    readonly property color playInk: Theme.readable(Theme.scrim, playFill)
+    readonly property color playFill: Theme.readable(tinted ? tint : Theme.primary, ground, 4.5)
+    readonly property color playInk: Theme.readable(tinted ? Theme.scrim : Theme.m3onPrimary, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
     onAlbumIdChanged: {
         tracks = []
@@ -82,18 +82,28 @@ Item {
         if (album) Nav.menu(Nav.albumMenu(album), hero, x, y, onArtwork ? cover : null, Nav.pictureName(album.title, album.artist))
     }
 
+    readonly property real heroRadius: Theme.material ? Theme.rounding.extraLarge : Theme.rounding.large
     PaneCorners {
-        radius: GraphicsInfo.api === GraphicsInfo.Software ? Theme.rounding.large : 0
+        radius: GraphicsInfo.api === GraphicsInfo.Software ? hero.heroRadius : 0
         fill: Theme.surface
     }
     Rectangle {
         anchors.fill: parent
-        radius: Theme.rounding.large
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: hero.leadingGround }
-            GradientStop { position: 0.35; color: hero.ground }
-            GradientStop { position: 1; color: Theme.mix(Theme.scrim, hero.tint, 0.22) }
+        radius: hero.heroRadius
+        color: hero.ground
+        border.width: !hero.tinted && !Theme.material ? 1 : 0
+        border.color: Theme.outlineVariant
+        Rectangle {
+            objectName: "heroTint"
+            anchors.fill: parent
+            visible: hero.tinted
+            radius: parent.radius
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: hero.leadingGround }
+                GradientStop { position: 0.35; color: hero.ground }
+                GradientStop { position: 1; color: Theme.mix(Theme.scrim, hero.tint, 0.22) }
+            }
         }
         Cover {
             id: cover
@@ -103,6 +113,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: hero.artSize
             height: width
+            radius: Theme.material ? Theme.rounding.large : Theme.rounding.normal
             clipSoftware: true
             artwork: hero.image?.ref || null
             source: hero.image?.url || ""
@@ -176,16 +187,19 @@ Item {
             }
             IconButton {
                 objectName: "heroHeart"
+                kind: Theme.material ? "tonal" : "standard"
                 icon: hero.liked ? "favorite" : "favorite_border"
                 disabled: !hero.tracks.length
-                iconColor: hero.liked ? Theme.readable(Theme.error, hero.ground) : hero.ink
+                iconColor: hero.liked ? Theme.readable(Theme.error, Theme.material ? Theme.secondaryContainer : hero.ground)
+                    : (Theme.material ? Theme.m3onSecondaryContainer : hero.ink)
                 tip: Api.t(hero.liked ? "remove_from_favorites" : "add_to_favorites")
                 onClicked: hero.toggleAlbum()
             }
             IconButton {
                 id: more
+                kind: Theme.material ? "tonal" : "standard"
                 icon: "more_horiz"
-                iconColor: hero.ink
+                iconColor: Theme.material ? Theme.m3onSecondaryContainer : hero.ink
                 tip: Api.t("more_actions_for", { name: title.text })
                 onClicked: {
                     const at = more.mapToItem(hero, 0, more.height)

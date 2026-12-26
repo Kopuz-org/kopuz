@@ -43,12 +43,40 @@ MouseArea {
         if (!stateLayer.isPress(event))
             return
         event.accepted = true
-        if (!event.isAutoRepeat)
+        if (!event.isAutoRepeat) {
+            stateLayer.triggerRipple(stateLayer.width / 2, stateLayer.height / 2, false)
             stateLayer.activated()
+        }
     }
     function isPress(event) {
         return Nav.plain(event) &&
             ((event.key === Qt.Key_Space && role !== Accessible.PageTab) || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+    }
+    function triggerRipple(x, y, hold) {
+        if (!Theme.material || !Theme.spatial)
+            return
+        ripple.held = hold
+        ripple.cx = x
+        ripple.cy = y
+        rippleFade.stop()
+        rippleExpand.restart()
+    }
+    function releaseRipple() {
+        ripple.held = false
+        if (!rippleExpand.running && ripple.opacity > 0)
+            rippleFade.restart()
+    }
+    onEnabledChanged: if (!enabled) {
+        ripple.held = false
+        rippleExpand.stop()
+        rippleFade.stop()
+        ripple.opacity = 0
+    }
+    onVisibleChanged: if (!visible) {
+        ripple.held = false
+        rippleExpand.stop()
+        rippleFade.stop()
+        ripple.opacity = 0
     }
 
     Rectangle {
@@ -74,25 +102,30 @@ MouseArea {
         bottomLeftRadius: stateLayer.surface ? stateLayer.surface.bottomLeftRadius : stateLayer.radius
         bottomRightRadius: stateLayer.surface ? stateLayer.surface.bottomRightRadius : stateLayer.radius
         color: stateLayer.color
-        opacity: stateLayer.pressed ? 0.12 : stateLayer.containsMouse || stateLayer.focusVisible ? 0.08 : 0
+        opacity: {
+            if (stateLayer.pressed)
+                return Theme.material && Theme.spatial ? 0 : 0.10
+            if (stateLayer.focusVisible)
+                return 0.10
+            return stateLayer.containsMouse ? 0.08 : 0
+        }
 
         Behavior on opacity {
             NumberAnimation {
-                duration: Theme.anim.small
+                duration: Theme.anim.fastEffects
                 easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.curve.standard
+                easing.bezierCurve: Theme.curve.fastEffects
             }
         }
     }
 
-    // Draw the wave inside the same outline as the hover tint, including
-    // asymmetric ends on connected buttons and grouped rows.
     Loader {
         id: ripple
         anchors.fill: parent
         property real cx: 0
         property real cy: 0
         property real reach: 0
+        property bool held: false
         opacity: 0
         active: opacity > 0
         sourceComponent: Shape {
@@ -105,7 +138,8 @@ MouseArea {
                     focalX: centerX
                     focalY: centerY
                     centerRadius: Math.max(1, ripple.reach)
-                    GradientStop { position: 0.98; color: stateLayer.color }
+                    GradientStop { position: 0; color: stateLayer.color }
+                    GradientStop { position: 0.78; color: stateLayer.color }
                     GradientStop { position: 1; color: "transparent" }
                 }
                 PathRectangle {
@@ -120,33 +154,40 @@ MouseArea {
         }
     }
 
-    onPressed: mouse => {
-        if (!Theme.material || !Theme.spatial)
-            return
-        ripple.cx = mouse.x
-        ripple.cy = mouse.y
-        rippleAnimation.restart()
-    }
+    onPressed: mouse => stateLayer.triggerRipple(mouse.x, mouse.y, true)
+    onReleased: stateLayer.releaseRipple()
+    onCanceled: stateLayer.releaseRipple()
 
-    SequentialAnimation {
-        id: rippleAnimation
-        PropertyAction { target: ripple; property: "opacity"; value: 0.14 }
-        PropertyAction { target: ripple; property: "reach"; value: 0 }
-        NumberAnimation {
-            target: ripple
-            property: "reach"
-            to: Math.hypot(stateLayer.width, stateLayer.height) * 1.1
-            duration: Theme.anim.normal
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.curve.standardDecel
-        }
+    ParallelAnimation {
+        id: rippleExpand
         NumberAnimation {
             target: ripple
             property: "opacity"
-            to: 0
-            duration: Theme.anim.normal
+            from: 0.04
+            to: 0.10
+            duration: Math.min(80, Theme.anim.fastEffects)
             easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.curve.standard
+            easing.bezierCurve: Theme.curve.fastEffects
         }
+        NumberAnimation {
+            target: ripple
+            property: "reach"
+            from: Math.max(8, Math.min(stateLayer.width, stateLayer.height) * 0.15)
+            to: Math.hypot(stateLayer.width, stateLayer.height) * 1.25
+            duration: Theme.anim.effects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.standardDecel
+        }
+        onFinished: if (!ripple.held) rippleFade.restart()
+    }
+
+    NumberAnimation {
+        id: rippleFade
+        target: ripple
+        property: "opacity"
+        to: 0
+        duration: Theme.anim.effects
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.curve.effects
     }
 }

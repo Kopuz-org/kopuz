@@ -7,6 +7,7 @@ Item {
     readonly property bool classic: !Theme.material
     property real value: 0
     property bool wavy: false
+    property bool large: false
     property bool disabled: false
     readonly property bool hovered: area.containsMouse
     readonly property real hoverFraction: area.at(area.mouseX)
@@ -75,14 +76,13 @@ Item {
     }
 
     readonly property real s: hit / 24
-    readonly property real track: classic ? 4 : Math.max(6, Math.min(14, 8 * s))
-    readonly property real handleHeight: Math.max(24, Math.min(40, 26 * s))
-    readonly property real gap: Math.max(4, Math.min(6.5, 5 * s))
-    readonly property real waveAmplitude: Math.max(1.8, Math.min(3.8, 2.4 * s))
-    readonly property real wavelength: Math.max(20, Math.min(36, 24 * s))
-    readonly property real waveThickness: Math.max(3.5, Math.min(5.5, track * 0.55))
+    readonly property real track: classic ? 4 : Math.max(4, Math.min(5, Math.round(4.4 * s * 2) / 2))
+    readonly property real handleHeight: large ? 42 : Math.max(20, Math.min(24, Math.round(22 * s)))
+    readonly property real gap: Math.max(4, Math.min(6, 5 * s))
+    readonly property real waveAmplitude: large ? 3.2 : Math.max(1.8, Math.min(3.2, 2.4 * s))
+    readonly property real wavelength: large ? 28 : Math.max(20, Math.min(32, 24 * s))
 
-    implicitHeight: classic ? 16 : handleHeight + 4
+    implicitHeight: classic ? 16 : handleHeight + 2
     implicitWidth: 160
     opacity: disabled ? 0.38 : 1
 
@@ -93,22 +93,21 @@ Item {
     property real phase: 0
 
     Behavior on amplitude {
-        NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard }
+        NumberAnimation { duration: Theme.anim.effects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.effects }
     }
 
-    Timer {
-        id: waveTimer
-        interval: 33
-        repeat: true
+    FrameAnimation {
+        id: waveAnim
         running: slider.visible && Desktop.showing(slider.Window.window) && !slider.scanning && slider.amplitude > 0.01
         onTriggered: {
-            slider.phase = (slider.phase + interval / 1000 * Math.PI * 2 / 1.6) % (Math.PI * 2)
+            const dt = Math.min(0.05, Math.max(0, waveAnim.frameTime))
+            slider.phase = (slider.phase + dt * Math.PI * 2 / 1.6) % (Math.PI * 2)
             wave.requestPaint()
         }
     }
 
-    readonly property real activeEnd: scanning ? 0 : (classic ? handleX : Math.max(0, handleX - 2 - gap))
-    readonly property real restStart: scanning ? 0 : (classic ? 0 : Math.min(width, handleX + 2 + gap))
+    readonly property real activeEnd: scanning ? 0 : (classic ? handleX : Math.max(0, handleX - handle.width / 2 - gap))
+    readonly property real restStart: scanning ? 0 : (classic ? 0 : Math.min(width, handleX + handle.width / 2 + gap))
 
     Rectangle {
         id: flat
@@ -117,8 +116,6 @@ Item {
         width: slider.activeEnd
         height: slider.track
         radius: height / 2
-        topRightRadius: slider.classic ? radius : 2
-        bottomRightRadius: topRightRadius
         color: slider.active
         z: 1
     }
@@ -132,13 +129,13 @@ Item {
             const context = getContext("2d")
             context.reset()
             const end = slider.activeEnd
-            const mix = slider.amplitude / slider.waveAmplitude
-            const thickness = slider.track + (slider.waveThickness - slider.track) * Math.min(1, mix)
+            const thickness = slider.track
             if (end <= thickness)
                 return
             const middle = height / 2
             const k = Math.PI * 2 / slider.wavelength
             context.lineCap = "round"
+            context.lineJoin = "round"
             context.lineWidth = thickness
             context.strokeStyle = slider.active
             context.beginPath()
@@ -152,9 +149,11 @@ Item {
         }
     }
 
-    onShownChanged: if (wave.visible && !waveTimer.running) wave.requestPaint()
+    onShownChanged: if (wave.visible && !waveAnim.running) wave.requestPaint()
     onWidthChanged: if (wave.visible) wave.requestPaint()
-    onActiveChanged: if (wave.visible && !waveTimer.running) wave.requestPaint()
+    onActiveChanged: if (wave.visible && !waveAnim.running) wave.requestPaint()
+    onAmplitudeChanged: if (wave.visible && !waveAnim.running) wave.requestPaint()
+    onActiveEndChanged: if (wave.visible && !waveAnim.running) wave.requestPaint()
 
     Rectangle {
         visible: width > 1
@@ -163,18 +162,15 @@ Item {
         width: Math.max(0, slider.width - x)
         height: slider.track
         radius: height / 2
-        topLeftRadius: slider.classic ? radius : 2
-        bottomLeftRadius: topLeftRadius
         color: slider.inactive
 
         Rectangle {
-            visible: !slider.classic && parent.width > slider.track * 1.5
-            width: 4
-            height: 4
-            radius: 2
+            visible: !slider.classic && parent.width >= slider.track * 1.5
+            width: slider.track
+            height: slider.track
+            radius: width / 2
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
-            anchors.rightMargin: (slider.track - 4) / 2
             color: slider.active
         }
     }
@@ -225,7 +221,7 @@ Item {
         id: handle
         visible: !slider.classic && !slider.scanning
         width: area.pressed ? 2.5 : 4
-        height: area.pressed ? slider.handleHeight + 3 : slider.handleHeight
+        height: area.pressed ? slider.handleHeight + 2 : slider.handleHeight
         x: slider.handleX - width / 2
         anchors.verticalCenter: parent.verticalCenter
         radius: width / 2

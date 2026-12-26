@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use futures_util::Stream;
 use hyper_util::rt::TokioIo;
@@ -13,6 +14,7 @@ use tonic::transport::{Channel, Endpoint, Uri};
 use tower::service_fn;
 
 const SERVICE: &str = "kopuz.v1.Kopuz";
+const MAX_DECODING_MESSAGE_SIZE: usize = 40 * 1024 * 1024;
 
 pub struct Link {
     pub runtime: tokio::runtime::Runtime,
@@ -75,7 +77,10 @@ pub fn endpoint() -> Result<&'static Link, &'static str> {
             .ok_or_else(|| SERVICE.to_owned())?;
         let (channel, address, managed) = if let Ok(host) = std::env::var("KOPUZ_DAEMON_ADDR") {
             let endpoint = Endpoint::from_shared(format!("http://{host}"))
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| error.to_string())?
+                .http2_keep_alive_interval(Duration::from_secs(30))
+                .keep_alive_timeout(Duration::from_secs(10))
+                .keep_alive_while_idle(true);
             (endpoint.connect_lazy(), client::Address::Tcp(host), false)
         } else {
             let path = socket().ok_or_else(|| i18n::t("daemon_unreachable"))?;
@@ -146,12 +151,18 @@ impl Link {
     }
 
     async fn ready(&self) -> Result<tonic::client::Grpc<Channel>, Failure> {
-        let mut grpc = tonic::client::Grpc::new(self.channel.clone());
+        let mut grpc = tonic::client::Grpc::new(self.channel.clone())
+            .max_decoding_message_size(MAX_DECODING_MESSAGE_SIZE);
         grpc.ready().await.map_err(|error| Failure {
             code: tonic::Code::Unavailable as i32,
             message: error.to_string(),
         })?;
         Ok(grpc)
+    }
+
+    pub fn kopuz_client(&self) -> proto::kopuz_client::KopuzClient<Channel> {
+        proto::kopuz_client::KopuzClient::new(self.channel.clone())
+            .max_decoding_message_size(MAX_DECODING_MESSAGE_SIZE)
     }
 
     pub async fn call(&self, name: &str, json: &str) -> Result<String, Failure> {
@@ -208,7 +219,7 @@ impl Link {
         bands: u32,
         fps: u32,
     ) -> Result<tonic::Streaming<proto::SpectrumFrame>, Failure> {
-        let mut client = proto::kopuz_client::KopuzClient::new(self.channel.clone());
+        let mut client = self.kopuz_client();
         Ok(client
             .watch_spectrum(proto::WatchSpectrumRequest { bands, fps })
             .await?

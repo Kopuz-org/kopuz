@@ -213,12 +213,15 @@ ScrollPage {
 
     TrackTable {
         id: listing
+        objectName: "playlistTable"
         facet: "playlist"
         fixed: true
         available: column.width
         rows: page.tracks
+        selection: column.selection
     }
     TableHeader {
+        objectName: "playlistHeader"
         Layout.leftMargin: Theme.spacing.large
         Layout.bottomMargin: -page.gap
         visible: !listing.stacked && page.tracks.length > 0

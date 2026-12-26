@@ -60,10 +60,12 @@ ColumnLayout {
         return Math.floor(mapFromItem(view, 0, 0).y / stride)
     }
     readonly property int reach: view ? Math.ceil(view.height / stride) + 2 : 0
-    // Disc headings push the rows below them out of step, so such an album builds every row.
-    function shows(index) {
-        const at = Math.floor(index * rowHeight / stride)
-        return !view || multiDisc || at >= band - 2 && at <= band + reach
+    function shows(index, offsetY) {
+        if (!view)
+            return true
+        const pos = multiDisc && offsetY > 0 ? offsetY : index * rowHeight
+        const at = Math.floor(pos / stride)
+        return at >= band - 2 && at <= band + reach
     }
     function currentRow() {
         const entry = rows.itemAt(current)
@@ -141,7 +143,7 @@ ColumnLayout {
             required property var modelData
             required property int index
             readonly property Item trackRow: slot.item
-            readonly property bool near: column.shows(index)
+            readonly property bool near: column.shows(index, y)
             property bool loaded: near
             // A row being dragged has to outlive the scrolling it causes.
             onNearChanged: loaded = near || !!trackRow?.dragging

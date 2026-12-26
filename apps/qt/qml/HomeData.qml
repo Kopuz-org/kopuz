@@ -84,7 +84,8 @@ QtObject {
         }
         const ranked = Array.from(totals.values()).sort((a, b) =>
             b.count - a.count || a.name.localeCompare(b.name) || a.key.localeCompare(b.key)).slice(0, 8)
-        return ranked.map(artist => Object.assign(artist, { artwork: pictures.find(row => row.key === artist.key)?.artwork || null }))
+        const artworkByKey = new Map(pictures.map(row => [row.key, row.artwork]))
+        return ranked.map(artist => Object.assign(artist, { artwork: artworkByKey.get(artist.key) || null }))
     }
 
     property Timer refresh: Timer { interval: 800; onTriggered: data.flushDirty() }
@@ -111,10 +112,21 @@ QtObject {
     }
     onSourceChanged: Qt.callLater(start)
     Component.onCompleted: Qt.callLater(start)
+    readonly property bool needAlbums: !UiPrefs.catalog
+        || !UiPrefs.hidden.includes("jump") || !UiPrefs.hidden.includes("genre")
+    readonly property bool needArtists: !UiPrefs.hidden.includes("artists")
+    readonly property bool needGenre: !UiPrefs.hidden.includes("genre")
+    property bool fetchedAlbums: false
+    property bool fetchedArtists: false
+    property bool fetchedGenre: false
+    onNeedAlbumsChanged: if (needAlbums && !fetchedAlbums && serial > 0 && Store.activeSource) read()
+    onNeedArtistsChanged: if (needArtists && !fetchedArtists && serial > 0 && Store.activeSource) read()
+    onNeedGenreChanged: if (needGenre && !fetchedGenre && serial > 0 && Store.activeSource) readRecents()
     function start() {
         refresh.stop()
         dirtyFull = false
         dirtyRecents = false
+        fetchedAlbums = fetchedArtists = fetchedGenre = false
         samples = new Map()
         albums = recent = artists = added = []
         daemonDial = null
@@ -136,9 +148,12 @@ QtObject {
         Api.call("GetRecentTracks", { limit: 50 }, reply => {
             if (data && token === data.serial) data.recent = reply.items || []
         }, Api.diagnostic("GetRecentTracks"))
-        Api.call("GetTopGenre", {}, reply => {
-            if (data && token === data.serial) data.genre = reply.genre || ""
-        }, Api.diagnostic("GetTopGenre"))
+        if (needGenre) {
+            fetchedGenre = true
+            Api.call("GetTopGenre", {}, reply => {
+                if (data && token === data.serial) data.genre = reply.genre || ""
+            }, Api.diagnostic("GetTopGenre"))
+        }
         if (dialVisible) readDial()
     }
 
@@ -168,22 +183,31 @@ QtObject {
             else
                 Api.call(method, args, reply => finish(reply), error => finish(null, error))
         }
-        request("GetAlbums", { query: {} }, items => data.albums = items, "albums")
+        if (needAlbums) {
+            fetchedAlbums = true
+            request("GetAlbums", { query: {} }, items => data.albums = items, "albums")
+        }
         request("GetRecentlyAddedAlbums", { limit: 18 }, reply => data.added = (reply.albums || []).filter(data.named).slice(0, 18))
         request("GetRecentTracks", { limit: 50 }, reply => data.recent = reply.items || [])
-        request("GetTopGenre", {}, reply => data.genre = reply.genre || "")
-        request("GetTracks", { filter: { sort: "TRACK_SORT_PLAY_COUNT" }, page: { limit: 200 } }, reply => {
-            batch.tracks = reply.items || []
-            rankReady()
-        })
-        request("GetStats", {}, reply => {
-            batch.counts = reply.listenCounts || {}
-            rankReady()
-        })
-        request("GetArtists", { query: {} }, items => {
-            batch.pictures = items
-            rankReady()
-        }, "artists")
+        if (needGenre) {
+            fetchedGenre = true
+            request("GetTopGenre", {}, reply => data.genre = reply.genre || "")
+        }
+        if (needArtists) {
+            fetchedArtists = true
+            request("GetTracks", { filter: { sort: "TRACK_SORT_PLAY_COUNT" }, page: { limit: 200 } }, reply => {
+                batch.tracks = reply.items || []
+                rankReady()
+            })
+            request("GetStats", {}, reply => {
+                batch.counts = reply.listenCounts || {}
+                rankReady()
+            })
+            request("GetArtists", { query: {} }, items => {
+                batch.pictures = items
+                rankReady()
+            }, "artists")
+        }
         if (dialVisible)
             request("GetQuickDial", { limit: 36 }, reply => data.daemonDial = reply.items || [])
     }

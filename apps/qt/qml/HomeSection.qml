@@ -222,24 +222,39 @@ ColumnLayout {
                 font.weight: Font.Bold
             }
             GridLayout {
+                id: rowsGrid
                 Layout.leftMargin: Theme.spacing.extraLarge
                 Layout.rightMargin: Theme.spacing.extraLarge
                 Layout.fillWidth: true
                 columns: Math.max(1, Math.min(section.ranking ? 2 : 3, Math.floor(width / (Theme.font.normal * 24))))
                 columnSpacing: Theme.spacing.larger
-                rowSpacing: Theme.spacing.small
+                rowSpacing: Theme.material ? 2 : Theme.spacing.small
                 uniformCellWidths: true
                 Repeater {
+                    id: rowsRepeater
                     model: section.items.slice(0, 8)
                     delegate: Rectangle {
                         id: row
                         required property int index
                         required property var modelData
+                        readonly property int col: index % rowsGrid.columns
+                        readonly property int rowIdx: Math.floor(index / rowsGrid.columns)
+                        readonly property int colRows: Math.floor((rowsRepeater.count - 1 - col) / rowsGrid.columns) + 1
+                        readonly property bool isFirst: rowIdx === 0
+                        readonly property bool isLast: rowIdx === colRows - 1
+                        readonly property real outerCorner: Theme.corner(20)
+                        readonly property real innerCorner: Math.min(4, Theme.rounding.small)
                         Layout.fillWidth: true
                         implicitHeight: artist.visible ? artist.implicitHeight : album.implicitHeight + Theme.spacing.small
                         radius: Theme.rounding.normal
-                        color: section.ranking ? Theme.surface : Theme.surfaceContainerLow
+                        topLeftRadius: Theme.material ? (isFirst ? outerCorner : innerCorner) : radius
+                        topRightRadius: topLeftRadius
+                        bottomLeftRadius: Theme.material ? (isLast ? outerCorner : innerCorner) : radius
+                        bottomRightRadius: bottomLeftRadius
+                        color: Theme.material ? Theme.surfaceContainerHigh : (section.ranking ? Theme.surface : Theme.surfaceContainerLow)
                         AppText {
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.material ? Theme.spacing.normal : 0
                             anchors.verticalCenter: parent.verticalCenter
                             visible: section.ranking
                             text: row.index + 1
@@ -250,7 +265,8 @@ ColumnLayout {
                         Tile {
                             id: artist
                             anchors.fill: parent
-                            anchors.leftMargin: Theme.spacing.extraLarge
+                            anchors.leftMargin: Theme.spacing.extraLarge + (Theme.material ? Theme.spacing.small : 0)
+                            anchors.rightMargin: Theme.material ? Theme.spacing.small : 0
                             visible: section.ranking
                             title: row.modelData.name || ""
                             subtitle: Api.t("home_plays", { count: row.modelData.count || 0 })
@@ -268,6 +284,7 @@ ColumnLayout {
                             id: album
                             anchors.fill: parent
                             anchors.leftMargin: Theme.spacing.small
+                            anchors.rightMargin: Theme.material ? Theme.spacing.small : 0
                             visible: !section.ranking
                             entry: row.modelData
                             asRow: true

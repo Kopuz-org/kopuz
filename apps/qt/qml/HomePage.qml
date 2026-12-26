@@ -4,8 +4,14 @@ import QtQuick.Layouts
 
 ScrollPage {
     id: homePage
+    topPadding: Theme.spacing.large
     scrollEdges.sideInset: Theme.spacing.extraLarge
     property bool editing: false
+    function exitEditing() {
+        if (!editing) return false
+        editing = false
+        return true
+    }
     readonly property HomeData library: HomeData { active: homePage.visible }
     property var positions: new Map()
     readonly property int upcoming: Math.max(0, Store.queueLength - Store.queueIndex - 1)
@@ -95,8 +101,8 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: homePage.resume
         implicitHeight: info.implicitHeight + Theme.spacing.large * 2
-        radius: Theme.rounding.large
-        color: Theme.surfaceContainerLow
+        radius: Theme.material ? Theme.rounding.extraLarge : Theme.rounding.large
+        color: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
         function menu(x, y) {
             if (Store.track) Nav.menu(Nav.trackMenu(Store.track), resume, x, y, resumeArt, Nav.pictureName(Store.track.title, Store.track.artist))
         }
@@ -119,7 +125,7 @@ ScrollPage {
                 Layout.preferredWidth: Math.min(Theme.spacing.extraLarge * 4, info.width / 4)
                 Layout.preferredHeight: Layout.preferredWidth
                 artwork: Store.track?.artwork || null
-                radius: Theme.rounding.normal
+                radius: Theme.material ? Theme.rounding.large : Theme.rounding.normal
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -148,6 +154,9 @@ ScrollPage {
             IconButton {
                 size: Theme.spacing.extraLarge * 2
                 kind: "filled"
+                filledColor: Theme.material ? Theme.primaryContainer : Theme.primary
+                iconColor: Theme.material ? Theme.m3onPrimaryContainer : Theme.m3onPrimary
+                iconSize: Theme.material ? 28 : Math.round(size * 0.5)
                 icon: "play"
                 tip: Api.t("play")
                 onClicked: Store.toggle()

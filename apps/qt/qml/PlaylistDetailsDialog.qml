@@ -38,7 +38,7 @@ Dialog {
         }
         // The sidebar does not know a playlist's description or privacy, so leave out what was not filled in.
         const edit = { id: playlist.id, name: title }
-        if (about || playlist.privacy) edit.description = about
+        if (about || playlist.description || playlist.privacy) edit.description = about
         if (privacy) edit.privacy = privacy
         sending = true
         const mine = playlist

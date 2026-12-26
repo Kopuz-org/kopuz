@@ -37,6 +37,19 @@ TestCase {
         verify(page.loaded)
         compare(page.tracks, songs)
         const table = findChild(page, "genreTable")
+        const header = findChild(page, "genreHeader")
+        verify(!!table.selection)
+        compare(table.rows.length, 3)
+        waitForRendering(page)
+        const selectAll = header.children[0].children[0]
+        verify(selectAll.visible)
+        selectAll.clicked()
+        compare(table.selection.count, 3)
+        selectAll.clicked()
+        compare(table.selection.count, 0)
+        Store.network = { offlineMode: "OFFLINE_MODE_REQUESTED" }
+        compare(page.tracks.map(item => item.key), ["a", "b"])
+        Store.network = {}
         table.press("durationMs")
         compare(page.tracks.map(item => item.key), ["b", "c", "a"])
         page.load()
@@ -88,5 +101,23 @@ TestCase {
         verify(other.reading)
         last("GetAlbums").done({ albums: [] })
         verify(other.empty && !other.issue && !other.reading)
+    }
+
+    function test_artist_tracks_stamp_and_similar_pref() {
+        UiPrefs.set("similarArtists", false)
+        Api.waiting = []
+        const page = createTemporaryObject(artist, test)
+        last("GetArtist").done({ info: { name: "Band", albumCount: 1 } })
+        last("GetArtistTracks").done({ items: songs, total: songs.length })
+        last("GetAlbums").done({ albums: [] })
+        compare(Api.waiting.filter(item => item.name === "GetSimilarArtists").length, 0)
+
+        Api.waiting = []
+        Store.bump(["TABLE_TRACKS"])
+        verify(!!last("GetArtistTracks"))
+        compare(Api.waiting.filter(item => item.name === "GetSimilarArtists").length, 0)
+
+        UiPrefs.set("similarArtists", true)
+        verify(!!last("GetSimilarArtists"))
     }
 }

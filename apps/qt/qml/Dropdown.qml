@@ -51,11 +51,24 @@ Item {
             id: surface
             implicitHeight: Math.max(Theme.toolbarButton, Theme.font.normal + 18)
             implicitWidth: textLabel.implicitWidth + 48
-            radius: area.pressed ? Theme.rounding.small : Theme.rounding.normal
+            radius: area.pressed ? Theme.corner(8) : Theme.rounding.normal
             color: area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
             border.width: 1
             border.color: area.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
-            Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+            Behavior on color {
+                ColorAnimation {
+                    duration: Theme.anim.effects
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.effects
+                }
+            }
+            Behavior on border.color {
+                ColorAnimation {
+                    duration: Theme.anim.effects
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.effects
+                }
+            }
             Behavior on radius {
                 NumberAnimation {
                     duration: Theme.anim.fastSpatial

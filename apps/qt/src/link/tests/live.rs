@@ -50,6 +50,28 @@ fn request(base: &url::Url, route: &str, body: Value, status: u16) -> Value {
     serde_json::from_str(data).unwrap()
 }
 
+fn get_request(base: &url::Url, route: &str, status: u16) -> Value {
+    let mut stream = TcpStream::connect(("127.0.0.1", base.port().unwrap())).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {}/{route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        base.path()
+    )
+    .unwrap();
+    stream.shutdown(Shutdown::Write).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (headers, data) = response.split_once("\r\n\r\n").unwrap();
+    assert!(
+        headers.starts_with(&format!("HTTP/1.1 {status} ")),
+        "{route}: {response}"
+    );
+    serde_json::from_str(data).unwrap()
+}
+
 fn eventually(mut read: impl FnMut() -> Value, ready: impl Fn(&Value) -> bool) {
     for _ in 0..100 {
         let reply = read();
@@ -129,8 +151,8 @@ fn bridge_round_trip() {
     );
     assert_eq!(inspect["files"][0]["bytes"], silence().len());
     assert_eq!(request(&base, "upload", json!({}), 500)["code"], 3);
-    assert_eq!(request(&base, "video", json!({}), 500)["code"], 3);
-    assert_eq!(request(&base, "art", json!({}), 404), json!({}));
+    assert_eq!(get_request(&base, "video", 500)["code"], 3);
+    assert_eq!(get_request(&base, "art", 404), json!({}));
 
     let sources = call("GetSources", json!({}));
     let active = sources["sources"]

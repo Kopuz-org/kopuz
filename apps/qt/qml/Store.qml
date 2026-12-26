@@ -267,6 +267,22 @@ Item {
             if (Daemon.connected) {
                 store.retract("daemon_gone")
                 store.reload()
+            } else {
+                store.anchorMs = store.positionMs()
+                store.anchorPlaying = false
+                store.playing = false
+                store.opening = false
+                store.switchingTo = ""
+                store.pendingSource = ""
+                store.browserSource = ""
+                store.jobs = {}
+                store.stopping = new Set()
+                store.pendingConfigEdits = 0
+                store.configTimer.stop()
+                store.delayedConfig = {}
+                ++store.prefsSerial
+                store.prefsInFlight = false
+                store.prefsWaiters = []
             }
         }
         function onBaseChanged() {
@@ -314,7 +330,8 @@ Item {
                 UiPrefs.refreshShortcuts()
         } else if (event.configChanged) {
             loadSources()
-            loadConfig()
+            if (!pendingConfigEdits)
+                loadConfig()
         } else if (event.jobProgress) {
             const next = Object.assign({}, jobs)
             if (event.jobProgress.kind === "JOB_KIND_DOWNLOAD") {
@@ -440,13 +457,13 @@ Item {
         pagesRefreshed()
         raise(Api.t("refreshing_everything"))
     }
-    function reload() {
+    function reload(targetSource = "") {
         if (!Daemon.base)
             return
         Api.retryRead("GetPlayerState", {}, show)
         loadSources()
-        loadPlaylists()
-        loadFavorites()
+        loadPlaylists(targetSource)
+        loadFavorites(targetSource)
         loadPins()
         loadConfig()
         Api.retryRead("GetJobs", {}, reply => {
@@ -480,6 +497,8 @@ Item {
                 showError(null)
                 askedArtwork = {}
             }
+            if (!pendingSource || active?.id === pendingSource)
+                pendingSource = ""
             activeSource = active
             capabilities = active ? active.capabilities || {} : {}
         })
@@ -563,9 +582,11 @@ Item {
     property int playlistRead: 0
     property bool playlistsLoaded: false
     property string playlistSource: ""
-    function loadPlaylists() {
+    property string playlistRequestSource: ""
+    function loadPlaylists(targetSource = "") {
         const mine = ++playlistRead
-        const source = sourceId
+        const source = targetSource || pendingSource || sourceId
+        playlistRequestSource = source
         playlistsError = ""
         Api.call("GetPlaylists", {}, reply => {
             if (mine !== playlistRead)
@@ -578,17 +599,25 @@ Item {
             if (mine !== playlistRead)
                 return
             playlistsError = error.message || Api.t("library_read_failed")
-            // Never leave another source's playlists standing in for these.
             if (playlistsLoaded && playlistSource !== source) {
                 playlists = []
                 playlistFolders = []
                 playlistsLoaded = false
+                playlistSource = ""
             }
         })
     }
 
-    function loadFavorites() {
+    property int favoritesRead: 0
+    property string favoritesSource: ""
+    property string favoritesRequestSource: ""
+    function loadFavorites(targetSource = "") {
+        const mine = ++favoritesRead
+        const source = targetSource || pendingSource || sourceId
+        favoritesRequestSource = source
         Api.retryRead("GetFavorites", {}, reply => {
+            if (mine !== favoritesRead)
+                return
             const next = {}
             for (const key of reply.refs || [])
                 next[key] = true
@@ -596,11 +625,20 @@ Item {
                 if (!!next[key] !== !!favorites[key])
                     syncHeart(key, !!next[key])
             favorites = next
+            favoritesSource = source
         })
     }
 
+    property int configRead: 0
     function loadConfig() {
-        Api.retryRead("GetConfig", {}, reply => configView = reply)
+        if (pendingConfigEdits > 0)
+            return
+        const mine = ++configRead
+        Api.retryRead("GetConfig", {}, reply => {
+            if (mine !== configRead || pendingConfigEdits > 0)
+                return
+            configView = reply
+        })
     }
 
     property int pendingConfigEdits: 0
@@ -609,14 +647,14 @@ Item {
     }
     function writeConfig(changes) {
         ++pendingConfigEdits
+        ++configRead
         const names = Object.keys(changes)
         const edits = names.map(name => ({ [name]: changes[name] }))
         const values = Object.assign({}, changes)
         if ("outputDevice" in values) values.outputDevice = values.outputDevice.value || ""
         configView = Object.assign({}, configView, {config:Object.assign({}, configView.config || {}, values)})
         Api.call("EditConfig", { edits }, report => {
-            --pendingConfigEdits
-            // An older answer would undo the edits still on their way.
+            pendingConfigEdits = Math.max(0, pendingConfigEdits - 1)
             if (report.view && !pendingConfigEdits) configView = report.view
             for (const [index, outcome] of (report.outcomes || []).entries()) {
                 if (outcome.applied !== undefined) configSaved(names[index])
@@ -626,9 +664,10 @@ Item {
                     raise(outcome.invalid.reason, "NOTICE_LEVEL_ERROR")
             }
         }, error => {
-            --pendingConfigEdits
+            pendingConfigEdits = Math.max(0, pendingConfigEdits - 1)
             raise(error.message, "NOTICE_LEVEL_ERROR")
-            loadConfig()
+            if (!pendingConfigEdits)
+                loadConfig()
         })
     }
 
@@ -871,6 +910,7 @@ Item {
     }
 
     property string switchingTo: ""
+    property string pendingSource: ""
     property string browserSource: ""
     property var browserAvailable: null
     signal passwordRequested(var source)
@@ -933,7 +973,8 @@ Item {
         switchingTo = id
         Api.call("SelectSource", { id }, source => {
             switchingTo = ""
-            reload()
+            pendingSource = source?.id || id
+            reload(pendingSource)
             signIn(source)
         }, error => {
             switchingTo = ""
@@ -1010,15 +1051,47 @@ Item {
         UiPrefs.set("controlsUpTop", on)
     }
 
-    function loadPins() {
-        Api.retryRead("GetFrontendPrefs", { frontend: "qt" }, reply => {
-            UiPrefs.load(reply.prefs || [])
-            Nav.restoreLibrary(UiPrefs.values.libraryView)
-            const saved = (reply.prefs || []).find(pref => pref.key === "pins")
-            try {
-                pins = saved ? JSON.parse(saved.value) : []
-            } catch (ignored) {
-                pins = []
+    property int prefsSerial: 0
+    property bool prefsInFlight: false
+    property var prefsWaiters: []
+    function applyQtPrefs(prefs) {
+        UiPrefs.load(prefs)
+        Nav.restoreLibrary(UiPrefs.values.libraryView)
+        const saved = prefs.find(pref => pref.key === "pins")
+        try {
+            pins = saved ? JSON.parse(saved.value) : []
+        } catch (ignored) {
+            pins = []
+        }
+    }
+    function loadPins(onDone = null, onFail = null) {
+        if (onDone || onFail)
+            prefsWaiters.push({ onDone, onFail })
+        if (prefsInFlight)
+            return
+        const mine = ++prefsSerial
+        prefsInFlight = true
+        Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+            if (mine !== prefsSerial)
+                return
+            prefsInFlight = false
+            const prefs = reply.prefs || []
+            applyQtPrefs(prefs)
+            const waiters = prefsWaiters
+            prefsWaiters = []
+            for (const waiter of waiters)
+                if (waiter.onDone) waiter.onDone(prefs)
+        }, error => {
+            if (mine !== prefsSerial)
+                return
+            prefsInFlight = false
+            const waiters = prefsWaiters
+            prefsWaiters = []
+            if (waiters.some(waiter => !!waiter.onFail)) {
+                for (const waiter of waiters)
+                    if (waiter.onFail) waiter.onFail(error)
+            } else {
+                retryError(error, () => store.loadPins())
             }
         })
     }
@@ -1103,16 +1176,44 @@ Item {
     property var removedHistory: new Set()
     property string shownSource: ""
     onSourceIdChanged: {
+        const switched = !!shownSource && sourceId !== shownSource
         if (sourceId && shownSource && sourceId !== shownSource)
             Nav.leaveSource()
         if (sourceId)
             shownSource = sourceId
+        if (!sourceId || sourceId === pendingSource)
+            pendingSource = ""
         ++downloadRead
         DownloadBatch.clear()
         downloads = new Set()
+        downloading = new Set()
+        downloadStatuses = []
+        sonicFrom = null
         marks = {}
         songActions = new Map()
         removedHistory = new Set()
+        if (switched) {
+            if (!sourceId || playlistSource !== sourceId) {
+                playlists = []
+                playlistFolders = []
+                playlistsLoaded = false
+                playlistSource = ""
+                playlistsError = ""
+            }
+            if (playlistRequestSource && playlistRequestSource !== sourceId)
+                ++playlistRead
+            if (!sourceId || favoritesSource !== sourceId) {
+                favorites = {}
+                favoritesSource = ""
+            }
+            if (favoritesRequestSource && favoritesRequestSource !== sourceId)
+                ++favoritesRead
+        } else if (sourceId) {
+            if (playlistsLoaded && !playlistSource)
+                playlistSource = sourceId
+            if (!favoritesSource && Object.keys(favorites).length > 0)
+                favoritesSource = sourceId
+        }
         dropCatalog()
     }
 

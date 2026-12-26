@@ -157,4 +157,8 @@ TestCase {
         compare(Store.nowPlayingScale, 1)
         Nav.nowPlaying = false
     }
+    function test_typing_guards() {
+        for (const id of ["player.volume_up", "player.volume_down", "player.shuffle", "player.repeat", "player.favorite"])
+            compare(Commands.get(id).typing, false, id)
+    }
 }

@@ -6,7 +6,8 @@ ScrollPage {
     readonly property string barTitle: genre
     property string genre
     property var raw: []
-    readonly property var tracks: listing.sortedRows(raw)
+    readonly property var tracks: listing.sortedRows(Store.offlineReads ? raw.filter(row => row.cached || row.offline) : raw)
+    readonly property bool offline: Store.offlineReads
     property bool loaded: false
     property string failure: ""
     property int serial: 0
@@ -55,6 +56,8 @@ ScrollPage {
         fixed: true
         facet: "genre"
         available: column.width
+        rows: page.tracks
+        selection: column.selection
         sort: ({})
         onSorted: (field, down) => listing.sort = { local: field, reverse: down }
     }
@@ -119,6 +122,7 @@ ScrollPage {
     }
 
     TableHeader {
+        objectName: "genreHeader"
         Layout.leftMargin: Theme.spacing.large
         Layout.bottomMargin: -page.gap
         visible: column.visible && !listing.stacked
@@ -142,9 +146,12 @@ ScrollPage {
         visible: page.loaded && (!!page.failure || !page.tracks.length)
         error: !!page.failure
         icon: "album"
-        title: Api.t(error ? "library_read_failed" : "no_tracks_found")
-        detail: page.failure
-        actionLabel: error ? Api.t("retry") : ""
-        onAction: page.load()
+        title: Api.t(error ? "library_read_failed" : page.offline ? "library_empty_offline" : "no_tracks_found")
+        detail: page.failure || (page.offline ? Api.t("library_empty_offline_detail") : "")
+        actionLabel: error ? Api.t("retry") : page.offline ? Api.t("offline_mode_turn_off") : ""
+        onAction: {
+            if (error) page.load()
+            else Api.call("SetOffline", { offline: false }, reply => Store.network = reply)
+        }
     }
 }

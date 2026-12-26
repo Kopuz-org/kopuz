@@ -41,15 +41,18 @@ in
 
   config = lib.mkIf cfg.enable {
     packages = lib.optional (cfg.package != null) cfg.package;
-    xdg.config.files = {
-      "kopuz/qt.toml" = lib.mkIf (cfg.settings != { }) {
-        generator = toml.generate "kopuz-qt.toml";
-        value = cfg.settings;
+    xdg.config.files =
+      lib.optionalAttrs (cfg.settings != { }) {
+        "kopuz/qt.toml" = {
+          generator = toml.generate "kopuz-qt.toml";
+          value = cfg.settings;
+        };
+      }
+      // lib.optionalAttrs (cfg.sharedSettings != { }) {
+        "kopuz/settings.d/50-hjem.toml" = {
+          generator = toml.generate "kopuz-shared.toml";
+          value = cfg.sharedSettings;
+        };
       };
-      "kopuz/settings.d/50-hjem.toml" = lib.mkIf (cfg.sharedSettings != { }) {
-        generator = toml.generate "kopuz-shared.toml";
-        value = cfg.sharedSettings;
-      };
-    };
   };
 }

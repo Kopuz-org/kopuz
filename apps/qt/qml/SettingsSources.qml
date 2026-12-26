@@ -10,6 +10,14 @@ SettingsPane {
     property var answers: ({})
     property var report: []
     property bool testing: false
+    property bool signingOut: false
+    property bool saving: false
+    readonly property string sourceAuthKey: source ? JSON.stringify([
+        source.id,
+        !!source.authenticated,
+        source.state === "SOURCE_STATE_AUTH_EXPIRED",
+        source.detail || ""
+    ]) : ""
 
     property string editingSource: ""
     property var saved: ({})
@@ -63,6 +71,7 @@ SettingsPane {
             checked: item.active,
             action: () => Api.call("SwitchSourceAccount", item.id ? { id: pane.source.id, account: item.id } : { id: pane.source.id }, () => {
                 Store.raise(Api.t("qt_switched", { name: item.name }))
+                CatalogCache.clear()
                 Store.loadSources()
                 Store.reload()
                 pane.loadAccounts()
@@ -92,10 +101,39 @@ SettingsPane {
             Store.retryError(error, () => { if (pane && pane.source) pane.validate() })
         })
     }
+    function signOut() {
+        if (signingOut || !source) return
+        const id = source.id
+        const active = !!source.active
+        signingOut = true
+        Api.call("ClearCredentials", { id }, () => {
+            if (pane) {
+                pane.signingOut = false
+                if (pane.selected === id) {
+                    pane.report = []
+                    pane.accounts = []
+                    pane.quota = null
+                }
+            }
+            CatalogCache.clear()
+            Store.loadSources()
+            if (active) Store.reload()
+        }, error => {
+            if (pane) pane.signingOut = false
+            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+        })
+    }
     onSelectedChanged: {
+        report = []
+    }
+    onSourceAuthKeyChanged: {
+        if (!source) {
+            quota = null
+            accounts = []
+            return
+        }
         loadQuota()
         loadAccounts()
-        report = []
     }
     readonly property bool dirty: !!source && !Api.sameAnswers(answers, saved)
 
@@ -302,21 +340,23 @@ SettingsPane {
         SettingRow {
             id: account
             visible: Store.canSignIn(pane.source) || ["SIGN_IN_KIND_BROWSER", "SIGN_IN_KIND_PASSWORD"].includes(pane.source?.reauth)
-            readonly property bool signedIn: !!pane.source?.authenticated && pane.source.state !== "SOURCE_STATE_AUTH_EXPIRED"
+            readonly property bool expired: pane.source?.state === "SOURCE_STATE_AUTH_EXPIRED"
+            readonly property bool signedIn: !!pane.source?.authenticated && !expired
+            readonly property bool canSignOut: signedIn || expired
             title: Api.t("source_account")
             subtitle: signedIn ? Api.t("signed_in") : Api.t("mac_signed_out")
             TextButton {
-                visible: account.signedIn
+                objectName: "sourceSignOut"
+                visible: account.canSignOut
+                disabled: pane.signingOut
                 kind: "outlined"
                 text: Api.t("sign_out")
-                onClicked: Api.call("ClearCredentials", { id: pane.source.id }, () => {
-                    if (pane) pane.report = []
-                    Store.loadSources()
-                })
+                onClicked: pane.signOut()
             }
             TextButton {
+                objectName: "sourceSignIn"
                 visible: !account.signedIn
-                disabled: !!Store.browserSource
+                disabled: pane.signingOut || !!Store.browserSource
                 text: Api.t(Store.browserSource === pane.source?.id ? "waiting_for_browser" : "login")
                 onClicked: Store.signIn(pane.source)
             }
@@ -379,19 +419,29 @@ SettingsPane {
         TextButton {
             kind: "text"
             text: Api.t("undo")
+            disabled: pane.saving
             onClicked: pane.answers = pane.saved
         }
         TextButton {
+            objectName: "sourceSave"
             text: Api.t("save")
+            disabled: pane.saving
             onClicked: {
+                if (pane.saving || !pane.source) return
                 const id = pane.source.id
+                pane.saving = true
                 Api.call("SetSourceSettings", {
                     id, values: Api.formValues(pane.fields, pane.answers, false).concat(Api.formValues(pane.fields, pane.answers, true))
                 }, reply => {
-                    // Secrets are never sent back, so comparing with a reload would stay dirty.
-                    if (pane && pane.selected === id)
-                        pane.saved = pane.answers = Api.formAnswers(reply.settings)
+                    if (pane) {
+                        pane.saving = false
+                        if (pane.selected === id)
+                            pane.saved = pane.answers = Api.formAnswers(reply.settings)
+                    }
                     Store.loadSources()
+                }, error => {
+                    if (pane) pane.saving = false
+                    Store.raise(error.message, "NOTICE_LEVEL_ERROR")
                 })
             }
         }

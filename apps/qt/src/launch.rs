@@ -31,7 +31,9 @@ impl Launch {
                             .to_string_lossy()
                             .into_owned()
                     }
-                    _ if text.starts_with('-') => tracing::warn!("unknown option ignored"),
+                    _ if text.starts_with('-') => {
+                        tracing::warn!(option = %text, "unknown option ignored");
+                    }
                     _ if starts(&text, "kopuz://") || starts(&text, "https://kopuz.moe/") => {
                         launch.links.push(text.into_owned());
                     }
@@ -85,8 +87,8 @@ mod tests {
 
     #[test]
     fn opening_orders_files_and_stops_parsing_options() {
-        let dir = std::env::temp_dir().join(format!("kopuz-qt-args-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let plain = dir.join("a b.wav");
         let dashed = dir.join("--offline");
         std::fs::write(&plain, []).unwrap();
@@ -104,7 +106,7 @@ mod tests {
                 "--offline",
             ]
             .map(OsString::from),
-            &dir,
+            dir,
         );
         assert_eq!(open.page, "home");
         assert_eq!(open.links, ["KoPuZ://album/x"]);
@@ -117,9 +119,6 @@ mod tests {
                 .to_string_lossy()
                 .into_owned())
         );
-        assert!(Launch::parse([OsString::from("--offline")], &dir).offline);
-        std::fs::remove_file(plain).unwrap();
-        std::fs::remove_file(dashed).unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        assert!(Launch::parse([OsString::from("--offline")], dir).offline);
     }
 }

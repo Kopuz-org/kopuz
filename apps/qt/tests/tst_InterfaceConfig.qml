@@ -113,9 +113,10 @@ TestCase {
         Store.capabilities = { discover: true }
         configure({ feedOrder: ["hero", "dial"], homeHeroHeight: 360, dialRows: 1 })
         const view = createTemporaryObject(home, test)
-        tryVerify(() => Api.waiting.some(call => call.name === "GetAlbums"))
+        tryVerify(() => Api.waiting.some(call => call.name === "GetRecentlyAddedAlbums"))
+        verify(!Api.waiting.some(call => call.name === "GetAlbums"))
         const albums = [{id:"album", title:"Weekend", artist:"Band"}]
-        Api.waiting.filter(call => call.name === "GetAlbums").pop().done({albums, total:1})
+        Api.waiting.filter(call => call.name === "GetRecentlyAddedAlbums").pop().done({albums, total:1})
         tryVerify(() => !!findChild(view, "heroCover"))
         verify(view.featured)
         compare(UiPrefs.home[0].id, "hero")

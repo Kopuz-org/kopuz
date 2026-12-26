@@ -6,12 +6,32 @@ ColumnLayout {
     id: jam
     property string policy: "JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE"
     property bool seed: true
+    property bool busy: false
     readonly property var room: Hub.room
     readonly property var policies: [
         { value: "JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE", label: Api.t("mac_host_controls_playback_everyone_adds_songs") },
         { value: "JAM_CONTROL_POLICY_EVERYONE", label: Api.t("mac_everyone_controls_playback") },
         { value: "JAM_CONTROL_POLICY_HOST_ONLY", label: Api.t("mac_only_the_host_controls_anything") }
     ]
+
+    function run(method, body, done) {
+        if (busy)
+            return
+        busy = true
+        Api.call(method, body, reply => {
+            if (jam)
+                jam.busy = false
+            if (done)
+                done(reply)
+            else
+                Hub.loadJam()
+        }, failure => {
+            if (jam)
+                jam.busy = false
+            Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
+            Hub.loadJam()
+        })
+    }
 
     Layout.fillWidth: true
     spacing: 28
@@ -30,9 +50,11 @@ ColumnLayout {
                 onClicked: Nav.copy(jam.room.inviteUrl || jam.room.inviteCode, Api.t("hub_jam_invite_copied"))
             }
             TextButton {
+                objectName: "jamLeave"
                 kind: "outlined"
                 text: Api.t("hub_jam_leave")
-                onClicked: Api.call("JamLeave", {}, () => Hub.loadJam())
+                disabled: jam.busy
+                onClicked: jam.run("JamLeave", {})
             }
         }
         SettingRow {
@@ -51,6 +73,7 @@ ColumnLayout {
             title: Api.t("jam_name")
             TextInputField {
                 id: roomName
+                objectName: "jamRoomName"
                 Layout.preferredWidth: 240
                 placeholder: Api.t("mac_optional")
             }
@@ -72,9 +95,11 @@ ColumnLayout {
             visible: !jam.room
             title: Api.t("hub_jam_start")
             TextButton {
+                objectName: "jamCreate"
                 icon: "group"
                 text: Api.t("hub_jam_start")
-                onClicked: Api.call("JamCreate", { name: roomName.text, policy: jam.policy, seedCurrentQueue: jam.seed }, () => Hub.loadJam())
+                disabled: jam.busy
+                onClicked: jam.run("JamCreate", { name: roomName.text, policy: jam.policy, seedCurrentQueue: jam.seed }, reply => Hub.joinedJam(reply))
             }
         }
         SettingRow {
@@ -82,19 +107,18 @@ ColumnLayout {
             title: Api.t("hub_jam_join")
             TextInputField {
                 id: invite
+                objectName: "jamInvite"
                 Layout.preferredWidth: 180
                 placeholder: Api.t("hub_jam_invite_code")
             }
             TextButton {
+                objectName: "jamJoin"
                 kind: "tonal"
                 text: Api.t("hub_jam_join")
-                disabled: !invite.text.trim()
-                onClicked: Api.call("JamJoin", { inviteCode: invite.text.trim() }, () => {
+                disabled: jam.busy || !invite.text.trim()
+                onClicked: jam.run("JamJoin", { inviteCode: invite.text.trim() }, reply => {
                     invite.text = ""
-                    Hub.loadJam()
-                }, failure => {
-                    Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
-                    Hub.loadJam()
+                    Hub.joinedJam(reply)
                 })
             }
         }
@@ -104,7 +128,7 @@ ColumnLayout {
         id: queueCard
         visible: !!jam.room
         readonly property bool canControl: !!jam.room && (jam.room.isHost || jam.room.policy === "JAM_CONTROL_POLICY_EVERYONE")
-        readonly property bool canQueue: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
+        readonly property bool canQueue: Hub.canQueueJam
         readonly property var queue: jam.room?.playback?.queue || []
         title: Api.t("hub_jam_queue")
         footer: jam.room && queue.length === 0 ? Api.t("mac_nothing_queued") : ""
@@ -118,18 +142,22 @@ ColumnLayout {
                 title: (current ? "▶  " : "") + modelData.title
                 subtitle: modelData.addedByName ? modelData.artist + "  ·  " + modelData.addedByName : modelData.artist
                 IconButton {
+                    objectName: "jamPlay." + entry.index
                     visible: queueCard.canControl
+                    disabled: jam.busy
                     icon: "play"
                     size: 36
                     tip: Api.t("play")
-                    onClicked: Api.call("JamSetPlayback", { currentIndex: entry.index, playing: true, positionMs: 0 }, () => Hub.loadJam())
+                    onClicked: jam.run("JamSetPlayback", { currentIndex: entry.index, playing: true, positionMs: 0 })
                 }
                 IconButton {
+                    objectName: "jamRemove." + entry.index
                     visible: queueCard.canQueue
+                    disabled: jam.busy
                     icon: "close"
                     size: 36
                     tip: Api.t("remove")
-                    onClicked: Api.call("JamRemoveTrack", { entryId: entry.modelData.entryId }, () => Hub.loadJam())
+                    onClicked: jam.run("JamRemoveTrack", { entryId: entry.modelData.entryId })
                 }
             }
         }
@@ -137,10 +165,11 @@ ColumnLayout {
             visible: queueCard.canQueue
             title: Api.t("hub_jam_add_current")
             TextButton {
+                objectName: "jamAddCurrent"
                 kind: "tonal"
                 icon: "add"
                 text: Api.t("add")
-                disabled: !Store.track
+                disabled: jam.busy || !Store.track
                 onClicked: Hub.enqueue([Store.track.key])
             }
         }

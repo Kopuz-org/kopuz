@@ -3,16 +3,13 @@ use std::sync::OnceLock;
 
 use ashpd::zbus;
 use ashpd::zvariant::Value;
-use tokio::sync::{OnceCell, watch};
+use tokio::sync::{Mutex, watch};
 
-// GNOME Shell drops an app's notifications as soon as the bus connection that sent the first
-// one closes, so every notification goes out on one connection kept for the whole process.
-static CONNECTION: OnceCell<zbus::Connection> = OnceCell::const_new();
+static CONNECTION: Mutex<Option<zbus::Connection>> = Mutex::const_new(None);
 
 type Track = (String, String);
 
 pub fn enqueue(runtime: &tokio::runtime::Runtime, title: String, artist: String) {
-    // Publish in UI order. Spawning once per skip can reorder even mutex-protected calls.
     static TRACKS: OnceLock<watch::Sender<Track>> = OnceLock::new();
     let tracks = TRACKS.get_or_init(|| {
         let (tx, rx) = watch::channel(Track::default());
@@ -31,15 +28,20 @@ async fn deliver(
         let track = tracks.borrow_and_update().clone();
         match notify(last, track).await {
             Ok(id) => last = id,
-            Err(error) => tracing::warn!(%error, "could not show track notification"),
+            Err(error) => {
+                last = 0;
+                tracing::warn!(%error, "could not show track notification");
+            }
         }
     }
 }
 
-async fn show(last: u32, (summary, body): Track) -> zbus::Result<u32> {
-    let connection = CONNECTION
-        .get_or_try_init(zbus::Connection::session)
-        .await?;
+async fn send(
+    connection: &zbus::Connection,
+    last: u32,
+    summary: &str,
+    body: &str,
+) -> zbus::Result<u32> {
     let flavor = config::flavor::Flavor::current();
     let desktop = format!("{}.qt", flavor.app_id());
     let hints = HashMap::from([("desktop-entry", Value::from(desktop.as_str()))]);
@@ -62,6 +64,25 @@ async fn show(last: u32, (summary, body): Track) -> zbus::Result<u32> {
         )
         .await?;
     reply.body().deserialize()
+}
+
+async fn show(last: u32, (summary, body): Track) -> zbus::Result<u32> {
+    let mut slot = CONNECTION.lock().await;
+    if let Some(connection) = slot.as_ref() {
+        match send(connection, last, &summary, &body).await {
+            Ok(id) => return Ok(id),
+            Err(error) => {
+                tracing::debug!(%error, "reconnecting session bus for notifications");
+                *slot = None;
+            }
+        }
+    }
+    let connection = zbus::Connection::session().await?;
+    let result = send(&connection, 0, &summary, &body).await;
+    if result.is_ok() {
+        *slot = Some(connection);
+    }
+    result
 }
 
 #[cfg(test)]

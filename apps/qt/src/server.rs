@@ -1,18 +1,28 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use prost_reflect::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{Semaphore, broadcast};
 
 use crate::link::{Failure, Link};
 use crate::palette;
 
 static COMPATIBLE: AtomicBool = AtomicBool::new(true);
+
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const HANDLER_TIMEOUT: Duration = Duration::from_secs(60);
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+const VIDEO_STEP: u64 = 1024 * 1024;
+const UPLOAD_CHUNK_BYTES: usize = 256 * 1024;
 
 pub(crate) fn set_compatible(ok: bool) {
     COMPATIBLE.store(ok, Ordering::Release);
@@ -24,22 +34,27 @@ pub async fn start(link: &'static Link) -> std::io::Result<String> {
     let token = token()?;
     let base = format!("http://127.0.0.1:{port}/{token}");
     let prefix = format!("/{token}/");
+    let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     tokio::spawn(async move {
         loop {
+            let Ok(permit) = permits.clone().acquire_owned().await else {
+                return;
+            };
             match listener.accept().await {
                 Ok((stream, _)) => {
                     let _ = stream.set_nodelay(true);
                     let prefix = prefix.clone();
                     tokio::spawn(async move {
+                        let _permit = permit;
                         if let Err(error) = serve(link, stream, &prefix).await {
                             tracing::debug!(%error, "a local request failed");
                         }
                     });
                 }
                 Err(error) => {
-                    // Running out of file descriptors fails every accept until one closes.
+                    drop(permit);
                     tracing::warn!(%error, "the local endpoint could not accept");
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
         }
@@ -59,12 +74,22 @@ struct Request {
     query: HashMap<String, String>,
     range: Option<String>,
     body: Vec<u8>,
+    close: bool,
+}
+
+#[derive(Debug)]
+enum ReadError {
+    BadRequest(&'static str),
+    Forbidden(&'static str),
+    PayloadTooLarge(&'static str),
+    Io(std::io::Error),
 }
 
 struct Response {
     status: u16,
     kind: &'static str,
     body: Bytes,
+    content_length: Option<u64>,
     cache: bool,
     headers: String,
 }
@@ -75,6 +100,7 @@ impl Response {
             status,
             kind: "application/json; charset=utf-8",
             body: Bytes::from(body),
+            content_length: None,
             cache: false,
             headers: String::new(),
         }
@@ -83,19 +109,114 @@ impl Response {
     fn missing() -> Self {
         Self::json(404, "{}".to_owned())
     }
+
+    fn method_not_allowed(allow: &str) -> Self {
+        Self {
+            status: 405,
+            kind: "application/json; charset=utf-8",
+            body: Bytes::from_static(b"{}"),
+            content_length: None,
+            cache: false,
+            headers: format!("Allow: {allow}\r\n"),
+        }
+    }
+}
+
+async fn write_with_timeout(
+    stream: &mut TcpStream,
+    response: Response,
+    head_only: bool,
+    close: bool,
+) -> std::io::Result<()> {
+    tokio::time::timeout(WRITE_TIMEOUT, write(stream, response, head_only, close))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout"))?
 }
 
 async fn serve(link: &'static Link, stream: TcpStream, prefix: &str) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     loop {
-        let Some(request) = read(&mut stream).await? else {
-            return Ok(());
+        let read_result = match tokio::time::timeout(READ_TIMEOUT, read(&mut stream)).await {
+            Ok(result) => result,
+            Err(_) => return Ok(()),
         };
+        let request = match read_result {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            Err(ReadError::BadRequest(msg)) => {
+                let _ = write_with_timeout(
+                    stream.get_mut(),
+                    Response::json(400, Failure::invalid(msg).json()),
+                    false,
+                    true,
+                )
+                .await;
+                return Ok(());
+            }
+            Err(ReadError::Forbidden(msg)) => {
+                let _ = write_with_timeout(
+                    stream.get_mut(),
+                    Response::json(403, Failure::invalid(msg).json()),
+                    false,
+                    true,
+                )
+                .await;
+                return Ok(());
+            }
+            Err(ReadError::PayloadTooLarge(msg)) => {
+                let _ = write_with_timeout(
+                    stream.get_mut(),
+                    Response::json(413, Failure::invalid(msg).json()),
+                    false,
+                    true,
+                )
+                .await;
+                return Ok(());
+            }
+            Err(ReadError::Io(error)) => return Err(error),
+        };
+        if let Some("video") = request.path.strip_prefix(prefix)
+            && request.method == "GET"
+            && request.range.is_none()
+            && COMPATIBLE.load(Ordering::Acquire)
+        {
+            stream_video_full(link, &request, stream.get_mut()).await?;
+            if request.close {
+                return Ok(());
+            }
+            continue;
+        }
         let response = match request.path.strip_prefix(prefix) {
-            Some(route) => handle(link, &request, route).await,
+            Some(route) => {
+                let limit = if route == "upload" {
+                    UPLOAD_TIMEOUT
+                } else {
+                    HANDLER_TIMEOUT
+                };
+                match tokio::time::timeout(limit, handle(link, &request, route)).await {
+                    Ok(response) => response,
+                    Err(_) => Response::json(
+                        504,
+                        Failure {
+                            code: tonic::Code::DeadlineExceeded as i32,
+                            message: "request timed out".to_owned(),
+                        }
+                        .json(),
+                    ),
+                }
+            }
             None => Response::missing(),
         };
-        write(stream.get_mut(), response, request.method == "HEAD").await?;
+        write_with_timeout(
+            stream.get_mut(),
+            response,
+            request.method == "HEAD",
+            request.close,
+        )
+        .await?;
+        if request.close {
+            return Ok(());
+        }
     }
 }
 
@@ -112,7 +233,7 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
     }
     if let Some(name) = route.strip_prefix("call/") {
         if request.method != "POST" {
-            return Response::missing();
+            return Response::method_not_allowed("POST");
         }
         let body = String::from_utf8_lossy(&request.body);
         return match link.call(name, &body).await {
@@ -120,16 +241,28 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
             Err(failure) => Response::json(500, failure.json()),
         };
     }
-    if route == "inspect-upload" && request.method == "POST" {
+    if route == "inspect-upload" {
+        if request.method != "POST" {
+            return Response::method_not_allowed("POST");
+        }
         return match inspect_upload(&request.body).await {
             Ok(json) => Response::json(200, json),
             Err(failure) => Response::json(500, failure.json()),
         };
     }
-    if route == "upload" && request.method == "POST" {
+    if route == "upload" {
+        if request.method != "POST" {
+            return Response::method_not_allowed("POST");
+        }
         return match upload(link, &request.body).await {
             Ok(()) => Response::json(200, "{}".to_owned()),
             Err(failure) => Response::json(500, failure.json()),
+        };
+    }
+    if !matches!(request.method.as_str(), "GET" | "HEAD") {
+        return match route {
+            "art" | "palette" | "video" => Response::method_not_allowed("GET, HEAD"),
+            _ => Response::missing(),
         };
     }
     let artwork = request.query.get("q").map(String::as_str).unwrap_or("{}");
@@ -141,6 +274,7 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
                 status: 200,
                 kind: sniff(&bytes),
                 body: bytes,
+                content_length: None,
                 cache: true,
                 headers: String::new(),
             },
@@ -180,76 +314,280 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
     }
 }
 
-fn grpc(link: &'static Link) -> Result<&'static client::GrpcApi, Failure> {
-    static API: std::sync::OnceLock<client::GrpcApi> = std::sync::OnceLock::new();
-    if let Some(api) = API.get() {
-        return Ok(api);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByteRange {
+    From { start: u64, end: Option<u64> },
+    Suffix(u64),
+}
+
+fn parse_range(raw: &str) -> Result<ByteRange, ()> {
+    let (unit, spec) = raw.trim().split_once('=').ok_or(())?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return Err(());
     }
-    let api = match &link.address {
-        client::Address::Socket(path) => client::GrpcApi::new(path.clone()),
-        client::Address::Tcp(host) => client::GrpcApi::connect_tcp(host.clone()),
+    let spec = spec.trim();
+    if spec.is_empty() || spec.contains(',') {
+        return Err(());
     }
-    .map_err(|error| Failure::invalid(error.to_string()))?;
-    Ok(API.get_or_init(|| api))
+    let (start_str, end_str) = spec.split_once('-').ok_or(())?;
+    if start_str.is_empty() {
+        let suffix = end_str.parse::<u64>().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        return Ok(ByteRange::Suffix(suffix));
+    }
+    let start = start_str.parse::<u64>().map_err(|_| ())?;
+    if end_str.is_empty() {
+        return Ok(ByteRange::From { start, end: None });
+    }
+    let end = end_str.parse::<u64>().map_err(|_| ())?;
+    if end < start {
+        return Err(());
+    }
+    Ok(ByteRange::From {
+        start,
+        end: Some(end),
+    })
+}
+
+fn range_last(start: u64, len: usize) -> u64 {
+    start.saturating_add(len.saturating_sub(1) as u64)
+}
+
+fn video_content_type(raw: &str) -> &'static str {
+    match raw {
+        "video/webm" => "video/webm",
+        "video/mp4" => "video/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn fetch_video_chunk(
+    link: &'static Link,
+    key: String,
+    start: u64,
+    length: Option<u64>,
+) -> Result<proto::VideoChunk, Failure> {
+    let response = link
+        .kopuz_client()
+        .get_video(tonic::Request::new(proto::VideoRequest {
+            key,
+            start,
+            length,
+        }))
+        .await
+        .map_err(Failure::from)?;
+    Ok(response.into_inner())
+}
+
+async fn stream_video_full(
+    link: &'static Link,
+    request: &Request,
+    stream: &mut TcpStream,
+) -> std::io::Result<()> {
+    let Some(key) = request.query.get("key").cloned() else {
+        let failure = Failure::invalid(i18n::t("qt_video"));
+        return write_with_timeout(
+            stream,
+            Response::json(500, failure.json()),
+            false,
+            request.close,
+        )
+        .await;
+    };
+    let first = match tokio::time::timeout(
+        HANDLER_TIMEOUT,
+        fetch_video_chunk(link, key.clone(), 0, Some(VIDEO_STEP)),
+    )
+    .await
+    {
+        Ok(Ok(chunk)) => chunk,
+        Ok(Err(failure)) => {
+            return write_with_timeout(
+                stream,
+                Response::json(500, failure.json()),
+                false,
+                request.close,
+            )
+            .await;
+        }
+        Err(_) => {
+            let failure = Failure {
+                code: tonic::Code::DeadlineExceeded as i32,
+                message: "request timed out".to_owned(),
+            };
+            return write_with_timeout(
+                stream,
+                Response::json(504, failure.json()),
+                false,
+                request.close,
+            )
+            .await;
+        }
+    };
+    let kind = video_content_type(&first.content_type);
+    if let Some(total) = first.total
+        && total > first.data.len() as u64
+    {
+        let conn = if request.close { "close" } else { "keep-alive" };
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {total}\r\nCache-Control: no-store\r\nAccept-Ranges: bytes\r\nConnection: {conn}\r\n\r\n"
+        );
+        tokio::time::timeout(WRITE_TIMEOUT, async {
+            stream.write_all(head.as_bytes()).await?;
+            stream.write_all(&first.data).await
+        })
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout")
+        })??;
+        let mut offset = first.data.len() as u64;
+        while offset < total {
+            let length = (total - offset).min(VIDEO_STEP);
+            let next = tokio::time::timeout(
+                HANDLER_TIMEOUT,
+                fetch_video_chunk(link, key.clone(), offset, Some(length)),
+            )
+            .await
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "video chunk timeout"))?
+            .map_err(|error| std::io::Error::other(error.message))?;
+            if next.data.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "truncated video stream",
+                ));
+            }
+            tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&next.data))
+                .await
+                .map_err(|_| {
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout")
+                })??;
+            offset = offset.saturating_add(next.data.len() as u64);
+        }
+        return tokio::time::timeout(WRITE_TIMEOUT, stream.flush())
+            .await
+            .map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::TimedOut, "response flush timeout")
+            })?;
+    }
+    let response = Response {
+        status: 200,
+        kind,
+        body: Bytes::from(first.data),
+        content_length: None,
+        cache: false,
+        headers: "Accept-Ranges: bytes\r\n".to_owned(),
+    };
+    write_with_timeout(stream, response, false, request.close).await
+}
+
+fn range_not_satisfiable(total: Option<u64>) -> Response {
+    let total = total.map_or("*".to_owned(), |total| total.to_string());
+    Response {
+        status: 416,
+        kind: "text/plain",
+        body: Bytes::new(),
+        content_length: None,
+        cache: false,
+        headers: format!("Content-Range: bytes */{total}\r\n"),
+    }
 }
 
 async fn video(link: &'static Link, request: &Request) -> Result<Response, Failure> {
-    use api::PlayerApi as _;
-    const STEP: u64 = 1024 * 1024;
     let key = request
         .query
         .get("key")
         .cloned()
         .ok_or_else(|| Failure::invalid(i18n::t("qt_video")))?;
-    let (start, end) = request
-        .range
-        .as_deref()
-        .and_then(|range| range.strip_prefix("bytes="))
-        .and_then(|range| range.split_once('-'))
-        .and_then(|(start, end)| Some((start.parse::<u64>().ok()?, end.parse::<u64>().ok())))
-        .unwrap_or((0, None));
-    if end.is_some_and(|end| end < start) {
+    let is_head = request.method == "HEAD";
+    let Some(raw_range) = request.range.as_deref() else {
+        let probe_len = if is_head { 1 } else { VIDEO_STEP };
+        let chunk = fetch_video_chunk(link, key, 0, Some(probe_len)).await?;
+        let kind = video_content_type(&chunk.content_type);
+        let content_length = if is_head {
+            Some(chunk.total.unwrap_or(chunk.data.len() as u64))
+        } else {
+            None
+        };
         return Ok(Response {
-            status: 416,
-            kind: "text/plain",
-            body: Bytes::new(),
+            status: 200,
+            kind,
+            body: if is_head {
+                Bytes::new()
+            } else {
+                Bytes::from(chunk.data)
+            },
+            content_length,
             cache: false,
-            headers: "Content-Range: bytes */*\r\n".to_owned(),
+            headers: "Accept-Ranges: bytes\r\n".to_owned(),
+        });
+    };
+    let Ok(parsed) = parse_range(raw_range) else {
+        return Ok(range_not_satisfiable(None));
+    };
+    let (start, end, cached_probe) = match parsed {
+        ByteRange::From { start, end } => (start, end, None),
+        ByteRange::Suffix(suffix) => {
+            let probe = fetch_video_chunk(link, key.clone(), 0, Some(1)).await?;
+            let Some(total) = probe.total.filter(|&t| t > 0) else {
+                return Ok(range_not_satisfiable(probe.total));
+            };
+            let start = total.saturating_sub(suffix);
+            let end = total - 1;
+            (start, Some(end), Some(probe))
+        }
+    };
+    if is_head {
+        let chunk = match cached_probe {
+            Some(probe) => probe,
+            None => fetch_video_chunk(link, key, start, Some(1)).await?,
+        };
+        if chunk.data.is_empty() {
+            return Ok(range_not_satisfiable(chunk.total));
+        }
+        let last = match (end, chunk.total) {
+            (Some(end), Some(total)) => end.min(total.saturating_sub(1)),
+            (Some(end), None) => end,
+            (None, Some(total)) => total.saturating_sub(1),
+            (None, None) => range_last(chunk.start, chunk.data.len()),
+        };
+        if last < start {
+            return Ok(range_not_satisfiable(chunk.total));
+        }
+        let total = chunk
+            .total
+            .map_or("*".to_owned(), |total| total.to_string());
+        let len = last.saturating_sub(start).saturating_add(1);
+        return Ok(Response {
+            status: 206,
+            kind: video_content_type(&chunk.content_type),
+            body: Bytes::new(),
+            content_length: Some(len),
+            cache: false,
+            headers: format!(
+                "Accept-Ranges: bytes\r\nContent-Range: bytes {start}-{last}/{total}\r\n"
+            ),
         });
     }
     let length = end
-        .map_or(STEP, |end| end.saturating_sub(start).saturating_add(1))
-        .min(STEP);
-    let chunk = grpc(link)?
-        .video(api::VideoRequest {
-            key,
-            start,
-            length: Some(length),
+        .map_or(VIDEO_STEP, |end| {
+            end.saturating_sub(start).saturating_add(1)
         })
-        .await
-        .map_err(|error| Failure::invalid(error.to_string()))?;
+        .min(VIDEO_STEP);
+    let chunk = fetch_video_chunk(link, key, start, Some(length)).await?;
+    if chunk.data.is_empty() {
+        return Ok(range_not_satisfiable(chunk.total));
+    }
     let total = chunk
         .total
         .map_or("*".to_owned(), |total| total.to_string());
-    if chunk.bytes.is_empty() {
-        return Ok(Response {
-            status: 416,
-            kind: "text/plain",
-            body: Bytes::new(),
-            cache: false,
-            headers: format!("Content-Range: bytes */{total}\r\n"),
-        });
-    }
-    let last = chunk.start + chunk.bytes.len() as u64 - 1;
-    let kind = match chunk.content_type.as_str() {
-        "video/webm" => "video/webm",
-        "video/mp4" => "video/mp4",
-        _ => "application/octet-stream",
-    };
+    let last = range_last(chunk.start, chunk.data.len());
     Ok(Response {
         status: 206,
-        kind,
-        body: Bytes::from(chunk.bytes),
+        kind: video_content_type(&chunk.content_type),
+        body: Bytes::from(chunk.data),
+        content_length: None,
         cache: false,
         headers: format!(
             "Accept-Ranges: bytes\r\nContent-Range: bytes {}-{last}/{total}\r\n",
@@ -308,6 +646,49 @@ impl CoverCache {
 type CoverFlightResult = Result<Bytes, Arc<str>>;
 type CoverFlightMap = Mutex<HashMap<String, broadcast::Sender<CoverFlightResult>>>;
 
+struct FlightGuard<'a> {
+    flights: &'a CoverFlightMap,
+    key: String,
+    tx: Option<broadcast::Sender<CoverFlightResult>>,
+}
+
+impl<'a> FlightGuard<'a> {
+    fn new(
+        flights: &'a CoverFlightMap,
+        key: String,
+        tx: broadcast::Sender<CoverFlightResult>,
+    ) -> Self {
+        Self {
+            flights,
+            key,
+            tx: Some(tx),
+        }
+    }
+
+    fn finish(mut self, result: &Result<Bytes, Failure>) {
+        if let Ok(mut map) = self.flights.lock() {
+            map.remove(&self.key);
+        }
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(match result {
+                Ok(bytes) => Ok(bytes.clone()),
+                Err(failure) => Err(Arc::<str>::from(failure.message.as_str())),
+            });
+        }
+    }
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            if let Ok(mut map) = self.flights.lock() {
+                map.remove(&self.key);
+            }
+            let _ = tx.send(Err(Arc::<str>::from("cover fetch canceled")));
+        }
+    }
+}
+
 async fn cover(link: &'static Link, request: &str, cache_key: &str) -> Result<Bytes, Failure> {
     static RECENT: Mutex<CoverCache> = Mutex::new(CoverCache::new());
     static IN_FLIGHT: std::sync::OnceLock<CoverFlightMap> = std::sync::OnceLock::new();
@@ -317,7 +698,7 @@ async fn cover(link: &'static Link, request: &str, cache_key: &str) -> Result<By
         return Ok(bytes);
     }
     let flights = IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()));
-    let (leader_tx, mut follower_rx) = {
+    let (guard, mut follower_rx) = {
         let mut map = flights
             .lock()
             .map_err(|_| Failure::invalid("cover flight lock poisoned"))?;
@@ -326,7 +707,10 @@ async fn cover(link: &'static Link, request: &str, cache_key: &str) -> Result<By
         } else {
             let (tx, _) = broadcast::channel(1);
             map.insert(cache_key.to_owned(), tx.clone());
-            (Some(tx), None)
+            (
+                Some(FlightGuard::new(flights, cache_key.to_owned(), tx)),
+                None,
+            )
         }
     };
     if let Some(rx) = follower_rx.as_mut() {
@@ -344,6 +728,9 @@ async fn cover(link: &'static Link, request: &str, cache_key: &str) -> Result<By
             if let Some(value) = chunk.get_field_by_name("data")
                 && let Value::Bytes(data) = value.as_ref()
             {
+                if bytes.len().saturating_add(data.len()) > CoverCache::MAX_BYTES {
+                    return Err(Failure::invalid("cover exceeds size limit"));
+                }
                 bytes.extend_from_slice(data);
             }
         }
@@ -356,14 +743,8 @@ async fn cover(link: &'static Link, request: &str, cache_key: &str) -> Result<By
         Ok::<Bytes, Failure>(bytes)
     }
     .await;
-    if let Ok(mut map) = flights.lock() {
-        map.remove(cache_key);
-    }
-    if let Some(tx) = leader_tx {
-        let _ = tx.send(match &result {
-            Ok(bytes) => Ok(bytes.clone()),
-            Err(failure) => Err(Arc::<str>::from(failure.message.as_str())),
-        });
+    if let Some(guard) = guard {
+        guard.finish(&result);
     }
     result
 }
@@ -392,46 +773,149 @@ fn sniff(bytes: &[u8]) -> &'static str {
     }
 }
 
-async fn read(stream: &mut BufReader<TcpStream>) -> std::io::Result<Option<Request>> {
+fn is_loopback_host(raw: &str) -> bool {
+    let host = raw.trim();
+    if let Some(rest) = host.strip_prefix('[') {
+        let Some((addr, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if addr != "::1" {
+            return false;
+        }
+        return match after {
+            "" => true,
+            port => port.strip_prefix(':').is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            }),
+        };
+    }
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    if let Some(port) = port
+        && (port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")
+}
+
+fn is_loopback_origin(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+async fn read(stream: &mut BufReader<TcpStream>) -> Result<Option<Request>, ReadError> {
     const MAX_HEAD: usize = 64 * 1024;
     let mut head = Vec::with_capacity(1024);
     while !head.ends_with(b"\r\n\r\n") {
         let remaining = MAX_HEAD.saturating_sub(head.len());
         if remaining == 0 {
-            return Err(std::io::Error::other("request head too large"));
+            return Err(ReadError::PayloadTooLarge("request head too large"));
         }
         let n = (&mut *stream)
             .take((remaining + 1) as u64)
             .read_until(b'\n', &mut head)
-            .await?;
+            .await
+            .map_err(ReadError::Io)?;
         if n == 0 {
-            return Ok(None);
+            if head.is_empty() {
+                return Ok(None);
+            }
+            return Err(ReadError::BadRequest("truncated request head"));
         }
         if head.len() > MAX_HEAD {
-            return Err(std::io::Error::other("request head too large"));
+            return Err(ReadError::PayloadTooLarge("request head too large"));
         }
     }
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.split("\r\n");
-    let mut first = lines.next().unwrap_or_default().split(' ');
+    let first_line = lines.next().unwrap_or_default();
+    let mut first = first_line.split(' ');
     let method = first.next().unwrap_or_default().to_owned();
     let target = first.next().unwrap_or_default();
-    let headers: Vec<(&str, &str)> = lines.filter_map(|line| line.split_once(':')).collect();
-    let header = |wanted: &str| {
-        headers
-            .iter()
-            .find(|(name, _)| name.trim().eq_ignore_ascii_case(wanted))
-            .map(|(_, value)| value.trim())
-    };
-    let length = header("content-length")
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0);
-    let range = header("range").map(str::to_owned);
-    if length > 16 * 1024 * 1024 {
-        return Err(std::io::Error::other("request body too large"));
+    let version = first.next().unwrap_or_default();
+    if method.is_empty()
+        || target.is_empty()
+        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+        || first.next().is_some()
+    {
+        return Err(ReadError::BadRequest("malformed request line"));
     }
-    let mut body = vec![0u8; length];
-    stream.read_exact(&mut body).await?;
+    let mut headers: Vec<(&str, &str)> = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(ReadError::BadRequest("malformed header"));
+        };
+        headers.push((name.trim(), value.trim()));
+    }
+    let mut host_seen = false;
+    let mut content_length: Option<usize> = None;
+    let mut range: Option<String> = None;
+    let mut conn_close = false;
+    let mut conn_keep_alive = false;
+    for &(name, value) in &headers {
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(ReadError::BadRequest("transfer-encoding not supported"));
+        }
+        if name.eq_ignore_ascii_case("host") {
+            if host_seen || !is_loopback_host(value) {
+                return Err(ReadError::Forbidden("invalid host header"));
+            }
+            host_seen = true;
+        } else if name.eq_ignore_ascii_case("origin") && !is_loopback_origin(value) {
+            return Err(ReadError::Forbidden("invalid origin header"));
+        } else if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                return Err(ReadError::BadRequest("duplicate content-length"));
+            }
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ReadError::BadRequest("invalid content-length"));
+            }
+            let parsed = value
+                .parse::<usize>()
+                .map_err(|_| ReadError::BadRequest("invalid content-length"))?;
+            content_length = Some(parsed);
+        } else if name.eq_ignore_ascii_case("range") && range.is_none() {
+            range = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("connection") {
+            for token in value.split(',').map(str::trim) {
+                if token.eq_ignore_ascii_case("close") {
+                    conn_close = true;
+                } else if token.eq_ignore_ascii_case("keep-alive") {
+                    conn_keep_alive = true;
+                }
+            }
+        }
+    }
+    let length = content_length.unwrap_or(0);
+    if length > MAX_BODY_BYTES {
+        return Err(ReadError::PayloadTooLarge("request body too large"));
+    }
+    let mut body = Vec::with_capacity(length.min(64 * 1024));
+    if length > 0 {
+        (&mut *stream)
+            .take(length as u64)
+            .read_to_end(&mut body)
+            .await
+            .map_err(ReadError::Io)?;
+        if body.len() != length {
+            return Err(ReadError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "incomplete request body",
+            )));
+        }
+    }
+    let close = conn_close || (version == "HTTP/1.0" && !conn_keep_alive);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = query
         .split('&')
@@ -444,17 +928,28 @@ async fn read(stream: &mut BufReader<TcpStream>) -> std::io::Result<Option<Reque
         query,
         range,
         body,
+        close,
     }))
 }
 
-async fn write(stream: &mut TcpStream, response: Response, head_only: bool) -> std::io::Result<()> {
+async fn write(
+    stream: &mut TcpStream,
+    response: Response,
+    head_only: bool,
+    close: bool,
+) -> std::io::Result<()> {
     let reason = match response.status {
         200 => "OK",
         206 => "Partial Content",
-        416 => "Range Not Satisfiable",
+        400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Error",
     };
     let cache = if response.cache {
@@ -462,12 +957,13 @@ async fn write(stream: &mut TcpStream, response: Response, head_only: bool) -> s
     } else {
         "Cache-Control: no-store\r\n"
     };
+    let connection = if close { "close" } else { "keep-alive" };
+    let content_length = response
+        .content_length
+        .unwrap_or(response.body.len() as u64);
     let head = format!(
-        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{cache}{}Connection: keep-alive\r\n\r\n",
-        response.status,
-        response.kind,
-        response.body.len(),
-        response.headers
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {content_length}\r\n{cache}{}Connection: {connection}\r\n\r\n",
+        response.status, response.kind, response.headers
     );
     if head_only {
         stream.write_all(head.as_bytes()).await?;
@@ -546,6 +1042,29 @@ async fn inspect_upload(body: &[u8]) -> Result<String, Failure> {
     Ok(serde_json::json!({ "files":files, "limit":api::MAX_MUSIC_UPLOAD_BYTES }).to_string())
 }
 
+async fn open_regular_nonblock(path: &str) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "x86",
+            target_arch = "arm",
+            target_arch = "riscv64"
+        )
+    ))]
+    {
+        options.custom_flags(0o4000);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        options.custom_flags(0x0004);
+    }
+    options.open(path).await
+}
+
 async fn read_upload(path: &str, room: usize, album: bool) -> Result<Vec<u8>, Failure> {
     let too_large = || {
         Failure::invalid(i18n::t(if album {
@@ -555,12 +1074,22 @@ async fn read_upload(path: &str, room: usize, album: bool) -> Result<Vec<u8>, Fa
         }))
     };
     let failed = |error: std::io::Error| Failure::invalid(format!("{path}: {error}"));
-    let file = tokio::fs::File::open(path).await.map_err(failed)?;
-    let info = file.metadata().await.map_err(failed)?;
-    if !info.is_file() || info.len() > room as u64 {
+    let meta = tokio::fs::metadata(path).await.map_err(failed)?;
+    if !meta.is_file() {
+        return Err(Failure::invalid(format!("{path}: not a regular file")));
+    }
+    if meta.len() > room as u64 {
         return Err(too_large());
     }
-    let mut content = Vec::with_capacity(info.len() as usize + 1);
+    let file = open_regular_nonblock(path).await.map_err(failed)?;
+    let info = file.metadata().await.map_err(failed)?;
+    if !info.is_file() {
+        return Err(Failure::invalid(format!("{path}: not a regular file")));
+    }
+    if info.len() > room as u64 {
+        return Err(too_large());
+    }
+    let mut content = Vec::with_capacity((info.len() as usize).min(1024 * 1024));
     file.take(room as u64 + 1)
         .read_to_end(&mut content)
         .await
@@ -571,54 +1100,158 @@ async fn read_upload(path: &str, room: usize, album: bool) -> Result<Vec<u8>, Fa
     Ok(content)
 }
 
+fn upload_chunks(content: Vec<u8>) -> impl Iterator<Item = Vec<u8>> {
+    let mut bytes = content.into_iter();
+    std::iter::from_fn(move || {
+        let chunk: Vec<u8> = bytes.by_ref().take(UPLOAD_CHUNK_BYTES).collect();
+        (!chunk.is_empty()).then_some(chunk)
+    })
+}
+
+struct AlbumChunks {
+    files: std::vec::IntoIter<api::UploadFile>,
+    content: std::vec::IntoIter<u8>,
+}
+
+impl Iterator for AlbumChunks {
+    type Item = proto::AlbumUploadChunk;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let content: Vec<u8> = self.content.by_ref().take(UPLOAD_CHUNK_BYTES).collect();
+        if !content.is_empty() {
+            return Some(proto::AlbumUploadChunk {
+                content,
+                ..Default::default()
+            });
+        }
+        let file = self.files.next()?;
+        let total_bytes = file.content.len() as u64;
+        self.content = file.content.into_iter();
+        Some(proto::AlbumUploadChunk {
+            filename: file.filename,
+            total_bytes,
+            ..Default::default()
+        })
+    }
+}
+
+async fn upload_single_track(
+    link: &'static Link,
+    source_id: String,
+    filename: String,
+    content: Vec<u8>,
+    album: Option<String>,
+) -> Result<(), Failure> {
+    if content.is_empty() || content.len() > api::MAX_MUSIC_UPLOAD_BYTES {
+        return Err(Failure::invalid(i18n::t("music_upload_too_large")));
+    }
+    let header = proto::TrackUploadChunk {
+        source_id,
+        filename,
+        total_bytes: content.len() as u64,
+        content: Vec::new(),
+        album: album.filter(|value| !value.is_empty()),
+    };
+    let chunks = upload_chunks(content).map(|content| proto::TrackUploadChunk {
+        content,
+        ..Default::default()
+    });
+    let stream = futures_util::stream::iter(std::iter::once(header).chain(chunks));
+    link.kopuz_client()
+        .upload_track(tonic::Request::new(stream))
+        .await
+        .map_err(Failure::from)?;
+    Ok(())
+}
+
 async fn upload(link: &'static Link, body: &[u8]) -> Result<(), Failure> {
-    use api::SourceApi as _;
     let request: UploadRequest = serde_json::from_slice(body)
         .map_err(|error| Failure::invalid(format!("{}: {error}", i18n::t("qt_upload"))))?;
-    let api = grpc(link)?;
-    let mut files = Vec::with_capacity(request.files.len());
-    let mut room = api::MAX_MUSIC_UPLOAD_BYTES;
-    for path in &request.files {
-        let content = read_upload(path, room, request.new_album.is_some()).await?;
-        room -= content.len();
-        let filename = std::path::Path::new(path)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.clone());
-        files.push(api::UploadFile { filename, content });
-    }
-    let sent = match request.new_album {
+    match request.new_album {
         Some(album) => {
-            api.upload_album(api::AlbumUpload {
+            let mut files = Vec::with_capacity(request.files.len());
+            let mut room = api::MAX_MUSIC_UPLOAD_BYTES;
+            for path in &request.files {
+                let content = read_upload(path, room, true).await?;
+                if content.is_empty() {
+                    return Err(Failure::invalid(format!("{path}: file is empty")));
+                }
+                room -= content.len();
+                let filename = std::path::Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                files.push(api::UploadFile { filename, content });
+            }
+            let total: usize = files.iter().map(|file| file.content.len()).sum();
+            if total == 0 || total > api::MAX_MUSIC_UPLOAD_BYTES {
+                return Err(Failure::invalid(i18n::t("upload_album_too_large")));
+            }
+            let header = proto::AlbumUploadChunk {
                 source_id: request.source_id,
                 title: album.title,
                 artist: album.artist.filter(|artist| !artist.is_empty()),
-                files,
-            })
-            .await
+                total_bytes: total as u64,
+                ..Default::default()
+            };
+            let chunks = AlbumChunks {
+                files: files.into_iter(),
+                content: Vec::new().into_iter(),
+            };
+            let stream = futures_util::stream::iter(std::iter::once(header).chain(chunks));
+            link.kopuz_client()
+                .upload_album(tonic::Request::new(stream))
+                .await
+                .map_err(Failure::from)?;
+            Ok(())
         }
         None => {
-            for file in files {
-                api.upload_track(api::TrackUpload {
-                    source_id: request.source_id.clone(),
-                    filename: file.filename,
-                    content: file.content,
-                    album: request.album.clone(),
-                })
-                .await
-                .map_err(|error| Failure::invalid(error.to_string()))?;
+            for path in &request.files {
+                let content = read_upload(path, api::MAX_MUSIC_UPLOAD_BYTES, false).await?;
+                let filename = std::path::Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                upload_single_track(
+                    link,
+                    request.source_id.clone(),
+                    filename,
+                    content,
+                    request.album.clone(),
+                )
+                .await?;
             }
             Ok(())
         }
-    };
-    sent.map_err(|error| Failure::invalid(error.to_string()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{inspect_upload, read, read_upload};
+    use super::{
+        ByteRange, CoverFlightMap, FlightGuard, inspect_upload, is_loopback_host,
+        is_loopback_origin, parse_range, range_last, read, read_upload,
+    };
+    use std::collections::HashMap;
+    use std::sync::Mutex;
     use tokio::io::{AsyncWriteExt as _, BufReader};
     use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::broadcast;
+
+    async fn read_raw(raw: &'static [u8]) -> Result<Option<super::Request>, super::ReadError> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let writer = tokio::spawn(async move {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            let _ = client.write_all(raw).await;
+            let _ = client.shutdown().await;
+        });
+        let (server, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(server);
+        let result = read(&mut reader).await;
+        let _ = writer.await;
+        result
+    }
 
     #[tokio::test]
     async fn rejects_oversized_unterminated_header_line() {
@@ -632,6 +1265,94 @@ mod tests {
         let mut reader = BufReader::new(server);
         assert!(read(&mut reader).await.is_err());
         writer.abort();
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_framing_and_honors_connection_close() {
+        assert!(
+            read_raw(b"POST /t/call/Ping HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .is_err()
+        );
+        assert!(
+            read_raw(b"POST /t/call/Ping HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: abc\r\n\r\n")
+                .await
+                .is_err()
+        );
+        assert!(
+            read_raw(b"POST /t/call/Ping HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+                .await
+                .is_err()
+        );
+        assert!(
+            read_raw(
+                b"POST /t/upload HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2\r\n\r\n{}"
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            read_raw(b"POST /t/upload HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .is_err()
+        );
+        let req =
+            read_raw(b"GET /t/art HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(req.close);
+        assert_eq!(req.method, "GET");
+    }
+
+    #[test]
+    fn parses_ranges_and_saturates_near_u64_max() {
+        assert_eq!(
+            parse_range("bytes=0-1023"),
+            Ok(ByteRange::From {
+                start: 0,
+                end: Some(1023)
+            })
+        );
+        assert_eq!(
+            parse_range("bytes=500-"),
+            Ok(ByteRange::From {
+                start: 500,
+                end: None
+            })
+        );
+        assert_eq!(parse_range("bytes=-512"), Ok(ByteRange::Suffix(512)));
+        assert!(parse_range("bytes=10-5").is_err());
+        assert!(parse_range("bytes=-0").is_err());
+        assert!(parse_range("items=0-10").is_err());
+        assert_eq!(range_last(u64::MAX, 10), u64::MAX);
+        assert_eq!(range_last(0, 10), 9);
+    }
+
+    #[test]
+    fn validates_loopback_hosts_and_origins() {
+        assert!(is_loopback_host("127.0.0.1"));
+        assert!(is_loopback_host("127.0.0.1:12345"));
+        assert!(is_loopback_host("localhost:8080"));
+        assert!(is_loopback_host("[::1]:8080"));
+        assert!(!is_loopback_host("example.com"));
+        assert!(!is_loopback_host("127.0.0.1.evil.com"));
+        assert!(is_loopback_origin("http://127.0.0.1:9999"));
+        assert!(is_loopback_origin("http://localhost:9999"));
+        assert!(!is_loopback_origin("https://evil.example"));
+    }
+
+    #[tokio::test]
+    async fn flight_guard_cleans_up_in_flight_on_drop() {
+        let flights: CoverFlightMap = Mutex::new(HashMap::new());
+        let (tx, mut rx) = broadcast::channel(1);
+        flights.lock().unwrap().insert("k".to_owned(), tx.clone());
+        {
+            let _guard = FlightGuard::new(&flights, "k".to_owned(), tx);
+        }
+        assert!(!flights.lock().unwrap().contains_key("k"));
+        let msg = rx.recv().await.unwrap();
+        assert!(msg.is_err());
     }
 
     #[tokio::test]
@@ -653,6 +1374,26 @@ mod tests {
                 .map_err(|error| error.message)?,
             expected
         );
+        assert!(read_upload("src", 1024, false).await.is_err());
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_upload_rejects_fifo_without_hanging() {
+        let temp = tempfile::tempdir().unwrap();
+        let fifo = temp.path().join("pipe.audio");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if !status.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let path = fifo.to_string_lossy().into_owned();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            read_upload(&path, 1024, false),
+        )
+        .await
+        .expect("read_upload must not hang on FIFO");
+        assert!(result.is_err());
     }
 }

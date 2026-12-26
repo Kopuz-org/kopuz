@@ -317,7 +317,7 @@ TestCase {
             roles: { surfaceContainerHigh: "#333355", tertiary: "#ffdddd" } })
         Daemon.paletteRead(first, "file.json", colors, "")
         compare(Theme.surface, Qt.color("#182635"))
-        compare(Theme.m3onSurface, Qt.color("white"))
+        compare(Theme.m3onSurface, Qt.color(Palettes.named["default"].text))
         verify(Theme.surfaceContainerHigh !== Qt.color("#333355"))
         Theme.forced = "material"
         compare(Theme.surfaceContainerHigh, Qt.color("#333355"))
@@ -372,5 +372,24 @@ TestCase {
         verify(Theme.followsCover)
         UiPrefs.set("accent", "off")
         verify(!Theme.followsCover)
+    }
+
+    function test_default_palette_hierarchy_and_reduced_spectrum() {
+        compare(Palettes.named["default"].bg, "#111113")
+        compare(Palettes.named["default"].raised, "#18181b")
+        compare(Palettes.named["default"].surface, "#52525b")
+        compare(Palettes.named["default"].text, "#f4f4f5")
+        compare(Palettes.named["default"]["text-muted"], "#a1a1aa")
+        compare(Palettes.named["amoled"].bg, "#000000")
+        compare(UiPrefs.defaults.backdrop, "solid")
+        Theme.forced = "kopuz"
+        compare(Theme.playerHeight, 84)
+        const scheme = Theme.kopuzScheme(Palettes.named["default"])
+        verify(Qt.color(scheme.surfaceContainer).hslLightness > Qt.color(scheme.surfaceContainerLow).hslLightness)
+        verify(Qt.color(scheme.surfaceContainerHigh).hslLightness > Qt.color(scheme.surfaceContainer).hslLightness)
+        UiPrefs.set("motion", "full")
+        compare(Spectrum.fps, 45)
+        UiPrefs.set("motion", "reduced")
+        compare(Spectrum.fps, 24)
     }
 }

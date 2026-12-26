@@ -21,7 +21,7 @@ Rectangle {
 
         IconButton {
             objectName: "toggleRail"
-            icon: "menu"
+            icon: UiPrefs.values.railExpanded ? "menu_open" : "menu"
             disabled: UiPrefs.locked("railExpanded")
             toggle: !bar.integrated
             checked: UiPrefs.values.railExpanded

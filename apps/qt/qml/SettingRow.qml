@@ -10,6 +10,7 @@ Item {
     property string setting
     property string lockKey: setting
     property bool disabled: false
+    property bool selected: false
     default property alias control: end.data
 
     readonly property string lock: (lockKey && Store.lockFor(lockKey)) || UiPrefs.lockFor(preferenceLock)
@@ -35,17 +36,47 @@ Item {
     HoverHandler { id: hover }
     Rectangle {
         anchors.fill: parent
-        readonly property real outer: Theme.rounding.large
-        readonly property real inner: 4
+        readonly property real outer: Theme.corner(22)
+        readonly property real inner: Theme.corner(4)
+        readonly property real pressedRadius: Theme.corner(12)
         radius: Theme.material ? inner : Theme.rounding.normal
-        topLeftRadius: Theme.material ? (row.firstRow ? outer : inner) : radius
+        topLeftRadius: !Theme.material ? radius : rowState.pressed ? pressedRadius : (row.firstRow || row.selected) ? outer : inner
         topRightRadius: topLeftRadius
-        bottomLeftRadius: Theme.material ? (row.lastRow ? outer : inner) : radius
+        bottomLeftRadius: !Theme.material ? radius : rowState.pressed ? pressedRadius : (row.lastRow || row.selected) ? outer : inner
         bottomRightRadius: bottomLeftRadius
         color: Theme.material
-            ? (hover.hovered ? Theme.surfaceContainer : Theme.surfaceContainerLow)
+            ? (row.selected ? Theme.secondaryContainer : Theme.surfaceContainer)
             : Theme.alpha(Theme.m3onSurface, hover.hovered ? 0.07 : row.striped ? 0.026 : 0)
-        Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+        Behavior on topLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on bottomLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        StateLayer {
+            id: rowState
+            visible: Theme.material
+            focusable: false
+            disabled: row.inactive
+            cursorShape: Qt.ArrowCursor
+            label: row.title
+            color: row.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+        }
     }
     GridLayout {
         id: layout

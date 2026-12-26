@@ -213,7 +213,13 @@ Item {
                     source: modelData.page
                     enabled: current && !(page.compact && page.query)
                     opacity: enabled ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Theme.anim.effects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.effects
+                        }
+                    }
                 }
             }
             Loader {
@@ -246,7 +252,7 @@ Item {
             }
             Keys.onReturnPressed: if (currentItem) page.choose(currentItem.modelData)
             Keys.onEnterPressed: if (currentItem) page.choose(currentItem.modelData)
-            spacing: 3
+            spacing: Theme.material ? 2 : 3
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
             Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surface }
@@ -258,42 +264,73 @@ Item {
                 color: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.larger
             }
-            delegate: Controls.ItemDelegate {
+            delegate: Item {
                 id: entry
-                focusPolicy: Qt.NoFocus
+                readonly property alias background: bg
                 readonly property bool cursor: list.activeFocus && index === list.currentIndex
                 required property var modelData
                 required property int index
                 readonly property bool selected: !page.query && page.category === modelData.section.id
                 readonly property bool head: index === 0 || (!page.query && !!modelData.section.first)
                 readonly property bool tail: index === list.count - 1 || (!page.query && !!page.categories[index + 1]?.first)
+                readonly property real topInset: head && index > 0 ? 6 : 0
+                signal clicked()
+                onClicked: page.choose(modelData)
                 width: list.width - 8
                 height: page.query ? 64 : Math.max(46, Math.min(54, (list.height - 28) / page.categories.length))
-                topInset: head && index > 0 ? 6 : 0
-                leftPadding: 16
-                rightPadding: 12
-                topPadding: topInset
-                bottomPadding: 0
+                Accessible.role: Accessible.ListItem
                 Accessible.name: modelData.label
-                onClicked: page.choose(modelData)
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                background: Rectangle {
-                    readonly property real outer: Theme.kopuz ? Theme.rounding.normal : entry.down ? 12 : 22
-                    // Qt 6.8 software rendering checks only radius when culling the surface behind this row.
-                    radius: Theme.kopuz ? Theme.rounding.normal : 5
-                    topLeftRadius: entry.head || entry.selected ? outer : radius
+
+                Rectangle {
+                    id: bg
+                    anchors.fill: parent
+                    anchors.topMargin: entry.topInset
+                    readonly property real outer: Theme.kopuz ? Theme.rounding.normal : Theme.corner(22)
+                    readonly property real inner: Theme.kopuz ? Theme.rounding.normal : Theme.corner(4)
+                    readonly property real pressedRadius: Theme.corner(12)
+                    radius: inner
+                    topLeftRadius: Theme.kopuz ? radius : railState.pressed ? pressedRadius : (entry.head || entry.selected) ? outer : inner
                     topRightRadius: topLeftRadius
-                    bottomLeftRadius: entry.tail || entry.selected ? outer : radius
+                    bottomLeftRadius: Theme.kopuz ? radius : railState.pressed ? pressedRadius : (entry.tail || entry.selected) ? outer : inner
                     bottomRightRadius: bottomLeftRadius
                     border.width: Desktop.keyboardNavigation && entry.cursor ? Theme.unit / 2 : 0
                     border.color: Theme.primaryIndicator
-                    color: entry.selected ? Theme.secondaryContainer : entry.hovered || entry.cursor
-                        ? Theme.surfaceContainerHighest : Theme.surfaceContainerLow
-                    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
-                    Behavior on topLeftRadius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
-                    Behavior on bottomLeftRadius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+                    color: entry.selected ? Theme.secondaryContainer
+                        : Theme.material ? (entry.cursor ? Theme.surfaceContainerHigh : Theme.surfaceContainer)
+                        : (railState.containsMouse || entry.cursor ? Theme.surfaceContainerHighest : Theme.surfaceContainerLow)
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Theme.anim.effects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.effects
+                        }
+                    }
+                    Behavior on topLeftRadius {
+                        NumberAnimation {
+                            duration: Theme.anim.fastSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastSpatial
+                        }
+                    }
+                    Behavior on bottomLeftRadius {
+                        NumberAnimation {
+                            duration: Theme.anim.fastSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastSpatial
+                        }
+                    }
+                    StateLayer {
+                        id: railState
+                        focusable: false
+                        label: entry.modelData.label
+                        color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                        onActivated: entry.clicked()
+                    }
                 }
-                contentItem: RowLayout {
+                RowLayout {
+                    anchors.fill: bg
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 12
                     spacing: 12
                     Icon {
                         name: entry.modelData.section.icon

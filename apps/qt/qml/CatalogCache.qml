@@ -4,7 +4,16 @@ import Kopuz
 
 QtObject {
     id: cache
-    readonly property string source: Store.activeSource?.id || ""
+    readonly property string source: {
+        const active = Store.activeSource
+        if (!active) return ""
+        return JSON.stringify([
+            active.id || "",
+            !!active.authenticated,
+            active.state === "SOURCE_STATE_AUTH_EXPIRED",
+            active.detail || ""
+        ])
+    }
     property var pages: new Map()
     property var pending: new Map()
     onSourceChanged: clear()

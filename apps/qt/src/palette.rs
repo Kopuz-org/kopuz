@@ -1,16 +1,33 @@
+use std::io::{Cursor, Read as _};
+
 use material_colors::color::Argb;
 use material_colors::dynamic_color::Variant;
 use material_colors::hct::Hct;
 use material_colors::image::{FilterType, Image, ImageReader};
 use material_colors::theme::ThemeBuilder;
 
+const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
+const MAX_IMAGE_DIM: u32 = 8192;
+const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
+
 pub fn from_image(bytes: &[u8]) -> Option<String> {
     Some(schemes(image_seed(bytes)?, Variant::Content))
 }
 
 fn image_seed(bytes: &[u8]) -> Option<Argb> {
-    // material-colors 0.4 unwraps decode errors in its reader.
-    let decoded = image::load_from_memory(bytes)
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
         .inspect_err(|error| tracing::debug!(%error, "a cover did not decode"))
         .ok()?;
     let mut image = Image::new(decoded.into_rgba8());
@@ -19,7 +36,22 @@ fn image_seed(bytes: &[u8]) -> Option<Argb> {
 }
 
 pub fn file_seed(path: &str) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES as u64 {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let info = file.metadata().ok()?;
+    if !info.is_file() || info.len() > MAX_IMAGE_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity((info.len() as usize).min(1024 * 1024));
+    file.take(MAX_IMAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
     Some(image_seed(&bytes)?.to_hex_with_pound())
 }
 
@@ -142,5 +174,12 @@ mod tests {
                     .is_some_and(|s| s.starts_with('#') && s.len() == 7)
             }));
         }
+    }
+
+    #[test]
+    fn rejects_empty_and_oversized_images() {
+        assert!(image_seed(&[]).is_none());
+        let oversized = vec![0u8; MAX_IMAGE_BYTES + 1];
+        assert!(image_seed(&oversized).is_none());
     }
 }

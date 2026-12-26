@@ -2,6 +2,8 @@
 //! `available` stays false and QML hides everything built on it.
 
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use cxx_qt::{CxxQtThread, Threading as _};
 use cxx_qt_lib::QString;
@@ -125,61 +127,161 @@ fn first_color(option: &serde_json::Value) -> Option<String> {
 
 impl cxx_qt::Initialize for qobject::Hyprland {
     fn initialize(self: Pin<&mut Self>) {
-        let Some(options) = Options::read() else {
+        if !ipc::has_env() {
             return;
-        };
+        }
         let thread = self.qt_thread();
-        options.apply(self);
         let spawned = std::thread::Builder::new()
             .name("hyprland-events".into())
-            .spawn(move || ipc::follow(|event| on_event(&thread, event)));
+            .spawn(move || follow_hyprland(thread));
         if let Err(error) = spawned {
             tracing::warn!(%error, "could not follow Hyprland's events");
         }
     }
 }
 
+fn follow_hyprland(thread: CxxQtThread<qobject::Hyprland>) {
+    const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+    const MAX_BACKOFF: Duration = Duration::from_secs(10);
+    let mut backoff = INITIAL_BACKOFF;
+    loop {
+        if let Some(options) = Options::read() {
+            if thread
+                .queue(move |hyprland| options.apply(hyprland))
+                .is_err()
+            {
+                return;
+            }
+            reapply_overlay();
+        } else if thread.queue(|_| {}).is_err() {
+            return;
+        }
+        match ipc::follow(|event| on_event(&thread, event)) {
+            ipc::FollowOutcome::Stopped => return,
+            ipc::FollowOutcome::Disconnected => {
+                backoff = INITIAL_BACKOFF;
+                std::thread::sleep(backoff);
+            }
+            ipc::FollowOutcome::Unavailable => {
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
+        }
+        if thread.queue(|_| {}).is_err() {
+            return;
+        }
+    }
+}
+
 const OVERLAY_RULE: &str = "kopuz-lyrics-overlay";
 
-/// The rule `placeOverlay` last set. A config reload drops rules added at
-/// runtime, so it is set again after each one.
-static OVERLAY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static OVERLAY_WORKER: std::sync::Mutex<Option<std::sync::mpsc::Sender<OverlayCommand>>> =
+    std::sync::Mutex::new(None);
+
+enum OverlayCommand {
+    Place {
+        rule: String,
+        reply: std::sync::mpsc::SyncSender<bool>,
+    },
+    Drop,
+    Reapply,
+}
+
+fn drop_overlay_rule() -> String {
+    format!(
+        "hl.window_rule({{ name = {}, enabled = false }})",
+        lua_string(OVERLAY_RULE)
+    )
+}
+
+fn run_overlay_loop(
+    rx: std::sync::mpsc::Receiver<OverlayCommand>,
+    mut exec: impl FnMut(&str) -> bool,
+) {
+    let mut current: Option<String> = None;
+    for command in rx {
+        match command {
+            OverlayCommand::Place { rule, reply } => {
+                current = Some(rule.clone());
+                let placed = exec(&rule);
+                let _ = reply.send(placed);
+            }
+            OverlayCommand::Drop => {
+                current = None;
+                exec(&drop_overlay_rule());
+            }
+            OverlayCommand::Reapply => {
+                if let Some(rule) = current.as_deref() {
+                    exec(rule);
+                }
+            }
+        }
+    }
+}
+
+fn overlay_worker() -> Option<std::sync::mpsc::Sender<OverlayCommand>> {
+    let mut slot = OVERLAY_WORKER.lock().ok()?;
+    if let Some(existing) = slot.as_ref() {
+        return Some(existing.clone());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    match std::thread::Builder::new()
+        .name("hyprland-overlay".into())
+        .spawn(move || run_overlay_loop(rx, eval))
+    {
+        Ok(_) => {
+            *slot = Some(tx.clone());
+            Some(tx)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not start Hyprland overlay worker");
+            None
+        }
+    }
+}
+
+fn reapply_overlay() {
+    if let Ok(slot) = OVERLAY_WORKER.lock()
+        && let Some(tx) = slot.as_ref()
+    {
+        let _ = tx.send(OverlayCommand::Reapply);
+    }
+}
 
 impl qobject::Hyprland {
     fn place_overlay(&self, title: &QString, edge: &QString, margin: i32) -> bool {
-        let rule = overlay_rule(&title.to_string(), &edge.to_string(), margin);
-        let placed = eval(&rule);
-        if let Ok(mut overlay) = OVERLAY.lock() {
-            *overlay = Some(rule);
+        if !ipc::has_env() {
+            return false;
         }
-        placed
+        let rule = overlay_rule(&title.to_string(), &edge.to_string(), margin);
+        let Some(tx) = overlay_worker() else {
+            return false;
+        };
+        let (reply, receiver) = std::sync::mpsc::sync_channel(1);
+        if tx.send(OverlayCommand::Place { rule, reply }).is_err() {
+            return false;
+        }
+        receiver
+            .recv_timeout(Duration::from_millis(50))
+            .unwrap_or(false)
     }
 
     fn drop_overlay(&self) {
-        if let Ok(mut overlay) = OVERLAY.lock() {
-            *overlay = None;
+        if !ipc::has_env() {
+            return;
         }
-        let rule = format!(
-            "hl.window_rule({{ name = {}, enabled = false }})",
-            lua_string(OVERLAY_RULE)
-        );
-        if let Some(link) = crate::link::link() {
-            link.runtime.spawn_blocking(move || {
-                eval(&rule);
-            });
-        } else {
-            eval(&rule);
+        if let Some(tx) = overlay_worker() {
+            let _ = tx.send(OverlayCommand::Drop);
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-/// Stops the shortcuts bound last, which then closes their portal session.
-static SHORTCUTS: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>> =
+static SHORTCUTS: std::sync::Mutex<Option<tokio::sync::watch::Sender<Vec<NewShortcut>>>> =
     std::sync::Mutex::new(None);
 
 #[cfg(target_os = "linux")]
-#[derive(serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
 struct NewShortcut {
     id: String,
     description: String,
@@ -195,23 +297,23 @@ impl qobject::Hyprland {
         let Ok(mut current) = SHORTCUTS.lock() else {
             return;
         };
-        if let Some(stop) = current.take() {
-            let _ = stop.send(());
+        if let Some(tx) = current.as_ref()
+            && !tx.is_closed()
+        {
+            tx.send_replace(list);
+            return;
+        }
+        *current = None;
+        if list.is_empty() {
+            return;
         }
         let Some(link) = crate::link::link() else {
             return;
         };
-        if list.is_empty() {
-            return;
-        }
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        *current = Some(stop);
+        let (tx, rx) = tokio::sync::watch::channel(list);
+        *current = Some(tx);
         let thread = self.qt_thread();
-        link.runtime.spawn(async move {
-            if let Err(error) = portal::bind(list, stopped, thread).await {
-                tracing::warn!(%error, "could not bind global shortcuts");
-            }
-        });
+        link.runtime.spawn(portal::manage(rx, thread));
     }
 
     fn shortcut_app(&self) -> QString {
@@ -229,17 +331,12 @@ impl qobject::Hyprland {
             .filter(|(_, value)| is_hex(value))
             .map(|(role, value)| (snake(&role), value.to_ascii_lowercase()))
             .collect();
-        if let Some(link) = crate::link::link() {
-            link.runtime.spawn_blocking(move || {
-                if let Err(error) = write_colors(&dir, &colors) {
-                    tracing::warn!(%error, "could not export colors");
-                }
-            });
-            return QString::default();
-        }
         match write_colors(&dir, &colors) {
             Ok(()) => QString::default(),
-            Err(error) => QString::from(error.to_string()),
+            Err(error) => {
+                tracing::warn!(%error, "could not export colors");
+                QString::from(error.to_string())
+            }
         }
     }
 
@@ -279,6 +376,9 @@ fn snake(role: &str) -> String {
 /// older Hyprland configs) and Lua (Hyprland's own). Each file is replaced whole,
 /// so a tool watching it never reads half of one.
 fn write_colors(dir: &std::path::Path, colors: &[(String, String)]) -> std::io::Result<()> {
+    static EXPORT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let _guard = EXPORT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(dir)?;
     let json: serde_json::Map<String, serde_json::Value> = colors
         .iter()
@@ -317,55 +417,168 @@ fn write_colors(dir: &std::path::Path, colors: &[(String, String)]) -> std::io::
     ];
     for (name, text) in files {
         let path = dir.join(name);
-        let partial = dir.join(format!(".{name}.partial"));
-        std::fs::write(&partial, text)?;
-        std::fs::rename(&partial, &path)?;
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let partial = dir.join(format!(".{name}.{}.{seq}.partial", std::process::id()));
+        if let Err(error) = std::fs::write(&partial, text) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error);
+        }
+        if let Err(error) = std::fs::rename(&partial, &path) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error);
+        }
     }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 mod portal {
+    use std::time::Duration;
+
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use cxx_qt::CxxQtThread;
     use cxx_qt_lib::QString;
     use futures_util::StreamExt as _;
+    use tokio::sync::watch;
 
-    pub async fn bind(
-        list: Vec<super::NewShortcut>,
-        mut stopped: tokio::sync::oneshot::Receiver<()>,
+    enum SessionEnd {
+        Rebind,
+        Disconnected,
+        Shutdown,
+    }
+
+    pub async fn manage(
+        mut desired: watch::Receiver<Vec<super::NewShortcut>>,
         thread: CxxQtThread<super::qobject::Hyprland>,
-    ) -> ashpd::Result<()> {
-        // Outside a sandbox the portal only knows the app by the id registered here;
-        // Hyprland lists the shortcuts under it. A second registration is refused, which is fine.
-        if let Ok(app) = ashpd::AppID::try_from(super::app_id().as_str())
-            && let Err(error) = ashpd::register_host_app(app).await
-        {
-            tracing::debug!(%error, "the portal did not register the app id");
+    ) {
+        const INITIAL_BACKOFF: Duration = Duration::from_secs(2);
+        const MAX_BACKOFF: Duration = Duration::from_secs(30);
+        let mut backoff = INITIAL_BACKOFF;
+        loop {
+            let list = desired.borrow_and_update().clone();
+            if list.is_empty() {
+                if desired.changed().await.is_err() {
+                    return;
+                }
+                backoff = INITIAL_BACKOFF;
+                continue;
+            }
+            match bind_once(&list, &mut desired, &thread).await {
+                Ok(SessionEnd::Shutdown) => return,
+                Ok(SessionEnd::Rebind) => {
+                    backoff = INITIAL_BACKOFF;
+                }
+                Ok(SessionEnd::Disconnected) => {
+                    backoff = INITIAL_BACKOFF;
+                    tokio::select! {
+                        changed = desired.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                        }
+                        () = tokio::time::sleep(backoff) => {}
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not bind global shortcuts");
+                    tokio::select! {
+                        changed = desired.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                            backoff = INITIAL_BACKOFF;
+                        }
+                        () = tokio::time::sleep(backoff) => {
+                            backoff = (backoff * 2).min(MAX_BACKOFF);
+                        }
+                    }
+                }
+            }
         }
-        let portal = GlobalShortcuts::new().await?;
-        let session = portal.create_session(Default::default()).await?;
+    }
+
+    async fn bind_once(
+        list: &[super::NewShortcut],
+        desired: &mut watch::Receiver<Vec<super::NewShortcut>>,
+        thread: &CxxQtThread<super::qobject::Hyprland>,
+    ) -> ashpd::Result<SessionEnd> {
+        if let Ok(app) = ashpd::AppID::try_from(super::app_id().as_str()) {
+            let reg = tokio::select! {
+                biased;
+                changed = desired.changed() => {
+                    return Ok(if changed.is_ok() { SessionEnd::Rebind } else { SessionEnd::Shutdown });
+                }
+                res = ashpd::register_host_app(app) => res,
+            };
+            if let Err(error) = reg {
+                tracing::debug!(%error, "the portal did not register the app id");
+            }
+        }
+        let portal = tokio::select! {
+            biased;
+            changed = desired.changed() => {
+                return Ok(if changed.is_ok() { SessionEnd::Rebind } else { SessionEnd::Shutdown });
+            }
+            res = GlobalShortcuts::new() => res?,
+        };
+        let session = tokio::select! {
+            biased;
+            changed = desired.changed() => {
+                return Ok(if changed.is_ok() { SessionEnd::Rebind } else { SessionEnd::Shutdown });
+            }
+            res = portal.create_session(Default::default()) => res?,
+        };
         let shortcuts: Vec<NewShortcut> = list
             .iter()
             .map(|entry| NewShortcut::new(entry.id.as_str(), entry.description.as_str()))
             .collect();
-        portal
-            .bind_shortcuts(&session, &shortcuts, None, Default::default())
-            .await?
-            .response()?;
-        let mut activated = portal.receive_activated().await?;
+        let bind_res = tokio::select! {
+            biased;
+            changed = desired.changed() => {
+                let _ = session.close().await;
+                return Ok(if changed.is_ok() { SessionEnd::Rebind } else { SessionEnd::Shutdown });
+            }
+            res = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => res,
+        };
+        if let Err(error) = bind_res.and_then(|req| req.response()) {
+            let _ = session.close().await;
+            return Err(error);
+        }
+        let mut activated = match tokio::select! {
+            biased;
+            changed = desired.changed() => {
+                let _ = session.close().await;
+                return Ok(if changed.is_ok() { SessionEnd::Rebind } else { SessionEnd::Shutdown });
+            }
+            res = portal.receive_activated() => res,
+        } {
+            Ok(stream) => stream,
+            Err(error) => {
+                let _ = session.close().await;
+                return Err(error);
+            }
+        };
         loop {
             tokio::select! {
-                _ = &mut stopped => break,
+                biased;
+                changed = desired.changed() => {
+                    let _ = session.close().await;
+                    return Ok(if changed.is_ok() { SessionEnd::Rebind } else { SessionEnd::Shutdown });
+                }
                 event = activated.next() => {
-                    let Some(event) = event else { break };
+                    let Some(event) = event else {
+                        let _ = session.close().await;
+                        return Ok(SessionEnd::Disconnected);
+                    };
                     tracing::debug!(id = event.shortcut_id(), "global shortcut");
                     let id = QString::from(event.shortcut_id());
-                    super::queue(&thread, move |hyprland| hyprland.shortcut(id));
+                    if thread.queue(move |hyprland| hyprland.shortcut(id)).is_err() {
+                        let _ = session.close().await;
+                        return Ok(SessionEnd::Shutdown);
+                    }
                 }
             }
         }
-        session.close().await
     }
 }
 
@@ -427,36 +640,25 @@ fn exact(text: &str) -> String {
     out
 }
 
-fn on_event(thread: &CxxQtThread<qobject::Hyprland>, event: &str) {
+fn on_event(thread: &CxxQtThread<qobject::Hyprland>, event: &str) -> bool {
     if event == "configreloaded" {
-        reloaded(thread);
+        return reloaded(thread);
     }
+    true
 }
 
-fn queue(
-    thread: &CxxQtThread<qobject::Hyprland>,
-    update: impl FnOnce(Pin<&mut qobject::Hyprland>) + Send + 'static,
-) {
-    if thread.queue(update).is_err() {
-        tracing::debug!("the Hyprland object is gone");
-    }
-}
-
-// Its own id beside the GPUI app's moe.kopuz.kopuz, so both can be installed: the desktop file,
-// the Wayland app id and the owner of its portal shortcuts.
 fn app_id() -> String {
     format!("{}.qt", config::flavor::Flavor::current().app_id())
 }
 
-fn reloaded(thread: &CxxQtThread<qobject::Hyprland>) {
-    let overlay = OVERLAY.lock().ok().and_then(|overlay| overlay.clone());
-    if let Some(rule) = overlay {
-        eval(&rule);
-    }
+fn reloaded(thread: &CxxQtThread<qobject::Hyprland>) -> bool {
+    reapply_overlay();
     let Some(options) = Options::read() else {
-        return;
+        return thread.queue(|_| {}).is_ok();
     };
-    queue(thread, move |hyprland| options.apply(hyprland));
+    thread
+        .queue(move |hyprland| options.apply(hyprland))
+        .is_ok()
 }
 
 #[cfg(unix)]
@@ -465,6 +667,12 @@ mod ipc {
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
     use std::time::Duration;
+
+    pub enum FollowOutcome {
+        Unavailable,
+        Disconnected,
+        Stopped,
+    }
 
     fn socket(name: &str) -> Option<PathBuf> {
         let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
@@ -477,10 +685,16 @@ mod ipc {
         )
     }
 
-    /// One request on the command socket; Hyprland answers and closes it.
+    pub fn has_env() -> bool {
+        socket(".socket.sock").is_some()
+    }
+
     pub fn request(command: &str) -> Option<String> {
         let mut stream = UnixStream::connect(socket(".socket.sock")?).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+        stream
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .ok()?;
         stream.write_all(command.as_bytes()).ok()?;
         let mut answer = String::new();
         stream.read_to_string(&mut answer).ok()?;
@@ -491,26 +705,40 @@ mod ipc {
         serde_json::from_str(&request(&format!("j/getoption {name}"))?).ok()
     }
 
-    /// Calls `event` with each event's name until Hyprland closes the socket.
-    pub fn follow(mut event: impl FnMut(&str)) {
+    pub fn follow(mut event: impl FnMut(&str) -> bool) -> FollowOutcome {
         let Some(stream) = socket(".socket2.sock").and_then(|path| UnixStream::connect(path).ok())
         else {
-            return;
+            return FollowOutcome::Unavailable;
         };
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else {
-                return;
+                return FollowOutcome::Disconnected;
             };
-            event(
+            let keep_going = event(
                 line.split_once(">>")
                     .map_or(line.as_str(), |(name, _)| name),
             );
+            if !keep_going {
+                return FollowOutcome::Stopped;
+            }
         }
+        FollowOutcome::Disconnected
     }
 }
 
 #[cfg(not(unix))]
 mod ipc {
+    #[allow(dead_code)]
+    pub enum FollowOutcome {
+        Unavailable,
+        Disconnected,
+        Stopped,
+    }
+
+    pub fn has_env() -> bool {
+        false
+    }
+
     pub fn request(_command: &str) -> Option<String> {
         None
     }
@@ -519,7 +747,9 @@ mod ipc {
         None
     }
 
-    pub fn follow(_event: impl FnMut(&str)) {}
+    pub fn follow(_event: impl FnMut(&str) -> bool) -> FollowOutcome {
+        FollowOutcome::Stopped
+    }
 }
 
 #[cfg(test)]
@@ -569,9 +799,10 @@ mod tests {
 
     #[test]
     fn every_format_holds_each_color() {
-        let dir = std::env::temp_dir().join(format!("kopuz-colors-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let colors = [("primary".to_owned(), "#3daee9".to_owned())];
-        write_colors(&dir, &colors).expect("written");
+        write_colors(dir, &colors).expect("written");
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect(name);
         assert!(read("colors.json").contains(r##""primary": "#3daee9""##));
         assert_eq!(read("colors.css"), "@define-color kopuz_primary #3daee9;\n");
@@ -580,6 +811,58 @@ mod tests {
             read("hyprland.lua"),
             "return {\n  primary = \"rgb(3daee9)\",\n}\n"
         );
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_color_exports_do_not_race_on_temp_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().to_path_buf();
+        let handles: Vec<_> = (0..4)
+            .map(|idx| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    let colors = [("primary".to_owned(), format!("#{idx:06x}"))];
+                    for _ in 0..8 {
+                        write_colors(&dir, &colors).expect("concurrent write");
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert!(dir.join("colors.json").is_file());
+    }
+
+    #[test]
+    fn overlay_commands_execute_strictly_in_fifo_order() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (reply1, recv1) = std::sync::mpsc::sync_channel(1);
+        let (reply2, recv2) = std::sync::mpsc::sync_channel(1);
+        tx.send(super::OverlayCommand::Place {
+            rule: "first".into(),
+            reply: reply1,
+        })
+        .unwrap();
+        tx.send(super::OverlayCommand::Drop).unwrap();
+        tx.send(super::OverlayCommand::Place {
+            rule: "second".into(),
+            reply: reply2,
+        })
+        .unwrap();
+        tx.send(super::OverlayCommand::Reapply).unwrap();
+        drop(tx);
+        let mut seen = Vec::new();
+        super::run_overlay_loop(rx, |rule| {
+            seen.push(rule.to_owned());
+            true
+        });
+        assert!(recv1.recv().unwrap());
+        assert!(recv2.recv().unwrap());
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[0], "first");
+        assert!(seen[1].contains("enabled = false"));
+        assert_eq!(seen[2], "second");
+        assert_eq!(seen[3], "second");
     }
 }

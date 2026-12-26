@@ -12,12 +12,12 @@ Rectangle {
     opacity: enabled ? 1 : 0.38
     radius: Theme.corner(Math.max(0, height / 2))
     color: "transparent"
-    border.width: 1
+    border.width: Theme.material ? 0 : 1
     border.color: Theme.outline
 
     RowLayout {
         anchors.fill: parent
-        spacing: 0
+        spacing: Theme.material ? 2 : 0
         Repeater {
             id: segments
             model: group.options
@@ -31,20 +31,44 @@ Rectangle {
                 Layout.fillHeight: true
 
                 Rectangle {
+                    id: bg
                     objectName: "segmentBackground." + segment.index
                     anchors.fill: parent
-                    anchors.margins: 1
-                    color: segment.selected ? Theme.secondaryContainer : "transparent"
-                    radius: Math.max(0, group.radius - 1)
+                    anchors.margins: Theme.material ? 0 : 1
+                    color: segment.selected ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainerHigh : "transparent"
+                    radius: Math.max(0, Theme.material ? group.radius : group.radius - 1)
                     readonly property int position: LayoutMirroring.enabled ? group.options.length - 1 - segment.index : segment.index
-                    topLeftRadius: position === 0 ? radius : 0
+                    readonly property real inner: !Theme.material ? 0 : target.pressed ? Math.min(4, radius) : segment.selected ? radius : Math.min(8, radius)
+                    readonly property real outer: Theme.material && target.pressed ? Math.min(12, radius) : radius
+                    topLeftRadius: position === 0 ? outer : inner
                     bottomLeftRadius: topLeftRadius
-                    topRightRadius: position === group.options.length - 1 ? radius : 0
+                    topRightRadius: position === group.options.length - 1 ? outer : inner
                     bottomRightRadius: topRightRadius
-                    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Theme.anim.effects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.effects
+                        }
+                    }
+                    Behavior on topLeftRadius {
+                        NumberAnimation {
+                            duration: Theme.anim.fastSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastSpatial
+                        }
+                    }
+                    Behavior on topRightRadius {
+                        NumberAnimation {
+                            duration: Theme.anim.fastSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastSpatial
+                        }
+                    }
                     StateLayer {
                         id: target
                         label: segment.modelData.label
+                        color: segment.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                         focusable: segment.selected || (!segment.index && !group.options.some(item => item.value === group.value))
                         Accessible.checked: segment.selected
                         Keys.onShortcutOverride: event => event.accepted = isPress(event) || Nav.boundary(event)
@@ -67,7 +91,7 @@ Rectangle {
                     }
                 }
                 Rectangle {
-                    visible: segment.index > 0
+                    visible: !Theme.material && segment.index > 0
                     anchors.left: parent.left
                     width: 1
                     height: parent.height

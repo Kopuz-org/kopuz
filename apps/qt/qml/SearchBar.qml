@@ -11,13 +11,35 @@ Rectangle {
 
     function focusInput() { input.forceActiveFocus() }
 
-    implicitHeight: Theme.material ? size : Math.min(size, 36)
+    implicitHeight: Theme.material ? Math.max(size, 48) : Math.min(size, 36)
     implicitWidth: 320
     radius: Theme.material ? height / 2 : Theme.rounding.small
     color: Theme.material ? (input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerLow
-    border.width: Theme.material ? (input.activeFocus ? 2 : 0) : 1
-    border.color: Theme.material || input.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
-    Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+    border.width: Theme.material ? 0 : 1
+    border.color: input.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
+    Behavior on color {
+        ColorAnimation {
+            duration: Theme.anim.effects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.effects
+        }
+    }
+
+    HoverHandler { id: hover }
+
+    Rectangle {
+        anchors.fill: parent
+        radius: parent.radius
+        color: Theme.m3onSurface
+        opacity: Theme.material && hover.hovered && !input.activeFocus ? 0.08 : 0
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.anim.fastEffects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastEffects
+            }
+        }
+    }
 
     RowLayout {
         anchors.fill: parent

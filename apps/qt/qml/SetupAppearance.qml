@@ -178,14 +178,14 @@ ColumnLayout {
                 Layout.fillHeight: true
                 radius: Theme.rounding.normal
                 clip: true
-                color: card.material ? "#211f26" : "#000000"
+                color: card.material ? "#211f26" : "#111113"
 
                 Rectangle {
                     visible: !card.material && !card.sectioned
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: 18
-                    color: "#000000"
+                    color: "#111113"
                     Row {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 10
@@ -197,7 +197,7 @@ ColumnLayout {
                                 width: 22
                                 height: 6
                                 radius: 2
-                                color: index === 0 ? "#ffffff" : "#3a3a3a"
+                                color: index === 0 ? "#f4f4f5" : "#52525b"
                             }
                         }
                     }
@@ -206,15 +206,15 @@ ColumnLayout {
                         width: parent.width * 0.32
                         height: 9
                         radius: 3
-                        color: "#171717"
+                        color: "#18181b"
                         border.width: 1
-                        border.color: "#262626"
+                        border.color: "#27272a"
                     }
                     Rectangle {
                         anchors.bottom: parent.bottom
                         width: parent.width
                         height: 1
-                        color: "#1f1f1f"
+                        color: "#27272a"
                     }
                 }
                 Column {
@@ -240,7 +240,7 @@ ColumnLayout {
                     width: parent.width - x - (card.material ? 8 : 0)
                     height: parent.height - y - 34
                     radius: card.material ? 12 : 0
-                    color: card.material ? "#141218" : "#000000"
+                    color: card.material ? "#141218" : "#111113"
                     Grid {
                         x: 12
                         y: 12
@@ -253,9 +253,9 @@ ColumnLayout {
                                 width: (pagePane.width - 40) / 3
                                 height: 22
                                 radius: card.material ? 10 : 4
-                                color: card.material ? "#2b2930" : "#171717"
+                                color: card.material ? "#2b2930" : "#18181b"
                                 border.width: card.material ? 0 : 1
-                                border.color: "#262626"
+                                border.color: "#27272a"
                             }
                         }
                     }
@@ -264,19 +264,19 @@ ColumnLayout {
                     anchors.bottom: parent.bottom
                     width: parent.width
                     height: 30
-                    color: card.material ? "#211f26" : "#000000"
+                    color: card.material ? "#211f26" : "#111113"
                     Rectangle {
                         visible: !card.material && !card.sectioned
                         width: parent.width
                         height: 1
-                        color: "#1f1f1f"
+                        color: "#27272a"
                     }
                     Rectangle {
                         anchors.centerIn: parent
                         width: card.material ? 26 : 18
                         height: 18
                         radius: card.material ? 6 : 9
-                        color: card.accentOverride || (card.material ? "#d0bcff" : "#ffffff")
+                        color: card.accentOverride || (card.material ? "#d0bcff" : "#f4f4f5")
                     }
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter

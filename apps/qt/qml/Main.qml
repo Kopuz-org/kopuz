@@ -283,7 +283,7 @@ ApplicationWindow {
             sequences: window.typing ? modelData.keys.filter(key => !["Ctrl+Left", "Ctrl+Right"].includes(key)) : modelData.keys
             autoRepeat: /^(player\.(seek|volume)|view\.zoom)/.test(modelData.id)
             context: Qt.ApplicationShortcut
-            enabled: Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing) && (!window.popupOpen || modelData.typing !== false && /^(player\.|view\.zoom|app\.palette)/.test(modelData.id)) && !commandPalette.opened
+            enabled: Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing) && (!window.popupOpen || modelData.typing !== false && /^(player\.|view\.zoom)/.test(modelData.id)) && !commandPalette.opened
             onActivated: Commands.run(modelData.id)
         }
     }
@@ -351,6 +351,8 @@ ApplicationWindow {
                 Nav.mini = false
             else if (Nav.nowPlaying)
                 Nav.nowPlaying = false
+            else if (stack.currentItem?.exitEditing?.())
+                return
             else if (Nav.selectionCount > 0)
                 Nav.clearSelection()
             else if (Nav.pane)
@@ -475,6 +477,7 @@ ApplicationWindow {
         id: frame
         z: 1
         parent: scene
+        visible: !(Nav.nowPlaying && full.opacity >= 1 && !Store.config.fullscreenUsePlayerBar)
         width: parent.width / window.uiScale
         height: parent.height / window.uiScale
         transformOrigin: Item.TopLeft
@@ -655,6 +658,7 @@ ApplicationWindow {
 
             RowLayout {
                 id: workspace
+                visible: !(Nav.nowPlaying && full.opacity >= 1)
                 Layout.row: 0
                 Layout.rowSpan: contentArea.merged && librarySlot.visible ? 2 : 1
                 Layout.column: 1
@@ -976,9 +980,8 @@ ApplicationWindow {
         setupChecked = true
         const epoch = setupEpoch
         const revision = Nav.positionRevision
-        Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+        Store.loadPins(prefs => {
             if (epoch !== window.setupEpoch) return
-            const prefs = reply.prefs || []
             const start = UiPrefs.config.values?.start
                 ?? prefs.find(pref => pref.key === "ui.start")?.value
                 ?? UiPrefs.config.defaults?.start

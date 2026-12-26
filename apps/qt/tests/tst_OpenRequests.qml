@@ -13,9 +13,18 @@ TestCase {
     Component { id: add; SourceForm {} }
     function init() {
         Store.capabilities = {}
+        Store.configView = { config: { hubUrl: "https://studio.example" } }
+        Hub.status = null
+        Hub.jam = {}
         Nav.trail = []
         Nav.section = "home"
         Nav.query = ""
+        Api.waiting = []
+    }
+    function cleanup() {
+        Store.configView = { config: {} }
+        Hub.status = null
+        Hub.jam = {}
         Api.waiting = []
     }
     function test_parsing() {
@@ -81,5 +90,24 @@ TestCase {
         compare(form.draft().values, [{ key: "url", value: "local" }])
         compare(form.draft().secrets, [])
         verify(!Api.waiting.some(call => call.name === "UpsertSource" || call.name === "LoginSource"))
+    }
+    function test_jam_dispatch() {
+        Hub.status = { signedIn: true }
+        const links = createTemporaryObject(inbox, test)
+        links.connected = true
+        links.ready = true
+        links.accept({ links: ["kopuz://jam/aB43"] })
+        const join = Api.waiting.shift()
+        compare(join.name, "JamJoin")
+        compare(join.request, { inviteCode: "AB43" })
+        const room = { id: "room-1", name: "Party", inviteCode: "AB43", isHost: false, policy: "JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE" }
+        join.done(room)
+        verify(!links.busy)
+        compare(Hub.room.inviteCode, "AB43")
+        compare(Hub.room.name, "Party")
+        const statusCall = Api.waiting.find(item => item.name === "GetJamStatus")
+        verify(!!statusCall)
+        statusCall.done({ active: room })
+        compare(Hub.room.id, "room-1")
     }
 }

@@ -76,10 +76,15 @@ TestCase {
         tryVerify(() => !!findChild(page, "forgottenSong"))
         findChild(page, "forgottenSong").open()
         compare(last("SetQueue").request.context.trackRadio.key, "t")
-        const old = last("GetDiscoverRows")
+        const oldRows = last("GetDiscoverRows")
+        const oldAlbums = last("GetAlbums")
         Store.queueEpoch++
-        tryVerify(() => old !== last("GetDiscoverRows"))
-        last("GetDiscoverRows").done({})
+        wait(20)
+        compare(last("GetDiscoverRows"), oldRows)
+        compare(last("GetAlbums"), oldAlbums)
+        Store.pagesRefreshed()
+        tryVerify(() => !!last("RefreshDiscoverRows"))
+        last("RefreshDiscoverRows").done({})
         tryVerify(() => !!page.genres?.length)
         verify(!page.empty)
     }
@@ -174,5 +179,8 @@ TestCase {
         findChild(page, "discoverState").action()
         last("RefreshDiscoverRows").done({ mixes: [catalog] })
         verify(page.hasRows && !page.loading && !page.failure)
+        const beforeAuth = last("GetDiscoverRows")
+        Store.activeSource = { id: "two", authenticated: true }
+        tryVerify(() => last("GetDiscoverRows") !== beforeAuth)
     }
 }

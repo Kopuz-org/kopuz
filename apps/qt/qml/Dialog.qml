@@ -33,16 +33,22 @@ Popup {
 
     Overlay.modal: Rectangle {
         color: Theme.alpha(Theme.scrim, 0.45)
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
     }
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.97 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
+        NumberAnimation { property: "scale"; from: (Theme.material ? 0.94 : 0.97) * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
     exit: Transition {
-        NumberAnimation { property: "scale"; to: 0.98 * Desktop.uiScale; duration: Theme.anim.fastSpatial }
-        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
+        NumberAnimation { property: "scale"; to: (Theme.material ? 0.96 : 0.98) * Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
     background: Rectangle {

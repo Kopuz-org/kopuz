@@ -7,6 +7,11 @@ Item {
     property string icon
     property string kind: "filled"
     property bool disabled: false
+    property bool connected: false
+    property bool first: false
+    property bool last: false
+    property bool toggle: false
+    property bool checked: false
     property real height_: Theme.material ? 40 : 36
     property color filledColor: Theme.material || Theme.system ? Theme.primary : Theme.m3onSurface
     property color textColor: "transparent"
@@ -18,6 +23,14 @@ Item {
             return textColor
         if (!Theme.material && !Theme.system)
             return kind === "filled" ? Theme.surface : kind === "text" ? Theme.primaryText : Theme.m3onSurface
+        if (toggle && Theme.material) {
+            if (kind === "filled")
+                return checked ? Theme.m3onPrimary : Theme.m3onSurface
+            if (kind === "tonal")
+                return checked ? Theme.m3onPrimary : Theme.m3onSecondaryContainer
+            if (kind === "outlined" && checked)
+                return Theme.m3onSecondaryContainer
+        }
         return kind === "filled" ? Theme.m3onPrimary : kind === "tonal" ? Theme.m3onSecondaryContainer : Theme.primaryText
     }
 
@@ -31,16 +44,36 @@ Item {
         id: shape
         objectName: "textButtonSurface"
         anchors.fill: parent
-        radius: Theme.kopuz ? Theme.rounding.normal : Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
+        readonly property real round: Theme.corner(height / 2)
+        readonly property real pressedRadius: Theme.corner(Math.max(8, height / 4))
+        readonly property real checkedRadius: Theme.corner(Math.max(12, height * 0.3))
+        readonly property bool startEdge: button.LayoutMirroring.enabled ? button.last : button.first
+        readonly property bool endEdge: button.LayoutMirroring.enabled ? button.first : button.last
+        property real join: area.pressed ? Theme.corner(4) : (button.toggle && button.checked ? round : Theme.corner(8))
+        radius: Theme.kopuz ? Theme.rounding.normal
+            : !Theme.material ? round
+            : area.pressed ? pressedRadius
+            : (button.toggle && button.checked && !button.connected ? checkedRadius : round)
+        topLeftRadius: button.connected && Theme.material ? (startEdge ? (area.pressed ? pressedRadius : round) : join) : radius
+        bottomLeftRadius: topLeftRadius
+        topRightRadius: button.connected && Theme.material ? (endEdge ? (area.pressed ? pressedRadius : round) : join) : radius
+        bottomRightRadius: topRightRadius
         color: {
-            // 12% of the content color once the 38% button opacity applies.
             if (button.off && (button.kind === "filled" || button.kind === "tonal"))
                 return Theme.alpha(Theme.m3onSurface, 0.32)
             if (!Theme.material && !Theme.system)
                 return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
+            if (button.toggle && Theme.material) {
+                if (button.kind === "filled")
+                    return button.checked ? button.filledColor : Theme.surfaceContainerHigh
+                if (button.kind === "tonal")
+                    return button.checked ? Theme.primary : Theme.secondaryContainer
+                if (button.kind === "outlined" && button.checked)
+                    return Theme.secondaryContainer
+            }
             return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.secondaryContainer : "transparent"
         }
-        border.width: button.kind === "outlined" ? 1 : 0
+        border.width: button.kind === "outlined" && !(button.toggle && button.checked && Theme.material) ? 1 : 0
         border.color: Theme.material ? Theme.outlineVariant : Theme.alpha(Theme.m3onSurface, 0.18)
 
         Behavior on radius {
@@ -50,6 +83,20 @@ Item {
                 easing.bezierCurve: Theme.curve.fastSpatial
             }
         }
+        Behavior on join {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
 
         StateLayer {
             id: area
@@ -57,6 +104,8 @@ Item {
             color: button.content
             disabled: button.off
             label: button.text
+            Accessible.checkable: button.toggle
+            Accessible.checked: button.checked
             onActivated: button.clicked()
         }
     }

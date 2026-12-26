@@ -20,7 +20,7 @@ Item {
     readonly property real trackHeight: sectioned || UiPrefs.compact ? 44 : 56
     readonly property real trackImage: sectioned ? 32 : UiPrefs.compact ? 34 : 40
     readonly property real heroSize: sectioned ? 176 : 232
-    readonly property real playerHeight: sectioned ? 64 : 92
+    readonly property real playerHeight: sectioned ? 64 : 84
     readonly property string styleValue: UiPrefs.activeStyle ? "custom:" + UiPrefs.activeStyle.id : (Store.config.uiStyle || "UI_STYLE_NORMAL")
     readonly property var styles: [
         { value: "UI_STYLE_NORMAL", label: Api.t("ui_style_kopuz") },
@@ -62,7 +62,7 @@ Item {
     readonly property string materialFont: (Desktop.mac ? ["Roboto Flex", "Roboto"] : ["Roboto Flex", "Roboto", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans"])
         .find(name => families.includes(name)) || Desktop.family
     readonly property string preferredFamily: UiPrefs.values.font.toLowerCase()
-    readonly property string namedFont: preferredFamily ? Qt.fontFamilies().find(name => name.toLowerCase() === preferredFamily) || "" : ""
+    readonly property string namedFont: preferredFamily ? families.find(name => name.toLowerCase() === preferredFamily) || "" : ""
     readonly property string interfaceFont: namedFont || loadedFont.name || (material && !system ? materialFont : Desktop.family)
 
     FontLoader {
@@ -123,6 +123,7 @@ Item {
     readonly property bool reduced: Desktop.reducedMotion || UiPrefs.values.motion === "reduced"
     readonly property bool spatial: !still && !reduced
     Component.onCompleted: {
+        washTo = washTarget
         settle.start()
         if (live) schedulePalette()
     }
@@ -134,27 +135,54 @@ Item {
 
     readonly property bool gradient: source === "gradient"
     readonly property string ambient: gradient ? "full" : accentMode === "on" ? UiPrefs.values.ambient : "off"
-    property color wash: ambient !== "off" && coverPalette ? coverPalette.source : "transparent"
-    Behavior on wash {
-        enabled: theme.spatial
-        ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
+    readonly property color washTarget: ambient !== "off" && coverPalette ? coverPalette.source : "transparent"
+    property color washFrom: "transparent"
+    property color washTo: "transparent"
+    property real washProgress: 1
+    readonly property color wash: {
+        if (!washFade.running)
+            return washTo
+        const t = washProgress
+        return Qt.rgba(
+            washFrom.r + (washTo.r - washFrom.r) * t,
+            washFrom.g + (washTo.g - washFrom.g) * t,
+            washFrom.b + (washTo.b - washFrom.b) * t,
+            washFrom.a + (washTo.a - washFrom.a) * t)
+    }
+    onSpatialChanged: if (!spatial) washFade.stop()
+    onWashTargetChanged: {
+        const previous = wash
+        washFade.stop()
+        washTo = washTarget
+        if (easing && spatial && !Qt.colorEqual(previous, washTo)) {
+            washFrom = previous
+            washProgress = 0
+            washFade.start()
+        }
+    }
+    NumberAnimation {
+        id: washFade
+        target: theme
+        property: "washProgress"
+        from: 0
+        to: 1
+        duration: theme.anim.slowEffects
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: theme.curve.effects
     }
     readonly property var artwork: (gradient || followsCover) && Store.track ? Store.track.artwork || null : null
     property var coverPalette: null
     readonly property string appearance: Store.lockFor("theme") ? "style" : UiPrefs.values.appearance
     readonly property bool dark: appearance === "dark" || (appearance !== "light" && Desktop.dark)
     readonly property var coverScheme: coverPalette ? (dark ? coverPalette.dark : coverPalette.light) : null
-    // A Behavior keeps running after it is disabled. Drive every cover role from
-    // one clock so changing the motion preference settles the entire scheme.
     readonly property bool animateCover: easing && spatial && followsCover && source === "cover"
     property var coverFrom: null
     property var coverTo: null
     property real coverProgress: 1
-    readonly property int coverStep: coverFade.running ? Math.round(coverProgress * 8) : 8
     readonly property var displayedCover: {
         if (!coverFade.running)
             return coverTo
-        const t = coverStep / 8
+        const t = coverProgress
         const colors = {}
         for (const role in coverTo) {
             const from = coverFrom[role]
@@ -182,14 +210,14 @@ Item {
         property: "coverProgress"
         from: 0
         to: 1
-        duration: 240
+        duration: theme.anim.slowEffects
         easing.type: Easing.BezierSpline
-        easing.bezierCurve: theme.curve.standard
+        easing.bezierCurve: theme.curve.effects
     }
 
     readonly property var copper: JSON.parse(Daemon.copperPalette())
     property var preview: null
-    function resolveScheme(cover) {
+    function resolveScheme(cover, tintWash) {
         if (preview) return kopuzScheme(preview)
         if (source === "cover") {
             if (cover)
@@ -200,8 +228,8 @@ Item {
         }
         if (gradient) {
             const base = Palettes.named[appearance === "style" || dark ? "default" : "default-light"]
-            return kopuzScheme(wash.a ? Object.assign({}, base, {
-                bg: tint(base.bg, wash, 0.06), raised: tint(base.raised, wash, 0.1)
+            return kopuzScheme(tintWash.a ? Object.assign({}, base, {
+                bg: tint(base.bg, tintWash, 0.06), raised: tint(base.raised, tintWash, 0.1)
             }) : base)
         }
         if (system)
@@ -211,13 +239,11 @@ Item {
             const colors = kopuzScheme(palette)
             return live && material && liveColors ? Object.assign(colors, liveColors.roles) : colors
         }
-        // Keep a named palette's accent when the listener requests its opposite brightness.
         const base = Palettes.named[dark ? "default" : "default-light"]
         return kopuzScheme(Object.assign({}, base, { accent: palette.accent, highlight: palette.highlight }))
     }
-    readonly property var scheme: resolveScheme(displayedCover)
-    // Target scheme without per-frame animation steps, for ApplicationWindow.palette.
-    readonly property var settledScheme: resolveScheme(coverTo)
+    readonly property var scheme: resolveScheme(displayedCover, wash)
+    readonly property var settledScheme: resolveScheme(coverTo, washTo)
     onArtworkChanged: {
         if (artwork)
             paletteDelay.restart()
@@ -332,8 +358,10 @@ Item {
             errorContainer: mix(bg, c.danger, 0.3), onErrorContainer: text,
             surface: bg, surfaceDim: bg, surfaceBright: mix(raised, text, 0.14),
             onSurface: text, onSurfaceVariant: c["text-muted"],
-            surfaceContainerLowest: bg, surfaceContainerLow: raised, surfaceContainer: mix(bg, raised, 0.6),
-            surfaceContainerHigh: mix(raised, text, 0.06), surfaceContainerHighest: mix(raised, text, 0.1),
+            surfaceContainerLowest: bg, surfaceContainerLow: raised,
+            surfaceContainer: Qt.colorEqual(bg, raised) ? raised : mix(raised, text, material ? 0.04 : 0.03),
+            surfaceContainerHigh: mix(raised, text, material ? 0.08 : 0.06),
+            surfaceContainerHighest: mix(raised, text, material ? 0.12 : 0.1),
             outline: c.surface, outlineVariant: mix(bg, text, 0.12),
             inverseSurface: text, inverseOnSurface: bg, inversePrimary: c["accent-alt"]
         }
@@ -354,13 +382,15 @@ Item {
     readonly property color primaryIndicator: readable(primary, textGround, 3)
     property color m3onPrimary: contrast(scheme.onPrimary || "#381e72", primary) >= 4.5
         ? scheme.onPrimary || "#381e72" : inkOn(primary, { bg: "black" })
-    property color primaryContainer: useArtworkAccent || (!preview && (UiPrefs.values.accentColor || hyprAccent)) ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
+    property color primaryContainer: useArtworkAccent || (!preview && (UiPrefs.values.accentColor || hyprAccent))
+        ? mix(surface, primary, surface.hslLightness < 0.5 ? 0.30 : 0.22) : scheme.primaryContainer || "#4f378b"
     property color m3onPrimaryContainer: readable(scheme.onPrimaryContainer || "#eaddff", primaryContainer)
     property color secondary: scheme.secondary || "#ccc2dc"
     property color m3onSecondary: readable(scheme.onSecondary || "#332d41", secondary)
     property color secondaryContainer: scheme.secondaryContainer || "#4a4458"
     property color m3onSecondaryContainer: readable(scheme.onSecondaryContainer || "#e8def8", secondaryContainer)
     property color tertiary: scheme.tertiary || "#efb8c8"
+    property color m3onTertiary: readable(scheme.onTertiary || "#492532", tertiary)
     property color tertiaryContainer: scheme.tertiaryContainer || "#633b48"
     property color m3onTertiaryContainer: readable(scheme.onTertiaryContainer || "#ffd8e4", tertiaryContainer)
     readonly property color warning: readable("#efad42", textGround, 3)
@@ -470,11 +500,14 @@ Item {
     component Durations: QtObject {
         readonly property int small: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 150 : 120
         readonly property int normal: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 240 : 180
-        readonly property int large: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 280 : 240
-        readonly property int extraLarge: theme.still ? 0 : theme.reduced ? 100 : 280
-        readonly property int fastSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 180 : 140
-        readonly property int defaultSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 260 : 200
+        readonly property int large: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 300 : 240
+        readonly property int extraLarge: theme.still ? 0 : theme.reduced ? 100 : 300
+        readonly property int fastSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 320 : 140
+        readonly property int defaultSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 480 : 200
+        readonly property int slowSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 620 : 280
+        readonly property int fastEffects: theme.still ? 0 : theme.reduced ? 80 : 150
         readonly property int effects: theme.still ? 0 : theme.reduced ? 100 : 200
+        readonly property int slowEffects: theme.still ? 0 : theme.reduced ? 120 : 300
     }
 
     readonly property Curves curve: Curves {}
@@ -486,6 +519,9 @@ Item {
         readonly property var standardDecel: [0, 0, 0, 1, 1, 1]
         readonly property var fastSpatial: theme.material ? [0.42, 1.67, 0.21, 0.9, 1, 1] : [0.2, 0, 0, 1, 1, 1]
         readonly property var defaultSpatial: theme.material ? [0.38, 1.21, 0.22, 1, 1, 1] : [0.2, 0, 0, 1, 1, 1]
+        readonly property var slowSpatial: theme.material ? [0.39, 1.29, 0.35, 0.98, 1, 1] : [0.2, 0, 0, 1, 1, 1]
+        readonly property var fastEffects: [0.31, 0.94, 0.34, 1, 1, 1]
         readonly property var effects: [0.34, 0.8, 0.34, 1, 1, 1]
+        readonly property var slowEffects: [0.34, 0.88, 0.34, 1, 1, 1]
     }
 }

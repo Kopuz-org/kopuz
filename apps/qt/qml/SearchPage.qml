@@ -13,6 +13,8 @@ ScrollPage {
     property string continuation: ""
     property bool paging: false
     property bool stalled: false
+    property bool initializing: false
+    property bool deferred: false
     property var genres: []
     property var added: []
     property alias text: bar.text
@@ -47,7 +49,9 @@ ScrollPage {
     }
 
     Component.onCompleted: {
+        initializing = true
         bar.text = Nav.query
+        initializing = false
         if (Theme.material && !Store.materialTopBar)
             bar.focusInput()
         reset()
@@ -87,7 +91,7 @@ ScrollPage {
     }
     onVisibleChanged: {
         if (visible && bar.text !== Nav.query) bar.text = Nav.query
-        else if (visible && loading) delay.restart()
+        else if (visible && deferred) delay.restart()
         else if (!visible) {
             delay.stop()
             suggestDelay.stop()
@@ -116,11 +120,16 @@ ScrollPage {
         }
     }
     function search(value) {
+        initializing = true
         bar.text = value
+        initializing = false
+        suggestDelay.stop()
+        suggestions = []
         run()
     }
     function run() {
         delay.stop()
+        deferred = false
         if (visible) Nav.query = query
         const mine = ++serial
         contentY = 0
@@ -218,10 +227,13 @@ ScrollPage {
             Layout.fillWidth: true
             placeholder: Api.t("discover_search_hint")
             onTextChanged: {
+                if (page.initializing)
+                    return
                 ++page.serial
                 page.suggestions = []
                 if (!page.query) page.results = null
                 page.loading = !!page.query
+                page.deferred = !!page.query
                 delay.restart()
                 suggestDelay.restart()
             }

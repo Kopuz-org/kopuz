@@ -51,28 +51,51 @@ Item {
     implicitWidth: 168
     implicitHeight: asRow ? (UiPrefs.compact ? 48 : 64) : width + 54
 
+    readonly property bool framed: Theme.material && !tile.asRow
     readonly property bool hovered: rowArea.containsMouse || playArea.containsMouse || rowPlay.containsMouse || moreButton.containsMouse
     Accessible.selected: selected
     Accessible.role: Accessible.ListItem
     Accessible.name: subtitle ? title + ", " + subtitle : title
 
-    StateLayer {
-        id: rowArea
-        // The list takes the focus and moves through its tiles with the arrows.
-        focusable: !tile.listed
-        radius: tile.asRow ? Theme.rounding.small : (tile.round ? Theme.rounding.normal : Theme.material ? Theme.rounding.large : Theme.rounding.normal)
-        label: tile.subtitle ? tile.title + ", " + tile.subtitle : tile.title
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        property int heldModifiers: Qt.NoModifier
-        onPressed: mouse => heldModifiers = mouse.modifiers
-        onActivated: {
-            tile.activate(heldModifiers)
-            heldModifiers = Qt.NoModifier
+    Rectangle {
+        id: card
+        anchors.fill: parent
+        color: tile.framed ? Theme.surfaceContainer : "transparent"
+        radius: tile.asRow ? Theme.rounding.small
+            : tile.framed ? (rowArea.pressed ? Theme.corner(16) : Theme.corner(22))
+            : Theme.rounding.normal
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
         }
-        onMenuRequested: (x, y) => {
-            tile.menuCover = cover
-            tile.showMenu(x, y)
-            tile.menuCover = null
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+
+        StateLayer {
+            id: rowArea
+            focusable: !tile.listed
+            radius: card.radius
+            label: tile.subtitle ? tile.title + ", " + tile.subtitle : tile.title
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            property int heldModifiers: Qt.NoModifier
+            onPressed: mouse => heldModifiers = mouse.modifiers
+            onActivated: {
+                tile.activate(heldModifiers)
+                heldModifiers = Qt.NoModifier
+            }
+            onMenuRequested: (x, y) => {
+                tile.menuCover = cover
+                tile.showMenu(x, y)
+                tile.menuCover = null
+            }
         }
     }
 
@@ -92,13 +115,13 @@ Item {
         objectName: "tileThumbnail"
         visible: tile.showArt
         anchors.left: parent.left
-        anchors.leftMargin: tile.asRow && statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0
-        y: tile.asRow ? 6 : 0
-        width: tile.asRow ? tile.height - 12 : tile.width
+        anchors.leftMargin: tile.asRow ? (statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0) : (tile.framed ? 8 : 0)
+        y: tile.asRow ? 6 : (tile.framed ? 8 : 0)
+        width: tile.asRow ? tile.height - 12 : (tile.framed ? Math.max(0, tile.width - 16) : tile.width)
         height: width
         artwork: tile.artwork
         icon: tile.icon
-        radius: tile.round ? width / 2 : Theme.material ? Theme.rounding.large : Theme.rounding.normal
+        radius: tile.round ? width / 2 : tile.framed ? Theme.corner(14) : Theme.material ? Theme.rounding.large : Theme.rounding.normal
         scale: !Theme.material || !Theme.spatial ? 1 : rowArea.pressed ? 0.98 : tile.hovered ? 1.015 : 1
 
         Behavior on scale {
@@ -122,7 +145,13 @@ Item {
             opacity: tile.hovered || tile.focusedCard ? 1 : 0
             scale: tile.hovered || tile.focusedCard || !Theme.spatial ? 1 : 0.9
 
-            Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: Theme.anim.fastEffects
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastEffects
+                }
+            }
             Behavior on scale {
                 NumberAnimation {
                     duration: Theme.anim.fastSpatial
@@ -138,18 +167,20 @@ Item {
                 }
             }
 
+            StateLayer {
+                id: playArea
+                focusable: false
+                radius: playButton.radius
+                color: Theme.m3onPrimaryContainer
+                label: Api.t(tile.playing && Store.playing ? "pause" : "play")
+                onActivated: tile.playOrPause()
+            }
+
             Icon {
                 anchors.centerIn: parent
                 name: tile.playing && Store.playing ? "pause" : "play"
                 size: 24
                 color: Theme.m3onPrimaryContainer
-            }
-            MouseArea {
-                id: playArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: tile.playOrPause()
             }
         }
     }
@@ -168,7 +199,13 @@ Item {
         focusable: false
         opacity: tile.hovered || tile.focusedCard ? 1 : 0
         visible: tile.hasMenu && opacity > 0
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.anim.fastEffects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastEffects
+            }
+        }
         onClicked: {
             const at = moreButton.mapToItem(tile, 0, moreButton.height + 4)
             tile.showMenu(at.x, at.y)
@@ -177,8 +214,8 @@ Item {
 
     IconButton {
         id: statusBadge
-        anchors.left: parent.left
-        anchors.top: tile.asRow ? undefined : parent.top
+        anchors.left: tile.asRow ? parent.left : cover.left
+        anchors.top: tile.asRow ? undefined : cover.top
         anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
         anchors.margins: tile.asRow ? 0 : Theme.spacing.small
         anchors.leftMargin: tile.asRow ? Theme.unit : Theme.spacing.small
@@ -194,9 +231,9 @@ Item {
     ColumnLayout {
         anchors.top: tile.asRow ? undefined : cover.bottom
         anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
-        anchors.topMargin: tile.asRow ? 0 : 10
-        anchors.leftMargin: tile.asRow ? ((statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0) + (tile.showArt ? cover.width + 12 : 0)) : 0
-        anchors.rightMargin: tile.asRow ? (rowPlay.visible ? 84 : 44) : 0
+        anchors.topMargin: tile.asRow ? 0 : (tile.framed ? 8 : 10)
+        anchors.leftMargin: tile.asRow ? ((statusBadge.visible ? statusBadge.width + Theme.spacing.normal : 0) + (tile.showArt ? cover.width + 12 : 0)) : (tile.framed ? 10 : 0)
+        anchors.rightMargin: tile.asRow ? (rowPlay.visible ? 84 : 44) : (tile.framed ? 10 : 0)
         anchors.left: parent.left
         anchors.right: parent.right
         spacing: 2

@@ -68,7 +68,7 @@ Item {
     readonly property color ink: Theme.material && selected ? Theme.m3onPrimaryContainer
         : Theme.material && current ? (Theme.useArtworkAccent ? Theme.m3onPrimaryContainer : Theme.m3onSecondaryContainer) : Theme.m3onSurface
     readonly property color detail: Theme.material && (current || selected) ? ink : Theme.m3onSurfaceVariant
-    readonly property color rowFill: Theme.material ? (selected || (current && Theme.useArtworkAccent) ? Theme.primaryContainer : current ? Theme.secondaryContainer : Theme.surfaceContainerLow) : Theme.textGround
+    readonly property color rowFill: Theme.material ? (selected || (current && Theme.useArtworkAccent) ? Theme.primaryContainer : current ? Theme.secondaryContainer : Theme.surfaceContainer) : Theme.textGround
     readonly property bool favorite: Store.isFavorite(track.key)
 
     implicitHeight: table ? table.rowHeight : Math.max(Theme.trackHeight, Theme.font.normal * 2.5 + 10)
@@ -89,20 +89,51 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.bottomMargin: Theme.material ? 2 : 0
-        radius: !Theme.material ? Theme.rounding.small : row.current ? Theme.corner(height / 2) : Math.min(5, Theme.rounding.small)
-        topLeftRadius: Theme.material && row.first && !row.current ? Theme.corner(18) : radius
+        readonly property real outer: Theme.corner(20)
+        readonly property real inner: Theme.corner(4)
+        readonly property real activeRadius: Theme.corner(Math.min(24, height / 2))
+        readonly property real pressedRadius: Theme.corner(12)
+        radius: !Theme.material ? Theme.rounding.small : (row.current || row.selected) ? activeRadius : inner
+        topLeftRadius: !Theme.material ? radius : area.pressed ? pressedRadius : (row.current || row.selected) ? activeRadius : row.first ? outer : inner
         topRightRadius: topLeftRadius
-        bottomLeftRadius: Theme.material && row.last && !row.current ? Theme.corner(18) : radius
+        bottomLeftRadius: !Theme.material ? radius : area.pressed ? pressedRadius : (row.current || row.selected) ? activeRadius : row.last ? outer : inner
         bottomRightRadius: bottomLeftRadius
         color: Theme.material ? row.rowFill
             : row.selected ? Theme.alpha(Theme.primary, 0.2) : row.current ? Theme.alpha(Theme.primary, 0.1) : "transparent"
-        Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
-        Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on topLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on bottomLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
 
         StateLayer {
             id: area
             focusable: false
             role: Accessible.ListItem
+            color: row.ink
             label: [row.track?.title, row.track?.artist].filter(Boolean).join(", ")
             Accessible.onPressAction: row.play()
             radius: parent.radius
@@ -211,21 +242,24 @@ Item {
                 }
                 Rectangle {
                     objectName: "offlineMark"
-                    visible: !!row.track.offline || Store.downloads.has(row.track.key)
+                    readonly property bool downloaded: !!row.track.offline || Store.downloads.has(row.track.key)
+                    visible: downloaded || !!row.track.cached
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     width: Theme.font.normal
                     height: width
                     radius: width / 2
-                    color: Theme.primary
+                    color: downloaded ? Theme.primary : Theme.surfaceContainerHighest
                     Accessible.role: Accessible.Indicator
-                    Accessible.name: Api.t("offline_mark")
+                    Accessible.name: Api.t(downloaded ? "offline_mark" : "cached_mark")
                     Icon {
                         anchors.centerIn: parent
-                        name: "check"
+                        name: parent.downloaded ? "check" : "save"
                         size: Theme.font.small
-                        color: Theme.m3onPrimary
+                        color: parent.downloaded ? Theme.m3onPrimary : Theme.m3onSurface
                     }
+                    HoverHandler { id: mark }
+                    Tooltip { shown: mark.hovered; text: Api.t(parent.downloaded ? "offline_mark" : "cached_mark") }
                 }
                 MouseArea {
                     id: playArea

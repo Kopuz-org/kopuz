@@ -11,6 +11,7 @@ TestCase {
     when: windowShown
     Component { id: settings; SettingsPage { width: test.width; height: test.height } }
     Component { id: language; SettingsGeneral { width: test.width; height: test.height } }
+    Component { id: banner; StatusBanner { width: test.width } }
     Component { id: choice; SettingChoice { width: 720; setting: "test"; options: [{value:1,label:"First"}] } }
     Component { id: slider; SettingSlider { width: 720; value: 0.1; from:0; to:0.5; step:0.01; setting:"volumeScrollStep"; onCommitted: next => Store.queueSetting(setting, next) } }
     SignalSpy { id: prompt; target: Nav; signalName: "promptRequested" }
@@ -42,8 +43,12 @@ TestCase {
         UiPrefs.load([])
         Store.configView = {config:{reduceAnimations:true, language:"auto", syncIntervalMinutes:90}}
         Store.capabilities = {scanFolders:true}
+        Store.update = {}
+        Store.updateRequested = false
+        Store.pendingConfigEdits = 0
         Store.configTimer.stop()
         Store.delayedConfig = {}
+        Nav.manualUpdateVersion = ""
         Api.waiting = []
         Nav.settings = "interface"
         prompt.clear()
@@ -151,5 +156,77 @@ TestCase {
         verify(!Api.waiting.some(call => call.name === "ClearOfflineCache"))
         prompt.signalArguments[0][0].done()
         compare(Api.waiting.pop().name,"ClearOfflineCache")
+    }
+    function test_integration_disconnect() {
+        const pluginCard = createTemporaryObject(integration, test, {
+            integration: { id: "plugin:secret", configured: true, connect: "CONNECT_KIND_NONE", fields: [] }
+        })
+        const disconnect = findChild(pluginCard, "integrationDisconnect")
+        verify(disconnect.visible)
+        verify(!disconnect.disabled)
+        disconnect.clicked()
+        verify(pluginCard.saving)
+        verify(disconnect.disabled)
+        disconnect.clicked()
+        const clearCalls = Api.waiting.filter(call => call.name === "ClearIntegration")
+        compare(clearCalls.length, 1)
+        compare(clearCalls[0].request.id, "plugin:secret")
+        clearCalls[0].done({})
+        verify(!pluginCard.saving)
+
+        const webCard = createTemporaryObject(integration, test, {
+            integration: { id: "lastfm", configured: true, connect: "CONNECT_KIND_WEB_SIGN_IN", fields: [] }
+        })
+        const webDisconnect = findChild(webCard, "integrationDisconnect")
+        const webConnect = findChild(webCard, "integrationConnect")
+        verify(webDisconnect.visible && webConnect.visible)
+        webConnect.clicked()
+        verify(webCard.saving)
+        verify(webDisconnect.disabled && webConnect.disabled)
+        Api.waiting.filter(call => call.name === "AuthenticateIntegration").pop().done({})
+        verify(!webCard.saving)
+    }
+    function test_manual_update_and_failed_ui() {
+        Store.configView = { config: { reduceAnimations: true, autoCheckUpdates: false } }
+        const view = createTemporaryObject(language, test)
+        const strips = createTemporaryObject(banner, test)
+        const install = findChild(view, "updateInstall")
+        const release = findChild(view, "updateRelease")
+        const check = findChild(view, "updateCheck")
+        const strip = findChild(strips, "updateStrip")
+
+        const offer = { version: "2.5.0", installable: true, releaseUrl: "https://example.com/2.5.0" }
+        Store.update = { failed: offer }
+        verify(install.visible)
+        compare(install.text, Api.t("update_retry"))
+        verify(release.visible)
+        verify(check.visible)
+        install.clicked()
+        compare(Api.waiting.filter(call => call.name === "InstallUpdate").length, 1)
+        Store.updateRequested = false
+
+        Store.update = { available: offer }
+        verify(install.visible)
+        compare(install.text, Api.t("update_install"))
+        verify(release.visible)
+        verify(!check.visible)
+
+        Store.update = {}
+        verify(!strip.visible)
+        check.clicked()
+        verify(view.checking)
+        const upToDate = Api.waiting.filter(call => call.name === "CheckForUpdate").pop()
+        verify(!!upToDate)
+        upToDate.done({})
+        verify(!view.checking)
+        compare(Store.notice, Api.t("mac_up_to_date"))
+        verify(!strip.visible)
+
+        check.clicked()
+        const found = Api.waiting.filter(call => call.name === "CheckForUpdate").pop()
+        found.done({ available: offer })
+        verify(!view.checking)
+        compare(Nav.manualUpdateVersion, "2.5.0")
+        verify(strip.visible)
     }
 }

@@ -22,6 +22,15 @@ PaneSurface {
     readonly property var current: Nav.trail[Nav.trail.length - 1]
     readonly property bool customOrder: UiPrefs.values.panelOrder.length > 0
     property var artwork: new Map()
+    readonly property int artStamp: Store.generation("TABLE_ALBUMS") + Store.generation("TABLE_ARTISTS")
+    function clearArtwork() {
+        artwork = new Map()
+    }
+    onArtStampChanged: clearArtwork()
+    Connections {
+        target: Store
+        function onSourceIdChanged() { panel.clearArtwork() }
+    }
     implicitWidth: desired
     readonly property bool dismissible: !floating && !UiPrefs.values.panelAlwaysVisible
     Keys.onShortcutOverride: event => event.accepted = dismissible && event.key === Qt.Key_Escape
@@ -206,7 +215,8 @@ PaneSurface {
                     : Api.t("playlist_track_count", { count: modelData.playlist.trackKeys?.length || 0 })
                 readonly property bool selected: panel.selected(modelData)
                 readonly property bool covers: UiPrefs.values.playlistCovers
-                readonly property var art: (covers || panel.collapsed)
+                readonly property bool wantsArt: covers || panel.collapsed
+                readonly property var art: wantsArt
                     ? modelData.playlist?.artwork || (pin && panel.artwork.get(pin.kind + ":" + pin.id)) || null
                     : null
                 readonly property string iconName: Store.rowIcon(modelData)
@@ -214,8 +224,15 @@ PaneSurface {
                 readonly property bool showInitials: panel.collapsed && !row.art && !modelData.folder && !pin && iconName === "playlist" && initials.length > 0
                 readonly property string dragKind: pin ? "panel-pin" : "panel-entry"
                 width: list.width
-                Component.onCompleted: if (covers) panel.fetchArt(pin)
-                onCoversChanged: if (covers) panel.fetchArt(pin)
+                Component.onCompleted: if (wantsArt) panel.fetchArt(pin)
+                onWantsArtChanged: if (wantsArt) panel.fetchArt(pin)
+                Connections {
+                    target: panel
+                    function onArtworkChanged() {
+                        if (row.wantsArt && row.pin && !panel.artwork.has(row.pin.kind + ":" + row.pin.id))
+                            panel.fetchArt(row.pin)
+                    }
+                }
 
                 AppText {
                     width: parent.width

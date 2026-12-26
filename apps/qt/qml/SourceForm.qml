@@ -45,6 +45,8 @@ ColumnLayout {
     function clear() {
         ++revision
         ++serial
+        probed = -1
+        warned = -1
         check.stop()
         checkError = ""
         offered = null
@@ -57,6 +59,7 @@ ColumnLayout {
     property bool probing: false
     property int revision: 0
     property int probed: -1
+    property int warned: -1
     readonly property bool blocked: service !== null && signIn === "SIGN_IN_KIND_BROWSER" && Store.browserAvailable === false
 
     function changed() {
@@ -96,6 +99,8 @@ ColumnLayout {
 
     function reset() {
         ++revision
+        probed = -1
+        warned = -1
         check.stop()
         checkError = ""
         login.text = password.text = ""
@@ -186,8 +191,10 @@ ColumnLayout {
         if (busy || !service || blocked) return
         check.stop()
         checkError = ""
+        const hadProbe = probed === revision
+        const hadWarning = probe.some(item => !item.ok)
+        const confirmed = warned === revision
         const mine = ++revision
-        const tried = probed === mine - 1
         probing = false
         touched = true
         busy = true
@@ -207,11 +214,15 @@ ColumnLayout {
                 dialog.error = Api.text(problem.label)
                 return
             }
-            if (tried) save(request, reply, mine)
+            if (confirmed || (hadProbe && !hadWarning)) save(request, reply, mine)
             else runProbe(warning => {
                 if (mine !== revision) return
-                if (warning) busy = false
-                else save(request, reply, mine)
+                if (warning) {
+                    warned = mine
+                    busy = false
+                } else {
+                    save(request, reply, mine)
+                }
             })
         }, failure => {
             if (mine !== revision) return

@@ -117,7 +117,7 @@ SettingsPane {
         }
         SettingSwitch {
             title: Api.t("mac_autoplay")
-            subtitle: Api.t("mac_keep_playing_similar_music_when_the_queue_ends")
+            subtitle: Api.t("autoplay_radio")
             setting: "autoplayRadio"
         }
         SettingSwitch {

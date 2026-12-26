@@ -6,7 +6,7 @@ Flickable {
     id: page
     default property alias content: column.data
     property real topPadding: Theme.spacing.extraLarge
-    property real gap: 32
+    property real gap: 24
     property alias scrollEdges: indicator.edges
     property alias headerInset: indicator.headerInset
     readonly property real controls: Nav.floatingInset

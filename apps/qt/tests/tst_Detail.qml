@@ -254,4 +254,23 @@ TestCase {
         compare(Nav.trail.length, 0)
         compare(Nav.ahead.length, 0)
     }
+
+    function test_playlist_table_select_all() {
+        Store.playlists = [{ id: "mix", name: "Mix", trackKeys: ["a", "b"] }]
+        const page = createTemporaryObject(playlist, test)
+        Api.waiting.filter(item => item.name === "GetTracksByKeys").pop().done({ items: songs.slice(0, 2) })
+        waitForRendering(page)
+        const table = findChild(page, "playlistTable")
+        const header = findChild(page, "playlistHeader")
+        verify(!!table && !!table.selection)
+        verify(header.visible)
+        const selectAll = header.children[0].children[0]
+        verify(selectAll.visible)
+        verify(!table.selection.everything)
+        selectAll.clicked()
+        verify(table.selection.everything)
+        compare(table.selection.count, 2)
+        selectAll.clicked()
+        compare(table.selection.count, 0)
+    }
 }

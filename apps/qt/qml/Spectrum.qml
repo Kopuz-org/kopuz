@@ -13,7 +13,7 @@ QtObject {
     readonly property int bandCount: 32
     readonly property bool enabled: UiPrefs.values.visualizer !== "off" && UiPrefs.values.motion !== "off"
     readonly property bool wanted: watchers > 0 && Store.connected && enabled
-    readonly property int fps: Theme.reducedMotion ? 24 : 45
+    readonly property int fps: Theme.reduced ? 24 : 45
     readonly property int rate: wanted ? fps : 0
 
     onRateChanged: {

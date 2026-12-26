@@ -12,6 +12,10 @@ Item {
     implicitHeight: !active.length ? 0 : compact ? summary.implicitHeight : rows.implicitHeight
     onCompactChanged: if (!compact) details.close()
     property string dismissedUpdate: ""
+    Connections {
+        target: Nav
+        function onManualUpdateCheckChanged() { banners.dismissedUpdate = "" }
+    }
     property bool dismissedNetwork: false
     readonly property string networkKey: Store.network.internetDown ? "down" : Store.network.leftSource || Store.network.offlineMode || ""
     onNetworkKeyChanged: dismissedNetwork = false
@@ -122,7 +126,8 @@ Item {
         Strip {
             id: updateRow
             objectName: "updateStrip"
-            offered: Qt.platform.os !== "android" && (banners.installing || (!!Store.config.autoCheckUpdates
+            offered: Qt.platform.os !== "android" && (banners.installing || ((!!Store.config.autoCheckUpdates
+                || (!!banners.offer && banners.offer.version === Nav.manualUpdateVersion))
                 && !!banners.offer && banners.offer.version !== banners.dismissedUpdate))
             glyph: banners.ready ? "refresh" : "download"
             message: banners.ready ? Api.t("update_restarting")

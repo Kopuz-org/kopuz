@@ -367,6 +367,13 @@ SettingsPane {
             from: 1
             to: 4
         }
+        SettingSwitch {
+            objectName: "quickDialRandom"
+            visible: !UiPrefs.catalog && ("quickDialRandom" in UiPrefs.defaults)
+            title: Api.t("qt_dial") + " · " + Api.t("shuffle")
+            preference: ("quickDialRandom" in UiPrefs.defaults) ? "quickDialRandom" : ""
+            value: !!UiPrefs.values.quickDialRandom
+        }
         SettingChoice {
             visible: !UiPrefs.catalog
             title: Api.t("listen_now")

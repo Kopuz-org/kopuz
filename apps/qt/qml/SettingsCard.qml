@@ -27,7 +27,7 @@ ColumnLayout {
         visible: card.title.length > 0
         StateLayer {
             objectName: "sectionToggle"
-            radius: Theme.rounding.small
+            radius: Theme.material ? Theme.corner(12) : Theme.rounding.small
             label: card.title
             Accessible.checkable: true
             Accessible.checked: card.expanded

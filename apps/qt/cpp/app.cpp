@@ -2,6 +2,7 @@
 #include "open_requests.h"
 
 #include <QtCore/QEvent>
+#include <QtCore/QPointer>
 #ifdef Q_OS_MACOS
 #include <QtCore/QTimer>
 #include <QtGui/QWindow>
@@ -52,9 +53,7 @@ QQmlApplicationEngine *g_engine = nullptr;
 CGRect nativeFrame(id object)
 {
 #ifdef __x86_64__
-    CGRect frame;
-    reinterpret_cast<void (*)(CGRect *, id, SEL)>(objc_msgSend_stret)(&frame, object, sel_registerName("frame"));
-    return frame;
+    return reinterpret_cast<CGRect (*)(id, SEL)>(objc_msgSend_stret)(object, sel_registerName("frame"));
 #else
     return reinterpret_cast<CGRect (*)(id, SEL)>(objc_msgSend)(object, sel_registerName("frame"));
 #endif
@@ -77,7 +76,8 @@ void centerTrafficLights(id nsWindow, double height)
         if (!view)
             return;
         if (!container) {
-            container = parent(view) ? parent(parent(view)) : nil;
+            id directParent = parent(view);
+            container = directParent ? parent(directParent) : nil;
             if (!container)
                 return;
             auto frame = nativeFrame(container);
@@ -174,23 +174,26 @@ public:
                 }
             });
             if (hasClientFrame()) {
-                // Apply the margin after Qt finishes the xdg configure, outside its resize handler.
                 auto *update = new QTimer(window);
                 update->setSingleShot(true);
-                auto resize = [this, window] {
-                    auto *platform = waylandWindow(window);
+                waylandUpdate = update;
+                auto resize = [this, guard = QPointer<QWindow>(window)] {
+                    if (!guard)
+                        return;
+                    auto *platform = waylandWindow(guard);
                     if (!platform)
                         return;
-                    const int margin = window->property("shadowMargin").toInt();
-                    if (margin != appliedMargin) {
+                    const int margin = guard->property("shadowMargin").toInt();
+                    if (margin != appliedMargin || platform != appliedSurface) {
                         appliedMargin = margin;
+                        appliedSurface = platform;
                         platform->setCustomMargins(QMargins(margin, margin, margin, margin));
                     }
-                    const int inset = window->property("inputInset").toInt();
-                    const QRect area(QPoint(), window->size());
-                    window->setMask(inset ? QRegion(area.adjusted(inset, inset, -inset, -inset)) : QRegion());
+                    const int inset = guard->property("inputInset").toInt();
+                    const QRect area(QPoint(), guard->size());
+                    guard->setMask(inset ? QRegion(area.adjusted(inset, inset, -inset, -inset)) : QRegion());
                 };
-                connect(update, &QTimer::timeout, window, resize);
+                connect(update, &QTimer::timeout, this, resize);
                 QQmlProperty(window, "shadowMargin").connectNotifySignal(update, SLOT(start()));
                 connect(window, &QWindow::widthChanged, update, [update] { update->start(); });
                 connect(window, &QWindow::heightChanged, update, [update] { update->start(); });
@@ -201,10 +204,10 @@ public:
         if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
             auto *refresh = new QTimer(root);
             refresh->setSingleShot(true);
-            connect(refresh, &QTimer::timeout, root, [this, root] {
+            connect(refresh, &QTimer::timeout, this, [this, root = QPointer<QObject>(root)] {
+                if (!root)
+                    return;
                 const auto theme = root->property("iconTheme").toString();
-                // Qt lists only the icon directories that existed at startup, so a theme
-                // installed into a new ~/.local/share/icons would never be found.
                 auto paths = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"),
                                                        QStandardPaths::LocateDirectory);
                 const QString legacy = QDir::homePath() + QStringLiteral("/.icons");
@@ -235,7 +238,9 @@ public:
         auto needsWatch = [watcher](const QString &path) {
             return !watcher->files().contains(path) && QFileInfo::exists(path);
         };
-        auto refresh = [this, root, watcher, file, kwin, needsWatch] {
+        auto refresh = [this, root = QPointer<QObject>(root), watcher, file, kwin, needsWatch] {
+            if (!root)
+                return;
             for (const auto &path : {file, kwin})
                 if (needsWatch(path))
                     watcher->addPath(path);
@@ -244,7 +249,6 @@ public:
             const auto buttons = decoration.value("ButtonsOnLeft", "MS").toString() + ':'
                 + decoration.value("ButtonsOnRight", "HIAX").toString();
             QSettings settings(file, QSettings::IniFormat);
-            // Plasma can tint the selection background. DecorationFocus holds the original RGB.
             const auto rgb = settings.value("Colors:Window/DecorationFocus").toStringList();
             QString accent;
             if (rgb.size() == 3) {
@@ -259,7 +263,7 @@ public:
                 root->setProperty("desktopHints", values());
             }
         };
-        connect(debounce, &QTimer::timeout, root, refresh);
+        connect(debounce, &QTimer::timeout, this, refresh);
         connect(watcher, &QFileSystemWatcher::fileChanged, debounce, [debounce] { debounce->start(); });
         connect(watcher, &QFileSystemWatcher::directoryChanged, debounce, [debounce, file, kwin, needsWatch] {
             if (needsWatch(file) || needsWatch(kwin))
@@ -321,14 +325,32 @@ public:
             break;
 #endif
 #ifdef KOPUZ_WAYLAND_FRAME
+        case QEvent::Hide:
+            appliedMargin = -1;
+            appliedSurface = nullptr;
+            break;
+        case QEvent::PlatformSurface:
+            appliedMargin = -1;
+            appliedSurface = nullptr;
+            if (waylandUpdate)
+                waylandUpdate->start();
+            break;
+        case QEvent::Show:
+            if (appliedMargin < 0 && waylandUpdate)
+                waylandUpdate->start();
+            break;
         case QEvent::Expose:
         case QEvent::Resize:
         case QEvent::WindowStateChange:
-            if (auto *platform = waylandWindow(static_cast<QWindow *>(window))) {
-                const bool tiled = !!platform->toplevelWindowTilingStates();
-                if (tiled != isTiled) {
-                    isTiled = tiled;
-                    window->setProperty("tiled", tiled);
+            if (auto *win = qobject_cast<QWindow *>(window)) {
+                if (auto *platform = waylandWindow(win)) {
+                    const bool tiled = !!platform->toplevelWindowTilingStates();
+                    if (tiled != isTiled) {
+                        isTiled = tiled;
+                        window->setProperty("tiled", tiled);
+                    }
+                    if ((appliedMargin < 0 || platform != appliedSurface) && waylandUpdate)
+                        waylandUpdate->start();
                 }
             }
             break;
@@ -349,10 +371,14 @@ private:
     const QString session = qEnvironmentVariable("XDG_CURRENT_DESKTOP", qEnvironmentVariable("XDG_SESSION_DESKTOP"));
 #ifdef Q_OS_LINUX
 #ifdef KOPUZ_WAYLAND_FRAME
-    int appliedMargin = 0;
+    int appliedMargin = -1;
+    QPointer<QtWaylandClient::QWaylandWindow> appliedSurface;
+    QPointer<QTimer> waylandUpdate;
     bool isTiled = false;
     static QtWaylandClient::QWaylandWindow *waylandWindow(QWindow *window)
     {
+        if (!window)
+            return nullptr;
         auto *native = window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
         return qobject_cast<QtWaylandClient::QWaylandWindow *>(native);
     }
@@ -420,23 +446,29 @@ public:
 extern "C" bool kopuz_export_image(const unsigned char *data, size_t size,
                                    const char *path, size_t len)
 {
+    if (!data && size > 0)
+        return false;
     const auto image = QImage::fromData(QByteArrayView(reinterpret_cast<const char *>(data), size));
     if (image.isNull())
         return false;
     if (!len) {
+        auto *clipboard = QApplication::clipboard();
+        if (!clipboard)
+            return false;
         QBuffer png;
         if (!png.open(QIODevice::WriteOnly) || !image.save(&png, "PNG"))
             return false;
         auto *mime = new QMimeData;
         mime->setImageData(image);
         mime->setData(QStringLiteral("image/png"), png.data());
-        auto *clipboard = QApplication::clipboard();
         clipboard->setMimeData(mime);
         const auto copied = clipboard->image();
         return !copied.isNull() && copied.size() == image.size()
             && copied.convertToFormat(QImage::Format_ARGB32_Premultiplied)
                 == image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     }
+    if (!path)
+        return false;
     QSaveFile file(QString::fromUtf8(path, len));
     return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
 }
@@ -467,10 +499,10 @@ extern "C" int kopuz_exec(const char *url, const char *open)
         return 0;
     KopuzTranslator translator;
     app.installTranslator(&translator);
-    QQmlApplicationEngine engine;
-    g_engine = &engine;
     DesktopHints hints;
     hints.prepareWindow();
+    QQmlApplicationEngine engine;
+    g_engine = &engine;
     engine.setInitialProperties({{"desktopHints", hints.values()}});
     engine.load(QUrl(QString::fromUtf8(url)));
     if (engine.rootObjects().isEmpty()) {

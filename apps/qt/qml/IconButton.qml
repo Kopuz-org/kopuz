@@ -49,7 +49,13 @@ Item {
         bottomLeftRadius: topLeftRadius
         topRightRadius: button.connected ? ((button.LayoutMirroring.enabled ? button.first : button.last) ? button.round : join) : radius
         bottomRightRadius: topRightRadius
-        Behavior on join { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+        Behavior on join {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
         color: {
             if (button.connected)
                 return button.checked ? Theme.primary : Theme.surfaceContainerHighest
@@ -72,6 +78,8 @@ Item {
         Behavior on color {
             ColorAnimation {
                 duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
             }
         }
 
@@ -89,11 +97,17 @@ Item {
     }
 
     Icon {
+        id: glyph
         anchors.centerIn: parent
         name: button.icon
+        svgPath: Icons.paths[button.icon] || (button.icon === "menu_open" ? "M3 18h13v-2H3v2zm0-5h10v-2H3v2zm0-7v2h13V6H3zm18 9.59L17.42 12 21 8.41 19.59 7l-5 5 5 5L21 15.59z" : "")
         size: button.iconSize
         color: button.iconColor
         scale: Theme.spatial && area.pressed ? 0.96 : 1
+        transform: Scale {
+            origin.x: glyph.width / 2
+            xScale: button.LayoutMirroring.enabled && button.icon === "menu_open" ? -1 : 1
+        }
 
         Behavior on scale {
             NumberAnimation {

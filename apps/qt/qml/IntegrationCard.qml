@@ -101,23 +101,28 @@ SettingsCard {
             }
         }
         TextButton {
-            visible: !!card.integration.configured && card.integration.connect !== "CONNECT_KIND_NONE"
+            objectName: "integrationDisconnect"
+            visible: !!card.integration.configured
+            disabled: card.saving
             kind: "outlined"
             text: Api.t("integration_disconnect")
             onClicked: card.run("ClearIntegration", { id: card.integration.id })
         }
         TextButton {
+            objectName: "integrationConnect"
             visible: card.integration.connect === "CONNECT_KIND_WEB_SIGN_IN"
+            disabled: card.saving
             kind: card.integration.configured ? "tonal" : "filled"
             text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
             onClicked: card.run("AuthenticateIntegration", { id: card.integration.id })
         }
         TextButton {
             id: fromBrowser
+            objectName: "integrationBrowserConnect"
             visible: card.integration.connect === "CONNECT_KIND_BROWSER_PROFILE"
             kind: card.integration.configured ? "tonal" : "filled"
             text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
-            disabled: card.profiles.length === 0
+            disabled: card.saving || card.profiles.length === 0
             onClicked: Nav.menu(card.profiles.map(profile => ({
                 label: profile.browser + ": " + profile.name,
                 action: () => card.run("ConnectIntegrationFromBrowser", { id: card.integration.id, profile: profile.id })

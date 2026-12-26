@@ -14,7 +14,9 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: chip.selected && Theme.material ? Theme.rounding.small : Theme.corner(height / 2)
+        radius: !Theme.material ? Theme.corner(height / 2)
+            : area.pressed ? Theme.corner(chip.selected ? 12 : 4)
+            : chip.selected ? Theme.corner(height / 2) : Theme.corner(8)
         color: chip.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
         border.width: chip.selected || !Theme.material ? 0 : 1
         border.color: Theme.outlineVariant
@@ -26,9 +28,16 @@ Item {
                 easing.bezierCurve: Theme.curve.fastSpatial
             }
         }
-        Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
 
         StateLayer {
+            id: area
             radius: parent.radius
             disabled: !chip.enabled
             color: chip.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
@@ -46,9 +55,16 @@ Item {
         spacing: 6
         Icon {
             name: "check"
-            size: 16
+            size: chip.selected && Theme.material ? 16 : 0
             color: Theme.m3onSecondaryContainer
-            visible: chip.selected && Theme.material
+            visible: size > 0
+            Behavior on size {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
         }
         Icon {
             name: chip.icon

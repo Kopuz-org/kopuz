@@ -14,6 +14,7 @@ Item {
     readonly property var entries: QueueState.tracks.slice(first)
 
     property bool registered: false
+    property bool dirty: false
     function observe(wanted) {
         if (wanted === registered) return
         registered = wanted
@@ -21,17 +22,24 @@ Item {
     }
     onVisibleChanged: {
         observe(visible)
-        if (visible) Qt.callLater(follow)
+        if (visible) {
+            if (dirty) sync()
+            Qt.callLater(follow)
+        }
     }
     Component.onCompleted: {
-        sync()
+        if (visible) sync()
+        else dirty = true
         observe(visible)
     }
     Component.onDestruction: observe(false)
-    // A new model sends the list back to the top, and the next click to another song.
-    onEntriesChanged: sync()
+    onEntriesChanged: {
+        if (visible) sync()
+        else dirty = true
+    }
     property var shown: []
     function sync() {
+        dirty = false
         const kept = entries.indexOf(shown[list.currentIndex])
         shown = entries
         const y = list.contentY - list.originY
@@ -140,11 +148,14 @@ Item {
                 }
             }
             TextButton {
+                objectName: "queueSummary"
                 kind: "text"
-                text: (queuePane.current + 1) + "/" + queuePane.total + " · " + Api.clock(QueueState.duration)
+                text: (queuePane.current >= 0 ? (queuePane.current + 1) + "/" + queuePane.total
+                    : Api.t("track_count", { count: queuePane.total })) + " · " + Api.clock(QueueState.duration)
+                disabled: queuePane.current < 0
                 onClicked: queuePane.rearm()
                 HoverHandler { id: summaryHover }
-                Tooltip { text: Api.t("jump_to_current_song"); shown: summaryHover.hovered }
+                Tooltip { text: Api.t("jump_to_current_song"); shown: summaryHover.hovered && queuePane.current >= 0 }
             }
         }
         ScrollHeader {
@@ -173,6 +184,19 @@ Item {
                 onClicked: QueueState.clear()
             }
             Item { Layout.fillWidth: true }
+            Chip {
+                objectName: "queueAutoplay"
+                text: Api.t("mac_autoplay")
+                icon: "radio"
+                selected: !!Store.config.autoplayRadio
+                enabled: !Store.lockFor("autoplayRadio")
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: Math.min(implicitWidth, Math.max(40, queuePane.width - Theme.spacing.normal * 2
+                    - (Store.capabilities.mixRadio ? 4 : 3) * (40 + Theme.spacing.small) - Theme.spacing.small))
+                onClicked: Store.writeConfig({ autoplayRadio: !Store.config.autoplayRadio })
+                HoverHandler { id: autoplayHover }
+                Tooltip { text: Store.lockFor("autoplayRadio") || Api.t("autoplay_radio"); shown: autoplayHover.hovered }
+            }
             IconButton {
                 visible: !!Store.capabilities.mixRadio
                 disabled: !queuePane.total
@@ -188,7 +212,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: Theme.unit / 2
+            spacing: Theme.material ? 2 : Theme.unit / 2
             bottomMargin: contentHeight > height ? Theme.spacing.large : 0
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: true
@@ -257,7 +281,7 @@ Item {
                 AppText {
                     visible: queuePane.sections && (entry.at === queuePane.current || entry.at === queuePane.current + 1)
                     text: entry.at === queuePane.current ? Api.t("queue_now") : Api.t("queue_next_up") + " (" + QueueState.upcoming + ")"
-                    color: Theme.m3onSurfaceVariant
+                    color: Theme.material ? Theme.primaryText : Theme.m3onSurfaceVariant
                     font.weight: Font.DemiBold
                     padding: Theme.spacing.normal
                 }
@@ -266,6 +290,8 @@ Item {
                     track: entry.modelData
                     position: entry.at
                     keyed: list.activeFocus && list.currentIndex === entry.index
+                    isFirst: entry.index === 0 || (queuePane.sections && (entry.at === queuePane.current || entry.at === queuePane.current + 1))
+                    isLast: entry.index === list.count - 1 || (queuePane.sections && (entry.at === queuePane.current - 1 || entry.at === queuePane.current))
                     pane: queuePane
                 }
             }
@@ -303,10 +329,52 @@ Item {
         anchors.bottom: parent.bottom
         anchors.right: parent.right
         anchors.margins: Theme.spacing.large
-        visible: !queuePane.following && queuePane.current >= 0
+        visible: !Theme.material && !queuePane.following && queuePane.current >= 0
         icon: "graphic_eq"
         kind: "filled"
         tip: Api.t("jump_to_current_song")
         onClicked: queuePane.rearm()
+    }
+    Rectangle {
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.margins: Theme.spacing.large
+        visible: Theme.material && !queuePane.following && queuePane.current >= 0
+        width: 48
+        height: 48
+        radius: Theme.corner(jumpFabArea.pressed ? 12 : 16)
+        color: Theme.primaryContainer
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+        StateLayer {
+            id: jumpFabArea
+            color: Theme.m3onPrimaryContainer
+            label: Api.t("jump_to_current_song")
+            onActivated: queuePane.rearm()
+        }
+        Icon {
+            anchors.centerIn: parent
+            name: "graphic_eq"
+            size: 24
+            color: Theme.m3onPrimaryContainer
+            scale: Theme.spatial && jumpFabArea.pressed ? 0.94 : 1
+            Behavior on scale {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
+        }
+        Tooltip {
+            text: Api.t("jump_to_current_song")
+            shown: (jumpFabArea.containsMouse || jumpFabArea.activeFocus) && !jumpFabArea.pressed
+        }
     }
 }

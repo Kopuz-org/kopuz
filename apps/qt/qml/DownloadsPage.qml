@@ -127,18 +127,32 @@ ScrollPage {
         delegate: Line {
             id: past
             required property var modelData
+            property bool retrying: false
             readonly property bool failed: modelData.state === "DOWNLOAD_STATE_FAILED"
             readonly property string url: modelData.url || ""
             title: modelData.title || (url.length > 48 ? url.slice(0, 47) + "…" : url)
             subtitle: [(modelData.format || "").toUpperCase(),
                 failed ? modelData.error || Api.t("downloader_status_failed") : Api.t("downloader_status_completed")].filter(Boolean).join(" · ")
+            busy: retrying
             glyph: failed ? "error" : "check"
             glyphColor: failed ? Theme.error : Theme.primaryIndicator
             TextButton {
+                objectName: "retryUrlDownload"
                 visible: past.failed
+                disabled: past.retrying
                 kind: "text"
                 text: Api.t("retry")
-                onClicked: Api.call("DownloadUrl", {url: past.url, format: past.modelData.format || ""})
+                onClicked: {
+                    if (past.retrying) return
+                    past.retrying = true
+                    Api.call("DownloadUrl", { url: past.url, format: past.modelData.format || "" }, () => {
+                        if (past) past.retrying = false
+                        if (page) page.loadHistory()
+                    }, error => {
+                        if (past) past.retrying = false
+                        Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+                    })
+                }
             }
         }
     }

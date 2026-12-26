@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use Kind::*;
 
@@ -388,6 +389,35 @@ pub fn path() -> Option<PathBuf> {
 pub struct Files {
     good: BTreeMap<PathBuf, Layer>,
     previous: Option<Input>,
+    last_stamp: Option<Stamp>,
+    last_read: Option<Instant>,
+}
+
+#[derive(PartialEq)]
+struct MetaStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+#[derive(PartialEq)]
+struct FileStamp {
+    path: PathBuf,
+    link_target: Option<PathBuf>,
+    meta: Option<MetaStamp>,
+}
+
+#[derive(PartialEq)]
+struct Stamp {
+    files: Vec<FileStamp>,
+    dir_error: Option<io::ErrorKind>,
 }
 
 #[derive(PartialEq)]
@@ -396,10 +426,36 @@ struct Input {
     error: Option<String>,
 }
 
-fn read(path: &Path) -> Input {
+fn file_stamp(file: &Path) -> FileStamp {
+    let link_target = std::fs::read_link(file).ok();
+    let meta = std::fs::metadata(file).ok().map(|info| {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        MetaStamp {
+            len: info.len(),
+            modified: info.modified().ok(),
+            #[cfg(unix)]
+            dev: info.dev(),
+            #[cfg(unix)]
+            ino: info.ino(),
+            #[cfg(unix)]
+            ctime: info.ctime(),
+            #[cfg(unix)]
+            ctime_nsec: info.ctime_nsec(),
+        }
+    });
+    FileStamp {
+        path: file.to_owned(),
+        link_target,
+        meta,
+    }
+}
+
+fn collect_stamp(path: &Path) -> (Vec<PathBuf>, Option<String>, Stamp) {
     let dir = config::store::dropin_dir_for(path);
     let mut paths = vec![path.to_owned()];
     let mut error = None;
+    let mut dir_error = None;
     match std::fs::read_dir(&dir) {
         Ok(entries) => {
             for entry in entries {
@@ -408,14 +464,25 @@ fn read(path: &Path) -> Input {
                         paths.push(entry.path())
                     }
                     Ok(_) => {}
-                    Err(e) => error = Some(format!("{}: {e}", dir.display())),
+                    Err(e) => {
+                        dir_error = Some(e.kind());
+                        error = Some(format!("{}: {e}", dir.display()));
+                    }
                 }
             }
             paths[1..].sort();
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => error = Some(format!("{}: {e}", dir.display())),
+        Err(e) => {
+            dir_error = Some(e.kind());
+            error = Some(format!("{}: {e}", dir.display()));
+        }
     }
+    let files = paths.iter().map(|file| file_stamp(file)).collect();
+    (paths, error, Stamp { files, dir_error })
+}
+
+fn read(path: &Path, paths: Vec<PathBuf>, error: Option<String>) -> Input {
     let files = paths
         .into_iter()
         .map(|file| {
@@ -437,9 +504,18 @@ fn read(path: &Path) -> Input {
 }
 
 impl Files {
-    // Hjem can swap links between store files with identical timestamps and lengths.
     pub fn refresh(&mut self, path: &Path) -> Option<String> {
-        let input = read(path);
+        let (paths, error, stamp) = collect_stamp(path);
+        if self.last_stamp.as_ref() == Some(&stamp)
+            && self
+                .last_read
+                .is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            return None;
+        }
+        let input = read(path, paths, error);
+        self.last_stamp = Some(stamp);
+        self.last_read = Some(Instant::now());
         if self.previous.as_ref() == Some(&input) {
             return None;
         }

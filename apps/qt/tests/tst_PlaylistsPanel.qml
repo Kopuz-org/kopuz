@@ -111,4 +111,39 @@ TestCase {
         UiPrefs.set("playlists", false)
         compare(view.rows.length, 0)
     }
+
+    function test_collapsed_art_and_cache_clear() {
+        Store.activeSource = { id: "s1" }
+        UiPrefs.set("playlistCovers", false)
+        const view = createTemporaryObject(panel, test)
+        waitForRendering(view)
+        compare(Api.waiting.filter(item => item.name === "GetArtist").length, 0)
+
+        view.compactRail = true
+        verify(view.collapsed)
+        const first = Api.waiting.filter(item => item.name === "GetArtist").pop()
+        verify(!!first)
+        first.done({ info: { artwork: { version: 3 } } })
+        compare(view.artwork.get("artist:a").version, 3)
+
+        Api.waiting = []
+        Store.bump(["TABLE_ARTISTS"])
+        const afterArtists = Api.waiting.filter(item => item.name === "GetArtist").pop()
+        verify(!!afterArtists)
+        afterArtists.done({ info: { artwork: { version: 4 } } })
+        compare(view.artwork.get("artist:a").version, 4)
+
+        Api.waiting = []
+        Store.bump(["TABLE_ALBUMS"])
+        const afterAlbums = Api.waiting.filter(item => item.name === "GetArtist").pop()
+        verify(!!afterAlbums)
+        afterAlbums.done({ info: { artwork: { version: 5 } } })
+        compare(view.artwork.get("artist:a").version, 5)
+
+        Api.waiting = []
+        Store.activeSource = { id: "s2" }
+        const afterSwitch = Api.waiting.filter(item => item.name === "GetArtist").pop()
+        verify(!!afterSwitch)
+        compare(view.artwork.get("artist:a"), null)
+    }
 }

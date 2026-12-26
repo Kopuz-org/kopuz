@@ -1,13 +1,15 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use notify::{EventKind, RecursiveMode, Watcher};
+use tokio::io::AsyncReadExt as _;
 use tokio::sync::mpsc;
 use utils::live_theme;
 
 const DEBOUNCE: Duration = Duration::from_millis(100);
 const FALLBACK: Duration = Duration::from_secs(5);
+const MAX_PALETTE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(PartialEq)]
 struct Snapshot {
@@ -15,9 +17,53 @@ struct Snapshot {
     text: Result<String, std::io::ErrorKind>,
 }
 
+async fn read_bounded(path: &Path, max_bytes: usize) -> std::io::Result<String> {
+    let meta = tokio::fs::metadata(path).await?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if meta.len() > max_bytes as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    let file = tokio::fs::File::open(path).await?;
+    let info = file.metadata().await?;
+    if !info.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    if info.len() > max_bytes as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    let mut bytes = Vec::with_capacity((info.len() as usize).min(64 * 1024));
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 impl Snapshot {
     async fn read(path: PathBuf) -> Self {
-        let text = tokio::fs::read_to_string(&path).await.map_err(|e| e.kind());
+        let text = read_bounded(&path, MAX_PALETTE_BYTES)
+            .await
+            .map_err(|e| e.kind());
         Self { path, text }
     }
 
@@ -31,15 +77,32 @@ impl Snapshot {
     }
 }
 
+fn normalize(path: PathBuf) -> PathBuf {
+    let mut parts: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
+                    parts.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => parts.push(component),
+            },
+            other => parts.push(other),
+        }
+    }
+    parts.into_iter().collect()
+}
+
 fn targets(paths: &[PathBuf]) -> HashSet<PathBuf> {
     let mut files = HashSet::new();
     for path in paths {
-        let file = std::path::absolute(path).unwrap_or_else(|_| path.clone());
-        // A generator can temporarily leave a dangling link during replacement.
+        let file = normalize(std::path::absolute(path).unwrap_or_else(|_| path.clone()));
         if let Ok(target) = file.read_link()
             && let Some(parent) = file.parent()
         {
-            files.insert(parent.join(target));
+            files.insert(normalize(parent.join(target)));
         }
         if let Ok(target) = file.canonicalize() {
             files.insert(target);
@@ -53,7 +116,6 @@ fn directories(files: &HashSet<PathBuf>) -> HashSet<PathBuf> {
     files
         .iter()
         .filter_map(|file| {
-            // Watch the nearest existing ancestor until the generator recreates the directory.
             file.parent()?
                 .ancestors()
                 .find(|dir| dir.is_dir())
@@ -70,7 +132,13 @@ pub async fn follow(configured: String, dark: bool, emit: impl Fn(String, String
         vec![PathBuf::from(&configured)]
     };
     let (wake, mut changes) = mpsc::channel(1);
-    let (targets_tx, watched) = tokio::sync::watch::channel(targets(&paths));
+    let initial_files = tokio::task::spawn_blocking({
+        let paths = paths.clone();
+        move || targets(&paths)
+    })
+    .await
+    .unwrap_or_default();
+    let (targets_tx, watched) = tokio::sync::watch::channel(initial_files);
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if let Ok(event) = event
             && !matches!(event.kind, EventKind::Access(_))
@@ -89,8 +157,16 @@ pub async fn follow(configured: String, dark: bool, emit: impl Fn(String, String
     let mut failure = None;
     loop {
         if let Some(watcher) = &mut watcher {
-            let files = targets(&paths);
-            let dirs = directories(&files);
+            let (files, dirs) = tokio::task::spawn_blocking({
+                let paths = paths.clone();
+                move || {
+                    let files = targets(&paths);
+                    let dirs = directories(&files);
+                    (files, dirs)
+                }
+            })
+            .await
+            .unwrap_or_default();
             targets_tx.send_replace(files);
             for dir in active.difference(&dirs) {
                 let _ = watcher.unwatch(dir);
@@ -104,7 +180,13 @@ pub async fn follow(configured: String, dark: bool, emit: impl Fn(String, String
                 }
             }
         }
-        let current = Snapshot::read(live_theme::resolve_path(&configured)).await;
+        let resolved = tokio::task::spawn_blocking({
+            let configured = configured.clone();
+            move || live_theme::resolve_path(&configured)
+        })
+        .await
+        .unwrap_or_else(|_| PathBuf::from(&configured));
+        let current = Snapshot::read(resolved).await;
         if last.as_ref() != Some(&current) {
             let path = current.path.display().to_string();
             match current.colors(dark) {
@@ -149,7 +231,8 @@ mod tests {
     async fn watches_relative_links_and_recreated_targets() {
         use std::os::unix::fs::symlink;
 
-        let dir = PathBuf::from(format!("target/link-palette-{}", std::process::id()));
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let cache = dir.join("wal");
         let link = dir.join("theme.json");
         let target = cache.join("colors.json");
@@ -190,16 +273,12 @@ mod tests {
         receive(&mut rx, "#ffddee").await;
         task.abort();
         let _ = task.await;
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
     async fn watches_replacements_and_ignores_duplicate_failures() {
-        let dir = std::env::current_dir()
-            .unwrap()
-            .join("target")
-            .join(format!("palette-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
         let file = dir.join("colors.json");
         fs::write(&file, r##"{"accent":"#ffaaaa"}"##).unwrap();
         let (out, mut events) = mpsc::unbounded_channel();
@@ -229,7 +308,29 @@ mod tests {
         assert_eq!(receive(&mut events).await.1, "unrecognized");
         task.abort();
         let _ = task.await;
-        fs::remove_file(file).unwrap();
-        fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normalizes_dangling_relative_symlink_with_parent_segments() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let sub = temp.path().join("a").join("b");
+        fs::create_dir_all(&sub).unwrap();
+        let link = sub.join("theme.json");
+        symlink("../wal/colors.json", &link).unwrap();
+        let expected = temp.path().join("a").join("wal").join("colors.json");
+        let watched = targets(&[link]);
+        assert!(watched.contains(&expected));
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_palette_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("huge.json");
+        fs::write(&file, vec![b' '; MAX_PALETTE_BYTES + 1]).unwrap();
+        let snap = Snapshot::read(file).await;
+        assert_eq!(snap.colors(true), Err("unreadable"));
     }
 }

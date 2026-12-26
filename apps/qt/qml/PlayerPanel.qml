@@ -53,6 +53,7 @@ Item {
             IconButton {
                 objectName: "foldPanel"
                 visible: panel.sheet
+                kind: Theme.material ? "tonal" : "standard"
                 icon: panel.stacked ? "expand_more" : panel.onLeft ? "chevron_left" : "chevron_right"
                 tip: Api.t("hide_side_panel")
                 LayoutMirroring.enabled: false
@@ -109,7 +110,7 @@ Item {
         onVisibleChanged: if (visible && enabled) loadedOnce = true
         onEnabledChanged: if (visible && enabled) loadedOnce = true
         active: visible || (keepWarm && loadedOnce)
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
     }
 
     Component {

@@ -177,7 +177,7 @@ TestCase {
         page.height = 286
         const play = findChild(page, "heroPlay")
         tryVerify(() => play.visible && play.width > 0 && play.mapToItem(page, 0, play.height).y < page.height)
-        compare(UiPrefs.values.homeHeroHeight, 300)
+        compare(UiPrefs.values.homeHeroHeight, 260)
     }
     function test_edit_data() { return test_browse_data() }
     function test_edit(data) {
@@ -192,7 +192,7 @@ TestCase {
         page.contentY += grip.mapToItem(page, 0, 0).y - page.height / 2
         waitForRendering(page)
         mouseDrag(grip, grip.width / 2, grip.height / 2, 0, 50)
-        verify(UiPrefs.values.homeHeroHeight > 300)
+        verify(UiPrefs.values.homeHeroHeight > UiPrefs.defaults.homeHeroHeight)
         compare(UiPrefs.heroHeight(-1), 220)
         compare(UiPrefs.heroHeight(900), 800)
         UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, UiPrefs.home.findIndex(row => row.id === "jump"), 0)
@@ -250,7 +250,11 @@ TestCase {
 
     function test_feed() {
         Store.capabilities = { discover: true, pages: [{ id: "feed" }] }
-        const page = open()
+        const page = createTemporaryObject(home, test)
+        tryVerify(() => !!last("GetCatalogDetail"))
+        verify(!last("GetAlbums"))
+        verify(!last("GetArtists"))
+        verify(!last("GetStats"))
         verify(!last("GetForYou"))
         const chip = { id: "jazz", label: "Jazz" }
         last("GetCatalogDetail").done({ chips: [chip], shelves: [{ items: [{ id: "a", title: "Album" }] }] })
@@ -261,5 +265,48 @@ TestCase {
         compare(page.library.chips.length, 1)
         page.library.feed(chip)
         compare(page.library.catalog.length, 1)
+    }
+
+    function test_dial_random_and_artist() {
+        const items = Array.from({ length: 12 }, (_, at) => ({
+            kind: "album", title: "Album " + at, item: { id: "d" + at, title: "Album " + at }
+        }))
+        const dial = createTemporaryObject(quickDial, test, { items })
+        waitForRendering(dial)
+        verify(!dial.showRandom)
+        compare(dial.tiles.length, items.length)
+        UiPrefs.set("quickDialRandom", true)
+        verify(dial.showRandom)
+        compare(dial.tiles.length, items.length + 1)
+        compare(dial.tiles[dial.perPage - 1].kind, "random")
+        compare(dial.tiles[dial.perPage - 1].title, Api.t("shuffle"))
+        UiPrefs.set("quickDialRandom", false)
+        verify(!dial.showRandom)
+        Store.capabilities = { pages: [{ id: "FEmusic_history", label: { value: "catalog_page_history" } }] }
+        verify(dial.hasCatalogHistory)
+        verify(dial.showRandom)
+        compare(dial.tiles[dial.perPage - 1].kind, "random")
+        Api.waiting = []
+        dial.playRandom()
+        verify(!!last("SetQueue"))
+        Api.waiting = []
+        dial.playEntry({ kind: "artist", title: "Solo", item: { key: "art-1", name: "Solo" } })
+        compare(last("SetQueue").request.context, { artistKey: "art-1" })
+        Api.waiting = []
+        dial.playEntry({ kind: "pin", title: "Pinned Artist", item: { kind: "artist", id: "art-2", title: "Pinned Artist" } })
+        compare(last("SetQueue").request.context, { artistKey: "art-2" })
+    }
+
+    function test_hero_neutral_when_accent_and_ambient_off() {
+        Theme.forced = "kopuz"
+        UiPrefs.set("accent", "off")
+        UiPrefs.set("ambient", "off")
+        const banner = createTemporaryObject(hero, test)
+        verify(!banner.tinted)
+        verify(!findChild(banner, "heroTint").visible)
+        compare(banner.ground, Theme.surfaceContainerLow)
+        UiPrefs.set("accent", "on")
+        verify(banner.tinted)
+        verify(findChild(banner, "heroTint").visible)
     }
 }

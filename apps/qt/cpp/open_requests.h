@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <utility>
 
 #include <QtCore/QCoreApplication>
@@ -57,19 +58,34 @@ class OpenRequests final : public QObject {
     {
         client->setParent(this);
         connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
-        const auto read = [this, client] {
-            if (client->bytesAvailable() > 1024 * 1024) {
-                client->abort();
+        auto *deadline = new QTimer(client);
+        deadline->setSingleShot(true);
+        deadline->setInterval(5000);
+        connect(deadline, &QTimer::timeout, client, &QLocalSocket::abort);
+        deadline->start();
+        auto handled = std::make_shared<bool>(false);
+        const auto read = [this, guard = QPointer<QLocalSocket>(client), timer = QPointer<QTimer>(deadline), handled] {
+            if (!guard || *handled)
+                return;
+            if (guard->bytesAvailable() > 1024 * 1024) {
+                guard->abort();
                 return;
             }
-            if (!client->canReadLine())
+            if (!guard->canReadLine())
                 return;
-            const auto body = QJsonDocument::fromJson(client->readLine()).object();
+            *handled = true;
+            if (timer)
+                timer->stop();
+            const auto body = QJsonDocument::fromJson(guard->readLine()).object();
             if (!body.isEmpty()) {
                 deliver(body.toVariantMap());
-                client->write("ok\n");
+                if (!guard)
+                    return;
+                guard->write("ok\n");
+                guard->flush();
             }
-            client->disconnectFromServer();
+            if (guard)
+                guard->disconnectFromServer();
         };
         connect(client, &QLocalSocket::readyRead, this, read);
         read();
@@ -87,7 +103,9 @@ public:
                 while (auto *client = server.nextPendingConnection())
                     receive(client);
             });
-            if (!server.listen(endpoint(QCoreApplication::applicationPid())))
+            const QString name = endpoint(QCoreApplication::applicationPid());
+            QLocalServer::removeServer(name);
+            if (!server.listen(name))
                 qWarning("Could not listen for files and links");
         } else if (!request["links"].toArray().isEmpty() || !request["files"].toArray().isEmpty()) {
             qint64 pid = 0;
@@ -97,7 +115,9 @@ public:
                     client.connectToServer(endpoint(pid));
                     if (client.waitForConnected(100)) {
                         client.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
-                        if (client.waitForReadyRead(5000) && client.readLine() == "ok\n")
+                        client.flush();
+                        if (client.waitForBytesWritten(5000) && client.waitForReadyRead(5000)
+                            && client.readLine() == "ok\n")
                             return true;
                         break;
                     }

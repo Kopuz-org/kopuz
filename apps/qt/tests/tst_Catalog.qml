@@ -150,6 +150,21 @@ TestCase {
         tryVerify(() => last() !== held)
         last().done({ title: "New response" })
         compare(page.heading, "New response")
+
+        CatalogCache.clear()
+        CatalogCache.put("CATALOG_ITEM_PAGE", "auth", { title: "Before" })
+        Store.activeSource = { id: "two", authenticated: false, state: "SOURCE_STATE_ONLINE" }
+        compare(CatalogCache.pages.size, 1)
+        Store.activeSource = { id: "two", authenticated: false, state: "SOURCE_STATE_CHECKING" }
+        compare(CatalogCache.pages.size, 1)
+        Store.activeSource = { id: "two", authenticated: true, state: "SOURCE_STATE_ONLINE" }
+        compare(CatalogCache.pages.size, 0)
+        CatalogCache.put("CATALOG_ITEM_PAGE", "auth", { title: "Signed in" })
+        Store.activeSource = { id: "two", authenticated: true, state: "SOURCE_STATE_AUTH_EXPIRED" }
+        compare(CatalogCache.pages.size, 0)
+        CatalogCache.put("CATALOG_ITEM_PAGE", "auth", { title: "Acct A" })
+        Store.activeSource = { id: "two", authenticated: true, state: "SOURCE_STATE_ONLINE", detail: "acct-b" }
+        compare(CatalogCache.pages.size, 0)
     }
 
     function test_prefetch() {
@@ -208,6 +223,12 @@ TestCase {
         findChild(dialog.contentItem, "playlistName").text = "Road trip"
         dialog.save()
         compare(last("RenamePlaylist").request, { id: "sidebar", name: "Road trip" })
+        last("RenamePlaylist").done({})
+        tryCompare(dialog, "visible", false)
+        dialog.start({ id: "noprivacy", name: "Notes", description: "Old notes" })
+        findChild(dialog.contentItem, "playlistDescription").text = ""
+        dialog.save()
+        compare(last("RenamePlaylist").request, { id: "noprivacy", name: "Notes", description: "" })
         dialog.start({ id: "other", name: "Other" })
         last("RenamePlaylist").done({})
         verify(dialog.visible)

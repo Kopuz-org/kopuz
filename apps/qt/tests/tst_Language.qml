@@ -59,6 +59,15 @@ TestCase {
         return null
     }
 
+    function findIcon(item, name) {
+        if (item.icon === name) return item
+        for (const child of item.children) {
+            const found = findIcon(child, name)
+            if (found) return found
+        }
+        return null
+    }
+
     function test_page(data) {
         Store.configView = { config: { language: "en", reduceAnimations: true } }
         UiPrefs.load([])
@@ -110,15 +119,27 @@ TestCase {
             const reverse = language !== "en"
             waitForPolish(tabs)
             const first = findChild(tabs, "segmentBackground.0")
-            compare(first.topLeftRadius, reverse ? 0 : first.radius)
-            compare(first.topRightRadius, reverse ? first.radius : 0)
+            if (Theme.material) {
+                const second = findChild(tabs, "segmentBackground.1")
+                compare(first.topLeftRadius, first.radius)
+                compare(first.topRightRadius, first.radius)
+                verify(second.radius > second.inner && second.inner > 0)
+                compare(second.topLeftRadius, reverse ? second.radius : second.inner)
+                compare(second.topRightRadius, reverse ? second.inner : second.radius)
+            } else {
+                compare(first.topLeftRadius, reverse ? 0 : first.radius)
+                compare(first.topRightRadius, reverse ? first.radius : 0)
+            }
             for (const width of [720, 1280]) {
                 bar.width = width
                 waitForPolish(bar)
                 verify(reverse ? utilities.x + utilities.width <= info.x : info.x + info.width <= utilities.x)
                 compare(info.LayoutMirroring.enabled, reverse)
                 verify(!transport.LayoutMirroring.enabled)
-                verify(transport.children[1].x < transport.children[3].x)
+                const prev = findIcon(transport, "previous")
+                const next = findIcon(transport, "next")
+                verify(!!prev && !!next)
+                verify(prev.mapToItem(transport, 0, 0).x < next.mapToItem(transport, 0, 0).x)
             }
             const row = createTemporaryObject(shelf, test)
             waitForRendering(row)

@@ -123,4 +123,33 @@ TestCase {
         popup.close()
         tryCompare(popup, "opened", false)
     }
+    function test_history_retry_and_batch_busy_callback() {
+        const downloads = createTemporaryObject(page, test)
+        last("GetDownloaderHistory").done({ entries: [{ url: "https://example.com/a", title: "Track A", format: "opus", state: "DOWNLOAD_STATE_FAILED", error: "Timeout" }] })
+        waitForRendering(downloads)
+        const retryBtn = findChild(downloads, "retryUrlDownload")
+        verify(!!retryBtn && retryBtn.visible && !retryBtn.disabled)
+        retryBtn.clicked()
+        verify(retryBtn.disabled)
+        retryBtn.clicked()
+        compare(Api.waiting.filter(call => call.name === "DownloadUrl").length, 1)
+        last("DownloadUrl").fail({ message: "Still offline" })
+        verify(!retryBtn.disabled)
+        compare(Store.notice, "Still offline")
+
+        let firstDone = 0
+        let busyDone = 0
+        let emptyDone = 0
+        DownloadBatch.start([], () => ++emptyDone)
+        compare(emptyDone, 1)
+        DownloadBatch.start(["a"], () => ++firstDone)
+        verify(DownloadBatch.starting)
+        DownloadBatch.start(["b"], () => ++busyDone)
+        compare(busyDone, 1)
+        last("StartDownloads").done({ jobId: "j1" })
+        compare(firstDone, 1)
+
+        const cachedRow = createTemporaryObject(row, test, { track: { key: "c", cached: true } })
+        verify(findChild(cachedRow, "offlineMark").visible)
+    }
 }

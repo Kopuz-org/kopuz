@@ -227,4 +227,26 @@ TestCase {
         last().done({})
         compare(pane.entries.map(item => item.key), ["a", "b", "a", "b", "c"])
     }
+
+    function test_autoplay_and_summary() {
+        Store.configView = { config: { autoplayRadio: false } }
+        Store.queueIndex = -1
+        const pane = filled()
+        const summary = findChild(pane, "queueSummary")
+        verify(!!summary && summary.disabled)
+        verify(!summary.text.startsWith("0/"))
+        Store.queueIndex = 1
+        QueueState.current = 1
+        verify(!summary.disabled)
+        verify(summary.text.startsWith("2/3"))
+        const autoplay = findChild(pane, "queueAutoplay")
+        verify(!!autoplay && !autoplay.selected && autoplay.enabled)
+        autoplay.clicked()
+        const edit = last("EditConfig")
+        compare(edit.request.edits, [{ autoplayRadio: true }])
+        verify(autoplay.selected)
+        edit.done({ view: { config: { autoplayRadio: true } }, outcomes: [{ applied: {} }] })
+        Store.configView = { config: { autoplayRadio: true }, locks: [{ key: "SETTING_KEY_AUTOPLAY_RADIO", envVar: "KOPUZ_CONFIG_AUTOPLAY_RADIO" }] }
+        verify(!autoplay.enabled)
+    }
 }

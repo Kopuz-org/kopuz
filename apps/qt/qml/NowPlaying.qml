@@ -188,7 +188,7 @@ Rectangle {
         anchors.margins: player.inset
         anchors.topMargin: closeButton.y + closeButton.height + Theme.unit
         property real fraction: player.folded ? 0 : 1
-        Behavior on fraction { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+        Behavior on fraction { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
         readonly property real extent: ((player.stacked ? height * 0.4 : width * 0.47) + player.inset) * fraction
 
         ColumnLayout {
@@ -233,8 +233,15 @@ Rectangle {
                     anchors.centerIn: parent
                     width: Math.min(room.width, room.height, player.artLimit) * (player.radialVisualizer ? 0.62 : 1)
                     height: width
-                    scale: Store.playing ? 1 : 0.94
-                    Behavior on scale { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }
+                    scale: !Theme.spatial || player.flying || Store.playing ? 1 : (Theme.material ? 0.92 : 0.94)
+                    Behavior on scale {
+                        enabled: Theme.spatial && !player.flying
+                        NumberAnimation {
+                            duration: Theme.anim.defaultSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.defaultSpatial
+                        }
+                    }
                     Cover {
                         anchors.fill: parent
                         visible: !!player.leaving
@@ -357,8 +364,11 @@ Rectangle {
                 IconButton {
                     tip: Commands.tip("player.favorite", Api.t(player.liked ? "remove_from_favorites" : "add_to_favorites"))
                     disabled: !player.song
+                    kind: Theme.material ? "tonal" : "standard"
+                    toggle: Theme.material
+                    checked: player.liked
                     icon: player.liked ? "favorite" : "favorite_border"
-                    iconColor: player.liked ? Theme.error : player.subtle
+                    iconColor: Theme.material ? (player.liked ? Theme.m3onSecondary : Theme.m3onSecondaryContainer) : (player.liked ? Theme.error : player.subtle)
                     size: player.buttonSize
                     onClicked: Store.setFavorite(player.song.key, !player.liked)
                 }
@@ -366,6 +376,7 @@ Rectangle {
                     objectName: "sheetDislike"
                     visible: !!Store.capabilities.dontRecommend
                     disabled: !player.song || player.liked
+                    kind: Theme.material ? "tonal" : "standard"
                     tip: Api.t("dont_recommend")
                     icon: "remove"
                     ink: player.subtle
@@ -375,6 +386,7 @@ Rectangle {
                 IconButton {
                     tip: Api.t("share")
                     disabled: !player.song
+                    kind: Theme.material ? "tonal" : "standard"
                     icon: "link"
                     ink: player.subtle
                     size: player.buttonSize
@@ -383,6 +395,7 @@ Rectangle {
                 IconButton {
                     id: more
                     objectName: "sheetMore"
+                    kind: Theme.material ? "tonal" : "standard"
                     icon: "more_horiz"
                     ink: player.subtle
                     size: player.buttonSize
@@ -404,6 +417,7 @@ Rectangle {
                 Layout.fillHeight: false
                 Layout.maximumHeight: implicitHeight
                 visible: !player.useBar
+                large: true
                 remaining: true
                 ink: player.subtle
                 hit: Theme.spacing.extraLarge
@@ -412,11 +426,12 @@ Rectangle {
                 large: true
                 ink: player.subtle
                 visible: !player.useBar
-                spacing: player.tight ? Theme.spacing.small : Theme.spacing.larger
+                spacing: player.tight ? Theme.spacing.smaller : Theme.spacing.larger
             }
             VolumeControl {
                 objectName: "sheetVolume"
                 ink: player.subtle
+                large: true
                 Layout.alignment: Qt.AlignHCenter
                 visible: !player.useBar
                 sliderWidth: Math.min(column.width * 0.6, Theme.font.normal * 18)

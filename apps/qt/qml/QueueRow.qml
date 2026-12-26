@@ -7,6 +7,8 @@ Item {
     required property var track
     required property int position
     required property bool keyed
+    property bool isFirst: false
+    property bool isLast: false
     readonly property bool current: position === QueueState.current
     readonly property bool controls: keyed || hover.hovered
     height: Math.max(Theme.spacing.extraLarge * 2, Theme.font.larger * 3)
@@ -25,27 +27,48 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: Theme.spacing.small
         anchors.rightMargin: Theme.spacing.small
+        readonly property real outerCorner: Theme.corner(20)
+        readonly property real innerCorner: Math.min(4, Theme.rounding.small)
+        readonly property real pressCorner: Math.min(12, Theme.rounding.small)
         radius: Theme.rounding.normal
+        topLeftRadius: !Theme.material ? radius : area.pressed ? pressCorner : row.current || row.isFirst ? outerCorner : innerCorner
+        topRightRadius: topLeftRadius
+        bottomLeftRadius: !Theme.material ? radius : area.pressed ? pressCorner : row.current || row.isLast ? outerCorner : innerCorner
+        bottomRightRadius: bottomLeftRadius
         border.width: Desktop.keyboardNavigation && row.keyed ? Theme.unit / 2 : 0
         border.color: Theme.primaryIndicator
-        color: row.current ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainerLow : Theme.alpha(Theme.surface, 0)
+        color: row.current ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainerHigh : Theme.alpha(Theme.surface, 0)
         opacity: drag.active ? 0.4 : 1
+        Behavior on topLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on bottomLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
         StateLayer {
+            id: area
             focusable: false
             role: Accessible.ListItem
+            color: row.current ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             label: [row.track?.title, row.track?.artist].filter(Boolean).join(", ")
             radius: parent.radius
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onActivated: row.pane.play(row.position)
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton)
-                    Nav.menu(row.pane.options(row.position), surface, mouse.x, mouse.y, art, Nav.pictureName(row.track.title, row.track.artist))
-            }
+            onMenuRequested: (x, y) => Nav.menu(row.pane.options(row.position), surface, x, y, art, Nav.pictureName(row.track.title, row.track.artist))
         }
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: Theme.spacing.small
-            anchors.rightMargin: Theme.spacing.small
+            anchors.leftMargin: Theme.material ? Theme.spacing.normal : Theme.spacing.small
+            anchors.rightMargin: Theme.material ? Theme.spacing.normal : Theme.spacing.small
             spacing: Theme.spacing.small
             opacity: row.position < QueueState.current ? 0.55 : 1
             Item {

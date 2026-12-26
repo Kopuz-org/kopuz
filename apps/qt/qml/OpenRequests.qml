@@ -113,7 +113,7 @@ QtObject {
         switch (item.kind) {
         case "offline": return call("SetOffline", { offline: true }, reply => Store.network = reply)
         case "listen": return call("OpenListenLink", { link: value })
-        case "jam": return call("JamJoin", { inviteCode: value }, reply => Hub.jam = reply)
+        case "jam": return call("JamJoin", { inviteCode: value }, reply => Hub.joinedJam(reply))
         case "open":
             if (route(value))
                 return

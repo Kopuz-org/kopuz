@@ -33,10 +33,15 @@ ColumnLayout {
                 panels.list = groups
         }, () => panels.reading = false)
     }
+    readonly property bool hasMeters: list.some(panel => (panel.sections || []).some(section =>
+        (section.controls || []).some(control => control.kind?.tag === "PANEL_CONTROL_TAG_METER")))
     Timer {
-        interval: panels.quick ? 200 : panels.live ? 200 : 5000
+        id: pollTimer
+        objectName: "integrationPollTimer"
+        interval: panels.hasMeters && (panels.quick || panels.live) ? 200 : 5000
         repeat: true
-        running: Store.connected && panels.visible && panels.enabled
+        running: Store.connected && panels.visible && panels.enabled && Desktop.showing(panels.Window.window)
+            && (panels.hasMeters || !panels.quick)
         onTriggered: panels.load()
     }
 

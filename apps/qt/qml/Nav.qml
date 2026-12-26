@@ -7,6 +7,8 @@ QtObject {
     property string section: "home"
     property string query: ""
     property string pane: ""
+    property string manualUpdateVersion: ""
+    property int manualUpdateCheck: 0
     property real floatingInset: 0
     property int openPopups: 0
     property Wheel scroller: null
@@ -546,7 +548,7 @@ QtObject {
             more.push(downloadAction([track]))
         if (Store.capabilities.ripAudio)
             more.push({ label: Api.t("mac_save_audio_to") + "…", icon: "folder", action: () => nav.ripAudio([track]) })
-        if (Hub.room)
+        if (Hub.canQueueJam)
             more.push({ label: Api.t("mac_add_to_jam"), icon: "group", action: () => Hub.enqueue([track.key]) })
         if (options.canDelete)
             more.push({ label: Api.t(Store.capabilities.deleteFromDisk ? "delete_from_disk" : "remove_from_library"),
@@ -962,7 +964,7 @@ QtObject {
             more.push(downloadAction(tracks, done))
         if (Store.capabilities.ripAudio)
             more.push({ label: Api.t("mac_save_audio_to") + "…", icon: "folder", action: () => nav.ripAudio(tracks) })
-        if (Hub.room)
+        if (Hub.canQueueJam)
             more.push({ label: Api.t("mac_add_to_jam"), icon: "group", action: () => Hub.enqueue(keys) })
         if (canDelete)
             more.push({ label: Api.t(Store.capabilities.deleteFromDisk ? "delete_from_disk" : "remove_from_library"),

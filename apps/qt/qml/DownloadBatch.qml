@@ -27,7 +27,10 @@ QtObject {
         batchId = id
     }
     function start(keys, callback) {
-        if (!keys.length || starting) return
+        if (!keys.length || starting) {
+            if (callback) callback()
+            return
+        }
         const source = Store.sourceId
         starting = true
         Api.call("StartDownloads", { keys }, reply => {
@@ -46,7 +49,10 @@ QtObject {
         })
     }
     function remove(keys, callback) {
-        if (!keys.length) return
+        if (!keys.length) {
+            if (callback) callback()
+            return
+        }
         const source = Store.sourceId
         const failed = []
         let problem

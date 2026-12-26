@@ -81,9 +81,23 @@ ScrollPage {
             Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ARTIST", itemId: artistKey, title: info ? info.name : name })
     }
 
-    readonly property int stamp: Store.generation("TABLE_ARTISTS") + Store.generation("TABLE_ALBUMS")
+    readonly property int stamp: Store.generation("TABLE_ARTISTS") + Store.generation("TABLE_ALBUMS") + Store.generation("TABLE_TRACKS")
+    readonly property bool wantSimilar: UiPrefs.values.similarArtists
     onStampChanged: load()
+    onWantSimilarChanged: {
+        if (wantSimilar && !similar.length)
+            readSimilar(info?.name || name)
+    }
     Component.onCompleted: load()
+
+    function readSimilar(artist, mine = serial) {
+        if (!UiPrefs.values.similarArtists || !artist)
+            return
+        Api.call("GetSimilarArtists", { name: artist }, reply => {
+            if (page && mine === page.serial)
+                page.similar = reply.artists || []
+        }, Api.diagnostic("GetSimilarArtists"))
+    }
 
     function load() {
         serial += 1
@@ -93,21 +107,15 @@ ScrollPage {
         loading = true
         readingTracks = true
         readingAlbums = true
-        function readSimilar(artist) {
-            Api.call("GetSimilarArtists", { name: artist }, reply => {
-                if (page && mine === page.serial)
-                    page.similar = reply.artists || []
-            }, Api.diagnostic("GetSimilarArtists"))
-        }
         if (name)
-            readSimilar(name)
+            readSimilar(name, mine)
         Api.call("GetArtist", { key: artistKey }, reply => {
             if (!page || mine !== page.serial)
                 return
             page.info = reply.info || null
             page.missing = !page.info
             if (!page.name && page.info?.name)
-                readSimilar(page.info.name)
+                readSimilar(page.info.name, mine)
             page.loading = false
         }, error => {
             if (!page || mine !== page.serial)

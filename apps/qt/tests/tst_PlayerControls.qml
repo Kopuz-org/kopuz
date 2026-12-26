@@ -186,4 +186,51 @@ TestCase {
         verify(!Store.muted)
         fuzzyCompare(Store.volume, 0.25, 0.02)
     }
+
+    function test_utility_overflow_and_folded_volume() {
+        Theme.forced = "material"
+        Daemon.connected = true
+        Store.show({ row: song, phase: "PHASE_PAUSED", output: { id: "speaker", name: "Speaker", kind: "OUTPUT_KIND_WIRED" }, volume: 0.6 })
+        Store.capabilities = { externalDevices: true }
+        Plugins.panels = [{ id: "p", plugin: "plug", title: "Panel", places: ["PANEL_PLACE_NOW_PLAYING"] }]
+        try {
+            const player = createTemporaryObject(bar, test)
+            const popup = findChild(player, "quickControls")
+            const panel = findChild(popup.contentItem, "quickPanel")
+            panel.list = [{ id: "p", name: { value: "Plugin" }, sections: [{ key: "s", controls: [{ key: "c", label: "Toggle", quick: true, kind: { tag: "PANEL_CONTROL_TAG_TOGGLE" } }] }] }]
+            player.width = 820
+            waitForRendering(player)
+            const center = findChild(player, "playerCenter")
+            const end = findChild(player, "playerUtilities")
+            verify(!player.stacked)
+            verify(center.x + center.width <= end.x)
+            verify(player.menu().some(entry => entry.icon === "extension" || entry.icon === "tune" || entry.icon === "lyrics"))
+            const poll = findChild(panel, "integrationPollTimer")
+            verify(!poll.running)
+            panel.list = [{ id: "p", name: { value: "Plugin" }, sections: [{ key: "s", controls: [{ key: "m", label: "Meter", quick: true, kind: { tag: "PANEL_CONTROL_TAG_METER" } }] }] }]
+            compare(poll.interval, 200)
+            Nav.nowPlaying = true
+            verify(player.occluded)
+            Nav.nowPlaying = false
+            verify(!player.occluded)
+        } finally {
+            Plugins.panels = []
+            Store.output = null
+            Daemon.connected = false
+            Nav.nowPlaying = false
+            Theme.forced = ""
+        }
+        const folded = createTemporaryObject(volume, test, { folded: true })
+        const mute = findChild(folded, "mute")
+        const pop = findChild(folded, "volumePopover")
+        waitForRendering(folded)
+        verify(!findChild(folded, "volumeSlider").visible)
+        mute.clicked()
+        tryCompare(pop, "opened", true)
+        verify(!Store.muted)
+        findChild(pop.contentItem, "popoverMute").clicked()
+        verify(Store.muted)
+        folded.folded = false
+        tryCompare(pop, "visible", false)
+    }
 }

@@ -7,7 +7,16 @@ ScrollPage {
     readonly property var caps: Store.capabilities
     readonly property var pages: (caps.pages || []).filter(entry => entry.landing)
     readonly property bool librarySearch: !caps.searchFilters?.length
-    readonly property string source: JSON.stringify([Store.sourceId, pages, librarySearch, caps.discover, caps.completePlayHistory])
+    readonly property string source: JSON.stringify([
+        Store.sourceId,
+        !!Store.activeSource?.authenticated,
+        Store.activeSource?.state === "SOURCE_STATE_AUTH_EXPIRED",
+        Store.activeSource?.detail || "",
+        pages,
+        librarySearch,
+        caps.discover,
+        caps.completePlayHistory
+    ])
     readonly property int albums: Store.generation("TABLE_ALBUMS")
     property int serial: 0
     property int genreSerial: 0
@@ -28,7 +37,7 @@ ScrollPage {
     onAlbumsChanged: Qt.callLater(loadGenres)
     Connections {
         target: Store
-        function onQueueEpochChanged() { Qt.callLater(page.reload) }
+        function onPagesRefreshed() { Qt.callLater(() => page.reload(true)) }
     }
     Component.onCompleted: Qt.callLater(follow)
 
@@ -48,7 +57,8 @@ ScrollPage {
         error = null
         if (!reading)
             return
-        Qt.callLater(loadGenres)
+        if (force || genres === null)
+            Qt.callLater(loadGenres)
         previews = pages.map((entry, index) => ({
             waiting: true, items: previews[index]?.items || [], error: null
         }))
@@ -72,7 +82,7 @@ ScrollPage {
             CatalogCache.get("CATALOG_ITEM_PAGE", entry.id, reply => {
                 const shelf = (reply.shelves || []).find(row => row.items?.length)
                 finish(shelf?.items || [], null)
-            }, problem => finish([], problem), true)
+            }, problem => finish([], problem), force)
         })
     }
 

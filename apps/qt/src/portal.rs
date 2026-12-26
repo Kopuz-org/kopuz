@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use ashpd::desktop::settings::{APPEARANCE_NAMESPACE, Settings};
 use ashpd::zvariant::OwnedValue;
 use futures_util::StreamExt;
@@ -47,9 +49,11 @@ fn setting(namespace: &str, key: &str, value: &OwnedValue) -> Option<Value> {
     })
 }
 
-pub async fn follow(update: impl Fn(String)) -> ashpd::Result<()> {
+async fn follow_once(
+    last_sent: &mut Option<String>,
+    update: &impl Fn(String) -> bool,
+) -> ashpd::Result<bool> {
     let portal = Settings::new().await?;
-    // Subscribe first so a change during ReadAll cannot be lost.
     let mut changes = portal.receive_setting_changed().await?;
     let mut values = Map::new();
     for (group, settings) in portal
@@ -63,17 +67,49 @@ pub async fn follow(update: impl Fn(String)) -> ashpd::Result<()> {
         }
     }
     let mut state = Value::Object(values);
-    update(state.to_string());
+    let encoded = state.to_string();
+    if last_sent.as_deref() != Some(encoded.as_str()) {
+        *last_sent = Some(encoded.clone());
+        if !update(encoded) {
+            return Ok(false);
+        }
+    }
     while let Some(change) = changes.next().await {
         let key = field(change.namespace(), change.key());
         if let Some(value) = setting(change.namespace(), change.key(), change.value())
             && state[key] != value
         {
             state[key] = value;
-            update(state.to_string());
+            let encoded = state.to_string();
+            *last_sent = Some(encoded.clone());
+            if !update(encoded) {
+                return Ok(false);
+            }
         }
     }
-    Ok(())
+    Ok(true)
+}
+
+pub async fn follow(update: impl Fn(String) -> bool) {
+    const INITIAL_BACKOFF: Duration = Duration::from_secs(2);
+    const MAX_BACKOFF: Duration = Duration::from_secs(30);
+    let mut backoff = INITIAL_BACKOFF;
+    let mut last_sent = None;
+    loop {
+        match follow_once(&mut last_sent, &update).await {
+            Ok(false) => return,
+            Ok(true) => {
+                backoff = INITIAL_BACKOFF;
+                tracing::debug!("desktop settings portal stream closed, reconnecting");
+                tokio::time::sleep(backoff).await;
+            }
+            Err(error) => {
+                tracing::debug!(%error, "desktop settings portal unavailable");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

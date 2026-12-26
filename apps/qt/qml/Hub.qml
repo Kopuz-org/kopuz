@@ -14,6 +14,7 @@ Item {
     readonly property bool isPublic: Daemon.isPublicHub(Store.config.hubUrl ?? status?.hubUrl ?? "")
     readonly property string remoteSetting: isPublic ? "hubPublicRemoteControlEnabled" : "hubRemoteControlEnabled"
     readonly property var room: signedIn && !isPublic ? jam.active || null : null
+    readonly property bool canQueueJam: !!room && (!!room.isHost || room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
 
     function load() {
         const mine = ++revision
@@ -36,9 +37,23 @@ Item {
         })
     }
 
+    function joinedJam(roomState) {
+        if (roomState && Object.keys(roomState).length > 0)
+            jam = { active: roomState }
+        if (signedIn && !isPublic)
+            loadJam()
+        else if (!status)
+            load()
+    }
+
     function enqueue(keys) {
+        if (!canQueueJam || !keys?.length)
+            return
         Api.call("JamEnqueue", { trackKeys: keys, playNext: false }, () => {
             Store.raise(Api.t("mac_added_to_the_jam"))
+            hub.loadJam()
+        }, error => {
+            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
             hub.loadJam()
         })
     }

@@ -130,4 +130,14 @@ TestCase {
         late.done({ tracks: [{ key: "late" }] })
         compare(last("SetQueue").request.context.tracks.keys, ["t"])
     }
+
+    function test_no_duplicate_initial_search() {
+        Nav.query = "ambient"
+        const page = createTemporaryObject(search, test)
+        compare(Api.waiting.filter(item => item.name === "Search").length, 1)
+        page.visible = false
+        page.visible = true
+        wait(360)
+        compare(Api.waiting.filter(item => item.name === "Search").length, 1)
+    }
 }

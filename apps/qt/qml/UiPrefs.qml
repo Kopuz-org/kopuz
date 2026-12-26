@@ -14,14 +14,14 @@ QtObject {
         playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true, wheelVolumeOff: false,
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
         trayLyrics: false, sheetTab: "lyrics", sheetPlugin: "", sheetFolded: false, dockTab: "queue", dockPlugin: "", sheetSide: "right", queueSide: "right", queueStyle: "classic",
-        lyricsSize: 100, backdrop: "artwork", heroSize: "auto",
+        lyricsSize: 100, backdrop: "solid", heroSize: "auto",
         visualizer: "off", visualizerPlace: "now_playing", visualizerIntensity: 65,
         libraryView: {}, facets: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,
         navOrder: [], hiddenNav: ["playlists", "downloads", "stats"], homeOrder: [], hiddenHome: [],
         feedOrder: [], hiddenFeed: ["jump", "added", "genre", "artists", "recent"],
-        homeHeroHeight: 300, listenLayout: "cards", mutedJobs: []
+        homeHeroHeight: 260, quickDialRandom: false, listenLayout: "cards", mutedJobs: []
     })
     // Keep saved values separate so dropping a file immediately reveals the user's choices.
     readonly property var config: Daemon.customization ? JSON.parse(Daemon.customization) : ({})
@@ -88,6 +88,7 @@ QtObject {
                 homeHeroHeight: prefs.defaults.homeHeroHeight,
                 heroImage: prefs.defaults.heroImage,
                 dialRows: prefs.defaults.dialRows,
+                quickDialRandom: prefs.defaults.quickDialRandom,
                 listenLayout: prefs.defaults.listenLayout
             })
         })

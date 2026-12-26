@@ -34,21 +34,23 @@ Loader {
         Item {
             id: toggle
             readonly property bool checked: control.checked
+            readonly property bool focusVisible: Desktop.keyboardNavigation && toggle.activeFocus
             implicitWidth: 52
             implicitHeight: 32
-            activeFocusOnTab: true
+            opacity: control.enabled ? 1 : 0.38
+            activeFocusOnTab: control.enabled
             Accessible.role: Accessible.CheckBox
             Accessible.name: control.label
             Accessible.checkable: true
             Accessible.checked: checked
-            Accessible.onToggleAction: control.toggled(!control.checked)
-            Accessible.onPressAction: control.toggled(!control.checked)
+            Accessible.onToggleAction: if (control.enabled) control.toggled(!control.checked)
+            Accessible.onPressAction: if (control.enabled) control.toggled(!control.checked)
             Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
             Keys.onPressed: event => {
                 if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter)
                     return
                 event.accepted = true
-                if (!event.isAutoRepeat)
+                if (control.enabled && !event.isAutoRepeat)
                     control.toggled(!control.checked)
             }
 
@@ -59,7 +61,7 @@ Loader {
                 color: "transparent"
                 border.width: 2
                 border.color: Theme.primaryIndicator
-                visible: Desktop.keyboardNavigation && toggle.activeFocus
+                visible: toggle.focusVisible
             }
 
             Rectangle {
@@ -68,12 +70,51 @@ Loader {
                 color: toggle.checked ? Theme.primary : Theme.surfaceContainerHighest
                 border.width: toggle.checked ? 0 : 2
                 border.color: Theme.outline
-                Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
+            }
+
+            Rectangle {
+                id: halo
+                width: 40
+                height: 40
+                radius: 20
+                x: thumb.x + thumb.width / 2 - width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                color: toggle.checked ? Theme.primary : Theme.m3onSurface
+                opacity: !control.enabled ? 0 : area.pressed ? 0.10 : toggle.focusVisible ? 0.10 : area.containsMouse ? 0.08 : 0
+                scale: area.pressed || toggle.focusVisible || area.containsMouse ? 1 : 0.72
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Theme.anim.fastEffects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastEffects
+                    }
+                }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
             }
 
             Rectangle {
                 id: thumb
-                property real size: area.pressed ? 28 : toggle.checked ? 24 : area.containsMouse ? 20 : 16
+                property real size: area.pressed ? 28 : 24
                 width: size
                 height: size
                 radius: size / 2
@@ -95,14 +136,19 @@ Loader {
                         easing.bezierCurve: Theme.curve.fastSpatial
                     }
                 }
-                Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
 
                 Icon {
                     anchors.centerIn: parent
-                    visible: toggle.checked
-                    name: "check"
+                    name: toggle.checked ? "check" : "close"
                     size: 16
-                    color: Theme.primary
+                    color: toggle.checked ? Theme.primary : Theme.surfaceContainerHighest
                 }
             }
 

@@ -41,8 +41,9 @@ Popup {
             return
         current = found
         let top = 0
+        const gap = Theme.material ? 2 : 0
         for (let i = 0; i < found; i++)
-            top += entries[i].divider ? 9 : rowHeight
+            top += (entries[i].divider ? 9 : rowHeight) + gap
         const bottom = top + rowHeight
         if (top < scroller.contentY)
             scroller.contentY = top
@@ -75,17 +76,17 @@ Popup {
 
     enter: Transition {
         NumberAnimation { property: "scale"; from: 0.96 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.effects }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
     exit: Transition {
         NumberAnimation { property: "scale"; to: 0.98 * Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standardAccel }
-        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
     background: Rectangle {
-        radius: Desktop.gnome && !Theme.material ? Desktop.radius : Theme.rounding.normal
-        color: Theme.surfaceContainer
-        border.width: 1
+        radius: Desktop.gnome && !Theme.material ? Desktop.radius : Theme.material ? Theme.corner(16) : Theme.rounding.normal
+        color: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainer
+        border.width: Theme.material ? 0 : 1
         border.color: Theme.alpha(Theme.outlineVariant, 0.6)
     }
 
@@ -103,7 +104,7 @@ Popup {
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
         property Wheel wheel: Wheel { flick: scroller; inPopup: true }
-        ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainer }
+        ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainer }
         focus: true
         Accessible.role: Accessible.PopupMenu
         Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Left, Qt.Key_Right].indexOf(event.key) >= 0
@@ -131,7 +132,7 @@ Popup {
         ColumnLayout {
             id: column
             width: scroller.width
-            spacing: 0
+            spacing: Theme.material ? 2 : 0
 
             Repeater {
                 model: menu.entries
@@ -167,14 +168,30 @@ Popup {
             opacity: option.disabled ? 0.45 : 1
             Rectangle {
                 anchors.fill: parent
-                radius: Theme.rounding.small
+                radius: Theme.material ? (entryArea.pressed ? Theme.corner(6) : Theme.corner(12)) : Theme.rounding.small
                 border.width: Desktop.keyboardNavigation && menu.current === position ? 2 : 0
                 border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
                 color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
+                Behavior on radius {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
                 StateLayer {
+                    id: entryArea
                     focusable: false
                     disabled: !!option.disabled
                     radius: parent.radius
+                    color: option.checked ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     label: option.label || ""
                     role: Accessible.MenuItem
                     onActivated: menu.run(position)

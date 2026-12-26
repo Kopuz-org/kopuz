@@ -1,15 +1,13 @@
 use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 
-fn main() {
-    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir("qml")
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "qml"))
-                .collect()
-        })
-        .unwrap_or_default();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir("qml")? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "qml") {
+            paths.push(path);
+        }
+    }
     paths.sort();
     let files = paths.iter().map(|path| {
         let singleton =
@@ -19,6 +17,15 @@ fn main() {
     println!("cargo:rerun-if-changed=qml");
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=cpp");
+    for entry in std::fs::read_dir("cpp")? {
+        let path = entry?.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext == "h" || ext == "hpp" || ext == "cpp")
+        {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Kopuz").qml_files(files))
         .qt_module("Quick")
         .qt_module("QuickControls2")
@@ -41,6 +48,7 @@ fn main() {
         .cpp_file("cpp/app.cpp")
         .files(["src/daemon.rs", "src/hyprland.rs"]);
     wayland(builder).build();
+    Ok(())
 }
 
 fn wayland(builder: CxxQtBuilder) -> CxxQtBuilder {
@@ -53,6 +61,9 @@ fn wayland(builder: CxxQtBuilder) -> CxxQtBuilder {
         "WaylandClient".into(),
         "WaylandGlobal".into(),
     ]) else {
+        println!(
+            "cargo:warning=Qt WaylandClient module unavailable; building without KOPUZ_WAYLAND frame margins"
+        );
         return builder;
     };
     let version = qt.version().to_string();
@@ -69,6 +80,9 @@ fn wayland(builder: CxxQtBuilder) -> CxxQtBuilder {
         .iter()
         .any(|dir| dir.join("QtGui/qpa/qplatformwindow_p.h").is_file())
     {
+        println!(
+            "cargo:warning=Qt Wayland private headers missing; building without KOPUZ_WAYLAND frame margins"
+        );
         return builder;
     }
     // SAFETY: add only the matching Qt installation's versioned include paths.

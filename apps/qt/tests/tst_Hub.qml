@@ -11,6 +11,7 @@ TestCase {
     visible: true
     when: windowShown
     Component { id: settings; SettingsAccount { anchors.fill: parent } }
+    Component { id: jamView; JamCard { width: 700 } }
     readonly property var styles: [{tag:"kopuz"},{tag:"material"}]
     readonly property var user: ({userId:"one",displayName:"Taylor",linkedIdentities:[{provider:"HUB_OAUTH_PROVIDER_APPLE"}]})
     function last(name) {
@@ -105,5 +106,86 @@ TestCase {
         verify(!Api.waiting.some(row => row.name === "HubRevokeDevice"))
         confirmation.signalArguments[0][0].done()
         compare(last("HubRevokeDevice").request.deviceId,"two")
+    }
+    function test_jam_policy_and_guards() {
+        Hub.status = { signedIn: true, user }
+        Store.track = { key: "k1", title: "Song", artist: "Artist" }
+        const song = { key: "k1", title: "Song" }
+        const card = createTemporaryObject(jamView, test)
+
+        findChild(card, "jamCreate").clicked()
+        verify(card.busy)
+        findChild(card, "jamCreate").clicked()
+        compare(Api.waiting.filter(call => call.name === "JamCreate").length, 1)
+        last("JamCreate").fail({ message: "Create failed" })
+        verify(!card.busy)
+        compare(Store.notice, "Create failed")
+        last("GetJamStatus").done({})
+
+        const invite = findChild(card, "jamInvite")
+        invite.text = "ABCD"
+        findChild(card, "jamJoin").clicked()
+        verify(card.busy)
+        const room = {
+            id: "r1",
+            name: "Room",
+            inviteCode: "ABCD",
+            isHost: false,
+            policy: "JAM_CONTROL_POLICY_HOST_ONLY",
+            playback: { currentIndex: 0, queue: [{ entryId: "e1", title: "One", artist: "A" }] }
+        }
+        last("JamJoin").done(room)
+        verify(!card.busy)
+        compare(invite.text, "")
+        compare(Hub.room.inviteCode, "ABCD")
+        last("GetJamStatus").done({ active: room })
+
+        verify(!Hub.canQueueJam)
+        verify(!Nav.trackMenu(song).some(item => item.label === Api.t("mac_add_to_jam")))
+        verify(!Nav.tracksMenu([song, { key: "k2", title: "Two" }]).some(item => item.label === Api.t("mac_add_to_jam")))
+        Api.waiting = []
+        Hub.enqueue(["k1"])
+        compare(Api.waiting.length, 0)
+        verify(!findChild(card, "jamAddCurrent").visible)
+
+        const sharedRoom = Object.assign({}, room, { policy: "JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE" })
+        Hub.jam = { active: sharedRoom }
+        verify(Hub.canQueueJam)
+        verify(Nav.trackMenu(song).some(item => item.label === Api.t("mac_add_to_jam")))
+        verify(Nav.tracksMenu([song, { key: "k2", title: "Two" }]).some(item => item.label === Api.t("mac_add_to_jam")))
+        Hub.enqueue(["k1"])
+        compare(last("JamEnqueue").request.trackKeys, ["k1"])
+        last("JamEnqueue").done({})
+        last("GetJamStatus").done({ active: sharedRoom })
+
+        const hostRoom = Object.assign({}, room, { isHost: true })
+        Hub.jam = { active: hostRoom }
+        verify(Hub.canQueueJam)
+        Api.waiting = []
+        findChild(card, "jamPlay.0").clicked()
+        verify(card.busy)
+        findChild(card, "jamRemove.0").clicked()
+        compare(Api.waiting.filter(call => call.name === "JamRemoveTrack").length, 0)
+        last("JamSetPlayback").fail({ message: "Denied" })
+        verify(!card.busy)
+        compare(Store.notice, "Denied")
+        last("GetJamStatus").done({ active: hostRoom })
+
+        Api.waiting = []
+        findChild(card, "jamRemove.0").clicked()
+        compare(last("JamRemoveTrack").request.entryId, "e1")
+        last("JamRemoveTrack").done({})
+        last("GetJamStatus").done({ active: hostRoom })
+
+        Api.waiting = []
+        findChild(card, "jamLeave").clicked()
+        verify(card.busy)
+        findChild(card, "jamLeave").clicked()
+        compare(Api.waiting.filter(call => call.name === "JamLeave").length, 1)
+        last("JamLeave").done({})
+        verify(!card.busy)
+        last("GetJamStatus").done({})
+        compare(Hub.room, null)
+        Store.track = null
     }
 }

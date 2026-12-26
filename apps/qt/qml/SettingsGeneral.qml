@@ -15,6 +15,7 @@ SettingsPane {
 
     readonly property var job: Object.values(Store.jobs)[0] || null
     readonly property var update: Store.update || ({})
+    readonly property var offer: update.failed || update.available || null
 
     Component.onCompleted: loadCache()
     function loadCache() {
@@ -201,17 +202,21 @@ SettingsPane {
                 : Api.t("mac_up_to_date")
             subtitle: Api.t("mac_kopuz_asks_github_for_the_latest_release")
             TextButton {
-                visible: !!pane.update.available && pane.update.available.installable
-                text: Api.t("plugin_install")
+                objectName: "updateInstall"
+                visible: !!pane.offer && !!pane.offer.installable && !pane.update.downloading && pane.update.ready === undefined
+                disabled: Store.updateRequested
+                text: Api.t(pane.update.failed ? "update_retry" : "update_install")
                 onClicked: Store.installUpdate()
             }
             TextButton {
-                visible: !!pane.update.available?.releaseUrl
+                objectName: "updateRelease"
+                visible: !!pane.offer?.releaseUrl
                 kind: "tonal"
                 text: Api.t("view_release")
-                onClicked: Qt.openUrlExternally(pane.update.available.releaseUrl)
+                onClicked: Qt.openUrlExternally(pane.offer.releaseUrl)
             }
             TextButton {
+                objectName: "updateCheck"
                 visible: !pane.update.available && pane.update.ready === undefined && !pane.update.downloading
                 kind: "tonal"
                 text: pane.checking ? Api.t("source_state_checking") : Api.t("mac_check_now")
@@ -220,9 +225,16 @@ SettingsPane {
                     pane.checking = true
                     Api.call("CheckForUpdate", {}, reply => {
                         Store.update = reply
-                        pane.checking = false
+                        if (pane) pane.checking = false
+                        const found = reply?.failed || reply?.available || null
+                        if (found) {
+                            Nav.manualUpdateVersion = found.version || ""
+                            Nav.manualUpdateCheck += 1
+                        } else if (!reply?.downloading && reply?.ready === undefined) {
+                            Store.raise(Api.t("mac_up_to_date"))
+                        }
                     }, error => {
-                        pane.checking = false
+                        if (pane) pane.checking = false
                         Store.raise(error.message, "NOTICE_LEVEL_ERROR")
                     })
                 }

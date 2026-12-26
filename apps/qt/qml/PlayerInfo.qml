@@ -36,22 +36,25 @@ RowLayout {
 
     Item {
         id: artSlot
+        readonly property real coverRadius: Theme.material ? Theme.rounding.small : Theme.rounding.normal
         Layout.preferredHeight: UiPrefs.coverSize
         Layout.preferredWidth: UiPrefs.coverSize
         Cover {
             anchors.fill: parent
             visible: !!info.leaving
             artwork: info.leaving?.artwork || null
+            radius: artSlot.coverRadius
         }
         Cover {
             id: artwork
             anchors.fill: parent
             opacity: info.reveal
             artwork: info.song?.artwork || null
+            radius: artSlot.coverRadius
         }
         Rectangle {
             anchors.fill: parent
-            radius: Theme.rounding.normal
+            radius: artSlot.coverRadius
             color: Theme.alpha(Theme.scrim, 0.55)
             opacity: expand.containsMouse || expand.focusVisible ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
@@ -65,7 +68,7 @@ RowLayout {
         StateLayer {
             id: expand
             objectName: "playerCover"
-            radius: Theme.rounding.normal
+            radius: artSlot.coverRadius
             label: Api.t("now_playing")
             disabled: !info.song
             acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -158,8 +161,10 @@ RowLayout {
         objectName: "playerFavorite"
         visible: UiPrefs.values.favorite
         disabled: !info.song
+        toggle: Theme.material
+        checked: info.liked
         icon: info.liked ? "favorite" : "favorite_border"
-        iconColor: info.liked ? Theme.error : Theme.m3onSurfaceVariant
+        iconColor: info.liked ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.error) : Theme.m3onSurfaceVariant
         size: info.buttonSize
         tip: Commands.tip("player.favorite", Api.t(info.liked ? "remove_from_favorites" : "add_to_favorites"))
         onClicked: Store.setFavorite(info.song.key, !info.liked)
