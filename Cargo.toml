@@ -16,7 +16,6 @@ homepage = "https://kopuz.moe"
 keywords = ["music", "player", "audio", "gpui"]
 
 [workspace.dependencies]
-dioxus = { version = "0.7.9", features = [] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 strum = { version = "0.25", features = ["derive"] }
@@ -121,8 +120,8 @@ winres = "0.1"
 symphonia-adapter-libopus = "0.3"
 mpris-server = "0.10.0"
 # 0.22 replaced `JNIEnv` with `EnvUnowned` and made `GlobalRef` generic;
-# `player/systemint/android.rs` is written against 0.21, which dioxus already
-# pulls in. Bumping this again means porting that file first.
+# `player/systemint/android.rs` is written against 0.21. Bumping this again
+# means porting that file first.
 jni = "0.21"
 ndk-context = "0.1"
 icu_collator = "2.2"
