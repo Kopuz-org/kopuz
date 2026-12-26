@@ -126,7 +126,6 @@ SettingsPane {
             objectName: "themePicker"
             visible: Theme.source === "palette"
             title: Api.t("settings_group_theme")
-            subtitle: Api.t("theme_description")
             setting: "theme"
             readonly property string value: gallery.names.includes(Theme.themeName) ? Theme.themeName : "default"
             Dropdown {
@@ -151,7 +150,7 @@ SettingsPane {
             setting: "customFontPath"
             filter: Api.t("qt_fonts") + " (*.ttf *.otf *.woff *.woff2)"
         }
-        SettingSwitch { visible: Theme.supportsBackdrop; title: Api.t("cover_art_background"); subtitle: Api.t("cover_art_background_description"); setting: "coverArtBackground" }
+        SettingSwitch { visible: Theme.supportsBackdrop; title: Api.t("cover_art_background"); setting: "coverArtBackground" }
         PathRow {
             visible: Theme.supportsBackdrop
             title: Api.t("custom_background")
@@ -178,7 +177,6 @@ SettingsPane {
         SettingRow {
             visible: !pane.setupSection
             title: Api.t("mac_setup")
-            subtitle: Api.t("qt_setup")
             TextButton {
                 kind: "tonal"
                 text: Api.t("onboarding_run_again")
@@ -200,7 +198,6 @@ SettingsPane {
                 : pane.update.ready !== undefined ? Api.t("update_restarting")
                 : pane.update.failed ? Api.t("update_failed", { version: pane.update.failed.version })
                 : Api.t("mac_up_to_date")
-            subtitle: Api.t("mac_kopuz_asks_github_for_the_latest_release")
             TextButton {
                 objectName: "updateInstall"
                 visible: !!pane.offer && !!pane.offer.installable && !pane.update.downloading && pane.update.ready === undefined
@@ -275,7 +272,6 @@ SettingsPane {
         SettingRow {
             visible: !!Store.capabilities.scanFolders || !!Store.capabilities.sync
             title: Api.t("refresh_music_library")
-            subtitle: Api.t("qt_rescan")
             disabled: !!pane.job
             TextButton {
                 visible: !!Store.capabilities.scanFolders
@@ -305,8 +301,7 @@ SettingsPane {
         title: Api.t("mac_network")
         SettingSwitch {
             title: Api.t("mac_work_offline")
-            subtitle: Store.network.internetDown ? Api.t("mac_the_internet_is_unreachable_kopuz_plays")
-                : Api.t("offline_mode_description")
+            subtitle: Store.network.internetDown ? Api.t("mac_the_internet_is_unreachable_kopuz_plays") : ""
             value: Store.network.offlineMode === "OFFLINE_MODE_REQUESTED"
             onToggled: value => Api.call("SetOffline", { offline: value }, reply => Store.network = reply)
         }
@@ -317,7 +312,6 @@ SettingsPane {
         title: Api.t("offline_cache")
         SettingSwitch {
             title: Api.t("offline_cache_enabled")
-            subtitle: Api.t("offline_cache_description")
             setting: "offlineCacheEnabled"
             fallback: true
         }
@@ -371,7 +365,6 @@ SettingsPane {
         title: Api.t("menu_window")
         SettingSwitch {
             title: Api.t("minimize_to_tray")
-            subtitle: Api.t("qt_tray")
             setting: "minimizeToTray"
         }
         SettingSlider {
@@ -393,7 +386,7 @@ SettingsPane {
         SettingSwitch {
             title: Api.t("reduce_animations")
             setting: "reduceAnimations"
-            subtitle: on ? Api.t("interface_motion_overridden") : Api.t("reduce_animations_description")
+            subtitle: on ? Api.t("interface_motion_overridden") : ""
         }
     }
 }

@@ -188,24 +188,13 @@ Item {
                     color: Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText
                 }
             }
-            ColumnLayout {
+            AppText {
                 Layout.fillWidth: true
-                spacing: Theme.unit
-                AppText {
-                    Layout.fillWidth: true
-                    text: Api.t("radio")
-                    font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
-                    font.weight: Theme.material ? Font.ExtraBold : Font.Bold
-                    color: Theme.m3onSurface
-                    elide: Text.ElideRight
-                }
-                AppText {
-                    visible: page.width >= Theme.minimumPageWidth
-                    Layout.fillWidth: true
-                    text: Api.t("radio_subtitle")
-                    color: Theme.m3onSurfaceVariant
-                    elide: Text.ElideRight
-                }
+                text: Api.t("radio")
+                font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                color: Theme.m3onSurface
+                elide: Text.ElideRight
             }
             SearchBar {
                 id: filter

@@ -13,7 +13,7 @@ RowLayout {
         Layout.minimumWidth: 0
         text: header.title
         color: Theme.m3onSurface
-        font.pixelSize: header.width - end.implicitWidth - header.spacing < 180 ? Theme.font.title : Theme.material && header.width >= 880 ? Theme.font.display : Theme.font.headline
+        font.pixelSize: header.width - end.implicitWidth - header.spacing < 180 ? Theme.font.title : Theme.font.headline
         font.weight: Theme.material ? Font.ExtraBold : Font.Bold
         font.letterSpacing: Theme.material ? -0.4 : 0
         elide: Text.ElideRight

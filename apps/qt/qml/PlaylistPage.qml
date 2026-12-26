@@ -152,7 +152,7 @@ ScrollPage {
         error: page.failure !== ""
         icon: "playlist"
         title: page.failure !== "" ? Api.t("qt_playlist_load") : Api.t("playlist_not_found")
-        detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
+        detail: page.failure
         actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
         onAction: page.failure === "" ? Nav.back() : page.playlist ? page.load() : Store.loadPlaylists()
     }
@@ -272,8 +272,7 @@ ScrollPage {
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.loaded && page.failure === "" && page.unavailable > 0 && page.tracks.length > 0
-        text: [Api.t("track_count", {count:page.unavailable}), Api.t("playlist_tracks_unavailable"),
-               Api.t("playlist_tracks_unavailable_detail")].join(" · ")
+        text: [Api.t("track_count", {count:page.unavailable}), Api.t("playlist_tracks_unavailable")].join(" · ")
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.normal
         wrapMode: Text.Wrap
@@ -287,6 +286,6 @@ ScrollPage {
         actionLabel: page.canRefresh ? Api.t("refresh") : ""
         onAction: page.refresh()
         title: page.unavailable > 0 ? Api.t("playlist_tracks_unavailable") : Api.t("playlist_empty")
-        detail: page.unavailable > 0 ? Api.t("playlist_tracks_unavailable_detail") : page.editable ? Api.t("playlist_empty_detail") : ""
+        detail: ""
     }
 }

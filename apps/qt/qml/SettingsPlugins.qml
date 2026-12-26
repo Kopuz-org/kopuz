@@ -161,13 +161,6 @@ SettingsPane {
         objectName: "communityThemes"
         visible: pane.themes
     }
-    AppText {
-        Layout.fillWidth: true
-        visible: !pane.themes
-        text: Api.t("plugins_description")
-        color: Theme.m3onSurfaceVariant
-        wrapMode: Text.Wrap
-    }
     Loading {
         Layout.alignment: Qt.AlignHCenter
         visible: !pane.themes && pane.loading && !pane.catalog

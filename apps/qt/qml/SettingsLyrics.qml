@@ -15,7 +15,6 @@ SettingsPane {
         }
         SettingSwitch {
             title: Api.t("romanize_lyrics")
-            subtitle: Api.t("romanize_lyrics_description")
             setting: "romanizeLyrics"
         }
     }
@@ -29,7 +28,6 @@ SettingsPane {
         }
         SettingSlider {
             title: Api.t("lyrics_offset")
-            subtitle: Api.t("lyrics_offset_description")
             setting: "lyricsOffsetMs"
             disabled: !!Store.config.lyricsOffsetAuto
             from: -1000

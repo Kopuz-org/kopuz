@@ -134,8 +134,8 @@ TestCase {
         compare(UiPrefs.values.density,"compact")
         prompt.signalArguments[1][0].done()
         compare(UiPrefs.values.density,UiPrefs.defaults.density)
-        search.text = "lyrics_offset_description"
-        tryVerify(() => view.entries.some(item => item.label === "lyrics_offset"))
+        search.text = "prefer_local_lyrics_description"
+        tryVerify(() => view.entries.some(item => item.label === "prefer_local_lyrics"))
         search.text = ""
     }
     Component { id: advanced; SettingsAdvanced { width:test.width; height:test.height } }

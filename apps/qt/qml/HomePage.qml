@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 ScrollPage {
     id: homePage
-    topPadding: Theme.spacing.large
+    topPadding: Theme.spacing.normal
     scrollEdges.sideInset: Theme.spacing.extraLarge
     property bool editing: false
     function exitEditing() {
@@ -57,14 +57,7 @@ ScrollPage {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
-        AppText {
-            Layout.fillWidth: true
-            text: Api.t("home")
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.display
-            font.weight: Font.Bold
-            elide: Text.ElideRight
-        }
+        Item { Layout.fillWidth: true }
         TextButton {
             objectName: "customizeHome"
             visible: !homePage.editing
@@ -185,7 +178,7 @@ ScrollPage {
         icon: homePage.allHidden ? "tune" : Store.offlineReads ? "download" : "album"
         error: !homePage.allHidden && !Store.offlineReads && !signedOut && !!homePage.library.failure
         title: Api.t(homePage.allHidden ? "customize_home" : Store.offlineReads ? "library_empty_offline" : signedOut ? "library_empty_signed_out" : error ? "library_read_failed" : "no_albums_found")
-        detail: homePage.allHidden ? "" : Store.offlineReads ? Api.t("library_empty_offline_detail") : signedOut ? Store.activeSource.name || "" : homePage.library.failure || Api.t("add_music_to_get_started")
+        detail: homePage.allHidden ? "" : signedOut ? Store.activeSource.name || "" : homePage.library.failure || ""
         actionLabel: homePage.allHidden ? Api.t("customize_home") : Store.offlineReads ? "" : Api.t(signedOut ? "library_sign_in" : error ? "retry" : "add_source")
         onAction: {
             if (homePage.allHidden) {

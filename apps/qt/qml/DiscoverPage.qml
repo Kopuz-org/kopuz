@@ -117,7 +117,7 @@ ScrollPage {
             Layout.minimumWidth: Math.min(implicitWidth, page.width / 2)
             text: Api.t("discover")
             color: Theme.m3onSurface
-            font.pixelSize: Theme.font.display
+            font.pixelSize: Theme.font.headline
             font.weight: Theme.material ? Font.ExtraBold : Font.Bold
             font.letterSpacing: Theme.material ? -0.5 : 0
             elide: Text.ElideRight
@@ -154,7 +154,7 @@ ScrollPage {
         title: page.signedOut ? Api.t("source_signed_out_discover", { source: Store.activeSource?.name || "" })
             : page.failure ? Api.t("discover_failed", { error: page.failure.message }) : Api.t("catalog_page_empty")
         icon: "explore"
-        detail: page.empty ? Api.t("discover_search_hint") : ""
+        detail: ""
         error: !!page.failure
         actionLabel: page.signedOut ? Api.t("library_sign_in") : page.failure ? Api.t("retry") : ""
         onAction: {

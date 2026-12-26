@@ -26,7 +26,6 @@ SettingsCard {
 
     SettingRow {
         title: Api.t("marketplace_themes")
-        subtitle: Api.t("marketplace_themes_description")
         TextButton {
             kind: "tonal"
             icon: "edit"

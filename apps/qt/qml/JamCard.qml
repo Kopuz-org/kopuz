@@ -38,7 +38,7 @@ ColumnLayout {
 
     SettingsCard {
         title: Api.t("hub_jam")
-        footer: Hub.jam.lastError || (jam.room ? "" : Api.t("hub_jam_description"))
+        footer: Hub.jam.lastError
 
         SettingRow {
             visible: !!jam.room

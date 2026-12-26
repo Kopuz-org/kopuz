@@ -85,7 +85,7 @@ ScrollPage {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
-        visible: !page.job
+        visible: !page.job && DownloadBatch.rows.length > 0
         implicitHeight: statusRow.implicitHeight + (Theme.material ? Theme.spacing.large * 2 : 0)
         radius: Theme.material ? Theme.corner(24) : 0
         color: Theme.material ? Theme.surfaceContainer : "transparent"

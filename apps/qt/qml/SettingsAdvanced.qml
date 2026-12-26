@@ -30,7 +30,6 @@ SettingsPane {
         title: Api.t("logs")
         SettingSwitch {
             title: Api.t("enable_tracing")
-            subtitle: Api.t("enable_tracing_description")
             setting: "tracingEnabled"
         }
         RowLayout {

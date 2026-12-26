@@ -186,7 +186,7 @@ ScrollPage {
         error: page.failure !== ""
         icon: "person"
         title: page.failure !== "" ? Api.t("qt_artist_load") : Api.t("artist_not_found")
-        detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
+        detail: page.failure
         actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }
@@ -291,7 +291,7 @@ ScrollPage {
         error: !!page.issue
         icon: page.albumView ? "album" : "note"
         title: Api.t(error ? "library_read_failed" : page.albumView ? "no_albums_found" : page.offline ? "library_empty_offline" : "no_tracks_found")
-        detail: page.issue || (page.offline ? Api.t("library_empty_offline_detail") : "")
+        detail: page.issue
         actionLabel: error ? Api.t("retry") : page.offline ? Api.t("offline_mode_turn_off") : ""
         onAction: {
             if (error)

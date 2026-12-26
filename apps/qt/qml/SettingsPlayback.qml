@@ -15,7 +15,7 @@ SettingsPane {
         SettingChoice {
             title: Api.t("output_device")
             setting: "outputDevice"
-            subtitle: pane.outputs.failure ? Api.t("settings_read_failed") : Api.t("output_device_description")
+            subtitle: pane.outputs.failure ? Api.t("settings_read_failed") : ""
             value: pane.outputs.chosen
             options: pane.outputs.options
             encode: value => value ? { value: value } : {}
@@ -59,7 +59,6 @@ SettingsPane {
         title: Api.t("mac_transitions")
         SettingSlider {
             title: Api.t("crossfade")
-            subtitle: Api.t("mac_overlap_the_end_of_one_song")
             setting: "crossfadeSeconds"
             to: 12
             format: value => value === 0 ? Api.t("crossfade_off") : Api.t("qt_seconds", { seconds: value })
@@ -73,7 +72,6 @@ SettingsPane {
         }
         SettingSwitch {
             title: Api.t("soft_switch")
-            subtitle: Api.t("soft_switch_description")
             setting: "softSwitch"
             objectName: "softSwitch"
         }
@@ -88,7 +86,6 @@ SettingsPane {
         SettingSlider {
             visible: !Desktop.touchNavigation
             title: Api.t("volume_scroll_step")
-            subtitle: Api.t("volume_scroll_step_description")
             lockKey: "volumeScrollStep"
             preferenceLock: "wheelVolumeOff"
             from: 0
@@ -133,7 +130,6 @@ SettingsPane {
         SettingSwitch {
             visible: !!Store.capabilities.watchHistory
             title: Api.t("mac_pause_listening_history")
-            subtitle: Api.t("mac_don_t_add_what_you_play")
             setting: "pauseWatchHistory"
         }
     }

@@ -160,8 +160,9 @@ Item {
     readonly property string syncKind: liked && Store.capabilities.favoritesSync === "FAVORITES_SYNC_PAGINATED"
         ? "JOB_KIND_FAVORITES_SYNC" : flat ? "JOB_KIND_PLAYLIST_SYNC" : ""
     readonly property string refreshKind: liked ? "" : Store.capabilities.scanFolders ? "JOB_KIND_SCAN" : Store.capabilities.sync ? "JOB_KIND_LIBRARY_SYNC" : ""
+    readonly property string activeRefreshKind: page.syncKind || page.refreshKind
     function running(kind) {
-        return Object.values(Store.jobs).find(job => job.kind === kind) || null
+        return kind ? (Object.values(Store.jobs).find(job => job.kind === kind) || null) : null
     }
     readonly property var syncing: running(syncKind)
     readonly property var job: syncing || (refreshKind !== "JOB_KIND_SCAN" ? running(refreshKind) : null)
@@ -175,25 +176,25 @@ Item {
         anchors.fill: parent
         spacing: page.compact ? Theme.unit : Theme.spacing.normal
         PageHeader {
+            visible: page.liked
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
-            Layout.topMargin: page.compact ? Theme.spacing.small : Theme.spacing.extraLarge
-            title: Api.t(page.liked ? "favorites" : "your_library")
+            Layout.topMargin: page.compact ? Theme.spacing.small : Theme.spacing.large
+            title: Api.t("favorites")
             AppText {
-                visible: page.liked || filters.narrowed
-                text: Api.t(page.tab === "playlists" ? "playlist_folder_count" : "library_count", { count: page.total })
+                text: Api.t("library_count", { count: page.total })
                 color: Theme.m3onSurfaceVariant
             }
             IconButton {
-                visible: page.liked && page.total > 0
+                visible: page.total > 0
                 icon: "play"
                 kind: Theme.material ? "filled" : "standard"
                 tip: Api.t("play")
                 onClicked: page.play(0, false)
             }
             IconButton {
-                visible: page.liked && page.total > 0
+                visible: page.total > 0
                 icon: "shuffle"
                 kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("shuffle")
@@ -201,56 +202,21 @@ Item {
             }
             IconButton {
                 objectName: "favoritesRadio"
-                visible: page.liked && !!Store.capabilities.favoritesPlaylist
+                visible: !!Store.capabilities.favoritesPlaylist
                 icon: "radio"
                 kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("start_radio")
                 onClicked: Store.play({ playlistRadio: { id: Store.capabilities.favoritesPlaylist } })
             }
             IconButton {
-                visible: page.tab === "playlists" && !!Store.capabilities.folders
-                icon: "folder"
+                visible: page.activeRefreshKind !== "" && !page.running(page.activeRefreshKind)
+                icon: "sync"
                 kind: Theme.material ? "tonal" : "standard"
-                tip: Api.t("new_folder")
-                onClicked: Nav.newPlaylistFolder()
-            }
-            IconButton {
-                visible: page.tab === "playlists" && Store.canEditPlaylists
-                icon: "open_new"
-                kind: Theme.material ? "tonal" : "standard"
-                tip: Api.t("import_playlist")
-                onClicked: Nav.importPlaylist("file")
-            }
-            IconButton {
-                visible: page.tab === "playlists" && Store.canEditPlaylists
-                icon: "link"
-                kind: Theme.material ? "tonal" : "standard"
-                tip: Api.t("import_playlist_link")
-                onClicked: Nav.importPlaylist("link")
-            }
-            IconButton {
-                visible: page.tab === "playlists" && Store.canEditPlaylists
-                icon: "add"
-                kind: Theme.material ? "filled" : "standard"
-                tip: Api.t("add_playlist")
-                onClicked: Nav.newPlaylist([])
-            }
-            IconButton {
-                visible: !page.liked
-                icon: "favorite_border"
-                kind: Theme.material ? "tonal" : "standard"
-                tip: Api.t("favorites")
-                onClicked: Nav.openLibrary("favorites")
-            }
-            IconButton {
-                visible: page.refreshKind !== "" && !page.running(page.refreshKind)
-                icon: Store.capabilities.scanFolders ? "refresh" : "sync"
-                kind: Theme.material ? "tonal" : "standard"
-                tip: Api.t(Store.capabilities.scanFolders ? "rescan_library" : "refresh_music_library")
-                onClicked: Store.startJob(page.refreshKind)
+                tip: Api.t("refresh")
+                onClicked: Store.startJob(page.activeRefreshKind)
             }
             Loading {
-                visible: !!page.running(page.refreshKind)
+                visible: !!page.running(page.activeRefreshKind)
                 size: Theme.spacing.large
             }
         }
@@ -260,32 +226,15 @@ Item {
             value: page.expected ? Math.min(1, Number(page.job.current || 0) / page.expected) : -1
         }
         RowLayout {
-            visible: !!page.syncKind
-            Layout.leftMargin: Theme.spacing.extraLarge
-            Layout.fillWidth: true
-            Layout.rightMargin: Theme.spacing.extraLarge
-            Loading { visible: !!page.syncing; size: Theme.font.large }
-            Icon { visible: !page.syncing && page.total > 0; name: "check"; size: Theme.font.large; color: Theme.primaryIndicator }
-            AppText {
-                Layout.fillWidth: true
-                color: Theme.m3onSurfaceVariant
-                text: Api.t(page.liked ? "job_favorites_sync" : "job_playlist_sync") + (page.syncing
-                    ? " " + (page.syncing.current || 0) + (page.expected ? " / " + page.expected : "") : " · " + page.total)
-                elide: Text.ElideRight
-            }
-            IconButton {
-                icon: "refresh"
-                tip: Api.t("refresh")
-                disabled: !!page.running(page.syncKind)
-                onClicked: Store.startJob(page.syncKind)
-            }
-        }
-        Flow {
-            id: tabs
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
+            Layout.topMargin: page.liked ? 0 : (page.compact ? Theme.spacing.small : Theme.spacing.large)
             spacing: Theme.spacing.small
+            Flow {
+                id: tabs
+                Layout.fillWidth: true
+                spacing: Theme.spacing.small
             Dropdown {
                 id: picker
                 visible: !page.liked && page.compact
@@ -371,6 +320,62 @@ Item {
                 }
                 onClicked: Nav.menu(page.sortMenu(), sortButton, 0, height)
             }
+            }
+            RowLayout {
+                visible: !page.liked
+                Layout.alignment: Qt.AlignTop
+                spacing: Theme.material ? 6 : 8
+                AppText {
+                    visible: filters.narrowed
+                    text: Api.t(page.tab === "playlists" ? "playlist_folder_count" : "library_count", { count: page.total })
+                    color: Theme.m3onSurfaceVariant
+                }
+                IconButton {
+                    visible: page.tab === "playlists" && !!Store.capabilities.folders
+                    icon: "folder"
+                    kind: Theme.material ? "tonal" : "standard"
+                    tip: Api.t("new_folder")
+                    onClicked: Nav.newPlaylistFolder()
+                }
+                IconButton {
+                    visible: page.tab === "playlists" && Store.canEditPlaylists
+                    icon: "open_new"
+                    kind: Theme.material ? "tonal" : "standard"
+                    tip: Api.t("import_playlist")
+                    onClicked: Nav.importPlaylist("file")
+                }
+                IconButton {
+                    visible: page.tab === "playlists" && Store.canEditPlaylists
+                    icon: "link"
+                    kind: Theme.material ? "tonal" : "standard"
+                    tip: Api.t("import_playlist_link")
+                    onClicked: Nav.importPlaylist("link")
+                }
+                IconButton {
+                    visible: page.tab === "playlists" && Store.canEditPlaylists
+                    icon: "add"
+                    kind: Theme.material ? "filled" : "standard"
+                    tip: Api.t("add_playlist")
+                    onClicked: Nav.newPlaylist([])
+                }
+                IconButton {
+                    icon: "favorite_border"
+                    kind: Theme.material ? "tonal" : "standard"
+                    tip: Api.t("favorites")
+                    onClicked: Nav.openLibrary("favorites")
+                }
+                IconButton {
+                    visible: page.activeRefreshKind !== "" && !page.running(page.activeRefreshKind)
+                    icon: Store.capabilities.scanFolders ? "refresh" : "sync"
+                    kind: Theme.material ? "tonal" : "standard"
+                    tip: Api.t(Store.capabilities.scanFolders ? "rescan_library" : "refresh_music_library")
+                    onClicked: Store.startJob(page.activeRefreshKind)
+                }
+                Loading {
+                    visible: !!page.running(page.activeRefreshKind)
+                    size: Theme.spacing.large
+                }
+            }
         }
         Item {
             id: filterHost
@@ -433,9 +438,9 @@ Item {
         const source = Store.activeSource
         if (filters.narrowed)
             return { title: page.liked && search ? Api.t("no_results_found", { query: search }) : Api.t("library_no_matches"),
-                detail: Api.t("library_no_matches_detail"), label: Api.t("clear"), run: () => filters.clear() }
+                label: Api.t("clear"), run: () => filters.clear() }
         if (Store.offlineReads)
-            return { title: Api.t("library_empty_offline"), detail: Api.t("library_empty_offline_detail"),
+            return { title: Api.t("library_empty_offline"),
                 label: Api.t("offline_mode_turn_off"), run: () => Api.call("SetOffline", { offline: false }, reply => Store.network = reply) }
         if (source && source.anonymous && (liked || tab === "playlists"))
             return { title: Api.t(liked ? "source_anon_favorites" : "source_anon_playlists") }
@@ -443,14 +448,13 @@ Item {
         if (source && (!source.authenticated || source.anonymous))
             return { title: Api.t("library_empty_signed_out"), detail: source.name, label: Api.t("library_sign_in"), run: settings }
         if (liked)
-            return { title: Api.t("no_favorites"), detail: Api.t("heart_track_to_add") }
+            return { title: Api.t("no_favorites") }
         if (tab === "playlists")
             return { title: Api.t("no_playlists_found"), label: Store.canEditPlaylists ? Api.t("add_playlist") : "", run: () => Nav.newPlaylist([]) }
         if (Store.capabilities.scanFolders && !Store.scanRoots.length)
-            return { title: Api.t("library_empty_no_folder"), detail: Api.t("library_empty_no_folder_detail"), label: Api.t("library_add_folder"), run: settings }
+            return { title: Api.t("library_empty_no_folder"), label: Api.t("library_add_folder"), run: settings }
         if (refreshKind)
             return { title: Api.t(Store.capabilities.scanFolders ? "no_tracks_in_library" : "library_empty_not_synced"),
-                detail: Store.capabilities.scanFolders ? "" : Api.t("library_empty_not_synced_detail"),
                 label: Api.t(Store.capabilities.scanFolders ? "rescan_library" : "refresh_music_library"), run: () => Store.startJob(page.refreshKind) }
         return { title: Api.t("no_tracks_found") }
     }

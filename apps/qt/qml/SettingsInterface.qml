@@ -167,7 +167,6 @@ SettingsPane {
         }
         SettingChoice {
             title: Api.t("interface_scale")
-            subtitle: Api.t("interface_scale_description")
             preference: "scale"
             readonly property var presets: UiPrefs.scaleSteps
             options: (presets.includes(value) ? presets : [value].concat(presets))
@@ -246,7 +245,6 @@ SettingsPane {
         SettingChoice {
             visible: !Theme.sectioned
             title: Api.t("interface_nav_position")
-            subtitle: Api.t("interface_nav_position_description")
             preferenceLock: "navPosition"
             value: Nav.preferredPosition
             options: [
@@ -258,7 +256,6 @@ SettingsPane {
         SettingSwitch {
             visible: Nav.effectivePosition === "left"
             title: Api.t("interface_nav_controls_up_top")
-            subtitle: Api.t("interface_nav_controls_up_top_description")
             preferenceLock: "controlsUpTop"
             value: Store.materialTopBar
             onToggled: value => Store.setMaterialTopBar(value)
@@ -554,7 +551,7 @@ SettingsPane {
         SettingChoice {
             objectName: "visualizerStyle"
             title: Api.t("visualizer")
-            subtitle: Api.t(UiPrefs.values.motion === "off" ? "visualizer_needs_motion" : "visualizer_description")
+            subtitle: UiPrefs.values.motion === "off" ? Api.t("visualizer_needs_motion") : ""
             disabled: UiPrefs.values.motion === "off"
             preference: "visualizer"
             options: [

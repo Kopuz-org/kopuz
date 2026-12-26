@@ -466,7 +466,6 @@ Rectangle {
                         visible: setup.step === 5
                         SettingSwitch {
                             title: Api.t("soft_switch")
-                            subtitle: Api.t("soft_switch_description")
                             setting: "softSwitch"
                         }
                         SettingChoice {
@@ -480,7 +479,6 @@ Rectangle {
                         SettingSwitch {
                             id: cache
                             title: Api.t("offline_cache_enabled")
-                            subtitle: Api.t("offline_cache_description")
                             setting: "offlineCacheEnabled"
                             fallback: true
                         }

@@ -153,7 +153,7 @@ ScrollPage {
         error: !!page.failure
         icon: "album"
         title: Api.t(error ? "library_read_failed" : page.offline ? "library_empty_offline" : "no_tracks_found")
-        detail: page.failure || (page.offline ? Api.t("library_empty_offline_detail") : "")
+        detail: page.failure
         actionLabel: error ? Api.t("retry") : page.offline ? Api.t("offline_mode_turn_off") : ""
         onAction: {
             if (error) page.load()

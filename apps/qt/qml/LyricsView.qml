@@ -183,13 +183,33 @@ Item {
         tip: Api.t("jump_to_current_song")
         onClicked: view.rearm()
     }
+    readonly property bool waiting: !!LyricTimeline.key && !LyricTimeline.failure && (LyricTimeline.loading || LyricTimeline.stranded)
+    Column {
+        anchors.centerIn: parent
+        width: Math.max(0, Math.min(360, parent.width - 32))
+        visible: !view.trackingOnly && !list.visible && view.waiting
+        spacing: Theme.spacing.normal
+        Loading {
+            anchors.horizontalCenter: parent.horizontalCenter
+            size: Theme.material ? 56 : 44
+            contained: Theme.material
+        }
+        AppText {
+            width: parent.width
+            text: Api.t("loading_lyrics")
+            color: Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.normal
+            font.weight: Font.Medium
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+        }
+    }
     EmptyState {
         anchors.centerIn: parent
-        visible: !view.trackingOnly && !list.visible
+        visible: !view.trackingOnly && !list.visible && !view.waiting
         error: !!LyricTimeline.failure
         icon: "lyrics"
-        title: Api.t(!LyricTimeline.key ? "lyrics_idle" : error ? "lyrics_load_failed"
-            : LyricTimeline.loading || LyricTimeline.stranded ? "loading_lyrics" : "lyrics_not_found")
+        title: Api.t(!LyricTimeline.key ? "lyrics_idle" : error ? "lyrics_load_failed" : "lyrics_not_found")
         detail: LyricTimeline.failure
         actionLabel: error ? Api.t("retry") : ""
         onAction: LyricTimeline.load(true)

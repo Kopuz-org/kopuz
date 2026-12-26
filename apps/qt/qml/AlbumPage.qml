@@ -139,7 +139,7 @@ ScrollPage {
         error: page.failure !== ""
         icon: "album"
         title: page.failure !== "" ? Api.t("qt_album_load") : Api.t("album_not_found")
-        detail: page.failure !== "" ? page.failure : Api.t("qt_missing")
+        detail: page.failure
         actionLabel: page.failure !== "" ? Api.t("update_retry") : Api.t("go_back")
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }

@@ -408,7 +408,7 @@ ScrollPage {
         icon: "search"
         error: !!page.failure
         title: page.failure ? Api.t("qt_error") : Api.t("no_results_found", { query: page.query })
-        detail: page.failure || Api.t("discover_no_results_hint")
+        detail: page.failure
         actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
         onAction: {
             if (page.signIn) {

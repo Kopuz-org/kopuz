@@ -50,7 +50,6 @@ ColumnLayout {
         visible: !!folder && !Store.playlistsError
         done: true
         emptyTitle: Api.t("playlist_folder_empty")
-        emptyDetail: Api.t("playlist_folder_empty_detail")
         emptyIcon: "folder"
     }
     Item {
