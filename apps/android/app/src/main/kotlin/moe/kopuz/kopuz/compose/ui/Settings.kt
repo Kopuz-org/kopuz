@@ -118,7 +118,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
                 SettingsGroup {
                     category(
                         Icons.Rounded.PlayCircle, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("settings_group_playback"),
-                        summary(t("crossfade"), if (capabilities.streamQuality) t("stream_quality") else "", t("autoplay_radio")),
+                        summary(t("crossfade"), if (capabilities.streamQuality) t("stream_quality") else "", t("autoplay")),
                     ) { onPage(SettingsPage.Playback) }
                     category(
                         Icons.Rounded.GraphicEq, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("equalizer"),
@@ -314,7 +314,7 @@ internal fun PlaybackPage(viewModel: KopuzViewModel, padding: PaddingValues, onB
                 setting(t("smart_crossfade"), config.smartCrossfade, locks.lock(SettingKey.SETTING_KEY_SMART_CROSSFADE)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setSmartCrossfade(it).build())
                 }
-                setting(t("autoplay_radio"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO)) {
+                setting(t("autoplay"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO), t("autoplay_radio")) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(it).build())
                 }
                 if (capabilities.explicitFlags) {

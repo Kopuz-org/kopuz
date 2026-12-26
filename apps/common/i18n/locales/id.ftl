@@ -84,6 +84,7 @@ stream_quality = Kualitas streaming
 stream_quality_low = Rendah
 stream_quality_normal = Normal
 stream_quality_high = Tinggi
+autoplay = Putar otomatis
 autoplay_radio = Putar radio saat antrean habis
 skip_explicit = Lewati lagu eksplisit
 pause_watch_history = Jeda histori tontonan
@@ -164,6 +165,8 @@ update_downloading = Mengunduh Kopuz { $version }…
 update_restarting = Memulai ulang untuk menyelesaikan pembaruan…
 update_failed = Tidak dapat memasang Kopuz { $version }.
 update_retry = Coba lagi
+check_for_updates = Periksa pembaruan
+update_up_to_date = Kopuz sudah versi terbaru.
 
 # UI Actions & Buttons
 add_to_favorites = Tambahkan ke Favorit
@@ -418,6 +421,8 @@ show_section = Tampilkan
 move_up = Pindahkan ke Atas
 move_down = Pindahkan ke Bawah
 home_section_catalog = Rekomendasi
+home_section_speed_dial = Panggilan cepat
+speed_dial_random = Acak
 home_section_hero = Hero
 home_section_continue_listening = Lanjutkan Mendengarkan
 home_section_listen_now = Dengarkan Sekarang

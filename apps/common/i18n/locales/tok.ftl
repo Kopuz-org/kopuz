@@ -430,6 +430,7 @@ stream_quality = pona pi kute tan linluwi
 stream_quality_low = lili
 stream_quality_normal = meso
 stream_quality_high = suli
+autoplay = open awen
 autoplay_radio = kulupu kalama li pini la o open e kalama sin sama
 skip_explicit = o weka e kalama ike
 pause_watch_history = o pini lili e sitelen pi kute pini
@@ -454,6 +455,8 @@ show_section = lukin
 move_up = tawa sewi
 move_down = tawa anpa
 home_section_catalog = ijo pona
+home_section_speed_dial = open tenpo lili
+speed_dial_random = nasin pi sona ala
 home_section_hero = suli
 home_section_continue_listening = o kute sin
 home_section_listen_now = o kute lon tenpo ni
@@ -520,6 +523,8 @@ update_downloading = mi kama jo e Kopuz { $version }…
 update_restarting = mi open sin tawa pini pi sin ni…
 update_failed = mi ken ala pana e Kopuz { $version }.
 update_retry = o pali sin
+check_for_updates = o alasa e sin
+update_up_to_date = Kopuz li sin lon tenpo ni.
 
 volume_scroll_step = nasin tawa kalama
 

@@ -61,8 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kopuz.v1.KopuzOuterClass.ConfigEdit
 import kopuz.v1.KopuzOuterClass.LoopMode
 import kopuz.v1.KopuzOuterClass.Phase
+import kopuz.v1.KopuzOuterClass.SettingKey
 import kopuz.v1.KopuzOuterClass.PlayerState
 import kopuz.v1.KopuzOuterClass.QueueItem
 import kopuz.v1.KopuzOuterClass.TrackInfo
@@ -181,6 +183,9 @@ internal fun KopuzNowPlaying(
                                     onRemove = viewModel::removeFromQueue,
                                     onMove = viewModel::moveQueue,
                                     onSave = actions?.saveSelection,
+                                    autoplay = view?.config?.autoplayRadio == true,
+                                    autoplayLocked = view?.locksList?.any { it.key == SettingKey.SETTING_KEY_AUTOPLAY_RADIO } == true,
+                                    onToggleAutoplay = { on -> viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(on).build()) },
                                 )
                             }
                         }

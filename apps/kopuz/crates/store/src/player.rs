@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use api::{
     ApiEvent, BufferedRange, ExternalPlayback, Intent, LoopMode, Phase, PlayerCommand, PlayerState,
-    PositionAnchor, TrackInfo, TrackKind,
+    PositionAnchor, SponsorSegment, TrackInfo, TrackKind,
 };
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use link::Link;
@@ -28,8 +28,11 @@ pub struct PlayerModel {
     seeking: Option<Seek>,
     // The failure the user closed, keyed with its track so the next failure still shows.
     dismissed_error: Option<String>,
+    // Track key whose SponsorBlock segments are currently being watched.
+    sponsor_key: Option<String>,
+    _sponsor_task: Option<Task<()>>,
     _fetch: Option<Task<()>>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// A seek the daemon has been told about but has not yet reported back from.
@@ -59,9 +62,14 @@ impl PlayerModel {
 
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let connection = Link::connection(cx);
-        let subscription = cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| {
-            this.apply_event(event, cx)
-        });
+        let subscriptions = vec![
+            cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| {
+                this.apply_event(event, cx)
+            }),
+            cx.observe(&crate::LayoutModel::global(cx), |this, _, cx| {
+                this.sync_sponsors(cx)
+            }),
+        ];
         Self {
             state: PlayerState::default(),
             observed_at: Instant::now(),
@@ -72,8 +80,10 @@ impl PlayerModel {
             resynced_for: None,
             seeking: None,
             dismissed_error: None,
+            sponsor_key: None,
+            _sponsor_task: None,
             _fetch: None,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -159,7 +169,68 @@ impl PlayerModel {
         }
         // A whole state is the daemon's own answer, so there is nothing left to wait for.
         self.seeking = None;
+        self.sync_sponsors(cx);
         crate::notify(cx);
+    }
+
+    fn sync_sponsors(&mut self, cx: &mut Context<Self>) {
+        let enabled = crate::layout(cx).player.skip_sponsors;
+        let target = enabled
+            .then(|| self.track())
+            .flatten()
+            .filter(|track| track.seekable && self.state.external.is_none())
+            .map(|track| track.key.clone());
+        if target == self.sponsor_key {
+            return;
+        }
+        self.sponsor_key = target.clone();
+        self._sponsor_task = target.map(|key| {
+            let fetch = Link::global(cx).call({
+                let key = key.clone();
+                move |api| async move { api.sponsor_segments(key).await }
+            });
+            cx.spawn(async move |this, cx| {
+                let mut segments = match fetch.await {
+                    Ok(segments) if !segments.is_empty() => segments,
+                    _ => return,
+                };
+                while !segments.is_empty() {
+                    let poll = this
+                        .update(cx, |this, cx| {
+                            if !crate::layout(cx).player.skip_sponsors
+                                || this.sponsor_key.as_deref() != Some(key.as_str())
+                                || this.state.external.is_some()
+                            {
+                                return None;
+                            }
+                            let playing = this.is_playing();
+                            if playing {
+                                let pos = this.position_ms();
+                                let dur = this.duration_ms().unwrap_or(0);
+                                if let Some(idx) = segments
+                                    .iter()
+                                    .position(|seg| should_skip_sponsor(*seg, pos, dur))
+                                {
+                                    // Drop after skipping so the listener can seek back in on purpose.
+                                    let seg = segments.remove(idx);
+                                    this.seek(seg.end_ms.min(dur), cx);
+                                }
+                            }
+                            Some(if playing {
+                                Duration::from_millis(300)
+                            } else {
+                                Duration::from_secs(1)
+                            })
+                        })
+                        .ok()
+                        .flatten();
+                    let Some(wait) = poll else {
+                        return;
+                    };
+                    cx.background_executor().timer(wait).await;
+                }
+            })
+        });
     }
 
     fn token(&self) -> Option<u64> {
@@ -477,6 +548,14 @@ impl PlayerModel {
     }
 }
 
+/// Whether `position` falls inside a skippable SponsorBlock `segment` for a track of `duration`.
+fn should_skip_sponsor(segment: SponsorSegment, position: u64, duration: u64) -> bool {
+    duration > 0
+        && position >= segment.start_ms
+        && position.saturating_add(150) < segment.end_ms
+        && segment.end_ms <= duration.saturating_add(500)
+}
+
 /// A delayed snapshot must not restore the previous song after a newer stream event.
 fn adopt_state(
     current: &mut PlayerState,
@@ -740,5 +819,19 @@ mod tests {
         s.intent = Intent::Committed { token: 3 };
         s.phase = Phase::Idle;
         assert!(!is_foreground_loading(&s));
+    }
+
+    #[test]
+    fn sponsor_skip_matches_active_segment_within_duration() {
+        let seg = SponsorSegment {
+            start_ms: 10_000,
+            end_ms: 25_000,
+        };
+        assert!(!should_skip_sponsor(seg, 9_999, 60_000));
+        assert!(should_skip_sponsor(seg, 10_000, 60_000));
+        assert!(should_skip_sponsor(seg, 24_800, 60_000));
+        assert!(!should_skip_sponsor(seg, 24_900, 60_000));
+        assert!(!should_skip_sponsor(seg, 15_000, 0));
+        assert!(!should_skip_sponsor(seg, 15_000, 20_000));
     }
 }

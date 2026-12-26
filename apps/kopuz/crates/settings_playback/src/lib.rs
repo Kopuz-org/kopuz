@@ -29,7 +29,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled, Subscription, Window, div,
 };
 use link::Link;
-use store::{ConfigModel, Notices, PlayerModel, Query, SourcesModel};
+use store::{ConfigModel, LayoutModel, Notices, PlayerModel, Query, SourcesModel};
 
 const CROSSFADE_MAX_SECONDS: f32 = 12.0;
 const VOLUME_STEP_MIN_PERCENT: f32 = 1.0;
@@ -112,6 +112,7 @@ impl PlaybackSettings {
             cx.observe(&player, |_, _, cx| cx.notify()),
             // Which player rows show is the active source's answer.
             cx.observe(&SourcesModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&LayoutModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&output_devices, |_, _, cx| cx.notify()),
             preamp_moved,
             fallback_moved,
@@ -405,6 +406,7 @@ impl PlaybackSettings {
                 .iter()
                 .any(|device| device.exclusive && Some(&device.id) == output_device.as_ref());
         let autoplay_radio = config.playback.autoplay_radio;
+        let skip_sponsors = store::layout(cx).player.skip_sponsors;
         let fading = config.playback.crossfade_seconds > 0;
         let smart_crossfade = config.playback.smart_crossfade;
         let skip_explicit = config.playback.skip_explicit;
@@ -458,13 +460,26 @@ impl PlaybackSettings {
             .children(
                 toggle_row(
                     "autoplay_radio",
-                    t("autoplay_radio"),
+                    t("autoplay"),
                     autoplay_radio,
                     ConfigModel::writer(|on| {
                         SettingsEdit::Playback(PlaybackEdit::AutoplayRadio(on))
                     }),
                 )
                 .bind("autoplay_radio", cx)
+                .description(t("autoplay_radio"))
+                .shown(cx),
+            )
+            .children(
+                toggle_row(
+                    "skip_sponsors",
+                    t("skip_sponsors"),
+                    skip_sponsors,
+                    |on, cx| {
+                        LayoutModel::edit(cx, |layout| layout.player.skip_sponsors = on);
+                    },
+                )
+                .description(t("skip_sponsors_hint"))
                 .shown(cx),
             )
             .when(caps.explicit_flags, |section| {

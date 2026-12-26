@@ -430,6 +430,7 @@ stream_quality = 스트리밍 품질
 stream_quality_low = 낮음
 stream_quality_normal = 보통
 stream_quality_high = 높음
+autoplay = 자동 재생
 autoplay_radio = 대기열이 끝나면 라디오 재생
 skip_explicit = 청소년 유해 트랙 건너뛰기
 pause_watch_history = 시청 기록 일시중지
@@ -454,6 +455,8 @@ show_section = 표시
 move_up = 위로 이동
 move_down = 아래로 이동
 home_section_catalog = 추천
+home_section_speed_dial = 스피드 다이얼
+speed_dial_random = 랜덤
 home_section_hero = 대표
 home_section_continue_listening = 계속 듣기
 home_section_listen_now = 지금 듣기
@@ -520,6 +523,8 @@ update_downloading = Kopuz { $version } 다운로드 중…
 update_restarting = 업데이트를 마치기 위해 다시 시작하는 중…
 update_failed = Kopuz { $version }을(를) 설치할 수 없습니다.
 update_retry = 다시 시도
+check_for_updates = 업데이트 확인
+update_up_to_date = Kopuz가 최신 버전입니다.
 
 volume_scroll_step = 볼륨 스크롤 단계
 

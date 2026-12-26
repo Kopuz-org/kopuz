@@ -97,6 +97,23 @@ const SIDEBAR_TRAFFIC_LIGHTS: Pixels = px(40.);
 const SECTION_INK: f32 = style::TEXT_SUBTLE;
 const DIVIDER: f32 = 0.06;
 
+/// Surface and divider for desktop chrome: raised theme surface by default, scrim over ambient/wallpaper.
+fn chrome_surface(cx: &App) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    let over_art = theme::ambient(cx).is_some() || {
+        let config = ConfigModel::global(cx);
+        let background = &config.read(cx).config().background;
+        background.cover_art_background || !background.custom_background_path.is_empty()
+    };
+    if over_art {
+        (
+            style::black(SCRIM, cx),
+            style::white(style::BORDER_SOFT, cx),
+        )
+    } else {
+        (cx.theme().popover, style::white(style::BORDER, cx))
+    }
+}
+
 /// The frame a page draws inside, so a table stops stretching and a grid centres.
 pub fn content_frame(cx: &App) -> gpui_kit::Div {
     let frame = div().w_full().mx_auto();
@@ -361,6 +378,7 @@ impl TopBar {
                         })
                     }),
             );
+        let (chrome_bg, chrome_border) = chrome_surface(cx);
         h_flex()
             .w_full()
             .h(style::chrome().bar_height)
@@ -368,9 +386,9 @@ impl TopBar {
             .items_center()
             .gap_2()
             .px_2()
-            .bg(style::black(SCRIM, cx))
+            .bg(chrome_bg)
             .border_b_1()
-            .border_color(style::white(style::BORDER_SOFT, cx))
+            .border_color(chrome_border)
             .child(start)
             .child(
                 div()
@@ -561,6 +579,7 @@ impl Render for TopBar {
 
         let traffic_lights = frame::traffic_lights(window, cx);
         let rtl = i18n::is_rtl();
+        let (chrome_bg, chrome_border) = chrome_surface(cx);
 
         match self.position() {
             NavPosition::Top => h_flex()
@@ -568,9 +587,9 @@ impl Render for TopBar {
                 .h(style::chrome().bar_height)
                 .flex_shrink_0()
                 .items_center()
-                .bg(style::black(SCRIM, cx))
+                .bg(chrome_bg)
                 .border_b_1()
-                .border_color(style::white(style::BORDER_SOFT, cx))
+                .border_color(chrome_border)
                 // The window buttons stay at the left whichever way the bar reads.
                 .when_some(traffic_lights, |bar, inset| {
                     bar.child(
@@ -626,12 +645,12 @@ impl Render for TopBar {
                 .flex_shrink_0()
                 .gap_2()
                 .p_2()
-                .bg(style::black(SCRIM, cx))
+                .bg(chrome_bg)
                 .map(|rail| match rtl {
                     true => rail.border_l_1(),
                     false => rail.border_r_1(),
                 })
-                .border_color(style::white(style::BORDER_SOFT, cx))
+                .border_color(chrome_border)
                 .when(
                     traffic_lights.is_some() && !self.controls_on_top(),
                     |rail| {

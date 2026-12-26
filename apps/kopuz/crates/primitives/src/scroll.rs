@@ -347,6 +347,27 @@ impl Windowed {
     ) -> AnyElement {
         let key = key.into();
         let height = window.viewport_size().height;
+        self.section_at(key, height, build)
+    }
+
+    /// Like [`Self::section`], handing `&mut Window` to `build` when the section is near the viewport.
+    pub fn section_in(
+        &self,
+        key: impl Into<SharedString>,
+        window: &mut Window,
+        build: impl FnOnce(&mut Window) -> AnyElement,
+    ) -> AnyElement {
+        let key = key.into();
+        let height = window.viewport_size().height;
+        self.section_at(key, height, || build(window))
+    }
+
+    fn section_at(
+        &self,
+        key: SharedString,
+        height: Pixels,
+        build: impl FnOnce() -> AnyElement,
+    ) -> AnyElement {
         let last = self.0.borrow().get(&key).copied();
         let section = match last {
             Some(bounds)

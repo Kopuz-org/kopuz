@@ -470,6 +470,7 @@ stream_quality = איכות סטרימינג
 stream_quality_low = נמוכה
 stream_quality_normal = רגילה
 stream_quality_high = גבוהה
+autoplay = הפעלה אוטומטית
 autoplay_radio = הפעלת רדיו כשהתור מסתיים
 skip_explicit = דילוג על רצועות בוטות
 pause_watch_history = השהיית היסטוריית הצפייה
@@ -494,6 +495,8 @@ show_section = הצג
 move_up = העבר למעלה
 move_down = העבר למטה
 home_section_catalog = המלצות
+home_section_speed_dial = גישה מהירה
+speed_dial_random = אקראי
 home_section_hero = מומלץ
 home_section_continue_listening = המשך האזנה
 home_section_listen_now = האזן עכשיו
@@ -560,6 +563,8 @@ update_downloading = ‏מוריד את Kopuz { $version }…
 update_restarting = מופעל מחדש כדי להשלים את העדכון…
 update_failed = ‏לא ניתן להתקין את Kopuz { $version }.
 update_retry = נסה שוב
+check_for_updates = בדוק עדכונים
+update_up_to_date = Kopuz מעודכן.
 
 volume_scroll_step = צעד גלילת עוצמה
 

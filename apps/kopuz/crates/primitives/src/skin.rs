@@ -111,7 +111,7 @@ impl Default for Chrome {
             bar_height: px(44.),
             rail_width: px(200.),
             search_height: px(30.),
-            player_height: px(96.),
+            player_height: px(84.),
             tab_height: px(28.),
             button: px(30.),
             round_button: px(36.),
@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(chrome.bar_height, px(44.));
         assert_eq!(chrome.rail_width, px(200.));
         assert_eq!(chrome.search_height, px(30.));
-        assert_eq!(chrome.player_height, px(96.));
+        assert_eq!(chrome.player_height, px(84.));
         assert_eq!(chrome.tab_height, px(28.));
         assert_eq!(chrome.button, px(30.));
         assert_eq!(chrome.round_button, px(36.));
