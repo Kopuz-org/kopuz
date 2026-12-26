@@ -37,6 +37,7 @@ pub struct DownloadsService {
     db: db::Db,
     session: SessionHandle,
     cache_dir: PathBuf,
+    http: reqwest::Client,
     artwork: OnceLock<Arc<crate::ArtworkService>>,
     /// What the running batch is working through, for a progress list.
     batch: std::sync::Mutex<Batch>,
@@ -70,12 +71,53 @@ pub(crate) fn content_type_to_ext(content_type: &str) -> Option<&'static str> {
     }
 }
 
+/// Sniff audio container format `(extension, content_type)` from leading bytes.
+pub(crate) fn sniff_audio_format(bytes: &[u8]) -> (&'static str, &'static str) {
+    if bytes.starts_with(b"fLaC") {
+        return ("flac", "audio/flac");
+    }
+    if bytes.starts_with(b"OggS") {
+        if bytes.windows(8).take(64).any(|w| w == b"OpusHead") {
+            return ("opus", "audio/opus");
+        }
+        return ("ogg", "audio/ogg");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return ("wav", "audio/wav");
+    }
+    if bytes.starts_with(b"\x1A\x45\xDF\xA3") {
+        return ("webm", "audio/webm");
+    }
+    if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        return ("m4a", "audio/mp4");
+    }
+    if bytes.starts_with(b"ID3") {
+        return ("mp3", "audio/mpeg");
+    }
+    if bytes.len() >= 2 && bytes[0] == 0xFF {
+        // ADTS AAC sync: 0xFFF0 mask with layer bits == 00
+        if (bytes[1] & 0xF6) == 0xF0 {
+            return ("aac", "audio/aac");
+        }
+        // MPEG Audio frame sync: 11 set bits with non-zero layer bits
+        if (bytes[1] & 0xE0) == 0xE0 && (bytes[1] & 0x06) != 0 {
+            return ("mp3", "audio/mpeg");
+        }
+    }
+    ("m4a", "audio/mp4")
+}
+
 impl DownloadsService {
     pub fn new(db: db::Db, session: SessionHandle, cache_dir: PathBuf) -> Arc<Self> {
+        let http = utils::http::builder()
+            .read_timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
         Arc::new(Self {
             db,
             session,
             cache_dir,
+            http,
             artwork: OnceLock::new(),
             batch: std::sync::Mutex::new(Batch::default()),
         })
@@ -110,17 +152,25 @@ impl DownloadsService {
             .collect()
     }
 
-    /// Item ids with an available offline copy.
+    /// Item ids with an available offline copy in the active source.
     pub async fn list(&self) -> Vec<String> {
-        let mut ids = self.session.offline().ids();
-        ids.sort();
-        ids
+        let active = self.session.sources().active.clone();
+        self.session.offline().ids_for(active.as_str())
     }
 
-    /// Derive a cache-local filename without trusting the remote item id.
-    fn cache_file_path(&self, item_id: &str, extension: &str) -> Result<PathBuf, ApiError> {
+    /// Derive a cache-local filename scoped by `(source_id, item_id)` without trusting the remote item id.
+    fn cache_file_path(
+        &self,
+        source_id: &str,
+        item_id: &str,
+        extension: &str,
+    ) -> Result<PathBuf, ApiError> {
         let extension = safe_extension(extension)?;
-        let digest = Sha256::digest(item_id.as_bytes());
+        let mut hasher = Sha256::new();
+        hasher.update(source_id.as_bytes());
+        hasher.update([0]);
+        hasher.update(item_id.as_bytes());
+        let digest = hasher.finalize();
         let mut filename = String::with_capacity(digest.len() * 2 + extension.len() + 1);
         for byte in digest {
             let _ = write!(filename, "{byte:02x}");
@@ -148,8 +198,35 @@ impl DownloadsService {
         }
     }
 
-    async fn register(&self, item_id: &str, path: Option<String>) -> Result<(), ApiError> {
-        self.session.offline().set(&self.db, item_id, path).await?;
+    async fn register(
+        &self,
+        source: &config::Source,
+        item_id: &str,
+        path: Option<String>,
+    ) -> Result<(), ApiError> {
+        let session = self.session.clone();
+        let source_clone = source.clone();
+        let cleanup_path = path.clone();
+        let result = self
+            .session
+            .offline()
+            .set_for_if(
+                &self.db,
+                source,
+                item_id,
+                path,
+                move || match source_clone.server_id() {
+                    Some(id) => session.sources().servers.iter().any(|s| s.id == id),
+                    None => true,
+                },
+            )
+            .await;
+        if result.is_err()
+            && let Some(file) = cleanup_path
+        {
+            let _ = self.remove_cache_file(Path::new(&file));
+        }
+        result?;
         self.session.invalidate(Table::Tracks);
         Ok(())
     }
@@ -254,14 +331,26 @@ impl DownloadsService {
             .ok_or_else(|| ApiError::invalid_input("track key has no item id"))?
             .to_string();
 
-        if self.session.offline().present(&item_id).is_some() {
+        let source_id = active.as_str();
+        if self
+            .session
+            .offline()
+            .present_for(source_id, &item_id)
+            .is_some()
+        {
             return Ok(());
         }
-        if let Some(copy) = self.session.offline().cache().take(&item_id).await {
-            match self.adopt_cached(&item_id, &copy.path).await {
+        if let Some(copy) = self
+            .session
+            .offline()
+            .cache()
+            .take_for(source_id, &item_id)
+            .await
+        {
+            match self.adopt_cached(source_id, &item_id, &copy.path).await {
                 Ok(path) => {
                     return self
-                        .register(&item_id, Some(path.to_string_lossy().into_owned()))
+                        .register(active, &item_id, Some(path.to_string_lossy().into_owned()))
                         .await;
                 }
                 Err(error) => {
@@ -276,7 +365,8 @@ impl DownloadsService {
                 if ctx.cancelled() {
                     return Ok(());
                 }
-                let path = self.cache_file_path(&item_id, "m4a")?;
+                let (ext, _) = sniff_audio_format(&bytes);
+                let path = self.cache_file_path(source_id, &item_id, ext)?;
                 self.publish_bytes(&path, &bytes).await?
             }
             Err(server::source::SourceError::Unsupported(_)) => {
@@ -301,34 +391,48 @@ impl DownloadsService {
                     if ctx.cancelled() {
                         return Ok(());
                     }
-                    let path = self.cache_file_path(&item_id, "m4a")?;
+                    let (ext, _) = sniff_audio_format(&bytes);
+                    let path = self.cache_file_path(source_id, &item_id, ext)?;
                     self.publish_bytes(&path, &bytes).await?
                 } else {
                     let hint = info
                         .format
                         .map(|(format, _)| format.extension())
                         .unwrap_or("m4a");
-                    self.fetch_to_cache(ctx, &item_id, &info.url, hint, info.guard)
-                        .await?
+                    self.fetch_to_cache(
+                        ctx,
+                        source_id,
+                        &item_id,
+                        &info.url,
+                        hint,
+                        info.user_agent.as_deref(),
+                        info.guard,
+                    )
+                    .await?
                 }
             }
             Err(error) => {
                 return Err(ApiError::internal(format!("download failed: {error}")));
             }
         };
-        self.register(&item_id, Some(path.to_string_lossy().into_owned()))
+        self.register(active, &item_id, Some(path.to_string_lossy().into_owned()))
             .await
     }
 
     /// Move a cached song's file into the downloads, copying it where the two sit on different filesystems.
-    async fn adopt_cached(&self, item_id: &str, cached: &Path) -> Result<PathBuf, ApiError> {
+    async fn adopt_cached(
+        &self,
+        source_id: &str,
+        item_id: &str,
+        cached: &Path,
+    ) -> Result<PathBuf, ApiError> {
         let io = |error: std::io::Error| ApiError::internal(format!("offline cache io: {error}"));
         let extension = cached
             .extension()
             .and_then(|extension| extension.to_str())
             .and_then(|extension| safe_extension(extension).ok())
             .unwrap_or("m4a");
-        let target = self.cache_file_path(item_id, extension)?;
+        let target = self.cache_file_path(source_id, item_id, extension)?;
         if let Some(parent) = target.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(io)?;
         }
@@ -350,26 +454,44 @@ impl DownloadsService {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(io)?;
         }
-        tokio::fs::write(path, bytes).await.map_err(io)?;
+        let partial = path.with_extension(format!("part-{}", uuid::Uuid::new_v4()));
+        if let Err(error) = tokio::fs::write(&partial, bytes).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(io(error));
+        }
+        if let Err(error) = tokio::fs::rename(&partial, path).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(io(error));
+        }
         Ok(path.to_path_buf())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn fetch_to_cache(
         &self,
         ctx: &JobCtx,
+        source_id: &str,
         item_id: &str,
         url: &str,
         extension_hint: &str,
+        user_agent: Option<&str>,
         guard: Option<utils::http::Guard>,
     ) -> Result<PathBuf, ApiError> {
         let http = |error: reqwest::Error| {
             ApiError::internal(format!("download request failed: {}", error.without_url()))
         };
-        let client = utils::http::guarded_builder(guard)
-            .read_timeout(Duration::from_secs(15))
-            .build()
-            .map_err(http)?;
-        let mut response = tokio::time::timeout(CHUNK_READ_TIMEOUT, client.get(url).send())
+        let client = match guard {
+            Some(guard) => utils::http::guarded_builder(Some(guard))
+                .read_timeout(Duration::from_secs(15))
+                .build()
+                .map_err(http)?,
+            None => self.http.clone(),
+        };
+        let mut req = client.get(url);
+        if let Some(ua) = user_agent.filter(|ua| !ua.is_empty()) {
+            req = req.header(reqwest::header::USER_AGENT, ua);
+        }
+        let mut response = tokio::time::timeout(CHUNK_READ_TIMEOUT, req.send())
             .await
             .map_err(|_| ApiError::internal("download request timed out"))?
             .map_err(http)?;
@@ -381,7 +503,7 @@ impl DownloadsService {
             .and_then(|value| value.to_str().ok())
             .and_then(content_type_to_ext)
             .unwrap_or(extension_hint);
-        let final_path = self.cache_file_path(item_id, extension)?;
+        let final_path = self.cache_file_path(source_id, item_id, extension)?;
         let io = |error: std::io::Error| ApiError::internal(format!("offline cache io: {error}"));
         if let Some(parent) = final_path.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(io)?;
@@ -428,9 +550,12 @@ impl DownloadsService {
     }
 
     pub async fn remove(&self, key: &str) -> Result<(), ApiError> {
+        let active = self.session.sources().active.clone();
         let item_ref = PlaybackItemRef::parse(key);
         let item_id = item_ref.primary_id().unwrap_or(key).to_string();
-        let Some(path) = self.session.offline().path(&item_id) else {
+        let Some((stored_source, path)) =
+            self.session.offline().entry_for(active.as_str(), &item_id)
+        else {
             return Err(ApiError::not_found("no offline copy for this track"));
         };
         match self.remove_cache_file(Path::new(&path)) {
@@ -439,7 +564,12 @@ impl DownloadsService {
                 tracing::warn!(%error, %path, "offline file removal failed; unregistering anyway");
             }
         }
-        self.register(&item_id, None).await
+        self.session
+            .offline()
+            .remove_entry(&self.db, &stored_source, &item_id)
+            .await?;
+        self.session.invalidate(Table::Tracks);
+        Ok(())
     }
 }
 
@@ -466,6 +596,32 @@ mod tests {
         assert_eq!(content_type_to_ext("text/html"), None);
     }
 
+    #[test]
+    fn sniff_audio_format_recognizes_common_containers() {
+        assert_eq!(sniff_audio_format(b"fLaC\x00\x00"), ("flac", "audio/flac"));
+        assert_eq!(sniff_audio_format(b"ID3\x03\x00"), ("mp3", "audio/mpeg"));
+        assert_eq!(
+            sniff_audio_format(b"OggS\x00\x02OpusHead"),
+            ("opus", "audio/opus")
+        );
+        assert_eq!(
+            sniff_audio_format(b"OggS\x00\x02vorbis"),
+            ("ogg", "audio/ogg")
+        );
+        assert_eq!(
+            sniff_audio_format(b"RIFF\x24\x00\x00\x00WAVEfmt "),
+            ("wav", "audio/wav")
+        );
+        assert_eq!(
+            sniff_audio_format(b"\x1A\x45\xDF\xA3webm"),
+            ("webm", "audio/webm")
+        );
+        assert_eq!(
+            sniff_audio_format(b"\x00\x00\x00\x18ftypM4A "),
+            ("m4a", "audio/mp4")
+        );
+    }
+
     /// Downloading a cached song moves its file into the downloads, where it is never evicted, and the cache forgets it.
     #[tokio::test]
     async fn a_download_of_a_cached_song_promotes_its_file() {
@@ -483,7 +639,7 @@ mod tests {
         cache
             .store(
                 "abc",
-                "yt",
+                "local",
                 server::stream::stream_buffer::Captured {
                     bytes: b"the song".to_vec(),
                     content_type: Some("audio/webm".into()),

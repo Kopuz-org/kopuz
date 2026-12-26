@@ -135,7 +135,24 @@ pub fn verify(download: &Download, bytes: &[u8]) -> Result<(), MarketError> {
     }
 }
 
+fn check_listing_network(network: &[String]) -> Result<(), MarketError> {
+    for host in network {
+        let trimmed = host.trim();
+        if trimmed.starts_with('$') && trimmed != crate::manifest::SERVER_HOST {
+            return Err(MarketError::Manifest(ManifestError::ReservedHost(
+                host.clone(),
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn check_listing(listing: &Listing, official_ids: &[String]) -> Result<(), MarketError> {
+    if !crate::manifest::is_valid_id(&listing.id) {
+        return Err(MarketError::Manifest(ManifestError::BadId(
+            listing.id.clone(),
+        )));
+    }
     if official_ids.contains(&listing.id) {
         return Err(MarketError::Official(listing.id.clone()));
     }
@@ -144,6 +161,7 @@ pub fn check_listing(listing: &Listing, official_ids: &[String]) -> Result<(), M
             listing.api.clone(),
         )));
     }
+    check_listing_network(&listing.network)?;
     Ok(())
 }
 
@@ -172,6 +190,7 @@ pub fn check_manifest(
     manifest_text: &str,
     built_in_services: &[&str],
 ) -> Result<Manifest, MarketError> {
+    check_listing_network(&listing.network)?;
     let manifest = Manifest::parse(manifest_text)?;
     if manifest.id != listing.id {
         return Err(MarketError::WrongPlugin {
@@ -192,14 +211,6 @@ pub fn check_manifest(
     {
         return Err(MarketError::ClaimsBuiltIn(claimed.id.clone()));
     }
-    let declared: std::collections::BTreeSet<&str> =
-        listing.network.iter().map(String::as_str).collect();
-    let asked: std::collections::BTreeSet<&str> = manifest
-        .permissions
-        .network
-        .iter()
-        .map(String::as_str)
-        .collect();
     let services: std::collections::BTreeSet<&str> = manifest
         .services
         .iter()
@@ -207,14 +218,9 @@ pub fn check_manifest(
         .collect();
     let listed_services: std::collections::BTreeSet<&str> =
         listing.services.iter().map(String::as_str).collect();
-    if declared != asked
+    if crate::grants(&manifest) != crate::listing_grants(listing)
         || services != listed_services
-        || manifest.permissions.folders != listing.folders
         || manifest.is_integration() != listing.integration
-        || manifest.permissions.playback != listing.playback
-        || manifest.permissions.library != listing.library
-        || manifest.permissions.audio != listing.audio
-        || manifest.permissions.storage != listing.storage
     {
         return Err(MarketError::PermissionsDiffer);
     }
@@ -303,13 +309,7 @@ pub fn uninstall(dir: &Path, target: &Path) -> Result<(), MarketError> {
 }
 
 fn plugin_dir(dir: &Path, id: &str) -> Result<PathBuf, MarketError> {
-    let valid = !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        && !id.starts_with(['-', '_']);
-    if !valid {
+    if !crate::manifest::is_valid_id(id) {
         return Err(MarketError::Index(format!(
             "`{id}` is not a valid plugin id"
         )));
@@ -481,6 +481,24 @@ mod tests {
             check_manifest(&listing, MANIFEST, &[]),
             Err(MarketError::PermissionsDiffer)
         ));
+    }
+
+    #[test]
+    fn listing_network_rejects_capability_grant_markers() {
+        let mut listing = listing();
+        listing.network = vec!["$library:read".to_string()];
+        assert!(matches!(
+            check_listing(&listing, &[]),
+            Err(MarketError::Manifest(ManifestError::ReservedHost(_)))
+        ));
+        assert!(matches!(
+            check_manifest(&listing, MANIFEST, &[]),
+            Err(MarketError::Manifest(ManifestError::ReservedHost(_)))
+        ));
+        assert!(
+            !crate::listing_grants(&listing).contains("$library:read"),
+            "capability markers in listing.network must never promote to grants"
+        );
     }
 
     #[test]

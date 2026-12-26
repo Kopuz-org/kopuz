@@ -277,7 +277,7 @@ impl Updater {
         };
         // A retry starts a fresh download, so a half-written or unstaged one is only clutter.
         if staged.is_err() {
-            let _ = std::fs::remove_file(&target);
+            let _ = tokio::fs::remove_file(&target).await;
         }
         staged
     }
@@ -292,7 +292,7 @@ impl Updater {
         checksum: &str,
     ) -> Result<(), String> {
         use sha2::{Digest, Sha256};
-        use std::io::Write;
+        use tokio::io::AsyncWriteExt;
 
         let mut response = client
             .get(&plan.asset_url)
@@ -301,7 +301,8 @@ impl Updater {
             .and_then(reqwest::Response::error_for_status)
             .map_err(|error| format!("download: {error}"))?;
         let total = response.content_length();
-        let mut file = std::fs::File::create(target)
+        let mut file = tokio::fs::File::create(target)
+            .await
             .map_err(|error| format!("{}: {error}", target.display()))?;
         let mut hasher = Sha256::new();
         let mut done = 0u64;
@@ -313,6 +314,7 @@ impl Updater {
         {
             hasher.update(&chunk);
             file.write_all(&chunk)
+                .await
                 .map_err(|error| format!("{}: {error}", target.display()))?;
             done += chunk.len() as u64;
             if told.elapsed() >= PROGRESS_EVERY {
@@ -326,6 +328,7 @@ impl Updater {
             }
         }
         file.sync_all()
+            .await
             .map_err(|error| format!("{}: {error}", target.display()))?;
         drop(file);
 
@@ -803,18 +806,27 @@ fn run(
         .ok_or_else(|| format!("{program} exited with {status}"))
 }
 
-/// Runs `script` under `sh` once every pid in `pids` has exited, with `args` as `$1…`.
+/// Maximum seconds to wait for each PID before continuing with the update swap (matches Windows).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn spawn_after_exit(pids: &[u32], script: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
+const PID_WAIT_POLLS: u32 = 300; // 300 * 0.2s = 60s
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn after_exit_script(pids: &[u32], script: &str) -> String {
     let pids = pids
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(" ");
     // A zombie still answers `kill -0`, and an app's launcher may be slow to reap it.
-    let wait = format!(
-        "for pid in {pids}; do\n  while :; do case \"$(ps -o stat= -p \"$pid\" 2>/dev/null)\" in ''|Z*) break ;; esac; sleep 0.2; done\ndone\n{script}"
-    );
+    format!(
+        "for pid in {pids}; do\n  tries=0\n  while [ \"$tries\" -lt {PID_WAIT_POLLS} ]; do\n    case \"$(ps -o stat= -p \"$pid\" 2>/dev/null)\" in ''|Z*) break ;; esac\n    sleep 0.2\n    tries=$((tries + 1))\n  done\ndone\n{script}"
+    )
+}
+
+/// Runs `script` under `sh` once every pid in `pids` has exited (bounded to 60s per pid), with `args` as `$1…`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn spawn_after_exit(pids: &[u32], script: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
+    let wait = after_exit_script(pids, script);
     let mut command = std::process::Command::new("/bin/sh");
     command
         .arg("-c")
@@ -1208,5 +1220,17 @@ mod tests {
             nightly.asset_name,
             "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg"
         );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn unix_after_exit_script_bounds_pid_wait() {
+        let script = after_exit_script(&[1234, 5678], r#"exec "$1""#);
+        assert!(script.contains("for pid in 1234 5678; do"), "{script}");
+        assert!(
+            script.contains(&format!("-lt {PID_WAIT_POLLS}")),
+            "{script}"
+        );
+        assert!(!script.contains("while :;"), "{script}");
     }
 }

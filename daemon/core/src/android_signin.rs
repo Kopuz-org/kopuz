@@ -44,9 +44,19 @@ pub async fn sign_in(
     let _close = CloseOnDrop;
 
     if service == MusicService::Spotify {
+        let opened = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mark = opened.clone();
+        let closed = async {
+            opened.notified().await;
+            wait_for_close().await
+        };
         let auth = tokio::select! {
-            result = server::spotify::auth::authorize_with(client_id, player::systemint::login_open) => result?,
-            error = wait_for_close() => return Err(error),
+            result = server::spotify::auth::authorize_with(client_id, move |url| {
+                player::systemint::login_open(url)?;
+                mark.notify_one();
+                Ok(())
+            }) => result?,
+            error = closed => return Err(error),
         };
         return Ok((
             server::spotify::auth::pack_token(&auth.access_token, &auth.refresh_token),
@@ -67,8 +77,9 @@ pub async fn sign_in(
         _ => return Err("This source signs in with a username and password".into()),
     };
     player::systemint::login_open(sign_in_url)?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
     let secret = tokio::select! {
-        result = tokio::time::timeout(std::time::Duration::from_secs(300), async {
+        result = tokio::time::timeout_at(deadline, async {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
@@ -83,24 +94,42 @@ pub async fn sign_in(
         }) => result.map_err(|_| "Sign-in timed out")?,
         error = wait_for_close() => return Err(error),
     };
-    let user = match service {
-        MusicService::YtMusic => {
-            if !server::provider::check_ytmusic_session(&secret)
-                .await
-                .is_usable()
-            {
-                return Err(
-                    "Sign-in completed but YouTube Music did not accept the session".into(),
-                );
+    let validate = async {
+        match service {
+            MusicService::YtMusic => {
+                if !server::provider::check_ytmusic_session(&secret)
+                    .await
+                    .is_usable()
+                {
+                    return Err(
+                        "Sign-in completed but YouTube Music did not accept the session"
+                            .to_string(),
+                    );
+                }
+                Ok(server::ytmusic::derive_user_id(&secret))
             }
-            server::ytmusic::derive_user_id(&secret)
+            MusicService::SoundCloud => Ok(Some(
+                server::soundcloud::derive_user_id(&secret)
+                    .await
+                    .ok_or_else(|| "SoundCloud did not accept the sign-in session".to_string())?,
+            )),
+            MusicService::AppleMusic => {
+                server::applemusic::AppleMusicApi::new(Some(secret.clone()), "us", "en-US")
+                    .validate()
+                    .await
+                    .map_err(|error| {
+                        format!("Apple Music did not accept the sign-in session: {error}")
+                    })?;
+                Ok(Some("me".to_string()))
+            }
+            _ => Ok(Some("me".to_string())),
         }
-        MusicService::SoundCloud => Some(
-            server::soundcloud::derive_user_id(&secret)
-                .await
-                .ok_or("SoundCloud did not accept the sign-in session")?,
-        ),
-        _ => Some("me".to_string()),
+    };
+    let user = tokio::select! {
+        result = tokio::time::timeout_at(deadline, validate) => {
+            result.map_err(|_| "Sign-in timed out".to_string())??
+        }
+        error = wait_for_close() => return Err(error),
     };
     Ok((secret, user))
 }
@@ -112,9 +141,12 @@ where
     F: FnOnce(plugin_host::Opener) -> Fut,
     Fut: std::future::Future<Output = Result<T, api::ApiError>>,
 {
-    let _lock = SIGNIN
-        .try_lock()
-        .map_err(|_| api::ApiError::internal("Finish the open sign-in window first"))?;
+    let _lock = SIGNIN.try_lock().map_err(|_| {
+        api::ApiError::new(
+            api::ErrorCode::Conflict,
+            "Finish the open sign-in window first",
+        )
+    })?;
     let _close = CloseOnDrop;
     run_browser_with(open_on_os_thread, wait_for_close, flow).await
 }
@@ -157,7 +189,7 @@ where
     };
     tokio::select! {
         result = flow(opener) => result,
-        error = closed => Err(api::ApiError::internal(error)),
+        error = closed => Err(api::ApiError::new(api::ErrorCode::SourceAuthExpired, error)),
     }
 }
 

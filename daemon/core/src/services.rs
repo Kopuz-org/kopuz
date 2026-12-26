@@ -757,7 +757,7 @@ pub fn check(service: MusicService, draft: &SourceDraft) -> (SignInKind, Vec<For
             }
         }
         _ => {
-            if !value(URL).starts_with("http") {
+            if !is_valid_http_url(value(URL)) {
                 problems.push(FormProblem::on(URL, ErrorReason::InvalidServerUrl));
             }
         }
@@ -941,13 +941,19 @@ pub fn probe_target(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
     }
 }
 
+fn is_valid_http_url(url: &str) -> bool {
+    matches!(
+        reqwest::Url::parse(url.trim()),
+        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host()
+    )
+}
+
 fn probe_address(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
     let url = value_of(&draft.values, URL).unwrap_or_default().trim();
-    match reqwest::Url::parse(url) {
-        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() => {
-            Ok(ProbeTarget::Server(url.to_string()))
-        }
-        _ => Err(FormProblem::on(URL, ErrorReason::InvalidServerUrl).error()),
+    if is_valid_http_url(url) {
+        Ok(ProbeTarget::Server(url.to_string()))
+    } else {
+        Err(FormProblem::on(URL, ErrorReason::InvalidServerUrl).error())
     }
 }
 
@@ -1307,6 +1313,41 @@ mod webview_tests {
     fn audio_cd_is_discovered_instead_of_manually_configured() {
         assert!(!all().iter().any(|service| service.id == "cdda"));
         assert!(add_fields(MusicService::AudioCd).is_empty());
+    }
+
+    #[test]
+    fn server_url_check_matches_probe_address_validation() {
+        for bad in [
+            "http",
+            "http://",
+            "httpgarbage",
+            "ftp://music.example.com",
+            "",
+        ] {
+            let draft = SourceDraft {
+                id: None,
+                service: "jellyfin".into(),
+                name: "Home".into(),
+                values: vec![FieldValue::new(URL, bad)],
+                secrets: Vec::new(),
+            };
+            let (_, problems) = check(MusicService::Jellyfin, &draft);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.reason == ErrorReason::InvalidServerUrl),
+                "expected InvalidServerUrl for {bad:?}, got {problems:?}"
+            );
+        }
+        let good = SourceDraft {
+            id: None,
+            service: "jellyfin".into(),
+            name: "Home".into(),
+            values: vec![FieldValue::new(URL, "https://music.example.com:8096")],
+            secrets: Vec::new(),
+        };
+        let (_, problems) = check(MusicService::Jellyfin, &good);
+        assert!(problems.is_empty(), "{problems:?}");
     }
 
     #[test]

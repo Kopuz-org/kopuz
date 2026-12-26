@@ -1,7 +1,7 @@
 //! Optimistic favorite updates and background reconciliation with the source.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use api::{ApiError, ApiEvent, ErrorCode, FavoritesView, JobKind, JobRef, Table};
@@ -34,7 +34,6 @@ pub struct FavoritesService {
     session: SessionHandle,
     generation: AtomicU64,
     nudge: Notify,
-    mutation_nudge: AtomicBool,
     /// Held for a whole sync, so a second caller waits on the one running and takes its outcome.
     flight: Mutex<Flight>,
     /// Syncs started so far; the one running is this number.
@@ -53,8 +52,9 @@ pub(crate) enum Import {
     IfMissing,
 }
 
-/// The last sync to finish: which it was, whether it imported, and what it answered.
+/// The last sync to finish: which source and run it was, whether it imported, and what it answered.
 struct Flight {
+    source: Option<config::Source>,
     finished: u64,
     imported: bool,
     outcome: Result<(), ApiError>,
@@ -67,8 +67,8 @@ impl FavoritesService {
             session,
             generation: AtomicU64::new(0),
             nudge: Notify::new(),
-            mutation_nudge: AtomicBool::new(false),
             flight: Mutex::new(Flight {
+                source: None,
                 finished: 0,
                 imported: false,
                 outcome: Ok(()),
@@ -153,8 +153,6 @@ impl FavoritesService {
             }
             return Err(source_error(error));
         }
-        self.mutation_nudge.store(true, Ordering::Relaxed);
-        self.nudge.notify_one();
         Ok(())
     }
 
@@ -244,7 +242,11 @@ impl FavoritesService {
             Err(_) => {
                 let joined = self.started.load(Ordering::SeqCst);
                 let flight = self.flight.lock().await;
-                if flight.finished >= joined && (flight.imported || import == Import::IfMissing) {
+                let current_source = self.session.sources().active.clone();
+                if flight.finished >= joined
+                    && flight.source.as_ref() == Some(&current_source)
+                    && (flight.imported || import == Import::IfMissing)
+                {
                     return flight.outcome.clone();
                 }
                 flight
@@ -282,6 +284,7 @@ impl FavoritesService {
             Ok(_) => reconciled,
         };
         *flight = Flight {
+            source: Some(source),
             finished: run,
             imported,
             outcome: outcome.clone(),
@@ -386,11 +389,7 @@ impl FavoritesService {
                     continue;
                 }
                 let reason = if nudged {
-                    if service.mutation_nudge.swap(false, Ordering::Relaxed) {
-                        SyncReason::AfterMutation
-                    } else {
-                        SyncReason::Activate
-                    }
+                    SyncReason::Activate
                 } else {
                     SyncReason::Interval
                 };

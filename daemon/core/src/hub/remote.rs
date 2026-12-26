@@ -1160,7 +1160,9 @@ async fn wait_for_hub_wake(
                 return changed.map_err(|_| ());
             }
             event = events.recv() => match event {
-                Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) | Ok(ApiEvent::Resync) => return Ok(()),
+                Ok(ApiEvent::LibraryInvalidated { table: Table::Hub })
+                | Ok(ApiEvent::NetworkStatus(_))
+                | Ok(ApiEvent::Resync) => return Ok(()),
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => return Err(()),
             }
@@ -1399,6 +1401,11 @@ async fn run_device_tunnel(
                         return TunnelExit::ConfigChanged;
                     }
                 }
+                Ok(ApiEvent::NetworkStatus(_)) => {
+                    if session.offline().offline_mode() {
+                        return TunnelExit::ConfigChanged;
+                    }
+                }
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => return TunnelExit::Shutdown,
             },
@@ -1587,27 +1594,28 @@ fn best_remote_match<'a>(
     let want_artist = artist.trim().to_ascii_lowercase();
     tracks
         .iter()
-        .max_by_key(|track| {
+        .filter_map(|track| {
             let mut score = 0i32;
             let got_title = track.title.trim().to_ascii_lowercase();
             let got_artist = track.artist.trim().to_ascii_lowercase();
-            if !want_title.is_empty() {
+            if !want_title.is_empty() && !got_title.is_empty() {
                 if got_title == want_title {
                     score += 4;
                 } else if got_title.contains(&want_title) || want_title.contains(&got_title) {
                     score += 2;
                 }
             }
-            if !want_artist.is_empty() {
+            if !want_artist.is_empty() && !got_artist.is_empty() {
                 if got_artist == want_artist {
                     score += 3;
                 } else if got_artist.contains(&want_artist) || want_artist.contains(&got_artist) {
                     score += 1;
                 }
             }
-            score
+            (score > 0).then_some((track.key.as_str(), score))
         })
-        .map(|track| track.key.as_str())
+        .max_by_key(|(_, score)| *score)
+        .map(|(key, _)| key)
 }
 
 /// Resolve a track sent from another Kopuz device against this device's active
@@ -1857,7 +1865,6 @@ mod tests {
                 c.hub.account_key_user_id = "user-42".into();
                 c.hub.device_id = "device-local".into();
                 c.hub.device_public_key = "cHVibGlj".into();
-                c.hub.device_secret_key = "c2VjcmV0".into();
                 c.hub.url = url.clone();
             })
             .await
@@ -2081,7 +2088,6 @@ mod tests {
                 c.hub.account_key_user_id = "user-42".into();
                 c.hub.device_id = "device-local".into();
                 c.hub.device_public_key = "cHVibGlj".into();
-                c.hub.device_secret_key = "c2VjcmV0".into();
                 c.hub.url = url.clone();
             })
             .await
@@ -2262,5 +2268,19 @@ mod tests {
             ..snap
         };
         assert_eq!(extrapolated_position_ms(&past_end), 240_000);
+    }
+
+    #[test]
+    fn best_remote_match_rejects_zero_score_candidates() {
+        let unrelated = api::TrackInfo {
+            key: "wrong".into(),
+            title: "Other Song".into(),
+            artist: "Other Artist".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            best_remote_match(&[unrelated], "Target Song", "Target Artist"),
+            None
+        );
     }
 }

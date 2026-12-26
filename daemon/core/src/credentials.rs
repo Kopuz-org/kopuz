@@ -15,7 +15,6 @@ const HUB_EMAIL: &str = "hub/email";
 const HUB_DISPLAY_NAME: &str = "hub/display_name";
 const HUB_DEVICE_ID: &str = "hub/device_id";
 const HUB_DEVICE_PUBLIC_KEY: &str = "hub/device_public_key";
-const HUB_DEVICE_SECRET_KEY: &str = "hub/device_secret_key";
 const HUB_URL: &str = "hub/url";
 const HUB_ACCOUNT_KEY: &str = "hub/account_key";
 const HUB_ACCOUNT_KEY_USER_ID: &str = "hub/account_key_user_id";
@@ -34,7 +33,6 @@ pub struct HubCredentials {
     pub display_name: String,
     pub device_id: String,
     pub device_public_key: String,
-    pub device_secret_key: String,
     pub url: String,
     /// The end-to-end key, base64url. Kept across sign-out so signing back in
     /// to the same account does not ask for the recovery code again.
@@ -81,7 +79,6 @@ impl Credentials {
             display_name: take(HUB_DISPLAY_NAME),
             device_id: take(HUB_DEVICE_ID),
             device_public_key: take(HUB_DEVICE_PUBLIC_KEY),
-            device_secret_key: take(HUB_DEVICE_SECRET_KEY),
             url: take(HUB_URL),
             account_key: take(HUB_ACCOUNT_KEY),
             account_key_user_id: take(HUB_ACCOUNT_KEY_USER_ID),
@@ -138,10 +135,6 @@ impl Credentials {
             (
                 HUB_DEVICE_PUBLIC_KEY.to_string(),
                 self.hub.device_public_key.clone(),
-            ),
-            (
-                HUB_DEVICE_SECRET_KEY.to_string(),
-                self.hub.device_secret_key.clone(),
             ),
             (HUB_URL.to_string(), self.hub.url.clone()),
             (HUB_ACCOUNT_KEY.to_string(), self.hub.account_key.clone()),
@@ -216,14 +209,10 @@ impl CredentialStore {
         Ok(after)
     }
 
-    pub async fn clear_hub_session_if(
-        &self,
-        user_id: &str,
-        refresh_token: &str,
-    ) -> Result<bool, db::DbError> {
+    pub async fn clear_hub_session_if_user(&self, user_id: &str) -> Result<bool, db::DbError> {
         let _writing = self.writer.lock().await;
         let before = self.snapshot();
-        if before.hub.user_id != user_id || before.hub.refresh_token != refresh_token {
+        if before.hub.user_id != user_id {
             return Ok(false);
         }
         let mut after = before.clone();

@@ -1,7 +1,7 @@
 //! Browse catalogs from the active source. Tracks are registered in the library
 //! so clients can queue them by key; tile images are served through `ArtworkApi`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -62,15 +62,9 @@ pub struct CatalogService {
     db: db::Db,
     session: SessionHandle,
     library: Arc<LibraryService>,
-    thumbnails: Mutex<Thumbnails>,
+    thumbnails: Mutex<crate::library::BoundedCache<String>>,
     for_you: ForYouMixes,
     discover: DiscoverPicks,
-}
-
-#[derive(Default)]
-struct Thumbnails {
-    by_id: HashMap<String, String>,
-    order: VecDeque<String>,
 }
 
 impl CatalogService {
@@ -79,7 +73,7 @@ impl CatalogService {
             db,
             session,
             library,
-            thumbnails: Mutex::new(Thumbnails::default()),
+            thumbnails: Mutex::new(crate::library::BoundedCache::new(MAX_REMEMBERED_TILES)),
             for_you: Mutex::default(),
             discover: Mutex::default(),
         })
@@ -99,20 +93,13 @@ impl CatalogService {
     /// The image for a tile, if one was remembered from a page this session
     /// served. Used by the artwork service, which is why it is public.
     pub fn thumbnail(&self, id: &str) -> Option<String> {
-        self.thumbnails.lock().ok()?.by_id.get(id).cloned()
+        self.thumbnails.lock().ok()?.get(id).cloned()
     }
 
     fn remember_thumbnail(&self, id: &str, url: Option<&str>) -> Option<ArtworkRef> {
         let url = url.filter(|url| !url.is_empty())?;
         let mut cache = self.thumbnails.lock().ok()?;
-        cache.order.retain(|saved| saved != id);
-        cache.order.push_back(id.to_string());
-        cache.by_id.insert(id.to_string(), url.to_string());
-        while cache.order.len() > MAX_REMEMBERED_TILES {
-            if let Some(oldest) = cache.order.pop_front() {
-                cache.by_id.remove(&oldest);
-            }
-        }
+        cache.insert(id.to_string(), url.to_string());
         Some(crate::artwork::url_ref(
             ArtworkTarget::Catalog(id.to_string()),
             url,

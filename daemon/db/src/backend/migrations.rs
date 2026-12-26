@@ -25,6 +25,7 @@ use std::path::Path;
 use serde::Deserialize;
 use sqlx::SqlitePool;
 
+use super::rows::service_str;
 use super::with_ext;
 use crate::{DbError, ImportReport};
 use reader::models::{Track, TrackId};
@@ -594,9 +595,13 @@ async fn reconcile_eol_checksums(pool: &SqlitePool) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Before applying new migrations to an existing DB, copy it (plus WAL sidecars)
-/// to `<db>.pre-<applied_version>.bak` so a downgrade can restore it. Best-effort; nothing pending, nothing copied.
-pub(super) fn snapshot_if_pending(path: &Path, pending: &Pending) {
+/// How many pre-migration `.pre-<version>.bak` snapshots to keep beside the DB.
+const MAX_PRE_MIGRATION_SNAPSHOTS: usize = 2;
+
+/// Before applying new migrations to an existing DB, checkpoint the WAL and copy it
+/// to `<db>.pre-<applied_version>.bak` so a downgrade can restore it, pruning older
+/// snapshots beyond [`MAX_PRE_MIGRATION_SNAPSHOTS`]. Best-effort; nothing pending, nothing copied.
+pub(super) async fn snapshot_if_pending(pool: &SqlitePool, path: &Path, pending: &Pending) {
     // A database that never applied a migration has no older schema to go back to.
     let Some(stamp) = pending.applied.filter(|_| !pending.is_empty()) else {
         return;
@@ -608,19 +613,79 @@ pub(super) fn snapshot_if_pending(path: &Path, pending: &Pending) {
     if backup_name(path, stamp, "").exists() {
         return;
     }
-    for ext in ["", "-wal", "-shm"] {
-        let src = with_ext(path, ext);
-        if src.exists() {
-            let dst = backup_name(path, stamp, ext);
-            if let Err(e) = std::fs::copy(&src, &dst) {
-                tracing::warn!(error = %e, src = %src.display(), "db: pre-migration snapshot failed");
+    let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(pool)
+        .await;
+    let mut complete = true;
+    if path.exists() {
+        let dst = backup_name(path, stamp, "");
+        if let Err(e) = std::fs::copy(path, &dst) {
+            complete = false;
+            let _ = std::fs::remove_file(&dst);
+            tracing::warn!(error = %e, src = %path.display(), "db: pre-migration snapshot failed");
+        }
+    }
+    // Copy -wal only if non-empty (checkpoint could have been blocked by another reader); never copy transient -shm.
+    let wal = with_ext(path, "-wal");
+    if complete && std::fs::metadata(&wal).is_ok_and(|meta| meta.len() > 0) {
+        let dst = backup_name(path, stamp, "-wal");
+        if let Err(e) = std::fs::copy(&wal, &dst) {
+            complete = false;
+            let _ = std::fs::remove_file(&dst);
+            let _ = std::fs::remove_file(backup_name(path, stamp, ""));
+            tracing::warn!(error = %e, src = %wal.display(), "db: pre-migration WAL snapshot failed");
+        }
+    }
+    if complete {
+        prune_old_snapshots(path, MAX_PRE_MIGRATION_SNAPSHOTS);
+        tracing::info!(
+            applied = stamp,
+            "db: snapshotted before applying pending migrations"
+        );
+    }
+}
+
+fn prune_old_snapshots(path: &Path, keep: usize) {
+    let (Some(dir), Some(base)) = (
+        path.parent(),
+        path.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return;
+    };
+    let prefix = format!("{base}.pre-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut stamps: Vec<i64> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(stamp_str) = rest.strip_suffix(".bak") else {
+            continue;
+        };
+        if let Ok(stamp) = stamp_str.parse::<i64>() {
+            stamps.push(stamp);
+        }
+    }
+    stamps.sort_unstable();
+    stamps.dedup();
+    if stamps.len() <= keep {
+        return;
+    }
+    let drop_count = stamps.len() - keep;
+    for old_stamp in &stamps[..drop_count] {
+        for suffix in ["", "-wal", "-shm"] {
+            let candidate = backup_name(path, *old_stamp, suffix);
+            if candidate.exists() {
+                let _ = std::fs::remove_file(candidate);
             }
         }
     }
-    tracing::info!(
-        applied = stamp,
-        "db: snapshotted before applying pending migrations"
-    );
 }
 
 fn backup_name(path: &Path, stamp: i64, suffix: &str) -> std::path::PathBuf {
@@ -1416,23 +1481,6 @@ fn split_legacy_cover(path: &str) -> Option<String> {
     None
 }
 
-fn service_str(s: config::MusicService) -> &'static str {
-    match s {
-        config::MusicService::Jellyfin => "Jellyfin",
-        config::MusicService::Subsonic => "Subsonic",
-        config::MusicService::Custom => "Custom",
-        config::MusicService::YtMusic => "YtMusic",
-        config::MusicService::SoundCloud => "SoundCloud",
-        config::MusicService::AppleMusic => "AppleMusic",
-        config::MusicService::Spotify => "Spotify",
-        config::MusicService::Nextcloud => "Nextcloud",
-        config::MusicService::Clippsly => "Clippsly",
-        config::MusicService::Smb => "Smb",
-        config::MusicService::AudioCd => "AudioCd",
-        config::MusicService::Plugin => "Plugin",
-    }
-}
-
 fn str_at(v: &serde_json::Value, key: &str) -> String {
     v.get(key)
         .and_then(|x| x.as_str())
@@ -1987,7 +2035,7 @@ mod row_fill_tests {
             "ALTER TABLE queue_state ADD COLUMN shuffle_order_json TEXT NOT NULL DEFAULT '[]'",
             "DROP TABLE artist_images",
             "CREATE TABLE artist_images (artist_norm TEXT NOT NULL, kind TEXT NOT NULL, image_ref TEXT NOT NULL, PRIMARY KEY (artist_norm, kind))",
-            "DROP VIEW artist_cover_albums",
+            "DROP VIEW IF EXISTS artist_cover_albums",
             "DROP VIEW artist_credit_rows",
             "DROP TRIGGER artists_key_required",
             "DROP INDEX idx_artists_key",
@@ -2001,6 +2049,8 @@ mod row_fill_tests {
             "ALTER TABLE tracks DROP COLUMN plays",
             "ALTER TABLE tracks DROP COLUMN bit_depth",
             "ALTER TABLE tracks DROP COLUMN bpm",
+            "ALTER TABLE tracks DROP COLUMN file_mtime",
+            "ALTER TABLE tracks DROP COLUMN file_size",
             "ALTER TABLE listen_counts DROP COLUMN last_played_at",
             "DROP TABLE offline_cache",
             "DROP TABLE plugin_store",
@@ -2737,7 +2787,7 @@ mod album_identity_tests {
         let pending = Pending::read(&pool).await.unwrap();
         assert!(pending.is_empty());
         assert_eq!(Fill::due(&pending).count(), 0);
-        snapshot_if_pending(&path, &pending);
+        snapshot_if_pending(&pool, &path, &pending).await;
         assert_eq!(snapshots(dir.path()), 0);
     }
 
@@ -2764,7 +2814,7 @@ mod album_identity_tests {
         assert!(!pending.is_empty());
         let due: Vec<Fill> = Fill::due(&pending).collect();
         assert!(matches!(due.as_slice(), [Fill::DiscFolders]));
-        snapshot_if_pending(&path, &pending);
+        snapshot_if_pending(&pool, &path, &pending).await;
         assert_eq!(snapshots(dir.path()), 1);
     }
 }
@@ -2812,5 +2862,109 @@ mod last_played_tests {
             ("srv", None),
             "the recent history is per source"
         );
+    }
+
+    #[tokio::test]
+    async fn audit_fixes_migration_backfills_offline_sources_and_drops_unused_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("upgrade.db");
+        let pool = super::super::open_pool(&path).await.unwrap();
+        // Run all migrations prior to 20261225000000.
+        sqlx::migrate::Migrator {
+            migrations: std::borrow::Cow::Owned(
+                super::MIGRATOR
+                    .iter()
+                    .filter(|m| m.version < 20261225000000)
+                    .cloned()
+                    .collect(),
+            ),
+            ..sqlx::migrate::Migrator::DEFAULT
+        }
+        .run(&pool)
+        .await
+        .unwrap();
+
+        sqlx::raw_sql(
+            "INSERT INTO tracks (source, track_key, title, artist, album) VALUES \
+               ('srv-a', 'unique-id', 'Unique', 'A', 'Alb'), \
+               ('srv-a', 'shared-id', 'Shared A', 'A', 'Alb'), \
+               ('srv-b', 'shared-id', 'Shared B', 'B', 'Alb'); \
+             INSERT INTO offline_tracks (item_id, path) VALUES \
+               ('unique-id', '/dl/u.flac'), \
+               ('shared-id', '/dl/s.flac'); \
+             INSERT INTO offline_cache (track_key, source, path, size, content_type, cached_at, last_played_at) VALUES \
+               ('k1', 'srv-a', '/c/k1.flac', 512, 'audio/flac', 1, 2);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        super::run_migrations(&pool, None).await.unwrap();
+
+        // Legacy unscoped offline_tracks rows remain under source = '' so migration avoids
+        // scanning tracks and never assigns deletion authority over a legacy file to a
+        // different source that happens to share the item_id.
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT source, item_id, path FROM offline_tracks ORDER BY item_id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "".to_string(),
+                    "shared-id".to_string(),
+                    "/dl/s.flac".to_string()
+                ),
+                (
+                    "".to_string(),
+                    "unique-id".to_string(),
+                    "/dl/u.flac".to_string()
+                ),
+            ]
+        );
+
+        // Composite PK allows same track_key on two sources in offline_cache.
+        sqlx::query(
+            "INSERT INTO offline_cache (source, track_key, path, size, content_type, cached_at, last_played_at) \
+             VALUES ('srv-b', 'k1', '/c/b-k1.flac', 1024, 'audio/flac', 3, 4)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let cache_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM offline_cache")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(cache_count, 2);
+
+        // Unused view dropped.
+        let view_exists: i64 = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'artist_cover_albums')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(view_exists, 0);
+    }
+
+    #[tokio::test]
+    async fn snapshot_prunes_older_backups_and_skips_shm() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prune.db");
+        let pool = super::super::open_pool(&path).await.unwrap();
+        super::run_migrations(&pool, None).await.unwrap();
+
+        // Seed 3 older snapshots (including a legacy -shm sidecar).
+        for stamp in [100_i64, 200, 300] {
+            std::fs::write(super::backup_name(&path, stamp, ""), b"old").unwrap();
+            std::fs::write(super::backup_name(&path, stamp, "-shm"), b"shm").unwrap();
+        }
+        super::prune_old_snapshots(&path, 2);
+        assert!(!super::backup_name(&path, 100, "").exists());
+        assert!(!super::backup_name(&path, 100, "-shm").exists());
+        assert!(super::backup_name(&path, 200, "").exists());
+        assert!(super::backup_name(&path, 300, "").exists());
     }
 }

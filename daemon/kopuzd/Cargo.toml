@@ -27,7 +27,7 @@ config = { workspace = true }
 db = { workspace = true }
 reader = { workspace = true }
 utils = { workspace = true }
-tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["fs", "net", "rt-multi-thread", "signal"] }
 tokio-stream = { workspace = true, features = ["net"] }
 tonic = { workspace = true }
 tonic-reflection = { workspace = true }

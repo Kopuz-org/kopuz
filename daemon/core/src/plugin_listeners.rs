@@ -276,6 +276,10 @@ impl<E: Send + 'static> Queue<E> {
         drop(waiting);
         self.ready.notify_one();
     }
+
+    pub(crate) fn same_integration(&self, other: &Arc<Integration>) -> bool {
+        Arc::ptr_eq(&self.integration, other)
+    }
 }
 
 impl<E> Drop for Queue<E> {
@@ -330,23 +334,43 @@ pub fn spawn(
     plugins: Arc<PluginIntegrations>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
+    let mut changes = plugins.subscribe_changes();
     let lagged = session.clone();
     tokio::spawn(async move {
         let mut follower = Follower::default();
         let mut queues: HashMap<String, Queue<wit::PlaybackEvent>> = HashMap::new();
         loop {
-            let happened = match events.recv().await {
-                Ok(ApiEvent::PlayerState(state)) => follower.follow(&state),
-                Ok(ApiEvent::PlayerPosition {
-                    token,
-                    position_ms,
-                    at_ms,
-                    playing,
-                }) => follower.position(token, position_ms, at_ms, playing),
-                // Behind on events: what playback is doing now says what was missed.
-                Err(broadcast::error::RecvError::Lagged(_)) => follower.follow(&lagged.state()),
-                Ok(_) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+            let happened = tokio::select! {
+                event = events.recv() => match event {
+                    Ok(ApiEvent::PlayerState(state)) => follower.follow(&state),
+                    Ok(ApiEvent::PlayerPosition {
+                        token,
+                        position_ms,
+                        at_ms,
+                        playing,
+                    }) => follower.position(token, position_ms, at_ms, playing),
+                    // Behind on events: what playback is doing now says what was missed.
+                    Err(broadcast::error::RecvError::Lagged(_)) => follower.follow(&lagged.state()),
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                changed = changes.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    // Sync newly enabled playback listeners mid-track even if no playback event fired.
+                    for integration in listening(&plugins, &mut queues, Listen::Playback) {
+                        let id = integration.plugin().id().to_string();
+                        queues.entry(id).or_insert_with(|| {
+                            let queue = playback_queue(integration);
+                            for event in follower.current() {
+                                queue.send(event);
+                            }
+                            queue
+                        });
+                    }
+                    continue;
+                }
             };
             if happened.is_empty() {
                 continue;

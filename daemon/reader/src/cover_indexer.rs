@@ -1,4 +1,4 @@
-use crate::metadata::extract_embedded_cover;
+use crate::metadata::{album_folder, extract_embedded_cover};
 use crate::models::Library;
 use crate::utils::{find_folder_cover, save_cover};
 use lofty::file::TaggedFileExt;
@@ -28,39 +28,62 @@ pub fn missing_cover_ids(library: &Library) -> HashSet<String> {
         .collect()
 }
 
+/// Async version of [`missing_cover_ids`] that offloads filesystem `stat` calls off the Tokio runtime.
+pub async fn missing_cover_ids_async(library: &Library) -> HashSet<String> {
+    let entries: Vec<(String, Option<PathBuf>, bool)> = library
+        .albums
+        .iter()
+        .map(|album| {
+            (
+                album.id.clone(),
+                album.cover_path.clone(),
+                album.manual_cover,
+            )
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        entries
+            .into_iter()
+            .filter(|(_, cover_path, manual_cover)| {
+                !*manual_cover && cover_path.as_ref().is_none_or(|path| !path.exists())
+            })
+            .map(|(id, _, _)| id)
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Populate missing local album covers after the foreground metadata scan.
 ///
-/// Only one representative track is opened per album, keeping artwork I/O
-/// bounded by album count instead of track count. Callers can run this after
-/// persisting metadata so the library becomes usable before artwork is ready.
+/// Tracks of each album are tried in order for embedded art (stopping on the
+/// first track that has one), then same-stem and folder covers (including the
+/// parent album folder for multi-disc layouts like `Album/Disc 1/`).
 pub async fn index_local_covers(
     library: &mut Library,
     cover_cache: PathBuf,
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
 ) -> LocalCoverIndexReport {
-    let missing_ids = missing_cover_ids(library);
-    let representatives: HashMap<_, _> = library
-        .tracks
-        .iter()
-        .filter_map(|track| {
-            track
-                .id
-                .local_path()
-                .map(|path| (track.album_id.as_str(), path))
-        })
-        .fold(HashMap::new(), |mut paths, (album_id, path)| {
-            paths.entry(album_id).or_insert_with(|| path.to_path_buf());
-            paths
-        });
+    let missing_ids = missing_cover_ids_async(library).await;
+    let mut album_tracks: HashMap<&str, Vec<PathBuf>> = HashMap::new();
+    for track in &library.tracks {
+        if let Some(path) = track.id.local_path() {
+            album_tracks
+                .entry(track.album_id.as_str())
+                .or_default()
+                .push(path.to_path_buf());
+        }
+    }
     let candidates: Vec<_> = library
         .albums
         .iter()
         .enumerate()
         .filter(|(_, album)| missing_ids.contains(&album.id))
         .filter_map(|(index, album)| {
-            representatives
+            album_tracks
                 .get(album.id.as_str())
-                .map(|path| (index, album.id.clone(), album.title.clone(), path.clone()))
+                .filter(|paths| !paths.is_empty())
+                .map(|paths| (index, album.id.clone(), album.title.clone(), paths.clone()))
         })
         .collect();
 
@@ -73,11 +96,11 @@ pub async fn index_local_covers(
         candidates
             .into_iter()
             .enumerate()
-            .map(|(position, (index, album_id, title, path))| {
+            .map(|(position, (index, album_id, title, paths))| {
                 if (position + 1).is_multiple_of(PROGRESS_INTERVAL) || position + 1 == attempted {
                     on_progress(format!("Indexing cover: {title}"));
                 }
-                let cover = resolve_local_cover(&path, &album_id, &cover_cache);
+                let cover = resolve_local_cover(&paths, &album_id, &cover_cache);
                 (index, cover)
             })
             .collect::<Vec<_>>()
@@ -108,23 +131,49 @@ pub async fn index_local_covers(
     report
 }
 
-fn resolve_local_cover(track_path: &Path, album_id: &str, cover_cache: &Path) -> Option<PathBuf> {
-    if let Ok(tagged) = Probe::open(track_path).and_then(Probe::read) {
-        let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-        if let Some(picture) = extract_embedded_cover(&tagged, tag) {
-            let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
-            return save_cover(album_id, picture.data(), extension, cover_cache).ok();
+fn resolve_local_cover(
+    track_paths: &[PathBuf],
+    album_id: &str,
+    cover_cache: &Path,
+) -> Option<PathBuf> {
+    for track_path in track_paths {
+        if let Ok(tagged) = Probe::open(track_path).and_then(Probe::read) {
+            let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+            if let Some(picture) = extract_embedded_cover(&tagged, tag) {
+                let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
+                return save_cover(album_id, picture.data(), extension, cover_cache).ok();
+            }
         }
     }
 
-    let parent = track_path.parent()?;
-    for extension in ["jpg", "jpeg", "png", "webp"] {
-        let candidate = track_path.with_extension(extension);
-        if candidate.is_file() {
-            return Some(candidate);
+    for track_path in track_paths {
+        for extension in ["jpg", "jpeg", "png", "webp"] {
+            let candidate = track_path.with_extension(extension);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
-    find_folder_cover(parent)
+
+    let mut checked_dirs = HashSet::new();
+    for track_path in track_paths {
+        if let Some(parent) = track_path.parent()
+            && checked_dirs.insert(parent.to_path_buf())
+            && let Some(cover) = find_folder_cover(parent)
+        {
+            return Some(cover);
+        }
+    }
+    for track_path in track_paths {
+        let folder = album_folder(track_path);
+        if !folder.as_os_str().is_empty()
+            && checked_dirs.insert(folder.to_path_buf())
+            && let Some(cover) = find_folder_cover(folder)
+        {
+            return Some(cover);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -218,6 +267,31 @@ mod tests {
         assert_eq!(library.albums[1].cover_path, library.albums[0].cover_path);
         assert_eq!(library.albums[2].cover_path, Some(manual));
         assert!(library.albums[2].manual_cover);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn indexes_parent_folder_cover_for_multidisc_albums() {
+        let dir = unique_test_dir("multidisc_cover");
+        let album_dir = dir.join("Great Album");
+        let disc_dir = album_dir.join("Disc 1");
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&disc_dir).unwrap();
+        let track_path = disc_dir.join("01.flac");
+        let cover = album_dir.join("cover.jpg");
+        File::create(&track_path).unwrap();
+        File::create(&cover).unwrap();
+
+        let mut library = Library {
+            tracks: vec![track(track_path, "multidisc")],
+            albums: vec![album("multidisc", None, false)],
+            ..Default::default()
+        };
+
+        let report = index_local_covers(&mut library, cache, Arc::new(|_| {})).await;
+        assert_eq!(report.found, 1);
+        assert_eq!(library.albums[0].cover_path, Some(cover));
 
         let _ = std::fs::remove_dir_all(dir);
     }

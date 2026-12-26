@@ -177,6 +177,46 @@ pub async fn ack_outbox(
     Ok(())
 }
 
+fn is_local_subsource_suffix(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    if bytes.len() < 37 || bytes[36] != b':' {
+        return false;
+    }
+    bytes[..36].iter().enumerate().all(|(idx, &b)| {
+        if matches!(idx, 8 | 13 | 18 | 23) {
+            b == b'-'
+        } else {
+            b.is_ascii_hexdigit()
+        }
+    })
+}
+
+pub async fn source_has_lww(pool: &SqlitePool, source: &str) -> Result<bool, DbError> {
+    let escaped = source
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("{escaped}:%");
+    if source == "local" {
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT entity_key FROM hub_sync_lww WHERE entity_key LIKE ?1 ESCAPE '\\'",
+        )
+        .bind(pattern)
+        .fetch_all(pool)
+        .await?;
+        return Ok(rows.into_iter().any(|(key,)| {
+            key.strip_prefix("local:")
+                .is_some_and(|rest| !is_local_subsource_suffix(rest))
+        }));
+    }
+    let found: Option<(i64,)> =
+        sqlx::query_as("SELECT 1 FROM hub_sync_lww WHERE entity_key LIKE ?1 ESCAPE '\\' LIMIT 1")
+            .bind(pattern)
+            .fetch_optional(pool)
+            .await?;
+    Ok(found.is_some())
+}
+
 /// Whether an op stamped `(hlc_ms, device_id)` would win
 /// [`try_apply_lww`] now, recording nothing. Lets a caller apply the op's
 /// change first and only then record the stamp, so a change that fails to
