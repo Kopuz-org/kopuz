@@ -11,7 +11,6 @@ pub struct UpdateModel {
     status: UpdateStatus,
     // Only the app that asked quits for the update; any other client keeps its window.
     asked: bool,
-    // Manual checks surface an available update even when auto-check is turned off.
     manual: bool,
     checking: bool,
     _read: Option<Task<()>>,

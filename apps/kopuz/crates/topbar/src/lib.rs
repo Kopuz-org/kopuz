@@ -179,7 +179,6 @@ impl TopBar {
             }),
             cx.observe(&SourcesModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&store::Chrome::global(cx), |_, _, cx| cx.notify()),
-            // `chrome_surface` and `sidebar` switch between popover and scrim when ambient artwork arrives.
             cx.observe(&player, |this, player, cx| {
                 let artwork = player.read(cx).track().and_then(|t| t.artwork.clone());
                 if artwork != this.shown_artwork {

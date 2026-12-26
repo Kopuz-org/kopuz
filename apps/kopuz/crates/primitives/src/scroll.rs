@@ -390,8 +390,6 @@ impl Windowed {
         section
             .on_prepaint(move |bounds, window, _| {
                 drawn.borrow_mut().insert(key, bounds);
-                // When glides are off (reduce motion or touch), a scroll step can move a culled
-                // placeholder into reach with no follow-up frame; notify the owner once so it paints.
                 if culled
                     && !out_of_reach(bounds, window.viewport_size().height)
                     && !wakeup.replace(true)

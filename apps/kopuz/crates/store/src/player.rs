@@ -28,7 +28,6 @@ pub struct PlayerModel {
     seeking: Option<Seek>,
     // The failure the user closed, keyed with its track so the next failure still shows.
     dismissed_error: Option<String>,
-    // Track key whose SponsorBlock segments are currently being watched.
     sponsor_key: Option<String>,
     _sponsor_task: Option<Task<()>>,
     _fetch: Option<Task<()>>,
@@ -208,7 +207,6 @@ impl PlayerModel {
                         Err(_) => match delay {
                             Some(wait) => cx.background_executor().timer(wait).await,
                             None => {
-                                // Leave the track eligible for a retry on the next state sync/reconnect.
                                 this.update(cx, |this, _| {
                                     if this.sponsor_key.as_deref() == Some(key.as_str()) {
                                         this.sponsor_key = None;
@@ -285,7 +283,6 @@ impl PlayerModel {
                             });
                             match seek.await {
                                 Ok(_) => {
-                                    // Drop only after acceptance so an intentional seek back still works.
                                     segments.remove(idx);
                                     this.update(cx, |this, cx| {
                                         if this.visible_token() == Some(token) {

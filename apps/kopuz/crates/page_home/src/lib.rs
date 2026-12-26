@@ -128,11 +128,9 @@ pub struct Home {
     // One scroller per shelf, kept across rebuilds so new data does not throw a row back to its start.
     scroll: HashMap<&'static str, ScrollHandle>,
     page: ScrollHandle,
-    // Off-screen shelves render as sized placeholders so scrolling only builds what is near the viewport.
     windowed: components::scroll::Windowed,
     // The catalog section, and the source and page it was built for.
     catalog: Option<(String, CatalogViews)>,
-    // Synced listening history from the source's catalog history page, feeding Speed Dial.
     catalog_history: Entity<Query<Vec<CatalogItem>>>,
     catalog_history_page: Option<String>,
     // The feed Home last claimed the opening line of.
@@ -615,8 +613,6 @@ impl Render for Home {
                         }
                         _ => shelf::shelf(shelf, &handle, &shared.now, cards::tile_size(cx)),
                     };
-                    // Edit mode renders every shelf directly so height/order changes stay live;
-                    // browsing culls off-screen shelves to sized placeholders.
                     Some(match editing || shelf.name == "for_you" {
                         true => build(window, cx),
                         false => {
