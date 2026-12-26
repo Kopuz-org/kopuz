@@ -150,6 +150,67 @@ pub fn artist_ref(
     )
 }
 
+/// Encode a cross-source entity target into `ArtworkTarget::Catalog` when the entity
+/// lives on a non-active source, or use the direct active-source target otherwise.
+pub fn source_track_ref(
+    source: &config::Source,
+    active: &config::Source,
+    track: &reader::Track,
+) -> Option<ArtworkRef> {
+    let key = track.id.key().into_owned();
+    let target = if source == active {
+        ArtworkTarget::Track(key)
+    } else {
+        ArtworkTarget::Catalog(encode_source_entity("track", source.as_str(), &key))
+    };
+    ref_for(target, CoverRef::for_track(track))
+}
+
+pub fn source_album_ref(
+    source: &config::Source,
+    active: &config::Source,
+    album: &reader::Album,
+) -> Option<ArtworkRef> {
+    let target = if source == active {
+        ArtworkTarget::Album(album.id.clone())
+    } else {
+        ArtworkTarget::Catalog(encode_source_entity("album", source.as_str(), &album.id))
+    };
+    ref_for(target, album_cover(album))
+}
+
+pub fn source_artist_ref(
+    source: &config::Source,
+    active: &config::Source,
+    artist_key: &str,
+    images: &db::ArtistImages,
+    fallback: Option<&CoverRef>,
+) -> Option<ArtworkRef> {
+    let target = if source == active {
+        ArtworkTarget::Artist(artist_key.to_string())
+    } else {
+        ArtworkTarget::Catalog(encode_source_entity("artist", source.as_str(), artist_key))
+    };
+    ref_for(
+        target,
+        artist_cover(source.as_str(), artist_key, images, fallback),
+    )
+}
+
+fn encode_source_entity(kind: &str, source: &str, entity_id: &str) -> String {
+    format!("src:{kind}:{}:{source}:{entity_id}", source.len())
+}
+
+fn parse_source_entity(id: &str) -> Option<(&str, &str, &str)> {
+    let rest = id.strip_prefix("src:")?;
+    let (kind, rest) = rest.split_once(':')?;
+    let (len_str, rest) = rest.split_once(':')?;
+    let source_len: usize = len_str.parse().ok()?;
+    let source = rest.get(..source_len)?;
+    let entity_id = rest.get(source_len..)?.strip_prefix(':')?;
+    Some((kind, source, entity_id))
+}
+
 pub fn playlist_ref(
     playlist: &reader::models::Playlist,
     server: Option<&config::MusicServer>,
@@ -268,8 +329,68 @@ impl ArtworkService {
         hq: bool,
     ) -> Result<ArtworkPayload, ApiError> {
         let sources = self.session.sources();
+        if let ArtworkTarget::Catalog(id) = target
+            && let Some((kind, source_str, entity_id)) = parse_source_entity(id)
+        {
+            let src = config::Source::from_column(source_str);
+            let server = match &src {
+                config::Source::Server(server_id) => {
+                    self.db.load_server(server_id).await.ok().flatten()
+                }
+                _ => None,
+            };
+            let cover = self.cover_for_source(&src, kind, entity_id).await?;
+            return self.fetch_cover(server.as_ref(), cover, hq).await;
+        }
         let cover = self.cover_for(target, &sources).await?;
         self.fetch_cover(sources.server.as_ref(), cover, hq).await
+    }
+
+    async fn cover_for_source(
+        &self,
+        source: &config::Source,
+        kind: &str,
+        entity_id: &str,
+    ) -> Result<CoverRef, ApiError> {
+        let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
+        match kind {
+            "track" => {
+                let track = self
+                    .db
+                    .tracks_by_keys(source, &[entity_id.to_string()])
+                    .await
+                    .map_err(db_error)?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| ApiError::not_found("unknown track key"))?;
+                Ok(CoverRef::for_track(&track))
+            }
+            "album" => {
+                let album = self
+                    .db
+                    .album(source, entity_id)
+                    .await
+                    .map_err(db_error)?
+                    .ok_or_else(|| ApiError::not_found("unknown album id"))?;
+                Ok(album_cover(&album))
+            }
+            "artist" => {
+                let artist = crate::artist_row::require(&self.db, source, entity_id).await?;
+                let images = self.db.artist_images().await.map_err(db_error)?;
+                let fallback = self
+                    .db
+                    .artist_fallback_cover(source, &artist.key)
+                    .await
+                    .map_err(db_error)?;
+                Ok(artist_cover(
+                    source.as_str(),
+                    &artist.key,
+                    &images,
+                    fallback.as_ref(),
+                ))
+            }
+            _ => Err(ApiError::not_found("unknown artwork entity kind")),
+        }
     }
 
     pub(crate) async fn fetch_cover(

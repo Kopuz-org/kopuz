@@ -2003,6 +2003,7 @@ mod row_fill_tests {
             "ALTER TABLE tracks DROP COLUMN bpm",
             "ALTER TABLE listen_counts DROP COLUMN last_played_at",
             "DROP TABLE offline_cache",
+            "DROP TABLE listens",
             "DROP TABLE plugin_store",
             "DROP TABLE listen_events",
             "DROP TABLE server_track_stats",

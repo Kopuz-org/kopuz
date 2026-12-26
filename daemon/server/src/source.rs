@@ -51,6 +51,29 @@ use youtube_music::YtSource;
 /// [`source`](Self::source) + [`db`](Self::db) (the seam the default methods
 /// build on), [`capabilities`](Self::capabilities), and the remote-reaching
 /// ops; the uniform DB ops are inherited.
+/// `kv.kind` holding the durable per-source seen-set of undated remote track keys.
+pub const REMOTE_LISTEN_SEEN_KIND: &str = "remote_listen_seen";
+
+/// One listen fetched directly from a cloud provider's account history.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteListen {
+    pub track_key: String,
+    pub title: String,
+    pub artist: String,
+    pub artist_key: Option<String>,
+    pub album: String,
+    pub album_artist: String,
+    pub album_id: String,
+    pub duration_ms: u64,
+    /// Exact Unix seconds when the provider reports a timestamp; `None` for undated endpoints
+    /// (Apple Music recent tracks, YouTube Music history shelves).
+    pub played_at: Option<i64>,
+    /// Explicit timezone offset in seconds when the provider supplies one.
+    pub utc_offset: Option<i64>,
+    /// Stable dedup key for undated endpoints (defaults to `track_key` when empty).
+    pub seen_key: String,
+}
+
 #[async_trait]
 pub trait MediaSource: Send + Sync {
     /// The typed source this acts on; its [`as_str`](Source::as_str) is the
@@ -940,12 +963,18 @@ pub trait MediaSource: Send + Sync {
             .map_err(SourceError::from)
     }
 
-    /// Increment a track's play count in this source. DB-cache op.
-    async fn bump_listen_count(&self, track_key: &str) -> Result<(), SourceError> {
+    /// Count a listen in this source and log it for the recap. DB-cache op.
+    async fn record_listen(&self, listen: &db::Listen) -> Result<(), SourceError> {
         self.db()
-            .bump_listen_count(self.source(), track_key)
+            .record_listen(self.source(), listen)
             .await
             .map_err(SourceError::from)
+    }
+
+    /// Recent listening history directly from the signed-in cloud account
+    /// (including plays made outside Kopuz). Returns empty when unsupported.
+    async fn remote_listens(&self) -> Result<Vec<RemoteListen>, SourceError> {
+        Ok(Vec::new())
     }
 
     /// Record a play in this source's recently-played history. DB-cache op.

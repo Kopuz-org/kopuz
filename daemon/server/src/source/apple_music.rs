@@ -435,6 +435,42 @@ impl MediaSource for AppleMusicSource {
             .map_err(SourceError::Backend)?;
         self.remove_playlist_entry(playlist_id, position).await
     }
+
+    async fn remote_listens(&self) -> Result<Vec<super::RemoteListen>, SourceError> {
+        let items = self
+            .client
+            .get_recent_played_tracks()
+            .await
+            .map_err(SourceError::Backend)?;
+        // Apple Music's recent/played/tracks omits per-play timestamps; mark each
+        // item undated so it never fabricates hourly peaks or floods bounded windows.
+        let mut out = Vec::new();
+        for item in &items {
+            let id = item["id"].as_str().unwrap_or_default();
+            let attrs = &item["attributes"];
+            let title = attrs["name"].as_str().unwrap_or_default();
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            let artist = attrs["artistName"].as_str().unwrap_or_default().to_string();
+            let album = attrs["albumName"].as_str().unwrap_or_default().to_string();
+            let duration_ms = attrs["durationInMillis"].as_u64().unwrap_or(0);
+            out.push(super::RemoteListen {
+                track_key: id.to_string(),
+                title: title.to_string(),
+                artist,
+                artist_key: None,
+                album,
+                album_artist: String::new(),
+                album_id: String::new(),
+                duration_ms,
+                played_at: None,
+                utc_offset: None,
+                seen_key: id.to_string(),
+            });
+        }
+        Ok(out)
+    }
 }
 
 /// A station is a generator: asking it again plays on. The page number only

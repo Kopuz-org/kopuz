@@ -234,4 +234,9 @@ impl MediaSource for SpotifySource {
     ) -> Result<(), SourceError> {
         Err(SourceError::unsupported("playlist remove"))
     }
+
+    async fn remote_listens(&self) -> Result<Vec<super::RemoteListen>, SourceError> {
+        let token = self.token()?;
+        crate::spotify::api::recently_played(token).await
+    }
 }

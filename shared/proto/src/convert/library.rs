@@ -326,6 +326,44 @@ pub fn stats_from_proto(value: &Stats) -> api::StatsView {
     }
 }
 
+pub fn listen_log_entry_to_proto(value: &api::ListenLogEntry) -> ListenLogEntry {
+    ListenLogEntry {
+        id: value.id,
+        source: value.source.clone(),
+        source_name: value.source_name.clone(),
+        track_key: value.track_key.clone(),
+        title: value.title.clone(),
+        artist: value.artist.clone(),
+        album: value.album.clone(),
+        album_id: value.album_id.clone(),
+        duration_ms: value.duration_ms,
+        played_at: value.played_at,
+        utc_offset: value.utc_offset,
+        undated: value.undated,
+        origin: value.origin.clone(),
+        artwork: value.artwork.as_ref().map(artwork_ref_to_proto),
+    }
+}
+
+pub fn listen_log_entry_from_proto(value: &ListenLogEntry) -> api::ListenLogEntry {
+    api::ListenLogEntry {
+        id: value.id,
+        source: value.source.clone(),
+        source_name: value.source_name.clone(),
+        track_key: value.track_key.clone(),
+        title: value.title.clone(),
+        artist: value.artist.clone(),
+        album: value.album.clone(),
+        album_id: value.album_id.clone(),
+        duration_ms: value.duration_ms,
+        played_at: value.played_at,
+        utc_offset: value.utc_offset,
+        undated: value.undated,
+        origin: value.origin.clone(),
+        artwork: value.artwork.as_ref().and_then(artwork_ref_from_proto),
+    }
+}
+
 pub fn artwork_request_to_proto(value: &api::ArtworkRequest) -> ArtworkRequest {
     use artwork_request::Entity;
     let entity = match &value.target {

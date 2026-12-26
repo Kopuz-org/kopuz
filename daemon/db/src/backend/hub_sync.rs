@@ -116,6 +116,87 @@ pub async fn enqueue_op(
     Ok(next as u64)
 }
 
+/// Atomically enqueue a batch of outbox ops and advance a `kv` cursor in the same transaction
+/// so partial failures can never re-enqueue already-committed ops.
+#[allow(clippy::too_many_arguments)]
+pub async fn enqueue_ops_with_meta(
+    pool: &SqlitePool,
+    user_id: &str,
+    hub_url: &str,
+    namespace: &str,
+    hlc_ms: i64,
+    payloads: &[String],
+    created_at: i64,
+    key_fingerprint: &str,
+    meta_name: &str,
+    meta_kind: &str,
+    meta_value: &str,
+) -> Result<usize, DbError> {
+    if payloads.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = super::begin_immediate(pool).await?;
+    sqlx::query(
+        "INSERT INTO hub_sync_state (user_id, hub_url, last_server_seq, next_client_seq, last_synced_at) \
+         VALUES (?1, ?2, 0, 1, 0) \
+         ON CONFLICT(user_id, hub_url) DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(hub_url)
+    .execute(&mut *tx)
+    .await?;
+
+    let (seq,): (i64,) = sqlx::query_as(
+        "SELECT next_client_seq FROM hub_sync_state WHERE user_id = ?1 AND hub_url = ?2",
+    )
+    .bind(user_id)
+    .bind(hub_url)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut next = seq.max(1);
+
+    for payload_json in payloads {
+        sqlx::query(
+            "INSERT INTO hub_sync_outbox \
+             (client_seq, hlc_ms, namespace, payload_json, created_at, user_id, hub_url, key_fingerprint) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        )
+        .bind(next)
+        .bind(hlc_ms)
+        .bind(namespace)
+        .bind(payload_json)
+        .bind(created_at)
+        .bind(user_id)
+        .bind(hub_url)
+        .bind(key_fingerprint)
+        .execute(&mut *tx)
+        .await?;
+        next += 1;
+    }
+
+    sqlx::query(
+        "UPDATE hub_sync_state SET next_client_seq = ?3 WHERE user_id = ?1 AND hub_url = ?2",
+    )
+    .bind(user_id)
+    .bind(hub_url)
+    .bind(next)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO kv (name, kind, value, updated_at) VALUES (?1, ?2, ?3, unixepoch()) \
+         ON CONFLICT(kind, name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(meta_name)
+    .bind(meta_kind)
+    .bind(meta_value)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(payloads.len())
+}
+
 pub async fn pending_ops(
     pool: &SqlitePool,
     user_id: &str,

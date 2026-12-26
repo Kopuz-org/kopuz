@@ -284,6 +284,39 @@ pub struct PlayRecord {
     pub last_played_at: Option<i64>,
 }
 
+/// A counted listen, with the track as it was played.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listen {
+    pub track_key: String,
+    pub title: String,
+    pub artist: String,
+    pub artist_key: Option<String>,
+    pub album: String,
+    pub album_artist: String,
+    pub album_id: String,
+    pub duration_ms: u64,
+}
+
+/// One persisted listen row (used for unified listening logs and E2EE Kopuzer sync).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListenRow {
+    pub id: i64,
+    pub source: String,
+    pub track_key: String,
+    pub played_at: i64,
+    pub utc_offset: i64,
+    pub duration_ms: u64,
+    pub title: String,
+    pub artist: String,
+    pub artist_key: Option<String>,
+    pub album: String,
+    pub album_artist: String,
+    pub album_id: String,
+    pub origin: String,
+    pub source_label: String,
+    pub undated: bool,
+}
+
 /// One pending E2EE sync operation queued locally before pushing to Kopuzer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubOutboxOp {
@@ -568,6 +601,17 @@ pub trait ReadStore: Send + Sync {
     /// Every played track of `source`, most played first.
     async fn play_history(&self, source: &Source) -> Result<Vec<PlayRecord>, DbError>;
 
+    /// Chronological listening log (`None` = all sources unified), newest first.
+    async fn recent_listens(
+        &self,
+        source: Option<&Source>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<ListenRow>, DbError>;
+
+    /// Local listens with `id > after_id` for E2EE Kopuzer sync.
+    async fn listens_since_id(&self, after_id: i64, limit: u32) -> Result<Vec<ListenRow>, DbError>;
+
     /// `source`'s rated tracks: track key to 1-5 stars.
     async fn server_ratings(
         &self,
@@ -798,6 +842,13 @@ pub trait Storage: ReadStore {
     /// Increment one track's play count in its source partition.
     async fn bump_listen_count(&self, source: &Source, track_key: &str) -> Result<(), DbError>;
 
+    /// Count one listen and log it for the recap, in one transaction.
+    async fn record_listen(&self, source: &Source, listen: &Listen) -> Result<(), DbError>;
+
+    /// Import listens fetched from a cloud provider account or synced from Kopuzer,
+    /// deduplicated by `(source, track_key, played_at)`. Returns the number inserted.
+    async fn import_listens(&self, listens: &[ListenRow]) -> Result<usize, DbError>;
+
     /// kopuz's own plays per track key, before any server count is merged in.
     async fn local_play_counts(
         &self,
@@ -888,6 +939,22 @@ pub trait Storage: ReadStore {
         created_at: i64,
         key_fingerprint: &str,
     ) -> Result<u64, DbError>;
+
+    /// Atomically enqueue a batch of outbox ops and persist a `kv` cursor in one transaction.
+    #[allow(clippy::too_many_arguments)]
+    async fn hub_sync_enqueue_ops_with_meta(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        namespace: &str,
+        hlc_ms: i64,
+        payloads: &[String],
+        created_at: i64,
+        key_fingerprint: &str,
+        meta_name: &str,
+        meta_kind: &str,
+        meta_value: &str,
+    ) -> Result<usize, DbError>;
 
     async fn hub_sync_pending_ops(
         &self,
