@@ -327,10 +327,6 @@ impl HubSyncService {
         for track_key in fav_added {
             let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
-            let _ = self
-                .db
-                .hub_sync_try_apply_lww(NS_FAVORITES, &entity, now_ms, &own_device_id, false)
-                .await;
             let payload = serde_json::to_string(&SyncOpPayload::FavoriteSet {
                 source: source_key.clone(),
                 track_key,
@@ -357,6 +353,10 @@ impl HubSyncService {
                 }
                 return Err(ApiError::internal(format!("queuing favorite op: {error}")));
             }
+            let _ = self
+                .db
+                .hub_sync_try_apply_lww(NS_FAVORITES, &entity, now_ms, &own_device_id, false)
+                .await;
             baseline.favorites.insert(queued);
             baseline_dirty = true;
             enqueued += 1;
@@ -372,10 +372,6 @@ impl HubSyncService {
         for track_key in fav_removed {
             let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
-            let _ = self
-                .db
-                .hub_sync_try_apply_lww(NS_FAVORITES, &entity, now_ms, &own_device_id, true)
-                .await;
             let payload = serde_json::to_string(&SyncOpPayload::FavoriteSet {
                 source: source_key.clone(),
                 track_key,
@@ -404,6 +400,10 @@ impl HubSyncService {
                     "queuing unfavorite op: {error}"
                 )));
             }
+            let _ = self
+                .db
+                .hub_sync_try_apply_lww(NS_FAVORITES, &entity, now_ms, &own_device_id, true)
+                .await;
             baseline.favorites.remove(&queued);
             baseline_dirty = true;
             enqueued += 1;
@@ -419,10 +419,6 @@ impl HubSyncService {
         for (track_key, count, stored_last_played_at) in play_bumped {
             let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
-            let _ = self
-                .db
-                .hub_sync_try_apply_lww(NS_PLAY_COUNTS, &entity, now_ms, &own_device_id, false)
-                .await;
             let payload = serde_json::to_string(&SyncOpPayload::PlayCountSync {
                 source: source_key.clone(),
                 track_key,
@@ -450,6 +446,10 @@ impl HubSyncService {
                 }
                 return Err(ApiError::internal(format!("queuing play op: {error}")));
             }
+            let _ = self
+                .db
+                .hub_sync_try_apply_lww(NS_PLAY_COUNTS, &entity, now_ms, &own_device_id, false)
+                .await;
             let held = baseline.plays.entry(queued).or_default();
             *held = (*held).max(count);
             baseline_dirty = true;
