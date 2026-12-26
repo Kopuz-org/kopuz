@@ -4,8 +4,9 @@ import QtQuick.Shapes
 Item {
     id: icon
     property string name
+    property bool filled: true
     readonly property bool reversed: LayoutMirroring.enabled && (name === "back" || name === "chevron_left" || name === "chevron_right")
-    property string svgPath: Icons.paths[name] || ""
+    property string svgPath: Theme.material ? (icon.filled ? (Icons.rounded[name] || Icons.paths[name] || "") : (Icons.outlined[name] || Icons.rounded[name] || Icons.paths[name] || "")) : (Icons.paths[name] || "")
     property color color: Theme.m3onSurface
     property real size: 24
 
@@ -30,6 +31,7 @@ Item {
 
             ShapePath {
                 fillColor: icon.color
+                fillRule: ShapePath.WindingFill
                 strokeWidth: -1
                 strokeColor: "transparent"
                 PathSvg {

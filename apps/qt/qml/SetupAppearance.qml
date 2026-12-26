@@ -156,13 +156,30 @@ ColumnLayout {
         implicitHeight: styles.columns === 1 ? caption.implicitHeight + 32 : Math.max(220, caption.implicitHeight + 164)
         Layout.fillHeight: true
         opacity: look.styleLock && !chosen ? 0.55 : 1
-        radius: Theme.rounding.extraLarge
-        color: Theme.surfaceContainerLow
-        border.width: chosen ? 2 : 1
+        radius: Theme.material ? (cardArea.pressed ? Theme.corner(16) : Theme.corner(24)) : Theme.rounding.extraLarge
+        color: Theme.material ? (chosen ? Theme.secondaryContainer : Theme.surfaceContainer) : Theme.surfaceContainerLow
+        border.width: Theme.material ? (chosen ? 2 : 0) : (chosen ? 2 : 1)
         border.color: chosen ? Theme.primaryIndicator : Theme.outlineVariant
 
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+
         StateLayer {
+            id: cardArea
             radius: card.radius
+            color: Theme.material && card.chosen ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             label: card.title
             onActivated: card.picked()
         }
@@ -176,7 +193,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: styles.columns > 1
                 Layout.fillHeight: true
-                radius: Theme.rounding.normal
+                radius: Theme.material ? Theme.corner(16) : Theme.rounding.normal
                 clip: true
                 color: card.material ? "#211f26" : "#111113"
 
@@ -315,14 +332,14 @@ ColumnLayout {
                         Layout.fillWidth: true
                         text: card.title
                         wrapMode: Text.Wrap
-                        color: Theme.m3onSurface
+                        color: Theme.material && card.chosen ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                         font.pixelSize: Theme.font.large
                         font.weight: Font.Bold
                     }
                     AppText {
                         Layout.fillWidth: true
                         text: card.note
-                        color: Theme.m3onSurfaceVariant
+                        color: Theme.material && card.chosen ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.normal
                         wrapMode: Text.Wrap
                     }

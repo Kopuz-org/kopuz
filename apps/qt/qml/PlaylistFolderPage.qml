@@ -12,21 +12,32 @@ ColumnLayout {
         Layout.topMargin: Theme.spacing.large
         Layout.leftMargin: Theme.spacing.large
         Layout.rightMargin: Theme.spacing.large
-        IconButton { icon: "back"; tip: Api.t("go_back"); onClicked: Nav.back() }
-        TextButton { kind: "text"; text: Api.t("playlists"); onClicked: Nav.openLibrary("playlists") }
+        spacing: Theme.material ? 8 : 6
+        IconButton {
+            icon: "back"
+            kind: Theme.material ? "tonal" : "standard"
+            tip: Api.t("go_back")
+            onClicked: Nav.back()
+        }
+        TextButton {
+            kind: Theme.material ? "tonal" : "text"
+            text: Api.t("playlists")
+            onClicked: Nav.openLibrary("playlists")
+        }
         AppText { text: "/"; color: Theme.m3onSurfaceVariant }
         AppText {
             Layout.fillWidth: true
             text: contents.folder ? contents.folder.name : ""
             color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.DemiBold
+            font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
+            font.weight: Theme.material ? Font.ExtraBold : Font.DemiBold
             elide: Text.ElideRight
         }
         IconButton {
             id: menu
             visible: !!contents.folder
             icon: "more"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.folderMenu(contents.folder), menu, 0, height)
         }

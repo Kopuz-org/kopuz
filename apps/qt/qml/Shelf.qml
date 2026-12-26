@@ -82,7 +82,8 @@ ColumnLayout {
                 text: shelf.title
                 color: Theme.m3onSurface
                 font.pixelSize: shelf.lead ? Theme.font.headline : Theme.font.title
-                font.weight: Font.Bold
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.letterSpacing: Theme.material ? -0.3 : 0
                 elide: Text.ElideRight
             }
         }
@@ -90,7 +91,7 @@ ColumnLayout {
         TextButton {
             visible: !!shelf.more
             text: Api.t("discover_show_all")
-            kind: "text"
+            kind: Theme.material ? "tonal" : "text"
             onClicked: shelf.more()
         }
         IconButton {
@@ -99,6 +100,7 @@ ColumnLayout {
             visible: shelf.alwaysArrows || shelf.overflows
             disabled: shelf.reversed ? list.atXEnd : list.atXBeginning
             icon: "chevron_left"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("discover_scroll_back")
             onClicked: shelf.step(-1)
         }
@@ -107,6 +109,7 @@ ColumnLayout {
             visible: back.visible
             disabled: shelf.reversed ? list.atXBeginning : list.atXEnd
             icon: "chevron_right"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("discover_scroll_forward")
             onClicked: shelf.step(1)
         }
@@ -192,7 +195,7 @@ ColumnLayout {
                     width: shelf.tileWidth
                     height: width
                     color: Theme.surfaceContainerHigh
-                    radius: Theme.rounding.normal
+                    radius: Theme.material ? Theme.corner(22) : Theme.rounding.normal
                     SequentialAnimation on opacity {
                         running: loading.visible && Theme.spatial
                         loops: Animation.Infinite

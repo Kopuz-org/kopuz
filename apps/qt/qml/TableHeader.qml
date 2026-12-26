@@ -43,6 +43,7 @@ Row {
             StateLayer {
                 id: action
                 objectName: "sort_" + cell.field
+                radius: Theme.material ? Theme.corner(10) : 0
                 property real origin: 0
                 property bool moved: false
                 label: header.table.labels[cell.field]
@@ -85,6 +86,7 @@ Row {
             }
             AppText {
                 anchors.left: parent.left
+                anchors.leftMargin: Theme.material ? 4 : 0
                 anchors.right: sortMark.left
                 anchors.verticalCenter: parent.verticalCenter
                 visible: cell.field !== "durationMs"
@@ -92,7 +94,7 @@ Row {
                 text: action.label
                 elide: Text.ElideRight
                 font.pixelSize: Theme.font.smaller
-                font.weight: Font.DemiBold
+                font.weight: Theme.material ? (cell.sorted ? Font.DemiBold : Font.Medium) : Font.DemiBold
                 color: cell.sorted ? Theme.primaryText : Theme.m3onSurfaceVariant
             }
             Icon {
@@ -100,12 +102,13 @@ Row {
                 anchors.right: sortMark.left
                 anchors.verticalCenter: parent.verticalCenter
                 name: "timer"
-                color: Theme.m3onSurfaceVariant
+                color: cell.sorted ? Theme.primaryText : Theme.m3onSurfaceVariant
                 size: Theme.font.larger
             }
             Icon {
                 id: sortMark
                 anchors.right: parent.right
+                anchors.rightMargin: Theme.material ? 4 : 0
                 anchors.verticalCenter: parent.verticalCenter
                 visible: cell.sorts && (cell.sorted || action.containsMouse || action.activeFocus)
                 name: cell.sorted && header.table.descending ? "arrow_down" : "arrow_up"
@@ -134,9 +137,10 @@ Row {
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     x: parent.width / 2 + grip.delta
-                    height: parent.height * 0.6
+                    height: parent.height * (Theme.material ? 0.45 : 0.6)
                     width: Math.max(1, Theme.unit / 4)
-                    color: grip.containsMouse || grip.pressed ? Theme.primaryIndicator : Theme.outlineVariant
+                    radius: width / 2
+                    color: grip.containsMouse || grip.pressed ? Theme.primaryIndicator : Theme.alpha(Theme.outlineVariant, Theme.material ? 0.65 : 1)
                 }
             }
             Rectangle {
@@ -144,6 +148,7 @@ Row {
                 anchors.left: parent.left
                 height: parent.height
                 width: Theme.unit / 2
+                radius: width / 2
                 color: Theme.primaryIndicator
             }
         }

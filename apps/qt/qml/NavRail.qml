@@ -289,6 +289,7 @@ Rectangle {
                 Icon {
                     anchors.centerIn: parent
                     name: item.icon
+                    filled: item.selected
                     size: 22
                     color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                 }
@@ -363,6 +364,7 @@ Rectangle {
             spacing: 12
             Icon {
                 name: item.icon
+                filled: item.selected
                 size: item.small ? 20 : Theme.navIcon
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
             }

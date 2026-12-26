@@ -13,6 +13,7 @@ SettingRow {
     signal held_(real value)
 
     readonly property real shown: isNaN(held) ? value : held
+    readonly property real fraction: row.to > row.from ? Math.max(0, Math.min(1, (row.shown - row.from) / (row.to - row.from))) : 0
 
     function snap(fraction) {
         const raw = from + fraction * (to - from)
@@ -32,6 +33,7 @@ SettingRow {
 
     IconButton {
         objectName: "decrease"
+        kind: Theme.material ? "tonal" : "standard"
         size: Theme.toolbarButton
         icon: "remove"
         tip: row.title + " −"
@@ -40,12 +42,13 @@ SettingRow {
     }
 
     WavySlider {
+        visible: !Theme.material
         Layout.fillWidth: true
         Layout.preferredWidth: Theme.font.normal * 12
         Layout.minimumWidth: Theme.spacing.large * 2
         label: row.title
         keyStep: row.to > row.from ? Math.max(row.step / (row.to - row.from), 0.01) : 0.05
-        value: (row.shown - row.from) / (row.to - row.from)
+        value: row.fraction
         onMoved: fraction => {
             const next = row.snap(fraction)
             if (next !== row.held)
@@ -54,20 +57,176 @@ SettingRow {
         }
         onCommitted: fraction => row.commit(row.snap(fraction))
     }
+
+    Item {
+        id: m3Slider
+        visible: Theme.material
+        LayoutMirroring.enabled: false
+        LayoutMirroring.childrenInherit: true
+        Layout.fillWidth: true
+        Layout.preferredWidth: Theme.font.normal * 12
+        Layout.minimumWidth: Theme.spacing.large * 2
+        implicitHeight: 32
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Slider
+        Accessible.name: row.title
+        Accessible.description: row.format(row.shown)
+        Accessible.focusable: enabled
+        Accessible.onIncreaseAction: row.nudge(1)
+        Accessible.onDecreaseAction: row.nudge(-1)
+
+        readonly property real keyFraction: row.to > row.from ? Math.max(row.step / (row.to - row.from), 0.01) : 0.05
+        readonly property real handleX: row.fraction * width
+        readonly property real gap: 4
+        readonly property real activeEnd: Math.max(0, handleX - m3Handle.width / 2 - gap)
+        readonly property real restStart: Math.min(width, handleX + m3Handle.width / 2 + gap)
+
+        Keys.onShortcutOverride: event => event.accepted = Nav.plain(event) && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0
+        Keys.onPressed: event => {
+            if (!Nav.plain(event))
+                return
+            if (event.key === Qt.Key_Left || event.key === Qt.Key_Down)
+                row.nudge(-1)
+            else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up)
+                row.nudge(1)
+            else if (event.key === Qt.Key_PageUp)
+                row.commit(row.snap(Math.min(1, row.fraction + m3Slider.keyFraction * 10)))
+            else if (event.key === Qt.Key_PageDown)
+                row.commit(row.snap(Math.max(0, row.fraction - m3Slider.keyFraction * 10)))
+            else if (event.key === Qt.Key_Home)
+                row.commit(row.from)
+            else if (event.key === Qt.Key_End)
+                row.commit(row.to)
+            else
+                return
+            event.accepted = true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -4
+            radius: height / 2
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.primaryIndicator
+            visible: Desktop.keyboardNavigation && m3Slider.activeFocus
+        }
+
+        Rectangle {
+            visible: width > 1
+            x: m3Slider.restStart
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, m3Slider.width - x)
+            height: 16
+            topLeftRadius: Theme.corner(2)
+            bottomLeftRadius: Theme.corner(2)
+            topRightRadius: height / 2
+            bottomRightRadius: height / 2
+            color: Theme.secondaryContainer
+
+            Rectangle {
+                visible: parent.width >= 14
+                width: 4
+                height: 4
+                radius: 2
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                color: Theme.primary
+            }
+        }
+
+        Rectangle {
+            visible: width > 1
+            anchors.verticalCenter: parent.verticalCenter
+            width: m3Slider.activeEnd
+            height: 16
+            topLeftRadius: height / 2
+            bottomLeftRadius: height / 2
+            topRightRadius: Theme.corner(2)
+            bottomRightRadius: Theme.corner(2)
+            color: Theme.primary
+        }
+
+        Rectangle {
+            id: m3Handle
+            width: dragArea.pressed ? 2 : 4
+            height: dragArea.pressed ? 32 : 28
+            x: Math.max(0, Math.min(m3Slider.width - width, m3Slider.handleX - width / 2))
+            anchors.verticalCenter: parent.verticalCenter
+            radius: width / 2
+            color: Theme.primary
+            Behavior on width {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
+            Behavior on height {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
+        }
+
+        MouseArea {
+            id: dragArea
+            anchors.fill: parent
+            anchors.topMargin: -4
+            anchors.bottomMargin: -4
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            preventStealing: true
+            function at(x) {
+                return Math.max(0, Math.min(1, x / Math.max(1, m3Slider.width)))
+            }
+            onPressed: mouse => {
+                const next = row.snap(at(mouse.x))
+                if (next !== row.held)
+                    row.held_(next)
+                row.held = next
+            }
+            onPositionChanged: mouse => {
+                if (pressed) {
+                    const next = row.snap(at(mouse.x))
+                    if (next !== row.held)
+                        row.held_(next)
+                    row.held = next
+                }
+            }
+            onReleased: mouse => row.commit(row.snap(at(mouse.x)))
+            onCanceled: row.held = NaN
+        }
+    }
+
     IconButton {
         objectName: "increase"
+        kind: Theme.material ? "tonal" : "standard"
         size: Theme.toolbarButton
         icon: "add"
         tip: row.title + " +"
         disabled: row.shown >= row.to
         onClicked: row.nudge(1)
     }
-    AppText {
-        Layout.minimumWidth: Math.max(implicitWidth, Theme.font.normal * 5)
-        horizontalAlignment: Text.AlignRight
-        text: row.format(row.shown)
-        color: Theme.m3onSurfaceVariant
-        font.pixelSize: Theme.font.normal
-        font.features: { "tnum": 1 }
+
+    Rectangle {
+        Layout.minimumWidth: Math.max(readout.implicitWidth + (Theme.material ? 20 : 0), Theme.font.normal * 5)
+        implicitHeight: Theme.material ? Math.max(28, readout.implicitHeight + 10) : readout.implicitHeight
+        radius: Theme.material ? height / 2 : 0
+        color: Theme.material ? Theme.surfaceContainerHighest : "transparent"
+        AppText {
+            id: readout
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.horizontalCenter: Theme.material ? parent.horizontalCenter : undefined
+            anchors.right: Theme.material ? undefined : parent.right
+            text: row.format(row.shown)
+            color: Theme.material ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.normal
+            font.weight: Theme.material ? Font.Medium : Font.Normal
+            font.features: { "tnum": 1 }
+        }
     }
 }

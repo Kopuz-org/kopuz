@@ -4,18 +4,16 @@ import QtQuick.Layouts
 
 Popup {
     id: menu
-    readonly property int rowHeight: Math.max(Desktop.touchNavigation ? 52 : 42, Theme.font.normal + 22)
+    readonly property int rowHeight: Math.max(Desktop.touchNavigation ? 52 : (Theme.material ? 44 : 42), Theme.font.normal + 22)
     property var entries: []
     property int current: -1
     readonly property PopupCount counter: PopupCount { shown: menu.visible }
     onEntriesChanged: current = -1
     onOpened: scroller.forceActiveFocus()
     onClosed: {
-        // Destroy delegates before Qt tears down the popup's window.
         entries = []
         flush()
     }
-    // Closing hands focus back to the item behind the menu, so a dialog opened any earlier loses it.
     property var pending: null
     onAboutToShow: flush()
     function flush() {
@@ -75,7 +73,7 @@ Popup {
     transformOrigin: Popup.TopLeft
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.96 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "scale"; from: (Theme.material ? 0.94 : 0.96) * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
     exit: Transition {
@@ -86,8 +84,8 @@ Popup {
     background: Rectangle {
         radius: Desktop.gnome && !Theme.material ? Desktop.radius : Theme.material ? Theme.corner(16) : Theme.rounding.normal
         color: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-        border.width: Theme.material ? 0 : 1
-        border.color: Theme.alpha(Theme.outlineVariant, 0.6)
+        border.width: 1
+        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
     }
 
     property real maxHeight: Overlay.overlay ? (Overlay.overlay.height - 2 * margins) / Desktop.uiScale : 600
@@ -154,7 +152,7 @@ Popup {
             implicitHeight: 9
             Rectangle {
                 anchors.centerIn: parent
-                width: parent.width - 8
+                width: parent.width - (Theme.material ? 24 : 8)
                 height: 1
                 color: Theme.outlineVariant
             }
@@ -165,10 +163,12 @@ Popup {
         id: entry
         Item {
             implicitHeight: menu.rowHeight
-            opacity: option.disabled ? 0.45 : 1
+            opacity: option.disabled ? 0.38 : 1
             Rectangle {
                 anchors.fill: parent
-                radius: Theme.material ? (entryArea.pressed ? Theme.corner(6) : Theme.corner(12)) : Theme.rounding.small
+                radius: Theme.material
+                    ? (entryArea.pressed ? Theme.corner(8) : option.checked ? Theme.corner(height / 2) : Theme.corner(12))
+                    : Theme.rounding.small
                 border.width: Desktop.keyboardNavigation && menu.current === position ? 2 : 0
                 border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
                 color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
@@ -199,8 +199,8 @@ Popup {
             }
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+                anchors.leftMargin: Theme.material ? 14 : 12
+                anchors.rightMargin: Theme.material ? 14 : 12
                 spacing: 12
                 ServiceIcon {
                     visible: !!option.icon
@@ -214,13 +214,14 @@ Popup {
                     text: option.label || ""
                     color: option.checked ? Theme.m3onSecondaryContainer : option.destructive ? Theme.error : Theme.m3onSurface
                     font.pixelSize: Theme.font.normal
+                    font.weight: Theme.material && option.checked ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
                 }
                 Icon {
                     visible: !!option.submenu
                     name: "chevron_right"
                     size: 18
-                    color: Theme.m3onSurfaceVariant
+                    color: option.checked ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                 }
                 Icon {
                     visible: !!option.checked

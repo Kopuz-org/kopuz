@@ -145,16 +145,38 @@ Dialog {
         IconButton {
             visible: !dialog.searching
             icon: "search"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("search")
             disabled: !field.text.trim()
             onClicked: dialog.search()
         }
     }
+    Row {
+        visible: Theme.material && dialog.formats.length >= 2 && dialog.formats.length <= 5
+        spacing: 2
+        Repeater {
+            model: parent.visible ? dialog.formats : []
+            delegate: TextButton {
+                required property var modelData
+                required property int index
+                connected: true
+                first: index === 0
+                last: index === dialog.formats.length - 1
+                toggle: true
+                checked: modelData.value === dialog.format
+                kind: "tonal"
+                disabled: !!modelData.unavailable
+                text: (Api.text(modelData.label) || modelData.value) + (modelData.unavailable ? " (" + Api.text(modelData.unavailable) + ")" : "")
+                onClicked: dialog.format = modelData.value
+            }
+        }
+    }
     Flow {
         Layout.fillWidth: true
+        visible: !(Theme.material && dialog.formats.length >= 2 && dialog.formats.length <= 5)
         spacing: Theme.spacing.small
         Repeater {
-            model: dialog.formats
+            model: parent.visible ? dialog.formats : []
             delegate: Chip {
                 required property var modelData
                 text: (Api.text(modelData.label) || modelData.value) + (modelData.unavailable ? " (" + Api.text(modelData.unavailable) + ")" : "")
@@ -165,7 +187,17 @@ Dialog {
             }
         }
     }
+    TextButton {
+        visible: Theme.material
+        kind: "tonal"
+        toggle: true
+        checked: dialog.expanded
+        icon: "tune"
+        text: Api.t("downloader_options")
+        onClicked: dialog.options()
+    }
     Chip {
+        visible: !Theme.material
         text: Api.t("downloader_options")
         icon: "tune"
         selected: dialog.expanded
@@ -181,7 +213,7 @@ Dialog {
         Layout.fillWidth: true
         visible: !!dialog.failure
         implicitHeight: reason.implicitHeight + 2 * Theme.spacing.normal
-        radius: Theme.rounding.normal
+        radius: Theme.material ? Theme.corner(16) : Theme.rounding.normal
         color: Theme.errorContainer
         AppText {
             id: reason
@@ -200,39 +232,62 @@ Dialog {
         color: Theme.m3onSurfaceVariant
         wrapMode: Text.Wrap
     }
-    Repeater {
-        model: dialog.candidates || []
-        delegate: RowLayout {
-            id: hit
-            required property var modelData
-            readonly property bool sending: dialog.pending.has(modelData.url)
-            readonly property bool done: dialog.fetched.has(modelData.url)
-            Layout.fillWidth: true
-            spacing: Theme.spacing.normal
-            ColumnLayout {
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: (dialog.candidates || []).length > 0
+        spacing: Theme.material ? 2 : Theme.spacing.normal
+        Repeater {
+            model: dialog.candidates || []
+            delegate: Rectangle {
+                id: hit
+                required property var modelData
+                required property int index
+                readonly property bool sending: dialog.pending.has(modelData.url)
+                readonly property bool done: dialog.fetched.has(modelData.url)
                 Layout.fillWidth: true
-                AppText {
-                    Layout.fillWidth: true
-                    color: Theme.m3onSurface
-                    text: hit.modelData.title || ""
-                    elide: Text.ElideRight
+                implicitHeight: hitRow.implicitHeight + (Theme.material ? Theme.spacing.normal * 2 : 0)
+                readonly property real outer: Theme.corner(16)
+                readonly property real inner: Theme.corner(4)
+                topLeftRadius: Theme.material ? (hit.index === 0 ? outer : inner) : 0
+                topRightRadius: topLeftRadius
+                bottomLeftRadius: Theme.material ? (hit.index === (dialog.candidates || []).length - 1 ? outer : inner) : 0
+                bottomRightRadius: bottomLeftRadius
+                color: Theme.material ? Theme.surfaceContainer : "transparent"
+                RowLayout {
+                    id: hitRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Theme.material ? Theme.spacing.normal : 0
+                    anchors.rightMargin: Theme.material ? Theme.spacing.normal : 0
+                    spacing: Theme.spacing.normal
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        AppText {
+                            Layout.fillWidth: true
+                            color: Theme.m3onSurface
+                            text: hit.modelData.title || ""
+                            elide: Text.ElideRight
+                        }
+                        AppText {
+                            Layout.fillWidth: true
+                            text: [hit.modelData.artist, hit.modelData.album].filter(Boolean).join(" · ")
+                            color: Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.font.small
+                            elide: Text.ElideRight
+                        }
+                    }
+                    AppText { text: Api.clock((hit.modelData.durationSecs || 0) * 1000); color: Theme.m3onSurfaceVariant }
+                    Loading { visible: hit.sending; size: Theme.toolbarButton }
+                    IconButton {
+                        visible: !hit.sending
+                        icon: hit.done ? "check" : "download"
+                        kind: Theme.material ? (hit.done ? "filled" : "tonal") : "standard"
+                        disabled: hit.done
+                        tip: Api.t(hit.done ? "job_done" : "downloader_download")
+                        onClicked: dialog.fetch(hit.modelData.url, false)
+                    }
                 }
-                AppText {
-                    Layout.fillWidth: true
-                    text: [hit.modelData.artist, hit.modelData.album].filter(Boolean).join(" · ")
-                    color: Theme.m3onSurfaceVariant
-                    font.pixelSize: Theme.font.small
-                    elide: Text.ElideRight
-                }
-            }
-            AppText { text: Api.clock((hit.modelData.durationSecs || 0) * 1000); color: Theme.m3onSurfaceVariant }
-            Loading { visible: hit.sending; size: Theme.toolbarButton }
-            IconButton {
-                visible: !hit.sending
-                icon: hit.done ? "check" : "download"
-                disabled: hit.done
-                tip: Api.t(hit.done ? "job_done" : "downloader_download")
-                onClicked: dialog.fetch(hit.modelData.url, false)
             }
         }
     }

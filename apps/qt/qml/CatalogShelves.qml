@@ -58,12 +58,12 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: section.modelData.title || ""
                     font.pixelSize: Theme.font.title
-                    font.weight: Font.Bold
+                    font.weight: Theme.material ? Font.ExtraBold : Font.Bold
                     elide: Text.ElideRight
                 }
                 TextButton {
                     visible: !!section.more
-                    kind: "text"
+                    kind: Theme.material ? "tonal" : "text"
                     text: Api.t("discover_show_all")
                     onClicked: section.more()
                 }
@@ -91,6 +91,7 @@ ColumnLayout {
                         id: group
                         required property int index
                         width: carousel.tileWidth
+                        spacing: Theme.material ? 2 : 0
                         Repeater {
                             model: section.items.slice(group.index * 4, group.index * 4 + 4)
                             delegate: CatalogTile {
@@ -174,7 +175,7 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
-                    spacing: 0
+                    spacing: Theme.material ? 2 : 0
                     Repeater {
                         model: parent.visible ? section.items.slice(section.hero ? 1 : 0) : []
                         delegate: CatalogTile {
@@ -189,7 +190,7 @@ ColumnLayout {
             TextButton {
                 Layout.alignment: Qt.AlignHCenter
                 visible: shelves.pageable && !!section.modelData.continuation
-                kind: "text"
+                kind: Theme.material ? "tonal" : "text"
                 disabled: shelves.paging !== -2
                 text: shelves.stalled === section.index ? Api.t("discover_more_failed") + " · " + Api.t("update_retry")
                     : Api.t(shelves.paging === section.index ? "discover_more_loading" : "discover_show_more")

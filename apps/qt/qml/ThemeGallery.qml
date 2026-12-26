@@ -57,12 +57,28 @@ Dialog {
             width: grid.cellWidth
             height: grid.cellHeight
             Rectangle {
+                id: swatch
                 anchors.fill: parent
                 anchors.margins: 4
                 color: tile.colors.bg
-                radius: Theme.rounding.normal
-                border.width: Desktop.keyboardNavigation && tile.GridView.isCurrentItem && grid.activeFocus ? 3 : 1
+                radius: Theme.material ? (swatchArea.pressed ? Theme.corner(14) : Theme.corner(20)) : Theme.rounding.normal
+                scale: !Theme.material || !Theme.spatial ? 1 : swatchArea.pressed ? 0.97 : swatchArea.containsMouse ? 1.02 : 1
+                border.width: Desktop.keyboardNavigation && tile.GridView.isCurrentItem && grid.activeFocus ? 3 : (Theme.material && tile.chosen ? 2 : 1)
                 border.color: border.width > 1 ? Theme.readable(Theme.primary, tile.colors.bg, 3) : Theme.outlineVariant
+                Behavior on radius {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
                 Row {
                     x: 14
                     y: 14
@@ -78,14 +94,21 @@ Dialog {
                         }
                     }
                 }
-                Icon {
+                Rectangle {
                     anchors.top: parent.top
                     anchors.right: parent.right
-                    anchors.margins: 14
+                    anchors.margins: 12
                     visible: tile.chosen
-                    name: "check"
-                    color: caption.color
-                    size: 20
+                    width: Theme.material ? 24 : 20
+                    height: width
+                    radius: width / 2
+                    color: Theme.material ? Theme.primary : "transparent"
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "check"
+                        color: Theme.material ? Theme.m3onPrimary : caption.color
+                        size: Theme.material ? 16 : 20
+                    }
                 }
                 AppText {
                     id: caption
@@ -100,7 +123,9 @@ Dialog {
                     elide: Text.ElideRight
                 }
                 StateLayer {
+                    id: swatchArea
                     focusable: false
+                    radius: swatch.radius
                     label: caption.text
                     color: caption.color
                     Accessible.checked: tile.chosen

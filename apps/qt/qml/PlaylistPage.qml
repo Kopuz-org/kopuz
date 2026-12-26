@@ -172,30 +172,39 @@ ScrollPage {
         title: page.playlist ? page.playlist.name : page.title
         detail: Api.joined([page.tracks.length > 0 ? Api.t("showcase_song_count", {count:page.tracks.length}) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""])
 
-        TextButton {
-            text: Api.t("play")
-            icon: "play"
-            disabled: page.tracks.length === 0
-            onClicked: Store.play({ playlist: { id: page.playlistId } })
-        }
-        TextButton {
-            text: Api.t("shuffle")
-            icon: "shuffle"
-            kind: "tonal"
-            disabled: page.tracks.length === 0
-            onClicked: Store.play({ playlist: { id: page.playlistId } }, null, true)
+        Row {
+            spacing: Theme.material ? 2 : 10
+            TextButton {
+                text: Api.t("play")
+                icon: "play"
+                kind: "filled"
+                connected: Theme.material
+                first: true
+                disabled: page.tracks.length === 0
+                onClicked: Store.play({ playlist: { id: page.playlistId } })
+            }
+            TextButton {
+                text: Api.t("shuffle")
+                icon: "shuffle"
+                kind: "tonal"
+                connected: Theme.material
+                last: true
+                disabled: page.tracks.length === 0
+                onClicked: Store.play({ playlist: { id: page.playlistId } }, null, true)
+            }
         }
         TextButton {
             visible: !!Store.capabilities.playlistRadio
             text: Api.t("radio_station_col")
             icon: "radio"
-            kind: "outlined"
+            kind: Theme.material ? "tonal" : "outlined"
             onClicked: Store.play({ playlistRadio: { id: page.playlistId } })
         }
         DownloadToggle { tracks: page.tracks }
         IconButton {
             visible: page.tracks.length > 0
             icon: "check"
+            kind: Theme.material ? "tonal" : "standard"
             toggle: true
             objectName: "pickAll"
             checked: column.selection.everything
@@ -206,6 +215,7 @@ ScrollPage {
             id: more
             visible: !!page.playlist
             icon: "more"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.headerMenu(Nav.playlistMenu(page.playlist)), more, 0, more.height + 4)
         }

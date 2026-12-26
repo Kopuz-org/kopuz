@@ -8,17 +8,73 @@ Item {
     property string subtitle
     property string accessibleDescription
     property bool highlighted: false
+    property bool segmented: false
+    property bool first: false
+    property bool last: false
     property Item trailing: null
     signal clicked
 
     implicitHeight: Math.max(subtitle ? 68 : 56, line.implicitHeight + 16)
 
     Rectangle {
+        id: surface
         anchors.fill: parent
-        radius: Theme.rounding.normal
-        color: item.highlighted ? Theme.secondaryContainer : "transparent"
+        readonly property real outer: Theme.corner(16)
+        readonly property real inner: Theme.corner(4)
+        readonly property real selectedRadius: Theme.corner(20)
+        readonly property real pressedRadius: Theme.corner(12)
+        radius: !Theme.material ? Theme.rounding.normal
+            : item.segmented ? inner
+            : area.pressed ? pressedRadius
+            : item.highlighted ? selectedRadius : outer
+        topLeftRadius: !Theme.material ? radius
+            : !item.segmented ? radius
+            : area.pressed ? pressedRadius
+            : item.highlighted ? selectedRadius
+            : item.first ? outer : inner
+        topRightRadius: topLeftRadius
+        bottomLeftRadius: !Theme.material ? radius
+            : !item.segmented ? radius
+            : area.pressed ? pressedRadius
+            : item.highlighted ? selectedRadius
+            : item.last ? outer : inner
+        bottomRightRadius: bottomLeftRadius
+        color: item.highlighted ? Theme.secondaryContainer
+            : Theme.material && item.segmented ? Theme.surfaceContainer : "transparent"
+
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on topLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on bottomLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+
         StateLayer {
-            radius: parent.radius
+            id: area
+            radius: surface.radius
+            color: item.highlighted ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             label: item.title
             Accessible.description: item.accessibleDescription
             onActivated: item.clicked()
@@ -46,6 +102,7 @@ Item {
                 text: item.title
                 color: item.highlighted ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 font.pixelSize: Theme.font.larger
+                font.weight: Theme.material && item.highlighted ? Font.DemiBold : Theme.material ? Font.Medium : Font.Normal
                 elide: Text.ElideRight
             }
             AppText {

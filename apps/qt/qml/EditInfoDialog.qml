@@ -214,7 +214,7 @@ Dialog {
             visible: !sheet.batch || !!sheet.cover
             Layout.preferredWidth: Theme.toolbarButton * 2
             Layout.preferredHeight: Layout.preferredWidth
-            radius: Theme.rounding.small
+            radius: Theme.material ? Theme.corner(18) : Theme.rounding.small
             source: sheet.cover ? (sheet.cover === "remove" ? "" : Api.fileUrl(sheet.cover)) : Api.art(sheet.track?.artwork || null, false)
             StateLayer {
                 id: picture
@@ -244,6 +244,7 @@ Dialog {
             visible: sheet.editing && !!art.source
             disabled: sheet.saving
             icon: "delete"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("remove_photo")
             onClicked: sheet.cover = sheet.track?.artwork ? "remove" : ""
         }
@@ -308,7 +309,7 @@ Dialog {
             Layout.fillWidth: true
             visible: !!sheet.failure
             implicitHeight: reason.implicitHeight + 2 * Theme.spacing.normal
-            radius: Theme.rounding.normal
+            radius: Theme.material ? Theme.corner(16) : Theme.rounding.normal
             color: Theme.errorContainer
             AppText {
                 id: reason
@@ -331,29 +332,40 @@ Dialog {
         }
     }
 
-    GridLayout {
+    Rectangle {
         Layout.fillWidth: true
         visible: sheet.details.length > 0
-        columns: 2
-        columnSpacing: Theme.spacing.large
-        rowSpacing: Theme.spacing.small
-        Repeater {
-            model: sheet.details.length * 2
-            delegate: AppText {
-                required property int index
-                readonly property var pair: sheet.details[Math.floor(index / 2)]
-                Layout.fillWidth: index % 2 === 1
-                Layout.minimumWidth: 0
-                text: pair ? pair[index % 2] : ""
-                color: index % 2 === 0 ? Theme.m3onSurfaceVariant : Theme.m3onSurface
-                font.pixelSize: Theme.font.normal
-                font.weight: index % 2 === 0 ? Font.DemiBold : Font.Normal
-                wrapMode: index % 2 === 1 ? Text.WrapAnywhere : Text.NoWrap
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: index % 2 === 1
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: Nav.copy(parent.text, Api.t("qt_copied"))
+        implicitHeight: detailsGrid.implicitHeight + (Theme.material ? Theme.spacing.large * 2 : 0)
+        radius: Theme.material ? Theme.corner(20) : 0
+        color: Theme.material ? Theme.surfaceContainer : "transparent"
+        GridLayout {
+            id: detailsGrid
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.material ? Theme.spacing.large : 0
+            anchors.rightMargin: Theme.material ? Theme.spacing.large : 0
+            columns: 2
+            columnSpacing: Theme.spacing.large
+            rowSpacing: Theme.spacing.small
+            Repeater {
+                model: sheet.details.length * 2
+                delegate: AppText {
+                    required property int index
+                    readonly property var pair: sheet.details[Math.floor(index / 2)]
+                    Layout.fillWidth: index % 2 === 1
+                    Layout.minimumWidth: 0
+                    text: pair ? pair[index % 2] : ""
+                    color: index % 2 === 0 ? Theme.m3onSurfaceVariant : Theme.m3onSurface
+                    font.pixelSize: Theme.font.normal
+                    font.weight: index % 2 === 0 ? Font.DemiBold : Font.Normal
+                    wrapMode: index % 2 === 1 ? Text.WrapAnywhere : Text.NoWrap
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: index % 2 === 1
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: Nav.copy(parent.text, Api.t("qt_copied"))
+                    }
                 }
             }
         }

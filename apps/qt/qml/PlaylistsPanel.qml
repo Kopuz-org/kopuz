@@ -121,13 +121,14 @@ PaneSurface {
                 font.pixelSize: Theme.font.title
                 color: Theme.m3onSurface
                 text: Api.t(panel.pinCount && UiPrefs.values.playlists ? "library" : UiPrefs.values.playlists ? "playlists" : "pinned")
-                font.weight: Font.Bold
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
                 elide: Text.ElideRight
             }
             IconButton {
                 id: create
                 visible: Store.canEditPlaylists && UiPrefs.values.playlists && !panel.compactHeader
                 icon: "add"
+                kind: Theme.material ? "tonal" : "standard"
                 size: Theme.toolbarButton
                 tip: Api.t("create_new_playlist")
                 onClicked: Nav.menu(Nav.createMenu(), create, 0, create.height)
@@ -137,6 +138,7 @@ PaneSurface {
                 objectName: "panelOrderMenu"
                 visible: (panel.customOrder || (panel.compactHeader && Store.canEditPlaylists)) && UiPrefs.values.playlists
                 icon: "more"
+                kind: Theme.material ? "tonal" : "standard"
                 size: create.size
                 tip: Api.t("more_options")
                 onClicked: {
@@ -155,7 +157,7 @@ PaneSurface {
             Layout.fillHeight: true
             Layout.minimumHeight: 0
             clip: true
-            spacing: panel.collapsed ? 6 : 0
+            spacing: panel.collapsed ? 6 : Theme.material ? 2 : 0
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: count > 0
             keyNavigationEnabled: false
@@ -255,13 +257,27 @@ PaneSurface {
                     width: panel.collapsed ? tileSize : parent.width
                     height: panel.collapsed ? tileSize : Math.max(Theme.navRowHeight, rowContent.implicitHeight + Theme.unit)
                     radius: panel.collapsed
-                        ? (row.pin?.kind === "artist" ? width / 2 : Theme.rounding.normal)
-                        : (Theme.material ? height / 2 : Theme.rounding.normal)
+                        ? (row.pin?.kind === "artist" ? width / 2 : Theme.material ? (hover.pressed ? Theme.corner(12) : Theme.corner(16)) : Theme.rounding.normal)
+                        : (Theme.material ? (hover.pressed ? Theme.corner(14) : height / 2) : Theme.rounding.normal)
                     readonly property color ink: row.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     readonly property color detail: row.selected ? ink : Theme.m3onSurfaceVariant
                     color: row.selected
                         ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh)
                         : (panel.collapsed && !row.art ? Theme.surfaceContainerHigh : Theme.alpha(Theme.surface, 0))
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Theme.anim.effects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.effects
+                        }
+                    }
+                    Behavior on radius {
+                        NumberAnimation {
+                            duration: Theme.anim.fastSpatial
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.fastSpatial
+                        }
+                    }
                     border.width: Desktop.keyboardNavigation && list.activeFocus && list.currentIndex === row.index
                         ? Theme.unit / 3
                         : (panel.collapsed && row.selected && !!row.art ? 2 : 0)
@@ -285,6 +301,7 @@ PaneSurface {
                         visible: panel.collapsed && !row.art && !row.showInitials
                         anchors.centerIn: parent
                         name: row.iconName
+                        filled: row.selected
                         size: Theme.navIcon
                         color: row.selected ? cell.ink : Theme.m3onSurfaceVariant
                     }
@@ -304,12 +321,13 @@ PaneSurface {
                             Layout.preferredHeight: Theme.spacing.extraLarge
                             Layout.preferredWidth: Layout.preferredHeight
                             artwork: row.art
-                            radius: row.pin?.kind === "artist" ? width / 2 : Theme.unit
+                            radius: row.pin?.kind === "artist" ? width / 2 : Theme.material ? Theme.corner(10) : Theme.unit
                         }
                         Icon {
                             visible: !row.art
                             Layout.alignment: Qt.AlignHCenter
                             name: row.iconName
+                            filled: row.selected
                             size: Theme.navIcon
                             color: cell.detail
                         }

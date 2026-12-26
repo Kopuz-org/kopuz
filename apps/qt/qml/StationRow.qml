@@ -2,12 +2,14 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
-Rectangle {
+Item {
     id: card
     required property var station
     required property string section
     required property bool pinned
     required property bool ring
+    property bool first: true
+    property bool last: true
     signal pin()
     signal play(var stream)
     property bool expanded: false
@@ -17,25 +19,73 @@ Rectangle {
     readonly property bool connecting: current && Store.opening
     readonly property bool live: current && Store.playing && !Store.opening
     readonly property bool selected: section === "selected"
+    readonly property color ink: Theme.material && live ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+    readonly property color detail: Theme.material && live ? ink : Theme.m3onSurfaceVariant
 
-    implicitHeight: body.implicitHeight + Theme.spacing.larger * 2
-    color: live ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
-    radius: Theme.rounding.large
-    border.width: Desktop.keyboardNavigation && ring ? Theme.unit / 2 : 0
-    border.color: Theme.primaryText
-    StateLayer {
-        label: title.text
-        radius: card.radius
-        disabled: !card.streams.length
-        focusable: false
-        Accessible.selected: card.live
-        onActivated: card.play(card.streams[0])
+    implicitHeight: body.implicitHeight + Theme.spacing.larger * 2 + (Theme.material ? 2 : 0)
+
+    Rectangle {
+        id: surface
+        anchors.fill: parent
+        anchors.bottomMargin: Theme.material ? 2 : 0
+        readonly property real outer: Theme.corner(20)
+        readonly property real inner: Theme.corner(4)
+        readonly property real activeRadius: Theme.corner(24)
+        readonly property real pressedRadius: Theme.corner(12)
+        radius: !Theme.material ? Theme.rounding.large : card.live ? activeRadius : inner
+        topLeftRadius: !Theme.material ? radius : area.pressed ? pressedRadius : card.live ? activeRadius : card.first ? outer : inner
+        topRightRadius: topLeftRadius
+        bottomLeftRadius: !Theme.material ? radius : area.pressed ? pressedRadius : card.live ? activeRadius : card.last ? outer : inner
+        bottomRightRadius: bottomLeftRadius
+        color: Theme.material
+            ? (card.live ? Theme.secondaryContainer : Theme.surfaceContainer)
+            : (card.live ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow)
+        border.width: Desktop.keyboardNavigation && card.ring ? Theme.unit / 2 : 0
+        border.color: Theme.primaryText
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on topLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on bottomLeftRadius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        StateLayer {
+            id: area
+            label: title.text
+            radius: surface.radius
+            color: card.ink
+            disabled: !card.streams.length
+            focusable: false
+            Accessible.selected: card.live
+            onActivated: card.play(card.streams[0])
+        }
     }
     component Caption: AppText {
         id: caption
         Layout.fillWidth: true
         elide: Text.ElideRight
-        color: Theme.m3onSurfaceVariant
+        color: card.detail
         HoverHandler { id: hover }
         Tooltip { text: caption.text; shown: hover.hovered && caption.truncated }
     }
@@ -52,6 +102,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: Theme.material ? -1 : 0
         anchors.margins: Theme.spacing.larger
         spacing: Theme.spacing.normal
         RowLayout {
@@ -61,6 +112,7 @@ Rectangle {
                 Layout.preferredHeight: Theme.toolbarButton + Theme.spacing.larger
                 Layout.preferredWidth: Layout.preferredHeight
                 artwork: card.station.artwork || null
+                radius: Theme.material ? Theme.corner(14) : Theme.rounding.normal
                 icon: "radio"
             }
             ColumnLayout {
@@ -71,15 +123,24 @@ Rectangle {
                     Caption {
                         id: title
                         text: Api.label(card.station.name)
-                        color: card.live ? Theme.primaryText : Theme.m3onSurface
-                        font.weight: Font.DemiBold
+                        color: card.live && !Theme.material ? Theme.primaryText : card.ink
+                        font.weight: card.live && Theme.material ? Font.Bold : Font.DemiBold
                         font.pixelSize: Theme.font.larger
                     }
-                    AppText {
+                    Rectangle {
                         visible: card.live
-                        text: Api.t("radio_live")
-                        color: Theme.primaryText
-                        font.weight: Font.Bold
+                        color: Theme.material ? Theme.primary : "transparent"
+                        radius: Theme.material ? Theme.corner(height / 2) : 0
+                        implicitWidth: liveLabel.implicitWidth + (Theme.material ? 14 : 0)
+                        implicitHeight: liveLabel.implicitHeight + (Theme.material ? 4 : 0)
+                        AppText {
+                            id: liveLabel
+                            anchors.centerIn: parent
+                            text: Api.t("radio_live")
+                            color: Theme.material ? Theme.m3onPrimary : Theme.primaryText
+                            font.pixelSize: Theme.material ? Theme.font.smaller : Theme.font.normal
+                            font.weight: Font.Bold
+                        }
                     }
                     Loading {
                         visible: card.connecting
@@ -104,8 +165,8 @@ Rectangle {
                 objectName: "stationPin"
                 visible: card.section !== "server"
                 icon: card.selected ? "delete" : card.pinned ? "check" : "add"
-                kind: card.selected ? "standard" : "outlined"
-                iconColor: card.pinned && !card.selected ? Theme.success : Theme.m3onSurfaceVariant
+                kind: Theme.material ? (card.pinned && !card.selected ? "filled" : "tonal") : (card.selected ? "standard" : "outlined")
+                iconColor: Theme.material && card.pinned && !card.selected ? Theme.m3onPrimary : card.pinned && !card.selected ? Theme.success : card.detail
                 size: Theme.toolbarButton
                 tip: Api.t(card.pinned ? "radio_unpin" : "radio_pin")
                 onClicked: card.pin()
@@ -130,7 +191,7 @@ Rectangle {
         IconButton {
             visible: card.streams.length <= 1
             icon: "play"
-            kind: "tonal"
+            kind: Theme.material && card.live ? "filled" : "tonal"
             size: Theme.toolbarButton
             disabled: !card.streams.length
             tip: Api.t(disabled ? "radio_no_streams" : "play")

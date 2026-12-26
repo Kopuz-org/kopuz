@@ -171,13 +171,13 @@ Dialog {
                 strokeStyle: ShapePath.DashLine
                 strokeWidth: Theme.unit / 3
                 dashPattern: [3, 3]
-                fillColor: drop.containsDrag ? Theme.alpha(Theme.primary, 0.08) : "transparent"
+                fillColor: drop.containsDrag ? Theme.alpha(Theme.primary, 0.10) : Theme.material ? Theme.surfaceContainer : "transparent"
                 PathRectangle {
                     x: Theme.unit
                     y: Theme.unit
                     width: drop.width - 2 * Theme.unit
                     height: drop.height - 2 * Theme.unit
-                    radius: Theme.rounding.normal
+                    radius: Theme.material ? Theme.corner(20) : Theme.rounding.normal
                 }
             }
         }
@@ -233,53 +233,76 @@ Dialog {
         enabled: !dialog.busy
         placeholder: Api.t("artist") + " · " + Api.t("upload_album_artist_hint")
     }
-    Repeater {
-        model: queue
-        delegate: RowLayout {
-            id: row
-            required property int index
-            required property string filename
-            required property string path
-            required property string status
-            required property real bytes
-            required property string reason
-            Layout.fillWidth: true
-            spacing: Theme.spacing.normal
-            Icon {
-                name: row.reason ? "error" : row.status === "done" ? "check" : "note"
-                size: Theme.spacing.large
-                color: row.reason ? Theme.error : row.status === "done" ? Theme.primaryIndicator : Theme.m3onSurfaceVariant
-            }
-            ColumnLayout {
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: queue.count > 0
+        spacing: Theme.material ? 2 : Theme.spacing.normal
+        Repeater {
+            model: queue
+            delegate: Rectangle {
+                id: row
+                required property int index
+                required property string filename
+                required property string path
+                required property string status
+                required property real bytes
+                required property string reason
                 Layout.fillWidth: true
-                spacing: Theme.unit
-                AppText {
-                    Layout.fillWidth: true
-                    text: row.filename
-                    color: Theme.m3onSurface
-                    elide: Text.ElideMiddle
+                implicitHeight: rowLayout.implicitHeight + (Theme.material ? Theme.spacing.normal * 2 : 0)
+                readonly property real outer: Theme.corner(16)
+                readonly property real inner: Theme.corner(4)
+                topLeftRadius: Theme.material ? (row.index === 0 ? outer : inner) : 0
+                topRightRadius: topLeftRadius
+                bottomLeftRadius: Theme.material ? (row.index === queue.count - 1 ? outer : inner) : 0
+                bottomRightRadius: bottomLeftRadius
+                color: Theme.material ? Theme.surfaceContainer : "transparent"
+                RowLayout {
+                    id: rowLayout
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Theme.material ? Theme.spacing.normal : 0
+                    anchors.rightMargin: Theme.material ? Theme.spacing.normal : 0
+                    spacing: Theme.spacing.normal
+                    Icon {
+                        name: row.reason ? "error" : row.status === "done" ? "check" : "note"
+                        size: Theme.spacing.large
+                        color: row.reason ? Theme.error : row.status === "done" ? Theme.primaryIndicator : Theme.m3onSurfaceVariant
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.unit
+                        AppText {
+                            Layout.fillWidth: true
+                            text: row.filename
+                            color: Theme.m3onSurface
+                            elide: Text.ElideMiddle
+                        }
+                        AppText {
+                            Layout.fillWidth: true
+                            text: [Api.bytes(row.bytes), row.reason || Api.t(row.status === "done" ? "upload_done" :
+                                row.status === "uploading" ? "uploading_music" : "downloader_status_waiting", {name:row.filename})].join(" · ")
+                            color: row.reason ? Theme.error : Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.font.smaller
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    Loading { visible: row.status === "uploading"; size: Theme.spacing.large }
+                    IconButton {
+                        visible: !dialog.busy && row.status === "failed"
+                        icon: "refresh"
+                        kind: Theme.material ? "tonal" : "standard"
+                        tip: Api.t("retry")
+                        onClicked: dialog.inspect([row.path], row.index)
+                    }
+                    IconButton {
+                        visible: !dialog.busy && row.status !== "done"
+                        icon: "close"
+                        kind: Theme.material ? "tonal" : "standard"
+                        tip: Api.t("remove")
+                        onClicked: dialog.remove(row.index)
+                    }
                 }
-                AppText {
-                    Layout.fillWidth: true
-                    text: [Api.bytes(row.bytes), row.reason || Api.t(row.status === "done" ? "upload_done" :
-                        row.status === "uploading" ? "uploading_music" : "downloader_status_waiting", {name:row.filename})].join(" · ")
-                    color: row.reason ? Theme.error : Theme.m3onSurfaceVariant
-                    font.pixelSize: Theme.font.smaller
-                    wrapMode: Text.Wrap
-                }
-            }
-            Loading { visible: row.status === "uploading"; size: Theme.spacing.large }
-            IconButton {
-                visible: !dialog.busy && row.status === "failed"
-                icon: "refresh"
-                tip: Api.t("retry")
-                onClicked: dialog.inspect([row.path], row.index)
-            }
-            IconButton {
-                visible: !dialog.busy && row.status !== "done"
-                icon: "close"
-                tip: Api.t("remove")
-                onClicked: dialog.remove(row.index)
             }
         }
     }

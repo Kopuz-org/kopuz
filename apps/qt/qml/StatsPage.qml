@@ -99,7 +99,15 @@ PagedList {
             IconButton {
                 objectName: "foldStats"
                 icon: "expand_more"
+                kind: Theme.material ? "tonal" : "standard"
                 rotation: page.expanded ? 180 : 0
+                Behavior on rotation {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
                 tip: Api.t(page.expanded ? "listening_hide_stats" : "listening_show_stats")
                 onClicked: {
                     Nav.statsExpanded = !page.expanded
@@ -124,20 +132,38 @@ PagedList {
                 onChosen: value => page.days = value
             }
             Item { Layout.fillWidth: true; visible: !page.compactTotals }
-            AppText {
-                visible: !page.compactTotals && !page.reading
-                text: page.totals
-                font.weight: Font.DemiBold
-                color: Theme.m3onSurface
+            Rectangle {
+                visible: !page.compactTotals && !page.reading && !!page.totals
+                color: Theme.material ? Theme.secondaryContainer : "transparent"
+                radius: Theme.material ? Theme.corner(height / 2) : 0
+                implicitWidth: totalsLabel.implicitWidth + (Theme.material ? 24 : 0)
+                implicitHeight: totalsLabel.implicitHeight + (Theme.material ? 12 : 0)
+                AppText {
+                    id: totalsLabel
+                    anchors.centerIn: parent
+                    text: page.totals
+                    font.weight: Font.DemiBold
+                    color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                }
             }
             Loading { visible: page.reading }
         }
-        AppText {
-            Layout.fillWidth: true
+        Rectangle {
+            Layout.fillWidth: !Theme.material
             visible: page.compactTotals && !!page.totals && !page.reading
-            text: page.totals
-            color: Theme.m3onSurface
-            font.weight: Font.DemiBold
+            color: Theme.material ? Theme.secondaryContainer : "transparent"
+            radius: Theme.material ? Theme.corner(height / 2) : 0
+            implicitWidth: compactTotalsLabel.implicitWidth + (Theme.material ? 24 : 0)
+            implicitHeight: compactTotalsLabel.implicitHeight + (Theme.material ? 12 : 0)
+            AppText {
+                id: compactTotalsLabel
+                anchors.left: Theme.material ? undefined : parent.left
+                anchors.horizontalCenter: Theme.material ? parent.horizontalCenter : undefined
+                anchors.verticalCenter: parent.verticalCenter
+                text: page.totals
+                color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                font.weight: Font.DemiBold
+            }
         }
         RowLayout {
             visible: !!page.problem
@@ -181,8 +207,8 @@ PagedList {
                 Layout.minimumHeight: Theme.font.title * 6
                 Layout.columnSpan: page.compactTotals ? 2 : 1
                 visible: page.days !== 1 && page.bars.length > 1
-                radius: Theme.rounding.large
-                color: Theme.surfaceContainerLow
+                radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+                color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerLow
                 readonly property int peak: page.bars.reduce((max, bin) => Math.max(max, bin.plays), 1)
                 ColumnLayout {
                     anchors.fill: parent
@@ -191,7 +217,7 @@ PagedList {
                     AppText {
                         text: Api.t("plays")
                         color: Theme.primaryText
-                        font.weight: Font.DemiBold
+                        font.weight: Theme.material ? Font.Bold : Font.DemiBold
                     }
                     Row {
                         id: columns
@@ -218,7 +244,7 @@ PagedList {
                                     height: Math.max(Theme.unit / 2, parent.height * bar.modelData.plays / chart.peak)
                                     radius: Math.min(width, height) / 2
                                     color: hover.hovered ? Theme.tertiary : bar.modelData.plays ? Theme.primaryIndicator : Theme.outline
-                                    Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }
+                                    Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial } }
                                 }
                                 HoverHandler { id: hover }
                                 Tooltip { shown: hover.hovered; text: bar.Accessible.name }
@@ -259,7 +285,7 @@ PagedList {
         height: page.table.end
         visible: page.count && !page.table.stacked
         color: page.scrollEdges.headerTone
-        radius: Theme.rounding.normal
+        radius: Theme.material ? Theme.corner(12) : Theme.rounding.normal
         TableHeader {
             width: parent.width
             table: page.table
@@ -274,8 +300,8 @@ PagedList {
         Layout.fillHeight: true
         Layout.preferredWidth: Theme.minimumPageWidth * 0.6
         implicitHeight: list.implicitHeight + Theme.spacing.larger * 2
-        radius: Theme.rounding.large
-        color: Theme.surfaceContainerLow
+        radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+        color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerLow
         ColumnLayout {
             id: list
             anchors.left: parent.left
@@ -287,7 +313,7 @@ PagedList {
                 Layout.fillWidth: true
                 text: ranking.title
                 color: Theme.primaryText
-                font.weight: Font.DemiBold
+                font.weight: Theme.material ? Font.Bold : Font.DemiBold
                 elide: Text.ElideRight
             }
             Repeater {
@@ -295,18 +321,46 @@ PagedList {
                 delegate: RowLayout {
                     id: entry
                     required property var modelData
+                    required property int index
                     objectName: "rank." + modelData.name
                     Layout.fillWidth: true
+                    spacing: Theme.spacing.small
+                    Rectangle {
+                        visible: Theme.material
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
+                        radius: Theme.corner(11)
+                        color: entry.index === 0 ? Theme.primaryContainer : Theme.surfaceContainerHigh
+                        AppText {
+                            anchors.centerIn: parent
+                            text: String(entry.index + 1)
+                            color: entry.index === 0 ? Theme.m3onPrimaryContainer : Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.font.small
+                            font.weight: Font.Bold
+                            font.features: { "tnum": 1 }
+                        }
+                    }
                     AppText {
                         Layout.fillWidth: true
                         text: entry.modelData.name
                         color: Theme.m3onSurface
+                        font.weight: Theme.material && entry.index === 0 ? Font.DemiBold : Font.Normal
                         elide: Text.ElideRight
                     }
-                    AppText {
-                        text: entry.modelData.plays || 0
-                        color: Theme.m3onSurfaceVariant
-                        font.features: { "tnum": 1 }
+                    Rectangle {
+                        color: Theme.material ? (entry.index === 0 ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
+                        radius: Theme.material ? Theme.corner(height / 2) : 0
+                        implicitWidth: playsLabel.implicitWidth + (Theme.material ? 14 : 0)
+                        implicitHeight: playsLabel.implicitHeight + (Theme.material ? 4 : 0)
+                        AppText {
+                            id: playsLabel
+                            anchors.centerIn: parent
+                            text: entry.modelData.plays || 0
+                            color: Theme.material && entry.index === 0 ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.material ? Theme.font.smaller : Theme.font.normal
+                            font.weight: Theme.material ? Font.DemiBold : Font.Normal
+                            font.features: { "tnum": 1 }
+                        }
                     }
                 }
             }

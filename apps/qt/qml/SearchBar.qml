@@ -15,9 +15,16 @@ Rectangle {
     implicitWidth: 320
     radius: Theme.material ? height / 2 : Theme.rounding.small
     color: Theme.material ? (input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerLow
-    border.width: Theme.material ? 0 : 1
+    border.width: Theme.material ? (input.activeFocus ? 2 : 0) : 1
     border.color: input.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
     Behavior on color {
+        ColorAnimation {
+            duration: Theme.anim.effects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.effects
+        }
+    }
+    Behavior on border.color {
         ColorAnimation {
             duration: Theme.anim.effects
             easing.type: Easing.BezierSpline
@@ -43,14 +50,14 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 14
-        anchors.rightMargin: 6
-        spacing: 10
+        anchors.leftMargin: Theme.material ? 16 : 14
+        anchors.rightMargin: Theme.material ? 8 : 6
+        spacing: Theme.material ? 12 : 10
 
         Icon {
             name: "search"
             size: 20
-            color: Theme.m3onSurfaceVariant
+            color: Theme.material && input.activeFocus ? Theme.primaryIndicator : Theme.m3onSurfaceVariant
         }
         TextField {
             id: input
@@ -76,7 +83,7 @@ Rectangle {
             tip: Api.t("clear")
             visible: input.text.length > 0
             icon: "close"
-            size: Math.max(20, field.height - 8)
+            size: Math.max(20, field.height - (Theme.material ? 12 : 8))
             onClicked: input.text = ""
         }
     }

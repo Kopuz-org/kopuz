@@ -55,7 +55,7 @@ Dialog {
         TextButton {
             visible: !!prompt.spec.folder
             icon: "folder"
-            kind: "text"
+            kind: Theme.material ? "tonal" : "text"
             text: Api.t("add_folder")
             onClicked: Nav.folderRequested(path => {
                 const load = prompt.spec.folder

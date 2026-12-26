@@ -3,7 +3,7 @@ import QtQuick
 Rectangle {
     property Item view: null
     z: 3
-    radius: Theme.rounding.small
+    radius: Theme.material ? Theme.corner(12) : Theme.rounding.small
     color: "transparent"
     border.width: 2
     border.color: Theme.primaryIndicator

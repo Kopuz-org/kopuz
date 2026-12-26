@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic as Controls
 
-// The button that opens it also closes it, so a press there must not close it first.
 Controls.Popup {
     id: popup
     property real wanted
@@ -17,7 +16,49 @@ Controls.Popup {
     height: Math.min(implicitHeight, Math.max(0, ((area?.height || 0) - 2 * margins) / Desktop.uiScale))
     scale: Desktop.uiScale
     transformOrigin: Controls.Popup.TopLeft
-    background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
+
+    enter: Transition {
+        NumberAnimation {
+            property: "scale"
+            from: (Theme.material ? 0.94 : 0.97) * Desktop.uiScale
+            to: Desktop.uiScale
+            duration: Theme.anim.fastSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastSpatial
+        }
+        NumberAnimation {
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.anim.fastEffects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastEffects
+        }
+    }
+    exit: Transition {
+        NumberAnimation {
+            property: "scale"
+            to: 0.97 * Desktop.uiScale
+            duration: Theme.anim.fastSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.standardAccel
+        }
+        NumberAnimation {
+            property: "opacity"
+            to: 0
+            duration: Theme.anim.fastEffects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastEffects
+        }
+    }
+
+    background: Rectangle {
+        radius: Theme.material ? Theme.corner(16) : Theme.rounding.large
+        color: Theme.surfaceContainerHigh
+        border.width: 1
+        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
+    }
+
     function show(anchor) {
         parent = anchor
         above = anchor.mapToItem(area, 0, 0).y > area.height / 2

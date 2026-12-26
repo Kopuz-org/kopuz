@@ -119,6 +119,7 @@ Item {
         Icon {
             visible: button.icon.length > 0
             name: button.icon
+            filled: !button.toggle || button.checked
             size: 18
             color: button.content
         }

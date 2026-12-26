@@ -13,13 +13,11 @@ Popup {
     function reveal(item) {
         const y = item.mapToItem(scroller.contentItem, 0, 0).y
         const top = y - Theme.spacing.small
-        // The top wins when the item is taller than the view.
         scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, top,
             Math.max(y + item.height + Theme.spacing.small - scroller.height, scroller.contentY)))
     }
 
     parent: Overlay.overlay
-    // anchors.centerIn keeps the scale from when the popup opened.
     x: Math.round(((parent?.width || 0) - width) / 2)
     y: Math.round(((parent?.height || 0) - height) / 2)
     scale: Desktop.uiScale
@@ -43,23 +41,25 @@ Popup {
     }
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: (Theme.material ? 0.94 : 0.97) * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
+        NumberAnimation { property: "scale"; from: (Theme.material ? 0.92 : 0.97) * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
     exit: Transition {
-        NumberAnimation { property: "scale"; to: (Theme.material ? 0.96 : 0.98) * Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "scale"; to: (Theme.material ? 0.95 : 0.98) * Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
     background: Rectangle {
         radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
+        border.width: Theme.material ? 1 : 0
+        border.color: Theme.alpha(Theme.outlineVariant, 0.3)
     }
 
     contentItem: ColumnLayout {
         LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
-        spacing: 16
+        spacing: Theme.material ? 20 : 16
 
         Icon {
             Layout.alignment: Qt.AlignHCenter
@@ -79,8 +79,8 @@ Popup {
                 Layout.fillWidth: true
                 text: dialog.title
                 color: Theme.m3onSurface
-                font.pixelSize: Theme.font.title
-                font.weight: Font.DemiBold
+                font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
+                font.weight: Theme.material ? Font.Medium : Font.DemiBold
                 horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
                 wrapMode: Text.Wrap
             }
@@ -92,7 +92,6 @@ Popup {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: body.implicitHeight
-            // Run the scrollbar through the dialog's padding, clear of the controls.
             readonly property real gutter: Theme.spacing.larger
             Layout.rightMargin: -gutter
             contentHeight: body.implicitHeight
@@ -109,7 +108,6 @@ Popup {
             id: buttons
             Layout.alignment: Qt.AlignRight
             Layout.maximumWidth: parent.width
-            // Flow keeps its first implicit width, and would wrap an action shown later.
             Layout.preferredWidth: Array.from(children).filter(item => item.visible)
                 .reduce((sum, item) => sum + item.implicitWidth + spacing, -spacing)
             spacing: 8

@@ -4,6 +4,7 @@ import QtQuick
 Item {
     id: menuButton
     property string text
+    property bool expanded: false
     signal clicked()
 
     implicitWidth: Math.min(280, Math.max(140, loader.item?.implicitWidth ?? 0))
@@ -50,10 +51,10 @@ Item {
         Rectangle {
             id: surface
             implicitHeight: Math.max(Theme.toolbarButton, Theme.font.normal + 18)
-            implicitWidth: textLabel.implicitWidth + 48
-            radius: area.pressed ? Theme.corner(8) : Theme.rounding.normal
-            color: area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-            border.width: 1
+            implicitWidth: textLabel.implicitWidth + 52
+            radius: area.pressed ? Theme.corner(10) : menuButton.expanded ? Theme.corner(12) : Theme.corner(height / 2)
+            color: menuButton.expanded ? Theme.secondaryContainer : area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
+            border.width: menuButton.expanded ? 0 : 1
             border.color: area.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
             Behavior on color {
                 ColorAnimation {
@@ -80,6 +81,7 @@ Item {
                 id: area
                 radius: surface.radius
                 disabled: !menuButton.enabled
+                color: menuButton.expanded ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 label: menuButton.text
                 role: Accessible.ComboBox
                 onActivated: menuButton.clicked()
@@ -88,14 +90,25 @@ Item {
                 id: textLabel
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
-                anchors.leftMargin: 14
-                width: Math.max(0, parent.width - 46)
+                anchors.leftMargin: 16
+                width: Math.max(0, parent.width - 48)
                 text: menuButton.text
                 elide: Text.ElideRight
                 font.weight: Font.Medium
-                color: Theme.m3onSurface
+                color: menuButton.expanded ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             }
-            Arrow {}
+            Arrow {
+                anchors.rightMargin: 12
+                color: menuButton.expanded ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+                rotation: menuButton.expanded ? 180 : area.pressed ? 20 : 0
+                Behavior on rotation {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+            }
         }
     }
     component Arrow: Icon {

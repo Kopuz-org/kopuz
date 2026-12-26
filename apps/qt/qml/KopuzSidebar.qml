@@ -178,6 +178,7 @@ Rectangle {
             Icon {
                 visible: row.icon.length > 0
                 name: row.icon
+                filled: !Theme.material || row.selected
                 size: Theme.navIcon
                 color: row.selected ? (Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             }

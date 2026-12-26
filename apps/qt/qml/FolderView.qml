@@ -125,26 +125,36 @@ ScrollPage {
                     Nav.menu([{ label: Api.t("qt_files"), icon: "open_new", action: () => Qt.openUrlExternally(Api.fileUrl(folder.modelData)) }], folder, x, y)
                 }
                 Layout.fillWidth: true
-                implicitHeight: 56
-                radius: area.pressed ? Theme.rounding.normal : Theme.rounding.large
-                color: Theme.surfaceContainerHigh
+                implicitHeight: Theme.material ? 64 : 56
+                radius: Theme.material ? (area.pressed ? Theme.corner(12) : Theme.corner(20))
+                    : (area.pressed ? Theme.rounding.normal : Theme.rounding.large)
+                color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerHigh
+                scale: !Theme.material || !Theme.spatial ? 1 : area.pressed ? 0.98 : 1
                 Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
+                Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
                     spacing: 12
-                    Icon {
-                        name: "folder"
-                        size: 22
-                        color: Theme.primaryIndicator
+                    Rectangle {
+                        Layout.preferredWidth: Theme.material ? 40 : 22
+                        Layout.preferredHeight: Theme.material ? 40 : 22
+                        radius: Theme.material ? Theme.corner(12) : 0
+                        color: Theme.material ? Theme.secondaryContainer : "transparent"
+                        Icon {
+                            anchors.centerIn: parent
+                            name: "folder"
+                            size: 22
+                            color: Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
+                        }
                     }
                     AppText {
                         Layout.fillWidth: true
                         text: page.name(folder.modelData)
                         color: Theme.m3onSurface
                         font.pixelSize: Theme.font.larger
-                        font.weight: Font.Medium
+                        font.weight: Theme.material ? Font.DemiBold : Font.Medium
                         elide: Text.ElideMiddle
                     }
                 }
@@ -179,18 +189,26 @@ ScrollPage {
             text: Api.t("showcase_song_count", {count:page.tracks.length})
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
+            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
         }
-        TextButton {
-            text: Api.t("play")
-            icon: "play"
-            onClicked: Store.playTracks(page.tracks, 0)
-        }
-        TextButton {
-            text: Api.t("shuffle")
-            icon: "shuffle"
-            kind: "tonal"
-            onClicked: Store.playTracks(page.tracks, null, true)
+        Row {
+            spacing: Theme.material ? 2 : 8
+            TextButton {
+                text: Api.t("play")
+                icon: "play"
+                kind: "filled"
+                connected: Theme.material
+                first: true
+                onClicked: Store.playTracks(page.tracks, 0)
+            }
+            TextButton {
+                text: Api.t("shuffle")
+                icon: "shuffle"
+                kind: "tonal"
+                connected: Theme.material
+                last: true
+                onClicked: Store.playTracks(page.tracks, null, true)
+            }
         }
     }
 

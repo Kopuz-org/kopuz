@@ -29,7 +29,8 @@ Dialog {
     actions: [
         TextButton {
             visible: !!form.service
-            kind: "text"
+            kind: Theme.material ? "tonal" : "text"
+            icon: Theme.material ? "back" : ""
             text: Api.t("go_back")
             disabled: form.busy
             onClicked: { form.offered = null; form.reset() }

@@ -46,67 +46,112 @@ AnchoredPopup {
             ColumnLayout {
                 id: rows
                 width: parent.width
-                spacing: Theme.spacing.larger
+                spacing: Theme.material ? 2 : Theme.spacing.larger
                 Repeater {
                     model: tray.visible ? tray.entries.length : 0
-                    delegate: ColumnLayout {
+                    delegate: Rectangle {
                         id: job
                         required property int index
                         readonly property var modelData: tray.entries[index] || {}
                         readonly property bool finished: !!modelData.expires
                         readonly property bool stopping: Store.stopping.has(modelData.id)
+                        readonly property bool isFirst: index === 0
+                        readonly property bool isLast: index === tray.entries.length - 1
                         Layout.fillWidth: true
-                        spacing: Theme.unit
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.spacing.small
-                            Icon {
-                                visible: job.finished
-                                name: job.modelData.ok ? "check" : "error"
-                                size: Theme.font.normal
-                                color: job.modelData.ok ? Theme.primaryIndicator : Theme.error
+                        implicitHeight: jobBody.implicitHeight + (Theme.material ? 24 : 0)
+                        readonly property real outer: Theme.corner(16)
+                        readonly property real inner: Theme.corner(4)
+                        topLeftRadius: Theme.material ? (isFirst ? outer : inner) : 0
+                        topRightRadius: topLeftRadius
+                        bottomLeftRadius: Theme.material ? (isLast ? outer : inner) : 0
+                        bottomRightRadius: bottomLeftRadius
+                        color: Theme.material ? Theme.surfaceContainer : "transparent"
+
+                        ColumnLayout {
+                            id: jobBody
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Theme.material ? 14 : 0
+                            anchors.rightMargin: Theme.material ? 14 : 0
+                            spacing: Theme.unit
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing.small
+                                Rectangle {
+                                    visible: job.finished
+                                    implicitWidth: Theme.material ? 24 : Theme.font.normal
+                                    implicitHeight: implicitWidth
+                                    radius: width / 2
+                                    color: Theme.material ? (job.modelData.ok ? Theme.secondaryContainer : Theme.errorContainer) : "transparent"
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        name: job.modelData.ok ? "check" : "error"
+                                        size: Theme.font.normal
+                                        color: job.modelData.ok
+                                            ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryIndicator)
+                                            : (Theme.material ? Theme.m3onErrorContainer : Theme.error)
+                                    }
+                                }
+                                AppText {
+                                    Layout.fillWidth: true
+                                    color: Theme.m3onSurface
+                                    font.weight: Font.DemiBold
+                                    text: Store.jobName(job.modelData.kind)
+                                    elide: Text.ElideRight
+                                }
+                                Rectangle {
+                                    visible: !!job.modelData.automatic
+                                    implicitWidth: schedText.implicitWidth + (Theme.material ? 12 : 0)
+                                    implicitHeight: Theme.material ? Math.max(20, schedText.implicitHeight + 4) : schedText.implicitHeight
+                                    radius: Theme.material ? height / 2 : 0
+                                    color: Theme.material ? Theme.surfaceContainerHighest : "transparent"
+                                    AppText {
+                                        id: schedText
+                                        anchors.centerIn: parent
+                                        color: Theme.m3onSurfaceVariant
+                                        font.pixelSize: Theme.font.small
+                                        text: Api.t("job_scheduled")
+                                    }
+                                }
+                                TextButton {
+                                    visible: !job.finished
+                                    disabled: job.stopping
+                                    kind: Theme.material ? "tonal" : "text"
+                                    height_: Theme.material ? 30 : 36
+                                    textColor: Theme.error
+                                    text: Api.t(job.stopping ? "stopping" : "stop")
+                                    onClicked: Store.stopJob(job.modelData.id)
+                                }
                             }
                             AppText {
                                 Layout.fillWidth: true
-                                color: Theme.m3onSurface
-                                font.weight: Font.DemiBold
-                                text: Store.jobName(job.modelData.kind)
-                                elide: Text.ElideRight
-                            }
-                            AppText {
-                                visible: !!job.modelData.automatic
+                                visible: !!text
+                                text: job.finished ? job.modelData.outcome : [job.modelData.message || job.modelData.phase,
+                                    job.modelData.total ? (job.modelData.current || 0) + " / " + job.modelData.total : ""].filter(Boolean).join(" · ")
                                 color: Theme.m3onSurfaceVariant
-                                font.pixelSize: Theme.font.small
-                                text: Api.t("job_scheduled")
+                                wrapMode: Text.Wrap
                             }
-                            TextButton {
+                            LinearProgress {
                                 visible: !job.finished
-                                disabled: job.stopping
-                                kind: "text"
-                                textColor: Theme.error
-                                text: Api.t(job.stopping ? "stopping" : "stop")
-                                onClicked: Store.stopJob(job.modelData.id)
+                                Layout.fillWidth: true
+                                value: job.modelData.total ? (job.modelData.current || 0) / job.modelData.total : -1
                             }
-                        }
-                        AppText {
-                            Layout.fillWidth: true
-                            visible: !!text
-                            text: job.finished ? job.modelData.outcome : [job.modelData.message || job.modelData.phase,
-                                job.modelData.total ? (job.modelData.current || 0) + " / " + job.modelData.total : ""].filter(Boolean).join(" · ")
-                            color: Theme.m3onSurfaceVariant
-                            wrapMode: Text.Wrap
-                        }
-                        LinearProgress {
-                            visible: !job.finished
-                            Layout.fillWidth: true
-                            value: job.modelData.total ? (job.modelData.current || 0) / job.modelData.total : -1
                         }
                     }
                 }
             }
         }
+        TextButton {
+            visible: Theme.material && !tray.scanning && !!Store.capabilities.scanFolders
+            Layout.alignment: Qt.AlignRight
+            kind: "tonal"
+            text: Api.t("rescan_library")
+            icon: "refresh"
+            onClicked: Store.startJob("JOB_KIND_SCAN")
+        }
         Chip {
-            visible: !tray.scanning && !!Store.capabilities.scanFolders
+            visible: !Theme.material && !tray.scanning && !!Store.capabilities.scanFolders
             Layout.alignment: Qt.AlignRight
             text: Api.t("rescan_library")
             icon: "refresh"

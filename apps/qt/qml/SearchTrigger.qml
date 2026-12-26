@@ -7,13 +7,14 @@ Item {
     readonly property string binding: Commands.get("app.palette")?.keys[0] || ""
     property bool topStrip: false
     readonly property bool compact: width < (topStrip ? 180 : Theme.font.normal * 8)
-    implicitHeight: Theme.font.larger + (Theme.material ? Theme.spacing.extraLarge : Theme.spacing.larger)
+    implicitHeight: Theme.material ? Math.max(44, Theme.font.larger + Theme.spacing.extraLarge) : Theme.font.larger + Theme.spacing.larger
     implicitWidth: Theme.font.normal * 30
     Layout.minimumWidth: implicitHeight
 
     IconButton {
         anchors.centerIn: parent
         visible: trigger.compact
+        kind: Theme.material ? "tonal" : "standard"
         icon: "search"
         size: Math.min(trigger.width > 0 ? trigger.width : trigger.implicitHeight, trigger.height > 0 ? trigger.height : trigger.implicitHeight)
         tip: Commands.tip("app.palette", trigger.label)
@@ -23,14 +24,30 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: !trigger.compact
-        radius: Theme.material ? height / 2 : Theme.rounding.small
-        color: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
+        radius: Theme.material ? (area.pressed ? Theme.corner(14) : height / 2) : Theme.rounding.small
+        color: Theme.material ? (area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerLow
         border.width: Theme.material ? 0 : 1
         border.color: Theme.outlineVariant
+
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color {
+            ColorAnimation {
+                duration: Theme.anim.effects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.effects
+            }
+        }
+
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: Theme.spacing.normal
-            anchors.rightMargin: Theme.spacing.smaller
+            anchors.leftMargin: Theme.material ? 16 : Theme.spacing.normal
+            anchors.rightMargin: Theme.material ? 12 : Theme.spacing.smaller
             spacing: Theme.spacing.small
             Icon { name: "search"; size: Theme.font.larger; color: Theme.m3onSurfaceVariant }
             AppText {
@@ -43,18 +60,20 @@ Item {
                 visible: trigger.width > Theme.font.normal * 14 && !!trigger.binding
                 implicitWidth: key.implicitWidth + Theme.spacing.normal
                 implicitHeight: key.implicitHeight + Theme.spacing.small
-                color: Theme.surfaceContainerHighest
-                radius: Theme.rounding.small
+                color: Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHighest
+                radius: Theme.material ? height / 2 : Theme.rounding.small
                 AppText {
-                    color: Theme.m3onSurface
+                    color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     id: key
                     anchors.centerIn: parent
                     text: Commands.keyLabel(trigger.binding)
                     font.pixelSize: Theme.font.smaller
+                    font.weight: Theme.material ? Font.Medium : Font.Normal
                 }
             }
         }
         StateLayer {
+            id: area
             objectName: "quickSearch"
             label: trigger.label
             radius: parent.radius

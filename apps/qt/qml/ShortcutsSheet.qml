@@ -117,7 +117,7 @@ Dialog {
 
     ColumnLayout {
         Layout.fillWidth: true
-        spacing: Theme.unit / 2
+        spacing: Theme.material ? 2 : Theme.unit / 2
         Repeater {
             id: rows
             model: sheet.commands
@@ -129,30 +129,63 @@ Dialog {
                 readonly property bool active: sheet.recording === modelData.id
                 readonly property bool changed: !modelData.fixed && UiPrefs.values.shortcuts[modelData.id] !== undefined
                 readonly property bool selected: sheet.cursor === index
+                readonly property bool firstInGroup: !index || modelData.group !== sheet.commands[index - 1]?.group
+                readonly property bool lastInGroup: index === sheet.commands.length - 1 || modelData.group !== sheet.commands[index + 1]?.group
                 readonly property var keys: Commands.get(modelData.id).keys.filter(key =>
                     !key.startsWith("Media") && key !== "Back" && key !== "Forward")
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
                 AppText {
-                    visible: !line.index || line.modelData.group !== sheet.commands[line.index - 1]?.group
+                    visible: line.firstInGroup
                     text: line.modelData.group
                     color: Theme.primaryText
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.material ? Font.Bold : Font.DemiBold
                     Layout.topMargin: Theme.spacing.normal
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.spacing.small
                     Rectangle {
+                        id: rowBg
                         Layout.fillWidth: true
                         implicitHeight: Math.max(Theme.toolbarButton, content.implicitHeight + Theme.spacing.small)
-                        radius: Theme.rounding.small
-                        color: line.active ? Theme.secondaryContainer : "transparent"
+                        readonly property real outer: Theme.corner(16)
+                        readonly property real inner: Theme.corner(4)
+                        readonly property real activeRadius: Theme.corner(20)
+                        readonly property real pressedRadius: Theme.corner(10)
+                        radius: !Theme.material ? Theme.rounding.small : line.active ? activeRadius : inner
+                        topLeftRadius: !Theme.material ? radius : target.pressed ? pressedRadius : line.active ? activeRadius : line.firstInGroup ? outer : inner
+                        topRightRadius: topLeftRadius
+                        bottomLeftRadius: !Theme.material ? radius : target.pressed ? pressedRadius : line.active ? activeRadius : line.lastInGroup ? outer : inner
+                        bottomRightRadius: bottomLeftRadius
+                        color: line.active ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainer : "transparent"
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: Theme.anim.effects
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.curve.effects
+                            }
+                        }
+                        Behavior on topLeftRadius {
+                            NumberAnimation {
+                                duration: Theme.anim.fastSpatial
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.curve.fastSpatial
+                            }
+                        }
+                        Behavior on bottomLeftRadius {
+                            NumberAnimation {
+                                duration: Theme.anim.fastSpatial
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: Theme.curve.fastSpatial
+                            }
+                        }
                         StateLayer {
                             id: target
                             objectName: "command." + line.modelData.id
                             focusable: line.selected || activeFocus
                             disabled: UiPrefs.locked("shortcuts") || !!line.modelData.fixed
+                            color: line.active ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                             label: line.modelData.label + " " + line.keys.map(Commands.keyLabel).join(" ")
                             onActivated: sheet.record(line.index)
                             Keys.onDownPressed: sheet.focusRow(line.index + 1)
@@ -162,8 +195,8 @@ Dialog {
                         RowLayout {
                             id: content
                             anchors.fill: parent
-                            anchors.leftMargin: Theme.spacing.normal
-                            anchors.rightMargin: Theme.spacing.normal
+                            anchors.leftMargin: Theme.material ? Theme.spacing.large : Theme.spacing.normal
+                            anchors.rightMargin: Theme.material ? Theme.spacing.large : Theme.spacing.normal
                             spacing: Theme.spacing.small
                             AppText {
                                 Layout.fillWidth: true
@@ -179,18 +212,29 @@ Dialog {
                                 radius: width / 2
                                 color: Theme.primaryIndicator
                             }
-                            AppText {
-                                text: line.active ? Api.t("shortcuts_recording")
-                                    : line.keys.length ? line.keys.map(Commands.keyLabel).join("   ") : Api.t("shortcuts_unbound")
-                                color: line.active ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
-                                font.pixelSize: Theme.font.small
+                            Rectangle {
+                                color: Theme.material ? (line.active ? Theme.primary : Theme.surfaceContainerHighest) : "transparent"
+                                radius: Theme.material ? Theme.corner(8) : 0
+                                implicitWidth: keyText.implicitWidth + (Theme.material ? 14 : 0)
+                                implicitHeight: keyText.implicitHeight + (Theme.material ? 6 : 0)
+                                AppText {
+                                    id: keyText
+                                    anchors.centerIn: parent
+                                    text: line.active ? Api.t("shortcuts_recording")
+                                        : line.keys.length ? line.keys.map(Commands.keyLabel).join("   ") : Api.t("shortcuts_unbound")
+                                    color: Theme.material
+                                        ? (line.active ? Theme.m3onPrimary : Theme.m3onSurfaceVariant)
+                                        : (line.active ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant)
+                                    font.pixelSize: Theme.font.small
+                                    font.weight: Theme.material ? Font.Medium : Font.Normal
+                                }
                             }
                         }
                     }
                     TextButton {
                         objectName: "clear." + line.modelData.id
                         visible: !UiPrefs.locked("shortcuts") && line.selected && !line.modelData.fixed && line.keys.length > 0
-                        kind: "text"
+                        kind: Theme.material ? "tonal" : "text"
                         text: Api.t("clear")
                         onClicked: sheet.clearBinding()
                     }
@@ -198,6 +242,7 @@ Dialog {
                         objectName: "reset." + line.modelData.id
                         visible: line.changed && !UiPrefs.locked("shortcuts")
                         icon: "refresh"
+                        kind: Theme.material ? "tonal" : "standard"
                         size: Theme.toolbarButton
                         tip: Api.t("theme_reset")
                         onClicked: {
@@ -236,43 +281,62 @@ Dialog {
         }
     }
 
-    ColumnLayout {
+    Rectangle {
         visible: !Nav.shortcutQuery
         Layout.fillWidth: true
-        Layout.alignment: Qt.AlignTop
-        spacing: 4
-        AppText {
-            text: Api.t("qt_lists")
-            color: Theme.primaryText
-            font.pixelSize: Theme.font.normal
-            font.weight: Font.DemiBold
-            Layout.bottomMargin: 4
-        }
-        Repeater {
-            model: [
-                { label: Api.t("qt_focus"), keys: "Enter" },
-                { label: Api.t("play_next"), keys: "Shift+Enter" },
-                { label: Api.t("add_to_queue"), keys: "Ctrl+Enter" },
-                { label: Api.t("qt_menu"), keys: "Menu" },
-                { label: Api.t("qt_range"), keys: "Shift+Click" },
-                { label: Api.t("qt_extend"), keys: "Ctrl+Click" },
-                { label: Api.t("select_all"), keys: "Ctrl+A" },
-                { label: Api.t("deselect_all_tracks"), keys: "Escape" }
-            ]
-            delegate: RowLayout {
-                required property var modelData
-                Layout.fillWidth: true
-                AppText {
+        Layout.topMargin: Theme.material ? Theme.spacing.small : 0
+        implicitHeight: listShortcuts.implicitHeight + (Theme.material ? Theme.spacing.large * 2 : 0)
+        radius: Theme.material ? Theme.corner(20) : 0
+        color: Theme.material ? Theme.surfaceContainer : "transparent"
+        ColumnLayout {
+            id: listShortcuts
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.material ? Theme.spacing.large : 0
+            anchors.rightMargin: Theme.material ? Theme.spacing.large : 0
+            spacing: Theme.material ? 6 : 4
+            AppText {
+                text: Api.t("qt_lists")
+                color: Theme.primaryText
+                font.pixelSize: Theme.font.normal
+                font.weight: Theme.material ? Font.Bold : Font.DemiBold
+                Layout.bottomMargin: 4
+            }
+            Repeater {
+                model: [
+                    { label: Api.t("qt_focus"), keys: "Enter" },
+                    { label: Api.t("play_next"), keys: "Shift+Enter" },
+                    { label: Api.t("add_to_queue"), keys: "Ctrl+Enter" },
+                    { label: Api.t("qt_menu"), keys: "Menu" },
+                    { label: Api.t("qt_range"), keys: "Shift+Click" },
+                    { label: Api.t("qt_extend"), keys: "Ctrl+Click" },
+                    { label: Api.t("select_all"), keys: "Ctrl+A" },
+                    { label: Api.t("deselect_all_tracks"), keys: "Escape" }
+                ]
+                delegate: RowLayout {
+                    required property var modelData
                     Layout.fillWidth: true
-                    Layout.leftMargin: 8
-                    text: modelData.label
-                    color: Theme.m3onSurface
-                    font.pixelSize: Theme.font.normal
-                }
-                AppText {
-                    text: Commands.keyLabel(modelData.keys)
-                    color: Theme.m3onSurfaceVariant
-                    font.pixelSize: Theme.font.small
+                    AppText {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Theme.material ? 0 : 8
+                        text: modelData.label
+                        color: Theme.m3onSurface
+                        font.pixelSize: Theme.font.normal
+                    }
+                    Rectangle {
+                        color: Theme.material ? Theme.surfaceContainerHighest : "transparent"
+                        radius: Theme.material ? Theme.corner(8) : 0
+                        implicitWidth: listKeyText.implicitWidth + (Theme.material ? 12 : 0)
+                        implicitHeight: listKeyText.implicitHeight + (Theme.material ? 4 : 0)
+                        AppText {
+                            id: listKeyText
+                            anchors.centerIn: parent
+                            text: Commands.keyLabel(modelData.keys)
+                            color: Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.font.small
+                        }
+                    }
                 }
             }
         }
@@ -280,7 +344,7 @@ Dialog {
 
     actions: [
         TextButton {
-            kind: "text"
+            kind: Theme.material ? "tonal" : "text"
             text: Api.t("qt_reset")
             visible: !UiPrefs.locked("shortcuts") && Object.keys(UiPrefs.values.shortcuts).length > 0
             onClicked: Commands.reset("")

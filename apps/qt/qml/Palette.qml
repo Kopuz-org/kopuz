@@ -91,18 +91,18 @@ Popup {
     Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
 
     enter: Transition {
-        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
-        NumberAnimation { property: "scale"; from: 0.96 * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
+        NumberAnimation { property: "scale"; from: (Theme.material ? 0.94 : 0.96) * Desktop.uiScale; to: Desktop.uiScale; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
     }
     exit: Transition {
-        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
     background: Rectangle {
-        radius: Theme.rounding.large
+        radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
         border.width: 1
-        border.color: Theme.alpha(Theme.outlineVariant, 0.6)
+        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
     }
 
     readonly property var places: [
@@ -199,7 +199,6 @@ Popup {
             return out
         }
         const all = !mode
-        // Qt's sort is not stable, so ties fall back to the declared order.
         const commands = Commands.list.filter(command => command.palette !== false && Commands.applies(command))
             .map((command, at) => ({ command, at, group: Commands.groupIndex(command) }))
             .sort((a, b) => a.group - b.group || a.at - b.at).map(item => item.command)
@@ -422,13 +421,14 @@ Popup {
         ScrollHeader {
             edges: indicator.edges
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
+            Layout.preferredHeight: Theme.material ? 60 : 56
             horizontalPadding: Theme.spacing.large
             spacing: 12
 
-            Icon { name: "search"; size: 22; color: Theme.m3onSurfaceVariant }
+            Icon { name: "search"; size: 22; color: Theme.material ? Theme.primaryIndicator : Theme.m3onSurfaceVariant }
             Chip {
                 visible: !!box.mode || !!box.targetRow
+                selected: Theme.material
                 Layout.maximumWidth: box.width / 3
                 text: box.targetRow ? box.targetRow.label : box.mode ? Api.t("palette_mode_" + box.mode) : ""
                 icon: "close"
@@ -505,7 +505,7 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             visible: !Desktop.touchNavigation
-            Layout.preferredHeight: 36
+            Layout.preferredHeight: Theme.material ? 40 : 36
             Layout.leftMargin: 18
             Layout.rightMargin: 18
             spacing: 18
@@ -516,7 +516,20 @@ Popup {
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 6
-                    AppText { text: modelData.keys; color: Theme.m3onSurface; font.pixelSize: Theme.font.small; font.weight: Font.DemiBold }
+                    Rectangle {
+                        implicitWidth: keyLabel.implicitWidth + (Theme.material ? 12 : 0)
+                        implicitHeight: Theme.material ? Math.max(20, keyLabel.implicitHeight + 4) : keyLabel.implicitHeight
+                        radius: Theme.material ? height / 2 : 0
+                        color: Theme.material ? Theme.surfaceContainerHighest : "transparent"
+                        AppText {
+                            id: keyLabel
+                            anchors.centerIn: parent
+                            text: modelData.keys
+                            color: Theme.m3onSurface
+                            font.pixelSize: Theme.font.small
+                            font.weight: Font.DemiBold
+                        }
+                    }
                     AppText { text: modelData.label; color: Theme.m3onSurfaceVariant; font.pixelSize: Theme.font.small }
                 }
             }
@@ -561,13 +574,31 @@ Popup {
             readonly property bool selected: box.rows.indexOf(box.picks[box.current]) === rowIndex
             Rectangle {
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                radius: Theme.rounding.small
+                anchors.leftMargin: Theme.material ? 10 : 8
+                anchors.rightMargin: Theme.material ? 10 : 8
+                radius: Theme.material
+                    ? (rowArea.pressed ? Theme.corner(10) : item.selected ? Theme.corner(16) : Theme.corner(12))
+                    : Theme.rounding.small
                 color: item.selected ? Theme.secondaryContainer : "transparent"
+                Behavior on radius {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
                 StateLayer {
+                    id: rowArea
                     focusable: false
                     label: row.label || ""
+                    color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     Accessible.onPressAction: box.activate(row)
                     radius: parent.radius
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -581,7 +612,6 @@ Popup {
                     }
                     onPositionChanged: {
                         box.heldKey = row.key
-                        // The view hands out a copy of the row, which indexOf never finds.
                         box.current = box.picks.indexOf(box.rows[rowIndex])
                     }
                 }
@@ -599,7 +629,7 @@ Popup {
                         anchors.fill: parent
                         visible: !!row.art
                         artwork: row.art || null
-                        radius: 6
+                        radius: Theme.material ? Theme.corner(8) : 6
                     }
                     ServiceIcon {
                         anchors.centerIn: parent
@@ -615,28 +645,30 @@ Popup {
                     text: row.label || ""
                     color: row.danger ? Theme.error : item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     font.pixelSize: Theme.font.normal
+                    font.weight: Theme.material && item.selected ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
                 }
                 AppText {
                     Layout.maximumWidth: 220
                     visible: !!row.detail
                     text: row.detail || ""
-                    color: Theme.m3onSurfaceVariant
+                    color: item.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                     font.pixelSize: Theme.font.small
                     elide: Text.ElideRight
                 }
                 Rectangle {
                     visible: !!row.hint
-                    implicitWidth: hintText.implicitWidth + 12
+                    implicitWidth: hintText.implicitWidth + (Theme.material ? 14 : 12)
                     implicitHeight: 22
-                    radius: 6
-                    color: Theme.surfaceContainerHighest
+                    radius: Theme.material ? height / 2 : 6
+                    color: item.selected && Theme.material ? Theme.alpha(Theme.m3onSecondaryContainer, 0.14) : Theme.surfaceContainerHighest
                     AppText {
                         id: hintText
                         anchors.centerIn: parent
                         text: row.hint || ""
-                        color: Theme.m3onSurfaceVariant
+                        color: item.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.small
+                        font.weight: Theme.material ? Font.Medium : Font.Normal
                     }
                 }
             }

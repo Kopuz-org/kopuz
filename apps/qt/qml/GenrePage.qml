@@ -68,7 +68,7 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         implicitHeight: Math.max(summary.implicitHeight + 2 * summary.anchors.margins,
             Math.min(180, page.height - page.controls - page.topPadding - page.gap - actions.implicitHeight - Theme.spacing.extraLarge))
-        radius: Theme.rounding.extraLarge
+        radius: Theme.material ? Theme.corner(28) : Theme.rounding.extraLarge
         color: GenreColors.of(page.genre)
         readonly property color ink: Theme.readable("white", color)
         ColumnLayout {
@@ -89,7 +89,8 @@ ScrollPage {
                 text: page.genre
                 color: parent.parent.ink
                 font.pixelSize: Theme.font.display
-                font.weight: Font.Bold
+                font.weight: Theme.material ? Font.Black : Font.Bold
+                font.letterSpacing: Theme.material ? -0.5 : 0
                 elide: Text.ElideRight
             }
             AppText {
@@ -105,10 +106,13 @@ ScrollPage {
         id: actions
         objectName: "genreActions"
         Layout.leftMargin: Theme.spacing.extraLarge
-        spacing: 8
+        spacing: Theme.material ? 2 : 8
         TextButton {
             text: Api.t("play")
             icon: "play"
+            kind: "filled"
+            connected: Theme.material
+            first: true
             disabled: page.tracks.length === 0
             onClicked: Store.playTracks(page.tracks, 0, false)
         }
@@ -116,6 +120,8 @@ ScrollPage {
             text: Api.t("shuffle")
             icon: "shuffle"
             kind: "tonal"
+            connected: Theme.material
+            last: true
             disabled: page.tracks.length === 0
             onClicked: Store.playTracks(page.tracks, null, true)
         }

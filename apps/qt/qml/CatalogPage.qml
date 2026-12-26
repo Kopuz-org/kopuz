@@ -161,49 +161,68 @@ Item {
             page.album && page.tracks.length ? Api.t("showcase_song_count", { count:page.tracks.length }) : "",
             page.totalMs ? Api.clock(page.totalMs) : ""]) : ""
 
-        TextButton {
-            visible: page.songs.length > 0 || (page.catalog && !!page.detail?.playbackId)
-            text: Api.t("play")
-            icon: "play"
-            onClicked: page.play()
-        }
-        TextButton {
-            visible: page.songs.length > 0 && !page.detail?.shuffleRadio && !page.catalog
-            text: Api.t("shuffle")
-            icon: "shuffle"
-            kind: "tonal"
-            onClicked: page.play(true)
-        }
-        TextButton {
-            visible: !!(page.detail && page.detail.shuffleRadio)
-            text: Api.t("shuffle")
-            icon: "shuffle"
-            onClicked: Store.play({ playlistRadio: { id: page.detail.shuffleRadio } })
+        Row {
+            readonly property bool hasPlay: page.songs.length > 0 || (page.catalog && !!page.detail?.playbackId)
+            readonly property bool hasShuffle: (page.songs.length > 0 && !page.detail?.shuffleRadio && !page.catalog) || !!(page.detail && page.detail.shuffleRadio)
+            visible: hasPlay || hasShuffle
+            spacing: Theme.material ? 2 : 10
+            TextButton {
+                visible: parent.hasPlay
+                text: Api.t("play")
+                icon: "play"
+                kind: "filled"
+                connected: Theme.material && parent.hasShuffle
+                first: true
+                onClicked: page.play()
+            }
+            TextButton {
+                visible: page.songs.length > 0 && !page.detail?.shuffleRadio && !page.catalog
+                text: Api.t("shuffle")
+                icon: "shuffle"
+                kind: "tonal"
+                connected: Theme.material && parent.hasPlay
+                last: true
+                onClicked: page.play(true)
+            }
+            TextButton {
+                visible: !!(page.detail && page.detail.shuffleRadio)
+                text: Api.t("shuffle")
+                icon: "shuffle"
+                kind: Theme.material && parent.hasPlay ? "tonal" : "filled"
+                connected: Theme.material && parent.hasPlay
+                last: true
+                onClicked: Store.play({ playlistRadio: { id: page.detail.shuffleRadio } })
+            }
         }
         TextButton {
             visible: !!(page.detail && page.detail.mixRadio)
             text: Api.t("qt_mix")
             icon: "radio"
-            kind: "outlined"
+            kind: Theme.material ? "tonal" : "outlined"
             onClicked: Store.play({ playlistRadio: { id: page.detail.mixRadio } })
         }
         TextButton {
             visible: !!Store.capabilities.save && !!page.refs.saveRef && !page.playlist
             text: page.refs.saved ? Api.t("setting_saved") : Api.t("save")
             icon: page.refs.saved ? "check" : "add"
-            kind: "outlined"
+            kind: Theme.material ? "tonal" : "outlined"
+            toggle: Theme.material
+            checked: !!page.refs.saved
             onClicked: Store.saveItem(page.refs.saveRef, !page.refs.saved)
         }
         TextButton {
             visible: !!Store.capabilities.follow && !!page.refs.followRef
             text: page.refs.followed ? Api.t("catalog_following") : Api.t("catalog_follow")
             icon: "person"
-            kind: "outlined"
+            kind: Theme.material ? "tonal" : "outlined"
+            toggle: Theme.material
+            checked: !!page.refs.followed
             onClicked: Store.followArtist(page.refs.followRef, !page.refs.followed)
         }
         IconButton {
             id: options
             icon: "more"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("more_options")
             visible: entries.length > 0
             readonly property var entries: {
@@ -257,8 +276,8 @@ Item {
             visible: page.titleOnly && !!text
             text: page.heading
             color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
+            font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
+            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
             elide: Text.ElideRight
         }
 
@@ -346,7 +365,7 @@ Item {
             text: page.stalled === -1 ? Api.t("discover_more_failed") + " · " + Api.t("update_retry")
                 : Api.t(page.paging === -1 ? "discover_more_loading" : "discover_show_more")
             disabled: page.paging !== -2
-            kind: "text"
+            kind: Theme.material ? "tonal" : "text"
             onClicked: page.more(-1)
         }
 
@@ -357,13 +376,18 @@ Item {
             implicitHeight: about.implicitHeight + Theme.spacing.large * 2
             visible: page.artist && !!page.description
             color: Theme.surfaceContainer
-            radius: Theme.rounding.large
+            radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
             ColumnLayout {
                 id: about
                 anchors.fill: parent
                 anchors.margins: Theme.spacing.large
                 spacing: Theme.spacing.small
-                AppText { text: Api.t("artist_about"); color: Theme.m3onSurface; font.weight: Font.Bold }
+                AppText {
+                    text: Api.t("artist_about")
+                    color: Theme.m3onSurface
+                    font.pixelSize: Theme.material ? Theme.font.title : Theme.font.normal
+                    font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                }
                 AppText { Layout.fillWidth: true; text: page.description; color: Theme.m3onSurfaceVariant; wrapMode: Text.Wrap }
             }
         }
@@ -391,8 +415,8 @@ Item {
                 icon: "person"
                 radius: width / 2
             }
-            AppText { Layout.fillWidth: true; text: page.heading; color: Theme.m3onSurface; elide: Text.ElideRight }
-            IconButton { visible: page.songs.length > 0; icon: "play"; tip: Api.t("play"); onClicked: page.play() }
+            AppText { Layout.fillWidth: true; text: page.heading; color: Theme.m3onSurface; font.weight: Theme.material ? Font.Bold : Font.Normal; elide: Text.ElideRight }
+            IconButton { visible: page.songs.length > 0; icon: "play"; kind: Theme.material ? "filled" : "standard"; tip: Api.t("play"); onClicked: page.play() }
         }
     }
 }

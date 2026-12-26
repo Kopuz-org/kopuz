@@ -118,7 +118,8 @@ ScrollPage {
             text: Api.t("discover")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.display
-            font.weight: Font.Bold
+            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+            font.letterSpacing: Theme.material ? -0.5 : 0
             elide: Text.ElideRight
         }
         SearchTrigger {
@@ -131,6 +132,7 @@ ScrollPage {
             objectName: "discoverRefresh"
             disabled: page.loading || !Store.activeSource
             icon: "refresh"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("refresh_discover")
             onClicked: page.reload(true)
             RotationAnimation on rotation {
@@ -215,7 +217,7 @@ ScrollPage {
             text: Api.t("browse_genres")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
+            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
         }
         AppText {
             Layout.fillWidth: true

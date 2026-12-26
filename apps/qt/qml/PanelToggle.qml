@@ -4,6 +4,7 @@ IconButton {
     readonly property bool available: UiPrefs.panelEnabled && !UiPrefs.values.panelAlwaysVisible
     visible: available
     objectName: visible ? "libraryToggle" : ""
+    kind: Theme.material ? "tonal" : "standard"
     size: Theme.toolbarButton
     icon: "playlist"
     toggle: true

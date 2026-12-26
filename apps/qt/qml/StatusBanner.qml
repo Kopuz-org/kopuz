@@ -45,8 +45,8 @@ Item {
         property bool offered: true
         visible: offered
         width: parent.width
-        implicitHeight: row.implicitHeight + Theme.unit * 2
-        radius: Theme.rounding.normal
+        implicitHeight: row.implicitHeight + (Theme.material ? Theme.spacing.normal : Theme.unit * 2)
+        radius: Theme.material ? Theme.corner(16) : Theme.rounding.normal
         color: danger ? Theme.errorContainer : Theme.secondaryContainer
         Accessible.role: Accessible.AlertMessage
         Accessible.name: message
@@ -54,8 +54,19 @@ Item {
             id: row
             anchors.centerIn: parent
             width: parent.width - Theme.spacing.normal * 2
-            spacing: Theme.spacing.small
-            Icon { name: strip.glyph; size: Theme.font.large; color: strip.ink }
+            spacing: Theme.material ? Theme.spacing.normal : Theme.spacing.small
+            Rectangle {
+                implicitWidth: Theme.material ? 32 : Theme.font.large
+                implicitHeight: implicitWidth
+                radius: width / 2
+                color: Theme.material ? Theme.alpha(strip.ink, 0.12) : "transparent"
+                Icon {
+                    anchors.centerIn: parent
+                    name: strip.glyph
+                    size: Theme.font.large
+                    color: strip.ink
+                }
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.unit
@@ -64,6 +75,7 @@ Item {
                     color: strip.ink
                     text: strip.message
                     font.pixelSize: Theme.font.normal
+                    font.weight: Theme.material ? Font.Medium : Font.Normal
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -73,8 +85,10 @@ Item {
             TextButton {
                 visible: !!strip.action
                 disabled: strip.busy
-                kind: "text"
-                textColor: strip.ink
+                kind: Theme.material ? "filled" : "text"
+                filledColor: strip.danger ? Theme.error : Theme.primary
+                textColor: Theme.material ? (strip.danger ? Theme.m3onError : Theme.m3onPrimary) : strip.ink
+                height_: Theme.material ? 34 : 36
                 text: strip.action
                 onClicked: strip.run()
             }

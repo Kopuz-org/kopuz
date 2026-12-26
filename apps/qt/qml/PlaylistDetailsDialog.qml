@@ -77,10 +77,10 @@ Dialog {
         selectedTextColor: Theme.m3onSurface
         padding: Theme.spacing.normal
         background: Rectangle {
-            radius: Theme.rounding.small
-            color: Theme.surfaceContainerHighest
+            radius: Theme.material ? Theme.corner(12) : Theme.rounding.small
+            color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerHighest
             border.width: description.activeFocus ? 2 : 1
-            border.color: description.activeFocus ? Theme.primaryIndicator : Theme.outline
+            border.color: description.activeFocus ? Theme.primaryIndicator : Theme.material ? Theme.outlineVariant : Theme.outline
         }
     }
 
@@ -96,12 +96,23 @@ Dialog {
         onChosen: value => dialog.privacy = value
     }
 
-    AppText {
+    Rectangle {
         Layout.fillWidth: true
         visible: dialog.error.length > 0
-        text: dialog.error
-        color: Theme.error
-        wrapMode: Text.Wrap
+        implicitHeight: errText.implicitHeight + (Theme.material ? Theme.spacing.normal * 2 : 0)
+        radius: Theme.material ? Theme.corner(16) : 0
+        color: Theme.material ? Theme.errorContainer : "transparent"
+        AppText {
+            id: errText
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.material ? Theme.spacing.normal : 0
+            anchors.rightMargin: Theme.material ? Theme.spacing.normal : 0
+            text: dialog.error
+            color: Theme.material ? Theme.m3onErrorContainer : Theme.error
+            wrapMode: Text.Wrap
+        }
     }
 
     actions: [

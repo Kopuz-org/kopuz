@@ -32,8 +32,8 @@ Item {
         const items = []
         function section(key, title, note, stations) {
             items.push({key, title, note})
-            for (const station of stations)
-                items.push({key:key + "/" + station.id, section:key, station})
+            for (let i = 0; i < stations.length; ++i)
+                items.push({key:key + "/" + stations[i].id, section:key, station:stations[i], first:i === 0, last:i === stations.length - 1})
         }
         const held = stations.filter(item => pinned.has(item.id))
         const shown = held.filter(matches)
@@ -176,15 +176,26 @@ Item {
             edges: edgeBar.edges
             padding: Theme.spacing.normal
             spacing: Theme.spacing.larger
-            Icon { name:"radio"; size:Theme.font.title; color:Theme.primaryText }
+            Rectangle {
+                Layout.preferredWidth: Theme.material ? 44 : Theme.font.title
+                Layout.preferredHeight: Theme.material ? 44 : Theme.font.title
+                radius: Theme.material ? Theme.corner(14) : 0
+                color: Theme.material ? Theme.secondaryContainer : "transparent"
+                Icon {
+                    anchors.centerIn: parent
+                    name: "radio"
+                    size: Theme.font.title
+                    color: Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText
+                }
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.unit
                 AppText {
                     Layout.fillWidth: true
                     text: Api.t("radio")
-                    font.pixelSize: Theme.font.title
-                    font.weight: Font.Bold
+                    font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
+                    font.weight: Theme.material ? Font.ExtraBold : Font.Bold
                     color: Theme.m3onSurface
                     elide: Text.ElideRight
                 }
@@ -211,7 +222,7 @@ Item {
             Layout.fillHeight: true
             clip: true
             model: lines
-            spacing: Theme.spacing.normal
+            spacing: Theme.material ? 0 : Theme.spacing.normal
             leftMargin: Theme.spacing.large
             rightMargin: leftMargin
             bottomMargin: Nav.floatingInset + (contentHeight > height ? Theme.spacing.large : 0)
@@ -252,6 +263,8 @@ Item {
                     StationRow {
                         station: slot.row.station
                         section: slot.row.section
+                        first: !!slot.row.first
+                        last: !!slot.row.last
                         pinned: page.pinned.has(station.id)
                         ring: list.activeFocus && list.currentIndex === slot.index
                         onPlay: stream => page.tune(slot.row,stream)
@@ -260,28 +273,36 @@ Item {
                 }
                 Component {
                     id: heading
-                    GridLayout {
-                        columns: width < Theme.minimumPageWidth ? 1 : 2
-                        rowSpacing: Theme.unit
-                        columnSpacing: Theme.spacing.normal
-                        RowLayout {
-                            Layout.fillWidth: true
-                            AppText {
-                                text: slot.row.title
-                                color: Theme.m3onSurface
-                                font.pixelSize: Theme.font.large
-                                font.weight: Font.DemiBold
+                    Item {
+                        implicitHeight: headingGrid.implicitHeight + (Theme.material ? (slot.index > 0 ? Theme.spacing.larger : Theme.spacing.small) + Theme.spacing.small : 0)
+                        GridLayout {
+                            id: headingGrid
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: Theme.material ? Theme.spacing.small : 0
+                            columns: width < Theme.minimumPageWidth ? 1 : 2
+                            rowSpacing: Theme.unit
+                            columnSpacing: Theme.spacing.normal
+                            RowLayout {
+                                Layout.fillWidth: true
+                                AppText {
+                                    text: slot.row.title
+                                    color: Theme.material ? Theme.primaryText : Theme.m3onSurface
+                                    font.pixelSize: Theme.font.large
+                                    font.weight: Theme.material ? Font.ExtraBold : Font.DemiBold
+                                }
+                                Loading { visible: slot.lineKey === "directory" && page.reading; size: Theme.navIcon }
+                                Item { Layout.fillWidth: true }
                             }
-                            Loading { visible: slot.lineKey === "directory" && page.reading; size: Theme.navIcon }
-                            Item { Layout.fillWidth: true }
-                        }
-                        AppText {
-                            visible: !!text
-                            text: slot.row.note
-                            color: Theme.m3onSurfaceVariant
-                            font.pixelSize: Theme.font.smaller
-                            wrapMode: Text.Wrap
-                            Layout.maximumWidth: slot.width
+                            AppText {
+                                visible: !!text
+                                text: slot.row.note
+                                color: Theme.m3onSurfaceVariant
+                                font.pixelSize: Theme.font.smaller
+                                wrapMode: Text.Wrap
+                                Layout.maximumWidth: slot.width
+                            }
                         }
                     }
                 }

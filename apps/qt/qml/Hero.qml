@@ -44,8 +44,7 @@ Item {
         }
         RoundedMask {
             id: outline
-            radius: Theme.material ? Theme.rounding.large : 0
-            // The gradient ends in the page color, so rounding here only lets the cover through.
+            radius: Theme.material ? Theme.corner(28) : 0
             bottomLeftRadius: 0
             bottomRightRadius: 0
         }
@@ -59,8 +58,8 @@ Item {
             blurEnabled: true
             blur: 1
             blurMax: 64
-            saturation: 0.2
-            opacity: 0.45
+            saturation: Theme.material ? 0.3 : 0.2
+            opacity: Theme.material ? 0.38 : 0.45
         }
         Rectangle {
             anchors.fill: parent
@@ -68,7 +67,7 @@ Item {
             bottomLeftRadius: 0
             bottomRightRadius: 0
             gradient: Gradient {
-                GradientStop { position: 0; color: Theme.alpha(Theme.surface, 0.2) }
+                GradientStop { position: 0; color: Theme.material ? Theme.alpha(Theme.surfaceContainerLow, 0.42) : Theme.alpha(Theme.surface, 0.2) }
                 GradientStop { position: 1; color: Theme.surface }
             }
         }
@@ -91,7 +90,7 @@ Item {
             artwork: hero.artwork
             hq: true
             icon: hero.icon
-            radius: hero.round ? width / 2 : Theme.rounding.large
+            radius: hero.round ? width / 2 : Theme.material ? Theme.corner(28) : Theme.rounding.large
             PaneCorners {
                 radius: picture.software ? picture.radius : 0
                 fill: Theme.surface
@@ -137,13 +136,21 @@ Item {
             Layout.alignment: Qt.AlignBottom
             spacing: 6
 
-            AppText {
+            Rectangle {
                 visible: hero.kicker.length > 0
-                text: hero.kicker.toUpperCase()
-                color: Theme.primaryText
-                font.pixelSize: Theme.font.smaller
-                font.weight: Font.Bold
-                font.letterSpacing: 1
+                color: Theme.material ? Theme.secondaryContainer : "transparent"
+                radius: Theme.material ? Theme.corner(height / 2) : 0
+                implicitWidth: kickerLabel.implicitWidth + (Theme.material ? 20 : 0)
+                implicitHeight: kickerLabel.implicitHeight + (Theme.material ? 4 : 0)
+                AppText {
+                    id: kickerLabel
+                    anchors.centerIn: parent
+                    text: Theme.material ? hero.kicker : hero.kicker.toUpperCase()
+                    color: Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText
+                    font.pixelSize: Theme.font.smaller
+                    font.weight: Theme.material ? Font.DemiBold : Font.Bold
+                    font.letterSpacing: Theme.material ? 0.3 : 1
+                }
             }
             AppText {
                 Layout.fillWidth: true
@@ -151,6 +158,7 @@ Item {
                 color: Theme.m3onSurface
                 font.pixelSize: hero.narrow || Theme.sectioned || hero.pictureSize < hero.coverSize ? Theme.font.headline : Theme.font.display
                 font.weight: Font.Black
+                font.letterSpacing: Theme.material ? -0.5 : 0
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -168,9 +176,9 @@ Item {
                     role: Accessible.Link
                     onActivated: hero.openSubtitle()
                 }
-                color: Theme.m3onSurface
+                color: Theme.material && hero.openSubtitle ? Theme.primaryText : Theme.m3onSurface
                 font.pixelSize: Theme.font.large
-                font.weight: Font.Medium
+                font.weight: Theme.material ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight
             }
             AppText {
@@ -185,8 +193,8 @@ Item {
                 id: buttons
                 objectName: "heroActions"
                 Layout.fillWidth: true
-                Layout.topMargin: 14
-                spacing: 10
+                Layout.topMargin: Theme.material ? 10 : 14
+                spacing: Theme.material ? 8 : 10
             }
         }
     }

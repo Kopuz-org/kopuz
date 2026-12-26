@@ -9,7 +9,7 @@ Flow {
     Layout.fillWidth: true
     Layout.leftMargin: Theme.spacing.large
     Layout.rightMargin: Theme.spacing.large
-    spacing: asRow ? Theme.spacing.smaller : Theme.spacing.large
+    spacing: asRow ? (Theme.material ? 4 : Theme.spacing.smaller) : Theme.spacing.large
 
     Repeater {
         model: grid.visible ? grid.albums : []

@@ -35,18 +35,44 @@ Column {
             width: Math.min(stack.width, body.implicitWidth + Theme.spacing.larger * 2)
             height: body.implicitHeight + Theme.spacing.small * 2
             x: (stack.width - width) / 2
-            radius: Theme.rounding.normal
+            radius: Theme.material ? Theme.corner(12) : Theme.rounding.normal
             color: error ? Theme.errorContainer : Theme.inverseSurface
             Accessible.role: Accessible.AlertMessage
             Accessible.name: record?.text || ""
+            transform: Translate { id: slide; y: 0 }
             onRecordChanged: {
                 fade.stop()
+                enterAnim.stop()
                 opacity = 1
+                slide.y = 0
+                if (record && Theme.material && Theme.spatial)
+                    enterAnim.restart()
                 expire.stop()
                 if (!record || record.level === "NOTICE_LEVEL_ERROR" || record.kind === "spotify_pairing")
                     return
                 expire.interval = Math.max(1, (record.action?.timeout || 4200) - (Date.now() - record.at))
                 expire.restart()
+            }
+            ParallelAnimation {
+                id: enterAnim
+                NumberAnimation {
+                    target: slide
+                    property: "y"
+                    from: 16
+                    to: 0
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+                NumberAnimation {
+                    target: toast
+                    property: "opacity"
+                    from: 0
+                    to: 1
+                    duration: Theme.anim.fastEffects
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastEffects
+                }
             }
             Timer {
                 id: expire
@@ -57,7 +83,9 @@ Column {
                 target: toast
                 property: "opacity"
                 to: 0
-                duration: Theme.anim.small
+                duration: Theme.anim.fastEffects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastEffects
                 onFinished: stack.dismiss(toast.record)
             }
             RowLayout {
@@ -75,6 +103,7 @@ Column {
                     text: toast.record?.text || ""
                     color: toast.ink
                     font.pixelSize: Theme.font.normal
+                    font.weight: Theme.material ? Font.Medium : Font.Normal
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                     elide: Text.ElideRight

@@ -44,17 +44,24 @@ ColumnLayout {
             visible: !!jam.room
             title: jam.room ? jam.room.name || Api.t("hub_jam") : ""
             subtitle: jam.room ? Api.t("qt_invite", { code: jam.room.inviteCode }) : ""
-            TextButton {
-                kind: "tonal"
-                text: Api.t("hub_jam_copy_invite")
-                onClicked: Nav.copy(jam.room.inviteUrl || jam.room.inviteCode, Api.t("hub_jam_invite_copied"))
-            }
-            TextButton {
-                objectName: "jamLeave"
-                kind: "outlined"
-                text: Api.t("hub_jam_leave")
-                disabled: jam.busy
-                onClicked: jam.run("JamLeave", {})
+            Row {
+                spacing: Theme.material ? 2 : Theme.spacing.small
+                TextButton {
+                    kind: "tonal"
+                    connected: Theme.material
+                    first: true
+                    text: Api.t("hub_jam_copy_invite")
+                    onClicked: Nav.copy(jam.room.inviteUrl || jam.room.inviteCode, Api.t("hub_jam_invite_copied"))
+                }
+                TextButton {
+                    objectName: "jamLeave"
+                    kind: Theme.material ? "tonal" : "outlined"
+                    connected: Theme.material
+                    last: true
+                    text: Api.t("hub_jam_leave")
+                    disabled: jam.busy
+                    onClicked: jam.run("JamLeave", {})
+                }
             }
         }
         SettingRow {
@@ -139,6 +146,7 @@ ColumnLayout {
                 required property var modelData
                 required property int index
                 readonly property bool current: index === jam.room?.playback?.currentIndex
+                selected: Theme.material && current
                 title: (current ? "▶  " : "") + modelData.title
                 subtitle: modelData.addedByName ? modelData.artist + "  ·  " + modelData.addedByName : modelData.artist
                 IconButton {
@@ -146,6 +154,7 @@ ColumnLayout {
                     visible: queueCard.canControl
                     disabled: jam.busy
                     icon: "play"
+                    kind: Theme.material ? (entry.current ? "filled" : "tonal") : "standard"
                     size: 36
                     tip: Api.t("play")
                     onClicked: jam.run("JamSetPlayback", { currentIndex: entry.index, playing: true, positionMs: 0 })
@@ -155,6 +164,7 @@ ColumnLayout {
                     visible: queueCard.canQueue
                     disabled: jam.busy
                     icon: "close"
+                    kind: Theme.material ? "tonal" : "standard"
                     size: 36
                     tip: Api.t("remove")
                     onClicked: jam.run("JamRemoveTrack", { entryId: entry.modelData.entryId })

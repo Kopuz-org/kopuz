@@ -65,68 +65,92 @@ SettingsCard {
             Api.retryRead("GetBrowserProfiles", {}, reply => card.profiles = reply.profiles || [])
     }
 
-    RowLayout {
+    Rectangle {
         Layout.fillWidth: true
-        Layout.margins: 16
-        Layout.leftMargin: 20
-        spacing: 14
-        Rectangle {
-            Layout.preferredWidth: 44
-            Layout.preferredHeight: 44
-            radius: 14
-            color: card.integration.configured ? Theme.primaryContainer : Theme.surfaceContainerHighest
-            ServiceIcon {
-                anchors.centerIn: parent
-                source: card.integration.icon
-                color: card.integration.configured ? Theme.m3onPrimaryContainer : Theme.m3onSurfaceVariant
-                size: 22
+        implicitHeight: headerRow.implicitHeight + 32
+        readonly property real outer: Theme.corner(22)
+        readonly property real inner: Theme.corner(4)
+        readonly property bool hasFields: JSON.parse(card.visibleKeys).length > 0
+        topLeftRadius: Theme.material ? outer : 0
+        topRightRadius: topLeftRadius
+        bottomLeftRadius: Theme.material ? (hasFields ? inner : outer) : 0
+        bottomRightRadius: bottomLeftRadius
+        color: Theme.material ? Theme.surfaceContainer : "transparent"
+
+        RowLayout {
+            id: headerRow
+            anchors.fill: parent
+            anchors.margins: 16
+            anchors.leftMargin: 20
+            spacing: 14
+            Rectangle {
+                Layout.preferredWidth: 44
+                Layout.preferredHeight: 44
+                radius: Theme.material ? Theme.corner(14) : 14
+                color: card.integration.configured ? Theme.primaryContainer : Theme.surfaceContainerHighest
+                ServiceIcon {
+                    anchors.centerIn: parent
+                    source: card.integration.icon
+                    color: card.integration.configured ? Theme.m3onPrimaryContainer : Theme.m3onSurfaceVariant
+                    size: 22
+                }
             }
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
-            AppText {
-                visible: !card.title
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: Api.text(card.integration.name)
-                color: Theme.m3onSurface
-                font.pixelSize: Theme.font.larger
-                font.weight: Font.DemiBold
+                spacing: Theme.material ? 4 : 2
+                AppText {
+                    visible: !card.title
+                    Layout.fillWidth: true
+                    text: Api.text(card.integration.name)
+                    color: Theme.m3onSurface
+                    font.pixelSize: Theme.font.larger
+                    font.weight: Font.DemiBold
+                }
+                Rectangle {
+                    color: Theme.material ? (card.integration.configured ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
+                    radius: Theme.material ? Theme.corner(height / 2) : 0
+                    implicitWidth: statusLabel.implicitWidth + (Theme.material ? 16 : 0)
+                    implicitHeight: statusLabel.implicitHeight + (Theme.material ? 4 : 0)
+                    AppText {
+                        id: statusLabel
+                        anchors.centerIn: parent
+                        text: card.integration.configured ? Api.t("mac_connected") : Api.t("mac_not_connected")
+                        color: Theme.material
+                            ? (card.integration.configured ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant)
+                            : (card.integration.configured ? Theme.primaryText : Theme.m3onSurfaceVariant)
+                        font.pixelSize: Theme.font.smaller
+                        font.weight: Theme.material ? Font.DemiBold : Font.Normal
+                    }
+                }
             }
-            AppText {
-                Layout.fillWidth: true
-                text: card.integration.configured ? Api.t("mac_connected") : Api.t("mac_not_connected")
-                color: card.integration.configured ? Theme.primaryText : Theme.m3onSurfaceVariant
-                font.pixelSize: Theme.font.smaller
+            TextButton {
+                objectName: "integrationDisconnect"
+                visible: !!card.integration.configured
+                disabled: card.saving
+                kind: Theme.material ? "tonal" : "outlined"
+                text: Api.t("integration_disconnect")
+                onClicked: card.run("ClearIntegration", { id: card.integration.id })
             }
-        }
-        TextButton {
-            objectName: "integrationDisconnect"
-            visible: !!card.integration.configured
-            disabled: card.saving
-            kind: "outlined"
-            text: Api.t("integration_disconnect")
-            onClicked: card.run("ClearIntegration", { id: card.integration.id })
-        }
-        TextButton {
-            objectName: "integrationConnect"
-            visible: card.integration.connect === "CONNECT_KIND_WEB_SIGN_IN"
-            disabled: card.saving
-            kind: card.integration.configured ? "tonal" : "filled"
-            text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
-            onClicked: card.run("AuthenticateIntegration", { id: card.integration.id })
-        }
-        TextButton {
-            id: fromBrowser
-            objectName: "integrationBrowserConnect"
-            visible: card.integration.connect === "CONNECT_KIND_BROWSER_PROFILE"
-            kind: card.integration.configured ? "tonal" : "filled"
-            text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
-            disabled: card.saving || card.profiles.length === 0
-            onClicked: Nav.menu(card.profiles.map(profile => ({
-                label: profile.browser + ": " + profile.name,
-                action: () => card.run("ConnectIntegrationFromBrowser", { id: card.integration.id, profile: profile.id })
-            })), fromBrowser, 0, fromBrowser.height + 4)
+            TextButton {
+                objectName: "integrationConnect"
+                visible: card.integration.connect === "CONNECT_KIND_WEB_SIGN_IN"
+                disabled: card.saving
+                kind: card.integration.configured ? "tonal" : "filled"
+                text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
+                onClicked: card.run("AuthenticateIntegration", { id: card.integration.id })
+            }
+            TextButton {
+                id: fromBrowser
+                objectName: "integrationBrowserConnect"
+                visible: card.integration.connect === "CONNECT_KIND_BROWSER_PROFILE"
+                kind: card.integration.configured ? "tonal" : "filled"
+                text: card.integration.configured ? Api.t("reconnect") : Api.t("first_run_step_connect")
+                disabled: card.saving || card.profiles.length === 0
+                onClicked: Nav.menu(card.profiles.map(profile => ({
+                    label: profile.browser + ": " + profile.name,
+                    action: () => card.run("ConnectIntegrationFromBrowser", { id: card.integration.id, profile: profile.id })
+                })), fromBrowser, 0, fromBrowser.height + 4)
+            }
         }
     }
 

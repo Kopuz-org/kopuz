@@ -161,22 +161,31 @@ ScrollPage {
         detail: Api.joined([page.album && page.album.year ? String(page.album.year) : "", page.album ? page.album.genre : "",
             page.tracks.length > 0 ? Api.t("showcase_song_count", {count:page.tracks.length}) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""])
 
-        TextButton {
-            text: Api.t("play")
-            icon: "play"
-            disabled: page.tracks.length === 0
-            onClicked: page.play(false)
-        }
-        TextButton {
-            text: Api.t("shuffle")
-            icon: "shuffle"
-            kind: "tonal"
-            disabled: page.tracks.length === 0
-            onClicked: page.play(true)
+        Row {
+            spacing: Theme.material ? 2 : 10
+            TextButton {
+                text: Api.t("play")
+                icon: "play"
+                kind: "filled"
+                connected: Theme.material
+                first: true
+                disabled: page.tracks.length === 0
+                onClicked: page.play(false)
+            }
+            TextButton {
+                text: Api.t("shuffle")
+                icon: "shuffle"
+                kind: "tonal"
+                connected: Theme.material
+                last: true
+                disabled: page.tracks.length === 0
+                onClicked: page.play(true)
+            }
         }
         IconButton {
             visible: !!Store.capabilities.albumRadio
             icon: "radio"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("radio_station_col")
             onClicked: Store.play({ albumRadio: { id: page.albumId } })
         }
@@ -185,12 +194,14 @@ ScrollPage {
             visible: !!Store.capabilities.ripAudio
             disabled: !page.tracks.length
             icon: "album"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("cd_rip_flac")
             onClicked: rip.open()
         }
         IconButton {
             visible: column.selectable && page.tracks.length > 0
             icon: "check"
+            kind: Theme.material ? "tonal" : "standard"
             toggle: true
             objectName: "pickAll"
             checked: column.selection.everything
@@ -200,7 +211,7 @@ ScrollPage {
         IconButton {
             id: more
             icon: Theme.material ? "more" : "more_horiz"
-            kind: "outlined"
+            kind: Theme.material ? "tonal" : "outlined"
             tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.albumMenu(page.album || { id: page.albumId }), more, 0, more.height)
         }

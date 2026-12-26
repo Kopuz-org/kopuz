@@ -95,6 +95,8 @@ Dialog {
                     required property string modelData
                     Layout.fillWidth: true
                     kind: modelData === draft.selected ? "tonal" : "text"
+                    toggle: Theme.material
+                    checked: modelData === draft.selected
                     text: ThemeLibrary.saved[modelData]?.name || modelData
                     onClicked: draft.discardThen(() => draft.load(modelData))
                 }
@@ -144,6 +146,30 @@ Dialog {
                 }
                 Row {
                     Layout.alignment: Qt.AlignBottom
+                    visible: Theme.material
+                    spacing: 2
+                    TextButton {
+                        connected: true
+                        first: true
+                        toggle: true
+                        checked: draft.dark
+                        kind: "tonal"
+                        text: Api.t("theme_group_dark")
+                        onClicked: draft.dark = true
+                    }
+                    TextButton {
+                        connected: true
+                        last: true
+                        toggle: true
+                        checked: !draft.dark
+                        kind: "tonal"
+                        text: Api.t("theme_group_light")
+                        onClicked: draft.dark = false
+                    }
+                }
+                Row {
+                    Layout.alignment: Qt.AlignBottom
+                    visible: !Theme.material
                     spacing: Theme.unit
                     Chip { text: Api.t("theme_group_dark"); selected: draft.dark; onClicked: draft.dark = true }
                     Chip { text: Api.t("theme_group_light"); selected: !draft.dark; onClicked: draft.dark = false }
@@ -190,7 +216,7 @@ Dialog {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: sample.implicitHeight + Theme.spacing.large * 2
-                radius: Theme.rounding.large
+                radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
                 color: draft.vars.bg
                 border.width: 1
                 border.color: draft.vars.surface
@@ -253,18 +279,30 @@ Dialog {
             }
             Flow {
                 Layout.fillWidth: true
-                spacing: Theme.unit
-                TextButton { kind: "tonal"; text: Api.t("duplicate"); onClicked: draft.duplicate() }
-                TextButton {
-                    kind: "tonal"
-                    text: Api.t("export")
-                    onClicked: Nav.fileRequested({title:text,name:draft.fileName,save:true,
-                        nameFilters:[Api.t("ui_style_kopuz") + " (*.kopuz-theme.json)"],done:path => draft.exportTo(path)})
-                }
-                TextButton {
-                    kind: "tonal"
-                    text: Api.t("import")
-                    onClicked: Nav.fileRequested({title:text,nameFilters:[Api.t("qt_json_format") + " (*.json)"],done:path => draft.importFrom(path)})
+                spacing: Theme.material ? Theme.spacing.small : Theme.unit
+                Row {
+                    spacing: Theme.material ? 2 : Theme.unit
+                    TextButton {
+                        kind: "tonal"
+                        connected: Theme.material
+                        first: true
+                        text: Api.t("duplicate")
+                        onClicked: draft.duplicate()
+                    }
+                    TextButton {
+                        kind: "tonal"
+                        connected: Theme.material
+                        text: Api.t("export")
+                        onClicked: Nav.fileRequested({title:text,name:draft.fileName,save:true,
+                            nameFilters:[Api.t("ui_style_kopuz") + " (*.kopuz-theme.json)"],done:path => draft.exportTo(path)})
+                    }
+                    TextButton {
+                        kind: "tonal"
+                        connected: Theme.material
+                        last: true
+                        text: Api.t("import")
+                        onClicked: Nav.fileRequested({title:text,nameFilters:[Api.t("qt_json_format") + " (*.json)"],done:path => draft.importFrom(path)})
+                    }
                 }
                 TextButton {
                     kind: "text"
@@ -312,10 +350,10 @@ Dialog {
         }
     ]
     component Heading: AppText {
-        color: Theme.m3onSurface
+        color: Theme.material ? Theme.primaryText : Theme.m3onSurface
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing.small
-        font.weight: Font.DemiBold
+        font.weight: Theme.material ? Font.Bold : Font.DemiBold
         font.pixelSize: Theme.font.larger
     }
 }

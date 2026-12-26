@@ -15,7 +15,48 @@ Controls.Popup {
     height: Math.min(Controls.Overlay.overlay?.height > 0 ? Controls.Overlay.overlay.height / Desktop.uiScale * 0.6 : 480, list.bodyHeight + 2 * padding)
     x: parent ? (Api.rtl ? 0 : parent.width - width) : 0
     y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? (parent ? parent.height : 0) + margins : -height - margins
-    background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
+
+    enter: Transition {
+        NumberAnimation {
+            property: "scale"
+            from: (Theme.material ? 0.94 : 0.97) * Desktop.uiScale
+            to: Desktop.uiScale
+            duration: Theme.anim.fastSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastSpatial
+        }
+        NumberAnimation {
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.anim.fastEffects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastEffects
+        }
+    }
+    exit: Transition {
+        NumberAnimation {
+            property: "scale"
+            to: 0.97 * Desktop.uiScale
+            duration: Theme.anim.fastSpatial
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.standardAccel
+        }
+        NumberAnimation {
+            property: "opacity"
+            to: 0
+            duration: Theme.anim.fastEffects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastEffects
+        }
+    }
+
+    background: Rectangle {
+        radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+        color: Theme.surfaceContainerHigh
+        border.width: 1
+        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
+    }
 
     property bool remote: false
     readonly property OutputDevices outputs: OutputDevices {}
@@ -31,6 +72,7 @@ Controls.Popup {
     property var selecting: null
     property int serial: 0
     readonly property string selected: selecting ?? targets.find(device => device.active)?.id ?? ""
+    readonly property int deviceCount: popup.remote ? popup.targets.length : popup.outputs.devices.length
 
     property var pairing: null
     property bool pending: false
@@ -136,6 +178,7 @@ Controls.Popup {
         accessibleDescription: subtitle
         visible: !popup.pairing
         enabled: !popup.remote || !popup.reading
+        segmented: true
         Layout.fillWidth: true
         trailing: Icon {
             name: "check"
@@ -148,7 +191,7 @@ Controls.Popup {
         id: list
         LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
-        gap: Theme.unit
+        gap: Theme.material ? 2 : Theme.unit
         topPadding: 0
         scrollEdges.surface: Theme.surfaceContainerHigh
         ColumnLayout {
@@ -213,6 +256,8 @@ Controls.Popup {
         }
         Device {
             objectName: "defaultRoute"
+            first: true
+            last: popup.deviceCount === 0
             title: Api.t(popup.remote ? "external_this_app" : "output_device_system_default")
             subtitle: !popup.remote && popup.route?.systemDefault ? popup.route.name : ""
             icon: popup.remote ? "note" : popup.outputs.icon(subtitle ? popup.route?.kind : "")
@@ -223,7 +268,10 @@ Controls.Popup {
             model: popup.remote ? popup.targets : popup.outputs.devices
             delegate: Device {
                 required property var modelData
+                required property int index
                 objectName: "route." + modelData.id
+                first: false
+                last: index === popup.deviceCount - 1
                 title: modelData.name
                 subtitle: !popup.remote ? "" : modelData.pairing ? Api.t("output_pair_required") : modelData.kind || ""
                 icon: !popup.remote ? popup.outputs.icon(modelData.kind)
@@ -256,6 +304,10 @@ Controls.Popup {
         }
         ListItem {
             Layout.fillWidth: true
+            Layout.topMargin: Theme.material ? Theme.spacing.small : 0
+            segmented: true
+            first: true
+            last: true
             visible: !popup.remote && Qt.platform.os === "osx"
             title: Api.t("mac_airplay_and_sound_settings")
             icon: "open_new"

@@ -35,6 +35,7 @@ SettingsCard {
         }
         IconButton {
             icon: "refresh"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("refresh")
             disabled: card.loading
             onClicked: card.load()
@@ -71,6 +72,7 @@ SettingsCard {
             readonly property string localId: "community-" + modelData.id
             readonly property bool have: !!ThemeLibrary.saved[localId]
             readonly property bool active: have && Theme.source === "palette" && Store.config.theme === localId
+            selected: Theme.material && active
             title: modelData.name
             subtitle: [modelData.author ? Api.t("plugin_by", {author:modelData.author}) : "", modelData.description || ""].filter(Boolean).join(" · ")
             disabled: ThemeLibrary.busy
@@ -93,17 +95,25 @@ SettingsCard {
                     }
                 }
             }
-            AppText {
-                objectName: "activeTheme." + row.localId
+            Rectangle {
                 visible: row.active
-                text: Api.t("marketplace_theme_active")
-                color: Theme.primaryText
-                font.weight: Font.DemiBold
+                color: Theme.material ? Theme.primaryContainer : "transparent"
+                radius: Theme.material ? Theme.corner(height / 2) : 0
+                implicitWidth: activeLabel.implicitWidth + (Theme.material ? 16 : 0)
+                implicitHeight: activeLabel.implicitHeight + (Theme.material ? 6 : 0)
+                AppText {
+                    id: activeLabel
+                    objectName: "activeTheme." + row.localId
+                    anchors.centerIn: parent
+                    text: Api.t("marketplace_theme_active")
+                    color: Theme.material ? Theme.m3onPrimaryContainer : Theme.primaryText
+                    font.weight: Font.DemiBold
+                }
             }
             TextButton {
                 objectName: "applyTheme." + row.localId
                 visible: !row.active
-                kind: "tonal"
+                kind: Theme.material && !row.have ? "filled" : "tonal"
                 text: Api.t(row.have ? "marketplace_theme_apply" : "plugin_install")
                 onClicked: {
                     if (row.have) ThemeLibrary.apply(row.localId)
@@ -114,6 +124,7 @@ SettingsCard {
                 objectName: "removeTheme." + row.localId
                 visible: row.have
                 icon: "delete"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("remove")
                 onClicked: ThemeLibrary.remove(row.localId)
             }

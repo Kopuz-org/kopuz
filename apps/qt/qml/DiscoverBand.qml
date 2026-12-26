@@ -25,7 +25,7 @@ ColumnLayout {
         text: band.title
         color: Theme.m3onSurface
         font.pixelSize: Theme.font.title
-        font.weight: Font.Bold
+        font.weight: Theme.material ? Font.ExtraBold : Font.Bold
         elide: Text.ElideRight
     }
     RowLayout {
@@ -67,7 +67,7 @@ ColumnLayout {
                 width: UiPrefs.tileWidth
                 height: width
                 color: Theme.surfaceContainerHigh
-                radius: Theme.rounding.normal
+                radius: Theme.material ? Theme.corner(22) : Theme.rounding.normal
             }
         }
     }

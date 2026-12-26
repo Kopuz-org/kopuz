@@ -7,9 +7,12 @@ Rectangle {
     property bool landscape: false
     implicitWidth: UiPrefs.tileWidth
     implicitHeight: Theme.font.normal * 7
-    radius: area.pressed ? Theme.rounding.normal : Theme.rounding.large
+    radius: Theme.material ? (area.pressed ? Theme.corner(16) : Theme.corner(24))
+        : (area.pressed ? Theme.rounding.normal : Theme.rounding.large)
     color: GenreColors.of(genre)
+    scale: !Theme.material || !Theme.spatial ? 1 : area.pressed ? 0.97 : area.containsMouse ? 1.02 : 1
     Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
+    Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
 
     function menu(x, y) {
         Nav.menu([
@@ -49,7 +52,7 @@ Rectangle {
         color: art.ready ? Theme.readable(Theme.m3onSurface, Theme.scrim, 18)
                          : Theme.readable(Theme.m3onSurface, card.color)
         font.pixelSize: card.landscape ? Theme.font.large : Theme.font.title
-        font.weight: Font.Bold
+        font.weight: Theme.material ? Font.ExtraBold : Font.Bold
         wrapMode: Text.Wrap
         maximumLineCount: 2
         elide: Text.ElideRight

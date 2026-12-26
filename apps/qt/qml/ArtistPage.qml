@@ -208,30 +208,39 @@ ScrollPage {
             page.readingTracks ? "" : Api.t("showcase_song_count", { count: page.tracks.length }),
             page.totalMs ? Api.clock(page.totalMs) : ""])
 
-        TextButton {
-            text: Api.t("play")
-            icon: "play"
-            disabled: !page.tracks.length
-            onClicked: Store.playTracks(page.tracks, 0, false)
-        }
-        TextButton {
-            text: Api.t("shuffle")
-            icon: "shuffle"
-            kind: "tonal"
-            disabled: !page.tracks.length
-            onClicked: Store.playTracks(page.tracks, null, true)
+        Row {
+            spacing: Theme.material ? 2 : 10
+            TextButton {
+                text: Api.t("play")
+                icon: "play"
+                kind: "filled"
+                connected: Theme.material
+                first: true
+                disabled: !page.tracks.length
+                onClicked: Store.playTracks(page.tracks, 0, false)
+            }
+            TextButton {
+                text: Api.t("shuffle")
+                icon: "shuffle"
+                kind: "tonal"
+                connected: Theme.material
+                last: true
+                disabled: !page.tracks.length
+                onClicked: Store.playTracks(page.tracks, null, true)
+            }
         }
         TextButton {
             visible: !!Store.capabilities.artistRadio
             text: Api.t("radio_station_col")
             icon: "radio"
-            kind: "outlined"
+            kind: Theme.material ? "tonal" : "outlined"
             onClicked: Store.play({ artistRadio: { key: page.artistKey } })
         }
         DownloadToggle { tracks: page.tracks }
         IconButton {
             id: more
             icon: "more"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("more_options")
             onClicked: Nav.menu(Nav.headerMenu(Nav.artistMenu({ key: page.artistKey, name: page.info ? page.info.name : page.name })), more, 0, more.height + 4)
         }
@@ -250,18 +259,25 @@ ScrollPage {
             value: page.section
             onChosen: value => page.choose(value)
         }
-        TextButton {
+        Row {
             visible: page.albumView
-            kind: "outlined"
-            text: Api.t(page.asRow ? "view_grid" : "view_list")
-            onClicked: UiPrefs.setFacet("artist", { view: page.asRow ? "grid" : "table" })
-        }
-        TextButton {
-            id: sort
-            visible: page.albumView && page.fields.length > 0
-            kind: "outlined"
-            text: Api.t("sort_by")
-            onClicked: Nav.menu(page.sortMenu(), sort, 0, height)
+            spacing: Theme.material ? 2 : Theme.spacing.small
+            TextButton {
+                kind: Theme.material ? "tonal" : "outlined"
+                connected: Theme.material && page.fields.length > 0
+                first: true
+                text: Api.t(page.asRow ? "view_grid" : "view_list")
+                onClicked: UiPrefs.setFacet("artist", { view: page.asRow ? "grid" : "table" })
+            }
+            TextButton {
+                id: sort
+                visible: page.fields.length > 0
+                kind: Theme.material ? "tonal" : "outlined"
+                connected: Theme.material
+                last: true
+                text: Api.t("sort_by")
+                onClicked: Nav.menu(page.sortMenu(), sort, 0, height)
+            }
         }
     }
 
@@ -305,73 +321,95 @@ ScrollPage {
         asRow: page.asRow
     }
 
-    ColumnLayout {
+    Rectangle {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.section === "about" && !!(page.about?.biography || page.about?.link)
-        spacing: 10
-        AppText {
-            text: Api.t("artist_about")
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
-        }
-        AppText {
-            Layout.fillWidth: true
-            Layout.maximumWidth: 760
-            text: page.about ? page.about.biography || "" : ""
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.larger
-            lineHeight: 1.25
-            wrapMode: Text.Wrap
-            maximumLineCount: page.bioOpen ? 1000 : 4
-            elide: Text.ElideRight
-        }
-        RowLayout {
-            spacing: 4
-            TextButton {
-                kind: "text"
-                visible: !!page.about?.biography
-                text: Api.t(page.bioOpen ? "discover_show_less" : "discover_show_more")
-                onClicked: page.bioOpen = !page.bioOpen
+        implicitHeight: bioContent.implicitHeight + (Theme.material ? Theme.spacing.extraLarge * 2 : 0)
+        radius: Theme.material ? Theme.corner(24) : 0
+        color: Theme.material ? Theme.surfaceContainer : "transparent"
+        ColumnLayout {
+            id: bioContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.material ? Theme.spacing.extraLarge : 0
+            anchors.rightMargin: Theme.material ? Theme.spacing.extraLarge : 0
+            spacing: 10
+            AppText {
+                text: Api.t("artist_about")
+                color: Theme.m3onSurface
+                font.pixelSize: Theme.font.title
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
             }
-            TextButton {
-                visible: !!page.about && !!page.about.link
-                kind: "text"
-                icon: "open_new"
-                text: Api.t("artist_info_link")
-                onClicked: Qt.openUrlExternally(page.about.link)
+            AppText {
+                Layout.fillWidth: true
+                Layout.maximumWidth: 760
+                text: page.about ? page.about.biography || "" : ""
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.larger
+                lineHeight: 1.25
+                wrapMode: Text.Wrap
+                maximumLineCount: page.bioOpen ? 1000 : 4
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                spacing: Theme.material ? 8 : 4
+                TextButton {
+                    kind: Theme.material ? "tonal" : "text"
+                    visible: !!page.about?.biography
+                    text: Api.t(page.bioOpen ? "discover_show_less" : "discover_show_more")
+                    onClicked: page.bioOpen = !page.bioOpen
+                }
+                TextButton {
+                    visible: !!page.about && !!page.about.link
+                    kind: "text"
+                    icon: "open_new"
+                    text: Api.t("artist_info_link")
+                    onClicked: Qt.openUrlExternally(page.about.link)
+                }
             }
         }
     }
 
-    ColumnLayout {
+    Rectangle {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.section === "about" && page.others.length > 0
-        spacing: 12
-        AppText {
-            text: Api.t("similar_artists")
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
-        }
-        Flow {
-            Layout.fillWidth: true
-            spacing: 8
-            Repeater {
-                model: page.others
-                delegate: Chip {
-                    required property var modelData
-                    text: modelData.name
-                    onClicked: {
-                        if (modelData.key)
-                            Nav.openArtist(modelData.key, modelData.name)
-                        else {
-                            Nav.query = modelData.name
-                            Nav.go("search")
+        implicitHeight: similarContent.implicitHeight + (Theme.material ? Theme.spacing.extraLarge * 2 : 0)
+        radius: Theme.material ? Theme.corner(24) : 0
+        color: Theme.material ? Theme.surfaceContainer : "transparent"
+        ColumnLayout {
+            id: similarContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.material ? Theme.spacing.extraLarge : 0
+            anchors.rightMargin: Theme.material ? Theme.spacing.extraLarge : 0
+            spacing: 12
+            AppText {
+                text: Api.t("similar_artists")
+                color: Theme.m3onSurface
+                font.pixelSize: Theme.font.title
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: page.others
+                    delegate: Chip {
+                        required property var modelData
+                        text: modelData.name
+                        onClicked: {
+                            if (modelData.key)
+                                Nav.openArtist(modelData.key, modelData.name)
+                            else {
+                                Nav.query = modelData.name
+                                Nav.go("search")
+                            }
                         }
                     }
                 }

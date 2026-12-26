@@ -53,24 +53,69 @@ Item {
         anchors.centerIn: parent
         width: Math.min(implicitWidth, Math.max(0, chip.width - 16))
         spacing: 6
-        Icon {
-            name: "check"
-            size: chip.selected && Theme.material ? 16 : 0
-            color: Theme.m3onSecondaryContainer
-            visible: size > 0
-            Behavior on size {
+        Item {
+            id: iconSlot
+            readonly property bool hasIcon: chip.icon.length > 0
+            readonly property bool showCheck: chip.selected && Theme.material
+            implicitWidth: hasIcon || showCheck ? 16 : 0
+            implicitHeight: 16
+            visible: implicitWidth > 0
+
+            Behavior on implicitWidth {
+                enabled: !iconSlot.hasIcon
                 NumberAnimation {
-                    duration: Theme.anim.fastSpatial
+                    duration: Theme.anim.effects
                     easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.curve.fastSpatial
+                    easing.bezierCurve: Theme.curve.effects
                 }
             }
-        }
-        Icon {
-            name: chip.icon
-            size: 16
-            color: Theme.m3onSurfaceVariant
-            visible: (!chip.selected || !Theme.material) && chip.icon.length > 0
+
+            Icon {
+                anchors.centerIn: parent
+                name: "check"
+                size: 16
+                color: Theme.m3onSecondaryContainer
+                opacity: iconSlot.showCheck ? 1 : 0
+                scale: iconSlot.showCheck ? 1 : 0.6
+                visible: opacity > 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+            }
+            Icon {
+                anchors.centerIn: parent
+                name: chip.icon
+                size: 16
+                color: Theme.m3onSurfaceVariant
+                opacity: iconSlot.hasIcon && !iconSlot.showCheck ? 1 : 0
+                scale: iconSlot.hasIcon && !iconSlot.showCheck ? 1 : 0.6
+                visible: opacity > 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Theme.anim.effects
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
+                    }
+                }
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: Theme.anim.fastSpatial
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.fastSpatial
+                    }
+                }
+            }
         }
         AppText {
             Layout.fillWidth: true

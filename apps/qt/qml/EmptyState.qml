@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 ColumnLayout {
     id: empty
@@ -18,26 +19,56 @@ ColumnLayout {
     Layout.fillWidth: false
     Layout.preferredWidth: room
 
-    Rectangle {
+    Item {
         Layout.alignment: Qt.AlignHCenter
-        Layout.preferredWidth: 72
-        Layout.preferredHeight: 72
-        radius: Theme.material ? Theme.rounding.large : 36
-        color: empty.error ? Theme.errorContainer : Theme.surfaceContainerHigh
+        Layout.preferredWidth: Theme.material ? 64 : 72
+        Layout.preferredHeight: Layout.preferredWidth
+
+        Shape {
+            visible: Theme.material
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                fillColor: empty.error ? Theme.errorContainer : Theme.secondaryContainer
+                strokeWidth: -1
+                PathPolyline {
+                    path: {
+                        const pts = []
+                        const half = 32
+                        const steps = 72
+                        const radius = 31
+                        for (let i = 0; i <= steps; i++) {
+                            const angle = i / steps * Math.PI * 2
+                            const r = radius * (0.90 + 0.10 * Math.cos(angle * 8))
+                            pts.push(Qt.point(half + Math.cos(angle) * r, half + Math.sin(angle) * r))
+                        }
+                        return pts
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: !Theme.material
+            anchors.fill: parent
+            radius: width / 2
+            color: empty.error ? Theme.errorContainer : Theme.surfaceContainerHigh
+        }
+
         Icon {
             anchors.centerIn: parent
             name: empty.error ? "error" : empty.icon
-            size: 32
-            color: empty.error ? Theme.m3onErrorContainer : Theme.m3onSurfaceVariant
+            size: Theme.material ? 28 : 32
+            color: empty.error ? Theme.m3onErrorContainer : (Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant)
         }
     }
     AppText {
         Layout.fillWidth: true
-        Layout.topMargin: 6
+        Layout.topMargin: Theme.material ? 10 : 6
         visible: text.length > 0
         text: empty.title
         color: Theme.m3onSurface
-        font.pixelSize: Theme.font.large
+        font.pixelSize: Theme.material ? Theme.font.title : Theme.font.large
         font.weight: Font.DemiBold
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
@@ -55,9 +86,9 @@ ColumnLayout {
     }
     TextButton {
         Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: 6
+        Layout.topMargin: Theme.material ? 10 : 6
         visible: empty.actionLabel.length > 0
-        kind: "tonal"
+        kind: Theme.material ? "filled" : "tonal"
         text: empty.actionLabel
         onClicked: empty.action()
     }

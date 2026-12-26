@@ -188,12 +188,14 @@ Item {
             IconButton {
                 visible: page.liked && page.total > 0
                 icon: "play"
+                kind: Theme.material ? "filled" : "standard"
                 tip: Api.t("play")
                 onClicked: page.play(0, false)
             }
             IconButton {
                 visible: page.liked && page.total > 0
                 icon: "shuffle"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("shuffle")
                 onClicked: page.play(null, true)
             }
@@ -201,42 +203,49 @@ Item {
                 objectName: "favoritesRadio"
                 visible: page.liked && !!Store.capabilities.favoritesPlaylist
                 icon: "radio"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("start_radio")
                 onClicked: Store.play({ playlistRadio: { id: Store.capabilities.favoritesPlaylist } })
             }
             IconButton {
                 visible: page.tab === "playlists" && !!Store.capabilities.folders
                 icon: "folder"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("new_folder")
                 onClicked: Nav.newPlaylistFolder()
             }
             IconButton {
                 visible: page.tab === "playlists" && Store.canEditPlaylists
                 icon: "open_new"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("import_playlist")
                 onClicked: Nav.importPlaylist("file")
             }
             IconButton {
                 visible: page.tab === "playlists" && Store.canEditPlaylists
                 icon: "link"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("import_playlist_link")
                 onClicked: Nav.importPlaylist("link")
             }
             IconButton {
                 visible: page.tab === "playlists" && Store.canEditPlaylists
                 icon: "add"
+                kind: Theme.material ? "filled" : "standard"
                 tip: Api.t("add_playlist")
                 onClicked: Nav.newPlaylist([])
             }
             IconButton {
                 visible: !page.liked
                 icon: "favorite_border"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("favorites")
                 onClicked: Nav.openLibrary("favorites")
             }
             IconButton {
                 visible: page.refreshKind !== "" && !page.running(page.refreshKind)
                 icon: Store.capabilities.scanFolders ? "refresh" : "sync"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t(Store.capabilities.scanFolders ? "rescan_library" : "refresh_music_library")
                 onClicked: Store.startJob(page.refreshKind)
             }
@@ -288,8 +297,28 @@ Item {
                     action: () => Nav.libraryView(item.id, ["folders", "genres"].includes(item.id) ? {} : filters.forTab(item.id))
                 })), picker, 0, height)
             }
+            Row {
+                visible: Theme.material && !page.liked && !page.compact
+                spacing: 2
+                Repeater {
+                    model: Theme.material && !page.liked && !page.compact ? page.facets : []
+                    delegate: TextButton {
+                        required property var modelData
+                        required property int index
+                        connected: true
+                        first: index === 0
+                        last: index === page.facets.length - 1
+                        toggle: true
+                        checked: page.tab === modelData.id
+                        kind: "tonal"
+                        icon: tabs.width > Theme.font.normal * 48 ? modelData.icon : ""
+                        text: page.tabLabel(modelData)
+                        onClicked: if (!checked) Nav.libraryView(modelData.id, filters.forTab(modelData.id))
+                    }
+                }
+            }
             Repeater {
-                model: page.liked || page.compact ? [] : page.facets
+                model: !Theme.material && !page.liked && !page.compact ? page.facets : []
                 delegate: Chip {
                     required property var modelData
                     text: page.tabLabel(modelData)
@@ -302,6 +331,7 @@ Item {
                 id: browse
                 visible: !page.liked && !page.compact
                 icon: "more"
+                kind: Theme.material ? "tonal" : "standard"
                 toggle: true
                 checked: page.tab === "genres" || page.tab === "folders"
                 tip: Api.t("library")
@@ -314,6 +344,7 @@ Item {
             IconButton {
                 visible: page.compact && page.tab !== "folders"
                 icon: "search"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("library_filter_placeholder")
                 toggle: true
                 checked: filters.narrowed
@@ -323,6 +354,7 @@ Item {
                 id: viewButton
                 visible: !!page.sortKind
                 icon: "tune"
+                kind: Theme.material ? "tonal" : "standard"
                 tip: Api.t("view")
                 onClicked: Nav.menu(page.viewMenu(), viewButton, 0, height)
             }

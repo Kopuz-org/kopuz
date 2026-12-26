@@ -209,13 +209,21 @@ ScrollPage {
                 color: Theme.m3onSurface
                 text: page.query ? Api.t("discover_results_for", { query: page.query }) : Api.t("search")
                 font.pixelSize: Theme.font.headline
-                font.weight: Font.Bold
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.letterSpacing: Theme.material ? -0.4 : 0
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
             Loading { visible: page.loading && !!page.results }
+            TextButton {
+                visible: !!page.query && Theme.material
+                kind: "tonal"
+                text: Api.t("discover_clear_search")
+                icon: "close"
+                onClicked: page.search("")
+            }
             Chip {
-                visible: !!page.query
+                visible: !!page.query && !Theme.material
                 text: Api.t("discover_clear_search")
                 icon: "close"
                 onClicked: page.search("")
@@ -253,12 +261,31 @@ ScrollPage {
                 }
             }
         }
+        Row {
+            visible: !!page.query && Theme.material && page.filters.length >= 2 && page.filters.length <= 5
+            spacing: 2
+            Repeater {
+                model: parent.visible ? page.filters : []
+                delegate: TextButton {
+                    required property var modelData
+                    required property int index
+                    connected: true
+                    first: index === 0
+                    last: index === page.filters.length - 1
+                    toggle: true
+                    checked: page.filter === modelData.id
+                    kind: "tonal"
+                    text: Api.text(modelData.label)
+                    onClicked: page.choose(modelData.id)
+                }
+            }
+        }
         Flow {
             Layout.fillWidth: true
-            visible: !!page.query && page.filters.length > 0
+            visible: !!page.query && page.filters.length > 0 && !(Theme.material && page.filters.length >= 2 && page.filters.length <= 5)
             spacing: Theme.spacing.small
             Repeater {
-                model: page.filters
+                model: parent.visible ? page.filters : []
                 delegate: Chip {
                     required property var modelData
                     text: Api.text(modelData.label)
@@ -286,7 +313,7 @@ ScrollPage {
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
             visible: modelData.items.length > 0
-            AppText { color: Theme.m3onSurface; text: group.modelData.title; font.pixelSize: Theme.font.title; font.weight: Font.Bold }
+            AppText { color: Theme.m3onSurface; text: group.modelData.title; font.pixelSize: Theme.font.title; font.weight: Theme.material ? Font.ExtraBold : Font.Bold }
             Flow {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
@@ -351,7 +378,7 @@ ScrollPage {
                 Layout.leftMargin: Theme.spacing.extraLarge
                 text: Api.t("tracks")
                 font.pixelSize: Theme.font.title
-                font.weight: Font.Bold
+                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
             }
             TrackColumn {
                 tracks: page.tracks
@@ -369,7 +396,7 @@ ScrollPage {
     TextButton {
         Layout.alignment: Qt.AlignHCenter
         visible: page.paging || page.stalled || !!page.continuation
-        kind: "text"
+        kind: Theme.material ? "tonal" : "text"
         text: page.paging ? Api.t("discover_more_loading") : page.stalled ? Api.t("discover_more_failed") + " · " + Api.t("update_retry") : Api.t("discover_show_more")
         disabled: page.paging
         onClicked: page.more()

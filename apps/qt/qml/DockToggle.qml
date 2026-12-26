@@ -2,6 +2,7 @@ import QtQuick
 
 IconButton {
     objectName: "toggleDock"
+    kind: Theme.material ? "tonal" : "standard"
     icon: "queue"
     size: Theme.toolbarButton
     toggle: true

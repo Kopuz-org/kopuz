@@ -34,7 +34,6 @@ Controls.ScrollBar {
     minimumSize: Math.min(1, Theme.spacing.normal * 2 / Math.max(1, horizontal ? availableWidth : availableHeight))
     background: null
 
-    // Wheel and keyboard scrolling change the position without starting a flick.
     onPositionChanged: if (visible && !persistent) linger.restart()
     onEngagedChanged: if (!engaged && !persistent) linger.restart()
     Timer { id: linger; interval: 700 }
@@ -43,21 +42,42 @@ Controls.ScrollBar {
         implicitWidth: Theme.spacing.larger
         implicitHeight: Theme.spacing.larger
         opacity: bar.persistent || bar.active || bar.engaged || linger.running ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Theme.anim.fastEffects
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastEffects
+            }
+        }
 
         Rectangle {
             objectName: "scrollThumb"
-            // Hug the outer edge, or the thumb covers the end of the rows beside it.
             readonly property real inset: Theme.unit / 3
             x: bar.horizontal ? 0 : bar.mirrored ? inset : parent.width - width - inset
             y: bar.horizontal ? parent.height - height - inset : 0
-            property real thickness: bar.engaged ? Theme.unit : Math.max(2, Math.round(Theme.unit / 2))
+            property real thickness: bar.engaged
+                ? (Theme.material ? Math.max(8, Theme.unit + 2) : Theme.unit)
+                : Math.max(Theme.material ? 4 : 2, Math.round(Theme.unit / 2))
             width: bar.horizontal ? parent.width : thickness
             height: bar.horizontal ? thickness : parent.height
             radius: thickness / 2
-            color: Theme.alpha(Theme.m3onSurface, bar.pressed ? 0.65 : bar.hovered ? 0.46 : 0.28)
-            Behavior on thickness { NumberAnimation { duration: Theme.anim.fastSpatial } }
-            Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+            color: Theme.material
+                ? Theme.alpha(bar.pressed ? Theme.primary : Theme.m3onSurfaceVariant, bar.pressed ? 0.85 : bar.hovered ? 0.65 : 0.42)
+                : Theme.alpha(Theme.m3onSurface, bar.pressed ? 0.65 : bar.hovered ? 0.46 : 0.28)
+            Behavior on thickness {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
+            Behavior on color {
+                ColorAnimation {
+                    duration: Theme.anim.effects
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.effects
+                }
+            }
         }
     }
 }

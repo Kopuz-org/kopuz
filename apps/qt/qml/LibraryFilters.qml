@@ -145,12 +145,14 @@ Flow {
     Chip {
         visible: Nav.libraryTab === "songs"
         selected: !!bar.filters.favorite
+        icon: Theme.material ? "favorite" : ""
         text: Api.t("favorites")
         onClicked: bar.update("favorite", !selected)
     }
     Chip {
         visible: bar.tracks && (!!Store.capabilities.downloads || selected)
         selected: !!bar.filters.downloaded
+        icon: Theme.material ? "download" : ""
         text: Api.t("library_chip_downloaded")
         onClicked: bar.update("downloaded", !selected)
     }

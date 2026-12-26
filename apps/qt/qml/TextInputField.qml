@@ -16,20 +16,37 @@ Rectangle {
     function focusInput() { input.forceActiveFocus() }
 
     implicitWidth: 240
-    implicitHeight: Math.max(44, Theme.font.normal + 20)
-    radius: Theme.material ? 4 : Theme.rounding.small
-    topLeftRadius: Theme.material ? Theme.rounding.small : Theme.rounding.normal
+    implicitHeight: Math.max(Theme.material ? 48 : 44, Theme.font.normal + 20)
+    radius: Theme.material ? Theme.corner(12) : Theme.rounding.small
+    topLeftRadius: Theme.material ? Theme.corner(12) : Theme.rounding.normal
     topRightRadius: topLeftRadius
-    bottomLeftRadius: 0
-    bottomRightRadius: 0
+    bottomLeftRadius: Theme.material ? Theme.corner(12) : 0
+    bottomRightRadius: bottomLeftRadius
     opacity: enabled ? 1 : 0.38
-    color: Theme.surfaceContainerHighest
+    color: Theme.material ? (input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerHighest
+    border.width: Theme.material ? (input.activeFocus ? 2 : 1) : 0
+    border.color: input.activeFocus ? Theme.primaryIndicator : Theme.outline
+
+    Behavior on color {
+        ColorAnimation {
+            duration: Theme.anim.effects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.effects
+        }
+    }
+    Behavior on border.color {
+        ColorAnimation {
+            duration: Theme.anim.effects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.effects
+        }
+    }
 
     TextField {
         id: input
         anchors.fill: parent
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
+        anchors.leftMargin: Theme.material ? 16 : 12
+        anchors.rightMargin: Theme.material ? 16 : 12
         background: null
         color: Theme.m3onSurface
         Accessible.name: field.accessibleName
@@ -50,6 +67,7 @@ Rectangle {
     }
 
     Rectangle {
+        visible: !Theme.material
         anchors.bottom: parent.bottom
         width: parent.width
         height: input.activeFocus ? 2 : 1

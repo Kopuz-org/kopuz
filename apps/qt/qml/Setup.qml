@@ -197,17 +197,44 @@ Rectangle {
                     implicitHeight: stepRow.implicitHeight + (Theme.material ? Theme.spacing.normal * 2 : 0)
                     radius: Theme.material ? height / 2 : 0
                     color: Theme.material && current ? Theme.secondaryContainer : "transparent"
-                    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: Theme.anim.effects
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.curve.effects
+                        }
+                    }
                     RowLayout {
                         id: stepRow
                         anchors.fill: parent
                         anchors.leftMargin: Theme.material ? Theme.navInset : 0
                         anchors.rightMargin: Theme.material ? Theme.navInset : 0
                         spacing: Theme.spacing.larger
-                        AppText {
-                            text: railStep.index + 1
-                            color: railStep.current ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText) : Theme.m3onSurfaceVariant
-                            font.weight: Font.DemiBold
+                        Rectangle {
+                            Layout.preferredWidth: Theme.material ? 26 : stepNumber.implicitWidth
+                            Layout.preferredHeight: Theme.material ? 26 : stepNumber.implicitHeight
+                            radius: Theme.material ? 13 : 0
+                            color: !Theme.material ? "transparent"
+                                : railStep.current ? Theme.primary
+                                : railStep.index < setup.stage ? Theme.primaryContainer : Theme.surfaceContainerHighest
+                            Icon {
+                                anchors.centerIn: parent
+                                visible: Theme.material && railStep.index < setup.stage
+                                name: "check"
+                                size: 14
+                                color: Theme.m3onPrimaryContainer
+                            }
+                            AppText {
+                                id: stepNumber
+                                anchors.centerIn: parent
+                                visible: !(Theme.material && railStep.index < setup.stage)
+                                text: railStep.index + 1
+                                color: !Theme.material
+                                    ? (railStep.current ? Theme.primaryText : Theme.m3onSurfaceVariant)
+                                    : railStep.current ? Theme.m3onPrimary : Theme.m3onSurfaceVariant
+                                font.pixelSize: Theme.material ? Theme.font.smaller : Theme.font.normal
+                                font.weight: Font.DemiBold
+                            }
                         }
                         AppText {
                             Layout.fillWidth: true
@@ -243,15 +270,36 @@ Rectangle {
                     onClicked: setup.finish(true)
                 }
             }
+            Row {
+                visible: Theme.material && setup.sections.length === 2
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 2
+                Repeater {
+                    model: Theme.material && setup.sections.length === 2 ? setup.sections : []
+                    delegate: TextButton {
+                        required property var modelData
+                        required property int index
+                        objectName: "setupSection." + modelData.key
+                        connected: true
+                        first: index === 0
+                        last: index === setup.sections.length - 1
+                        toggle: true
+                        checked: setup.section === modelData.key
+                        kind: "tonal"
+                        text: modelData.label
+                        onClicked: setup.section = modelData.key
+                    }
+                }
+            }
             Flow {
                 id: categories
-                visible: setup.sections.length > 0
+                visible: setup.sections.length > 0 && !(Theme.material && setup.sections.length === 2)
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignHCenter
                 Layout.maximumWidth: Theme.wideContent
                 spacing: Theme.spacing.small
                 Repeater {
-                    model: setup.sections
+                    model: !(Theme.material && setup.sections.length === 2) ? setup.sections : []
                     delegate: Chip {
                         required property var modelData
                         objectName: "setupSection." + modelData.key
@@ -317,12 +365,24 @@ Rectangle {
                         from: 0
                         to: 1
                         duration: Theme.anim.normal
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.effects
                     }
-                    Icon {
+                    Rectangle {
                         visible: !setup.step || setup.step === 8
-                        name: !setup.step ? "note" : music.outcome?.ok === false ? "error" : "check"
-                        color: music.outcome?.ok === false ? Theme.error : Theme.primaryText
-                        size: Theme.font.display
+                        Layout.preferredWidth: Theme.material ? 64 : Theme.font.display
+                        Layout.preferredHeight: Theme.material ? 64 : Theme.font.display
+                        radius: Theme.material ? Theme.corner(20) : 0
+                        color: !Theme.material ? "transparent"
+                            : music.outcome?.ok === false ? Theme.errorContainer : Theme.primaryContainer
+                        Icon {
+                            anchors.centerIn: parent
+                            name: !setup.step ? "note" : music.outcome?.ok === false ? "error" : "check"
+                            color: !Theme.material
+                                ? (music.outcome?.ok === false ? Theme.error : Theme.primaryText)
+                                : music.outcome?.ok === false ? Theme.m3onErrorContainer : Theme.m3onPrimaryContainer
+                            size: Theme.material ? 32 : Theme.font.display
+                        }
                     }
                     Note {
                         visible: !setup.sections.length
@@ -332,7 +392,7 @@ Rectangle {
                             : setup.step === 8 ? Api.t("onboarding_ready_title") : setup.steps[setup.stage]
                         color: Theme.m3onSurface
                         font.pixelSize: Theme.font.headline
-                        font.weight: Font.Bold
+                        font.weight: Theme.material ? Font.ExtraBold : Font.Bold
                     }
                     Note { visible: !setup.step; text: Api.t("onboarding_welcome_blurb"); font.pixelSize: Theme.font.large }
                     SettingsCard {
@@ -516,7 +576,7 @@ Rectangle {
                 TextButton {
                     visible: setup.step > 0
                     text: Api.t("first_run_back")
-                    kind: "text"
+                    kind: Theme.material ? "tonal" : "text"
                     disabled: setup.locked
                     onClicked: setup.back()
                 }

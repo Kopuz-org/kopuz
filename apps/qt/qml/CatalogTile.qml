@@ -51,15 +51,15 @@ Tile {
         visible: !!tile.modelData.explicit && !tile.asRow
         anchors.left: parent.left
         anchors.top: parent.top
-        anchors.topMargin: tile.selected || tile.playing ? Theme.spacing.extraLarge + Theme.spacing.small * 2 : Theme.spacing.small
-        anchors.leftMargin: Theme.spacing.small
-        radius: Theme.rounding.small
-        color: Theme.surfaceContainerHighest
+        anchors.topMargin: (tile.framed ? 8 : 0) + (tile.selected || tile.playing ? Theme.spacing.extraLarge + Theme.spacing.small * 2 : Theme.spacing.small)
+        anchors.leftMargin: (tile.framed ? 8 : 0) + Theme.spacing.small
+        radius: Theme.material ? Theme.corner(6) : Theme.rounding.small
+        color: Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHighest
         implicitWidth: badge.implicitWidth + Theme.spacing.small
         implicitHeight: badge.implicitHeight
         Accessible.name: Api.t("explicit")
         AppText {
-            color: Theme.m3onSurface
+            color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             id: badge
             anchors.centerIn: parent
             text: Api.t("explicit").slice(0, 1)

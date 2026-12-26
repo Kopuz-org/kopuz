@@ -92,6 +92,7 @@ Dialog {
         }
         IconButton {
             icon: "folder"
+            kind: Theme.material ? "tonal" : "standard"
             tip: Api.t("downloader_pick_folder")
             onClicked: Nav.folderRequested(path => dialog.output = path)
         }
@@ -108,12 +109,25 @@ Dialog {
         visible: dialog.busy
         value: dialog.progress?.total ? (dialog.progress.current || 0) / dialog.progress.total : -1
     }
-    AppText {
+    Rectangle {
         Layout.fillWidth: true
-        visible: text.length > 0
-        text: dialog.outcome || (dialog.busy ? Api.t("cd_rip_runs_on") : "")
-        color: dialog.failed ? Theme.error : Theme.m3onSurfaceVariant
-        wrapMode: Text.Wrap
+        visible: statusText.text.length > 0
+        implicitHeight: statusText.implicitHeight + (Theme.material ? Theme.spacing.normal * 2 : 0)
+        radius: Theme.material ? Theme.corner(16) : 0
+        color: !Theme.material ? "transparent" : dialog.failed ? Theme.errorContainer : Theme.surfaceContainer
+        AppText {
+            id: statusText
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Theme.material ? Theme.spacing.normal : 0
+            anchors.rightMargin: Theme.material ? Theme.spacing.normal : 0
+            text: dialog.outcome || (dialog.busy ? Api.t("cd_rip_runs_on") : "")
+            color: dialog.failed
+                ? (Theme.material ? Theme.m3onErrorContainer : Theme.error)
+                : Theme.m3onSurfaceVariant
+            wrapMode: Text.Wrap
+        }
     }
     actions: [
         TextButton {
