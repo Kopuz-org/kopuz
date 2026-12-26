@@ -759,18 +759,18 @@ impl SpotifySink {
             }
             let device = state.device.clone()?;
             let uri = state.pending_uri.take()?;
-            Some((device, uri))
+            Some((device, uri, state.cancel))
         });
-        let Some((device, uri)) = ready else {
+        let Some((device, uri, cancel)) = ready else {
             return;
         };
-        let _ = self.start_uri(device, uri).await;
+        let _ = self.start_uri(device, uri, cancel).await;
     }
 
     /// Android has no Web Playback SDK, so the official Spotify app on the phone
     /// plays as a Connect device that this follows like any other.
     #[cfg(target_os = "android")]
-    async fn play_on_phone(&self, uri: String) -> Result<(), ApiError> {
+    async fn play_on_phone(&self, uri: String, cancel: u64) -> Result<(), ApiError> {
         let Some(sink) = self.arc() else {
             return Err(ApiError::internal("Spotify player unavailable"));
         };
@@ -782,18 +782,27 @@ impl SpotifySink {
             ));
         };
         let Some(device) = self.phone_device(&access, &uri).await else {
-            sink.session.detach_external();
+            if self.with_state(|state| state.cancel == cancel) {
+                sink.session.detach_external();
+            }
             return Err(ApiError::new(
                 api::ErrorCode::SourceUnreachable,
                 "Spotify app did not register as a Connect device",
             ));
         };
-        self.with_state(|state| {
+        let still_owned = self.with_state(|state| {
+            if state.cancel != cancel {
+                return false;
+            }
             state.generation += 1;
             state.selected = Some(device.clone());
+            true
         });
+        if !still_owned {
+            return Ok(());
+        }
         sink.restart_poll(true);
-        self.start_uri(device, uri).await
+        self.start_uri(device, uri, cancel).await
     }
 
     /// The phone's Spotify app as a Connect device, woken in the background
@@ -827,7 +836,7 @@ impl SpotifySink {
         device
     }
 
-    async fn start_uri(&self, device: String, uri: String) -> Result<(), ApiError> {
+    async fn start_uri(&self, device: String, uri: String, cancel: u64) -> Result<(), ApiError> {
         let access = self.require_access()?;
         let uris = [uri];
         let result = server::spotify::api::start_playback(&access, &device, &uris).await;
@@ -836,6 +845,9 @@ impl SpotifySink {
             Err(err) => err,
         };
         if err.contains("401") && self.refresh_due() && self.refresh().await.is_ok() {
+            if self.with_state(|state| state.cancel != cancel) {
+                return Ok(());
+            }
             let refreshed = self.require_access()?;
             match server::spotify::api::start_playback(&refreshed, &device, &uris).await {
                 Ok(()) => return Ok(()),
@@ -985,12 +997,12 @@ impl ExternalPlayer for SpotifySink {
             state.cancel
         });
         if let Some(device) = self.with_state(|state| state.selected.clone()) {
-            return self.start_uri(device, uri).await;
+            return self.start_uri(device, uri, cancel).await;
         }
         #[cfg(target_os = "android")]
         {
-            let _ = (artwork, cancel);
-            return self.play_on_phone(uri).await;
+            let _ = artwork;
+            return self.play_on_phone(uri, cancel).await;
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -1039,7 +1051,7 @@ impl ExternalPlayer for SpotifySink {
                 ready
             });
             match ready {
-                Some(device) => self.start_uri(device, uri).await?,
+                Some(device) => self.start_uri(device, uri, cancel).await?,
                 None => {
                     if let Some(sink) = self.arc() {
                         sink.ensure_host();
@@ -1053,7 +1065,11 @@ impl ExternalPlayer for SpotifySink {
     async fn resume(&self) -> Result<(), ApiError> {
         if let Some(device) = self.with_state(|state| state.selected.clone()) {
             let access = self.require_access()?;
-            if self.selected_device_is_active(&access, &device).await? {
+            let active = self.selected_device_is_active(&access, &device).await?;
+            if self.with_state(|state| state.selected.as_deref() != Some(device.as_str())) {
+                return Ok(());
+            }
+            if active {
                 return server::spotify::api::player_resume(&access)
                     .await
                     .map_err(ApiError::internal);
@@ -1182,15 +1198,18 @@ impl ExternalPlayer for SpotifySink {
             return local.pause().await.map_err(ApiError::internal);
         }
         if let Some(device) = selected {
-            if let Some(access) = self.access()
-                && matches!(
-                    self.selected_device_is_active(&access, &device).await,
-                    Ok(true)
-                )
-            {
-                return server::spotify::api::player_pause(&access)
-                    .await
-                    .map_err(ApiError::internal);
+            if let Some(access) = self.access() {
+                match self.selected_device_is_active(&access, &device).await {
+                    Ok(true) => {
+                        return server::spotify::api::player_pause(&access)
+                            .await
+                            .map_err(ApiError::internal);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "could not verify active Spotify device on stop");
+                    }
+                }
             }
             return Ok(());
         }
