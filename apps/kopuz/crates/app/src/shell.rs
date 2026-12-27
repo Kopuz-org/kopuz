@@ -587,6 +587,9 @@ impl Shell {
         let shown = self.page_fade.sample(true, motion::FAST, window, cx);
         if shown >= 1. {
             self.page_leaving = None;
+            return page
+                .cached(gpui_kit::StyleRefinement::default().size_full())
+                .into_any_element();
         }
         div()
             .size_full()
@@ -913,7 +916,10 @@ impl Render for Shell {
                 .overflow_hidden()
                 .w(panel_width * dock)
                 .opacity(dock)
-                .child(div().w(panel_width).h_full().child(self.side_panel.clone()))
+                .child(
+                    gpui_kit::AnyView::from(self.side_panel.clone())
+                        .cached(gpui_kit::StyleRefinement::default().w(panel_width).h_full()),
+                )
                 .into_any_element()
         });
         let queue_overlay = (dock > 0. && queue_floats).then(|| {
@@ -946,7 +952,10 @@ impl Render for Shell {
                         .overflow_hidden()
                         .opacity(dock)
                         .bg(cx.theme().background)
-                        .child(self.side_panel.clone()),
+                        .child(
+                            gpui_kit::AnyView::from(self.side_panel.clone())
+                                .cached(gpui_kit::StyleRefinement::default().size_full()),
+                        ),
                 )
                 .into_any_element()
         });
@@ -982,7 +991,16 @@ impl Render for Shell {
                 })
                 .children(top_bar)
                 .when(show_player_bar && player_at_top, |body| {
-                    body.child(self.player_bar.clone())
+                    let bar_height = now_playing::bar_height(cx)
+                        + if paned { skin.pane_gap * 2. } else { px(0.) };
+                    body.child(
+                        gpui_kit::AnyView::from(self.player_bar.clone()).cached(
+                            gpui_kit::StyleRefinement::default()
+                                .w_full()
+                                .h(bar_height)
+                                .flex_shrink_0(),
+                        ),
+                    )
                 })
                 .child(
                     h_flex()
@@ -1019,7 +1037,16 @@ impl Render for Shell {
                         .children(playlists_right),
                 )
                 .when(show_player_bar && !player_at_top, |window_body| {
-                    window_body.child(self.player_bar.clone())
+                    let bar_height = now_playing::bar_height(cx)
+                        + if paned { skin.pane_gap * 2. } else { px(0.) };
+                    window_body.child(
+                        gpui_kit::AnyView::from(self.player_bar.clone()).cached(
+                            gpui_kit::StyleRefinement::default()
+                                .w_full()
+                                .h(bar_height)
+                                .flex_shrink_0(),
+                        ),
+                    )
                 })
                 .into_any_element()
         };

@@ -1,8 +1,17 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+struct LoadedArtwork {
+    key: ArtworkKey,
+    image: Arc<Image>,
+    encoded: usize,
+    decoded: u64,
+}
+
+static LOADED_ARTWORK: Mutex<Vec<LoadedArtwork>> = Mutex::new(Vec::new());
 
 use api::{ArtworkRef, ArtworkRequest, ArtworkTarget};
 use gpui_kit::{
@@ -53,13 +62,23 @@ impl Asset for ArtworkBytes {
             let _entered = span.enter();
             match call.await {
                 Ok(data) => {
-                    // Counted here: this is the one place a cover enters the process.
+                    let encoded = data.bytes.len();
                     let (width, height) = probe_size(&data.bytes).unwrap_or((0, 0));
-                    profile::artwork::loaded(data.bytes.len(), width, height);
-                    Ok(Arc::new(Image::from_bytes(
+                    let decoded = u64::from(width) * u64::from(height) * 4;
+                    profile::artwork::loaded(encoded, width, height);
+                    let image = Arc::new(Image::from_bytes(
                         image_format(&data.content_type),
                         data.bytes,
-                    )))
+                    ));
+                    if let Ok(mut pending) = LOADED_ARTWORK.lock() {
+                        pending.push(LoadedArtwork {
+                            key: source,
+                            image: image.clone(),
+                            encoded,
+                            decoded,
+                        });
+                    }
+                    Ok(image)
                 }
                 Err(error) => Err(ImageCacheError::Asset(error.to_string().into())),
             }
@@ -298,11 +317,39 @@ struct Resident {
     used: u64,
     /// Each decode edge it was drawn at, whose textures go with it.
     edges: Vec<u32>,
+    encoded: usize,
+    decoded: u64,
+    drawn: bool,
 }
 
 impl gpui_kit::Global for Residents {}
 
 impl Residents {
+    fn drain_loaded(&mut self) {
+        let pending = match LOADED_ARTWORK.lock() {
+            Ok(mut pending) if !pending.is_empty() => std::mem::take(&mut *pending),
+            _ => return,
+        };
+        let clock = self.clock;
+        for entry in pending {
+            self.live
+                .entry(entry.key)
+                .and_modify(|resident| {
+                    resident.image = entry.image.clone();
+                    resident.encoded = entry.encoded;
+                    resident.decoded = entry.decoded;
+                })
+                .or_insert_with(|| Resident {
+                    image: entry.image,
+                    used: clock,
+                    edges: Vec::new(),
+                    encoded: entry.encoded,
+                    decoded: entry.decoded,
+                    drawn: false,
+                });
+        }
+    }
+
     fn previous(&self, key: &ArtworkKey) -> Option<(ArtworkKey, Arc<Image>)> {
         let old = self
             .latest
@@ -322,8 +369,7 @@ impl Residents {
     ) -> bool {
         self.clock += 1;
         let clock = self.clock;
-        let first = !self.live.contains_key(key);
-        // A new version takes over from the old one on screen, so it has nothing to fade in from.
+        let first = !self.live.get(key).is_some_and(|resident| resident.drawn);
         let replaces = self.previous(key).is_some();
         if first && !replaces {
             self.arrived
@@ -334,8 +380,12 @@ impl Residents {
             image: image.clone(),
             used: clock,
             edges: Vec::new(),
+            encoded: image.bytes.len(),
+            decoded: 0,
+            drawn: true,
         });
         resident.used = clock;
+        resident.drawn = true;
         if let Some(edge) = edge
             && !resident.edges.contains(&edge)
         {
@@ -359,7 +409,9 @@ impl Residents {
         if let Some(at) = self.arrived.get(key) {
             return Arrival::Since(*at);
         }
-        if self.live.contains_key(key) || self.failed.contains(key) || self.previous(key).is_some()
+        if self.live.get(key).is_some_and(|resident| resident.drawn)
+            || self.failed.contains(key)
+            || self.previous(key).is_some()
         {
             return Arrival::Settled;
         }
@@ -386,20 +438,21 @@ impl Residents {
 
     /// Records that `key` was drawn this frame, and says whether it was the first.
     fn touch(key: &ArtworkKey, image: &Arc<Image>, edge: Option<u32>, cx: &mut App) -> bool {
-        cx.default_global::<Self>()
-            .record(key, image, edge, Instant::now())
+        let residents = cx.default_global::<Self>();
+        residents.drain_loaded();
+        residents.record(key, image, edge, Instant::now())
     }
 
     /// Redraws every view, cached ones too, then releases the oldest covers that frame did not draw.
     pub fn sweep(window: &mut Window, cx: &mut App) {
         let residents = cx.default_global::<Self>();
+        residents.drain_loaded();
         let held = residents.live.len();
         profile::artwork::tracked(held);
         if held <= budget() || std::mem::replace(&mut residents.sweeping, true) {
             return;
         }
         window.refresh();
-        // A next-frame callback runs before its frame draws, so release one frame after the mark.
         window.on_next_frame(|window, cx| {
             let mark = cx.default_global::<Self>().clock;
             window.on_next_frame(move |window, cx| Self::release(mark, window, cx));
@@ -408,6 +461,7 @@ impl Residents {
 
     fn release(mark: u64, window: &mut Window, cx: &mut App) {
         let residents = cx.default_global::<Self>();
+        residents.drain_loaded();
         residents.sweeping = false;
         let doomed = residents.doomed(mark, budget());
         if doomed.is_empty() {
@@ -417,7 +471,6 @@ impl Residents {
             let Some(resident) = cx.default_global::<Self>().forget(&key) else {
                 continue;
             };
-            // The atlas texture goes first; it is the only one that needs the window.
             if let Some(rendered) = resident.image.clone().get_render_image(window, cx) {
                 cx.drop_image(rendered, Some(window));
             }
@@ -433,9 +486,9 @@ impl Residents {
             }
             resident.image.remove_asset(cx);
             cx.remove_asset::<ArtworkBytes>(&key);
-            profile::artwork::released();
+            profile::artwork::released(resident.encoded, resident.decoded);
         }
-        // A cached view replaying the old scene would draw a released atlas tile and panic.
+        profile::artwork::tracked(cx.default_global::<Self>().live.len());
         window.refresh();
     }
 
