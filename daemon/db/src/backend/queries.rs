@@ -825,7 +825,7 @@ pub async fn artist(
     }))
 }
 
-/// What each artist in `keys` of `source` shows without a photo, by key: its first covered album, else its first credited track's cover.
+/// What each artist in `keys` of `source` shows without a photo, by key: its first covered album, else an exclusive track cover.
 pub async fn artist_fallback_covers_for(
     pool: &SqlitePool,
     source: &Source,
@@ -839,7 +839,13 @@ pub async fn artist_fallback_covers_for(
         "SELECT key, cover_path FROM ( \
             SELECT ar.key AS key, al.cover_path AS cover_path, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY al.year = 0, al.year, al.title, al.rowid_pk) AS n \
+                       ORDER BY EXISTS ( \
+                           SELECT 1 FROM tracks t2 \
+                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
+                          WHERE t2.source = al.source \
+                            AND t2.source_album_id = al.source_album_id \
+                            AND c2.artist_pk != ar.id \
+                       ), al.year = 0, al.year, al.title, al.rowid_pk) AS n \
               FROM artists ar JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
              WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
                AND al.cover_path IS NOT NULL AND al.cover_path != '') \
@@ -872,7 +878,40 @@ pub async fn artist_fallback_covers_for(
               JOIN track_credits c ON c.artist_pk = ar.id \
               JOIN tracks t ON t.rowid_pk = c.track_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
-             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2))) \
+             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM track_credits c2 \
+                    WHERE c2.track_pk = t.rowid_pk AND c2.artist_pk != ar.id \
+               ) \
+               AND ( \
+                   ( \
+                       t.cover_path IS NOT NULL AND t.cover_path != '' \
+                       AND (al.cover_path IS NULL OR t.cover_path != al.cover_path) \
+                       AND NOT EXISTS ( \
+                           SELECT 1 FROM tracks t2 \
+                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
+                          WHERE t2.source = t.source \
+                            AND t2.source_album_id = t.source_album_id \
+                            AND t2.cover_path = t.cover_path \
+                            AND c2.artist_pk != ar.id \
+                       ) \
+                   ) \
+                   OR ( \
+                       t.source_album_id = '' \
+                       AND (t.cover_path IS NULL OR t.cover_path = '') \
+                   ) \
+                   OR ( \
+                       t.source_album_id != '' \
+                       AND (al.artist_pk IS NULL OR al.artist_pk = ar.id) \
+                       AND NOT EXISTS ( \
+                           SELECT 1 FROM tracks t2 \
+                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
+                          WHERE t2.source = t.source \
+                            AND t2.source_album_id = t.source_album_id \
+                            AND c2.artist_pk != ar.id \
+                       ) \
+                   ) \
+               )) \
           WHERE n = 1",
     )
     .bind(source.as_str())
@@ -947,18 +986,23 @@ pub async fn local_file_stamps(
         .collect())
 }
 
-/// What each artist of `source` (or just `one`) shows without a photo, by key: its first covered album, else its first credited track's cover.
+/// What each artist of `source` (or just `one`) shows without a photo, by key: its first covered album, else an exclusive track cover.
 pub async fn artist_fallback_covers(
     pool: &SqlitePool,
     source: &Source,
     one: Option<&str>,
 ) -> Result<std::collections::HashMap<String, CoverRef>, DbError> {
-    // Ordered by ids and stored fields only, so the listing's ref and the fetched bytes name the same picture.
     let albums: Vec<(String, String)> = sqlx::query_as(
         "SELECT key, cover_path FROM ( \
             SELECT ar.key AS key, al.cover_path AS cover_path, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY al.year = 0, al.year, al.title, al.rowid_pk) AS n \
+                       ORDER BY EXISTS ( \
+                           SELECT 1 FROM tracks t2 \
+                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
+                          WHERE t2.source = al.source \
+                            AND t2.source_album_id = al.source_album_id \
+                            AND c2.artist_pk != ar.id \
+                       ), al.year = 0, al.year, al.title, al.rowid_pk) AS n \
               FROM artists ar JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
              WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
                AND al.cover_path IS NOT NULL AND al.cover_path != '') \
@@ -983,7 +1027,40 @@ pub async fn artist_fallback_covers(
               JOIN track_credits c ON c.artist_pk = ar.id \
               JOIN tracks t ON t.rowid_pk = c.track_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
-             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2)) \
+             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM track_credits c2 \
+                    WHERE c2.track_pk = t.rowid_pk AND c2.artist_pk != ar.id \
+               ) \
+               AND ( \
+                   ( \
+                       t.cover_path IS NOT NULL AND t.cover_path != '' \
+                       AND (al.cover_path IS NULL OR t.cover_path != al.cover_path) \
+                       AND NOT EXISTS ( \
+                           SELECT 1 FROM tracks t2 \
+                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
+                          WHERE t2.source = t.source \
+                            AND t2.source_album_id = t.source_album_id \
+                            AND t2.cover_path = t.cover_path \
+                            AND c2.artist_pk != ar.id \
+                       ) \
+                   ) \
+                   OR ( \
+                       t.source_album_id = '' \
+                       AND (t.cover_path IS NULL OR t.cover_path = '') \
+                   ) \
+                   OR ( \
+                       t.source_album_id != '' \
+                       AND (al.artist_pk IS NULL OR al.artist_pk = ar.id) \
+                       AND NOT EXISTS ( \
+                           SELECT 1 FROM tracks t2 \
+                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
+                          WHERE t2.source = t.source \
+                            AND t2.source_album_id = t.source_album_id \
+                            AND c2.artist_pk != ar.id \
+                       ) \
+                   ) \
+               )) \
           WHERE n = 1",
     )
     .bind(source.as_str())
@@ -1740,6 +1817,13 @@ mod tests {
     async fn fallbacks(pool: &SqlitePool, source: &Source, names: &[&str]) -> Vec<CoverRef> {
         let listed = artists(pool, source).await.unwrap();
         let covers = artist_fallback_covers(pool, source, None).await.unwrap();
+        let keys: Vec<String> = names
+            .iter()
+            .map(|name| named(&listed, name).key.clone())
+            .collect();
+        let scoped = artist_fallback_covers_for(pool, source, &keys)
+            .await
+            .unwrap();
         let mut found = Vec::new();
         for name in names {
             let key = &named(&listed, name).key;
@@ -1748,6 +1832,7 @@ mod tests {
                 .unwrap()
                 .remove(key);
             assert_eq!(one.as_ref(), covers.get(key), "{name} alone");
+            assert_eq!(scoped.get(key), covers.get(key), "{name} scoped");
             found.push(covers.get(key).cloned().unwrap_or(CoverRef::None));
         }
         found
@@ -1758,7 +1843,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_artist_with_no_album_falls_back_to_its_first_tracks_cover() {
+    async fn guests_and_compilation_artists_do_not_inherit_shared_album_covers() {
         let (pool, source) = seeded().await;
 
         let covers = fallbacks(&pool, &source, &["Ada", "Various Artists", "Boris", "Cyd"]).await;
@@ -1768,9 +1853,50 @@ mod tests {
             [
                 local("/covers/one.jpg"),
                 local("/covers/two.jpg"),
-                // Boris has no album of his own, so his one track speaks for him.
-                local("/covers/one.jpg"),
-                local("/covers/two.jpg"),
+                CoverRef::None,
+                CoverRef::None,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn compilation_artists_with_unique_track_art_keep_it_while_shared_art_is_rejected() {
+        let pool = mem_pool().await;
+        let source = Source::default();
+        let tracks = [
+            Track {
+                cover: Some("/covers/shared.jpg".into()),
+                ..track("/t1.flac", "Aoi", &["Aoi"], "comp")
+            },
+            Track {
+                cover: Some("/covers/shared.jpg".into()),
+                ..track("/t2.flac", "Ren", &["Ren"], "comp")
+            },
+            Track {
+                cover: Some("/covers/hana-single.jpg".into()),
+                ..track("/t3.flac", "Hana", &["Hana"], "comp")
+            },
+        ];
+        super::super::writes::upsert_tracks(&pool, &source, &tracks)
+            .await
+            .unwrap();
+        super::super::writes::upsert_albums(
+            &pool,
+            &source,
+            &[album("comp", "Various Artists", Some("/covers/shared.jpg"))],
+        )
+        .await
+        .unwrap();
+
+        let covers = fallbacks(&pool, &source, &["Various Artists", "Aoi", "Ren", "Hana"]).await;
+
+        assert_eq!(
+            covers,
+            [
+                local("/covers/shared.jpg"),
+                CoverRef::None,
+                CoverRef::None,
+                local("/covers/hana-single.jpg"),
             ]
         );
     }

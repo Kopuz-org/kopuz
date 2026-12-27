@@ -78,14 +78,18 @@ pub fn artist_cover(
         return CoverRef::Local(path.clone());
     }
     if let Some(photo) = photos.get(&identity) {
-        return match photo {
-            reader::ArtistImageRef::Local(path) => CoverRef::Local(path.clone()),
-            // A Subsonic photo is kept as its cover id and signed when fetched; anything else is a plain URL.
-            reader::ArtistImageRef::Remote(url) => match CoverRef::parse(url) {
-                CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
-                typed => typed,
-            },
-        };
+        match photo {
+            reader::ArtistImageRef::Local(path) => return CoverRef::Local(path.clone()),
+            reader::ArtistImageRef::Remote(url)
+                if !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Remote(_) => {}
+        }
     }
     fallback.cloned().unwrap_or(CoverRef::None)
 }
@@ -1345,6 +1349,28 @@ pub mod settings {
                     "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
                     lh3,
                 ]
+            );
+        }
+
+        #[test]
+        fn artist_cover_ignores_cached_placeholder_urls() {
+            let mut photos = std::collections::HashMap::new();
+            photos.insert(
+                ("local".to_string(), "k1".to_string()),
+                reader::ArtistImageRef::Remote(
+                    "https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"
+                        .into(),
+                ),
+            );
+            let images = (std::collections::HashMap::new(), photos);
+            assert_eq!(
+                super::super::artist_cover("local", "k1", &images, None),
+                reader::CoverRef::None
+            );
+            let fallback = reader::CoverRef::Local("/covers/solo.jpg".into());
+            assert_eq!(
+                super::super::artist_cover("local", "k1", &images, Some(&fallback)),
+                fallback
             );
         }
     }

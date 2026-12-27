@@ -1,5 +1,7 @@
 //! The artists grid: every credited name in the library, with the photo the daemon found for it.
 
+use std::collections::HashSet;
+
 use api::{ArtistInfo, ArtistPage, Table};
 use components::format::t;
 use components::format::t_with;
@@ -10,6 +12,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, Window, div, px,
 };
+use link::Link;
 use store::{ConfigModel, LayoutModel, PlayerModel, Playing, Query, SourcesModel};
 
 use crate::controls::{self, ViewModeKey};
@@ -24,6 +27,7 @@ pub struct Artists {
     grid: TileGrid,
     // Built on change, not per frame: render runs on every playhead tick.
     entries: Vec<ArtistInfo>,
+    asked_artwork: HashSet<String>,
     playing: Playing,
     _subscriptions: Vec<Subscription>,
 }
@@ -31,7 +35,6 @@ pub struct Artists {
 impl Artists {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let ordered = controls::criteria::<ArtistSortField>(cx);
-        // An album count is part of each row, so an album change is a change to the listing.
         let artists = cx.new(|cx| {
             Query::new(
                 &[Table::Tracks, Table::Albums, Table::Artists],
@@ -41,10 +44,12 @@ impl Artists {
         });
         let subscriptions = vec![
             cx.observe(&artists, |this, _, cx| this.reread(cx)),
-            // The sort and the view mode live in the prefs, so a change there reorders the grid.
+            cx.observe(&SourcesModel::global(cx), |this, _, cx| {
+                this.asked_artwork.clear();
+                cx.notify();
+            }),
             cx.observe(&LayoutModel::global(cx), |this, _, cx| this.reorder(cx)),
             cx.observe(&ConfigModel::global(cx), |_, _, cx| cx.notify()),
-            // The player notifies on every tick, so only a change of what is marked is worth a frame.
             cx.observe(&PlayerModel::global(cx), |this, player, cx| {
                 let marked = player.read(cx).track().map(Playing::of);
                 let marked = marked.unwrap_or_default();
@@ -62,25 +67,35 @@ impl Artists {
         Self {
             artists,
             ordered,
-            // `gap-8` between round tiles.
             grid: TileGrid::new("artists-scroll")
                 .gap(px(32.))
                 .fallback(5)
                 .stretch(true),
             entries: Vec::new(),
+            asked_artwork: HashSet::new(),
             playing,
             _subscriptions: subscriptions,
         }
     }
 
     fn reread(&mut self, cx: &mut Context<Self>) {
-        // TODO(offline): filter to artists whose tracks are downloaded when offline.
         self.entries = self
             .artists
             .read(cx)
             .value()
             .map(|page| page.artists.clone())
             .unwrap_or_default();
+        let unasked: Vec<String> = self
+            .entries
+            .iter()
+            .map(|artist| artist.key.clone())
+            .filter(|key| self.asked_artwork.insert(key.clone()))
+            .collect();
+        if !unasked.is_empty() {
+            Link::global(cx).fire(cx, "refresh artist artwork", move |api| async move {
+                api.refresh_artist_artwork(unasked, false).await
+            });
+        }
         cx.notify();
     }
 

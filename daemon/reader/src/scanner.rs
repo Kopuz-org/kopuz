@@ -3,7 +3,7 @@ use super::metadata::{
     read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
-use super::utils::is_artist_image_file;
+use super::utils::{is_artist_folder_cover_file, is_artist_image_file};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -166,11 +166,35 @@ pub async fn scan_directory_with_stamps(
     merge_scanned_tracks_with_on_disk(library, scanned_tracks, &on_disk);
     settle_local_albums(library);
 
-    for (img_dir, img_path) in artist_image_dirs {
+    assign_local_artist_images(library, &artist_image_dirs);
+
+    tracing::info!(total_tracks = library.tracks.len(), "library scan complete");
+    Ok(fresh_stamps)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ArtistImageCandidate {
+    dir: PathBuf,
+    path: PathBuf,
+    explicit: bool,
+}
+
+fn assign_local_artist_images(library: &mut Library, candidates: &[ArtistImageCandidate]) {
+    let mut ordered: Vec<&ArtistImageCandidate> = candidates.iter().collect();
+    ordered.sort_by(|left, right| {
+        right
+            .explicit
+            .cmp(&left.explicit)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    for candidate in ordered {
         let artists: HashSet<String> = library
             .tracks
             .iter()
-            .filter(|t| t.id.local_path().is_some_and(|p| p.starts_with(&img_dir)))
+            .filter(|t| {
+                t.id.local_path()
+                    .is_some_and(|p| p.starts_with(&candidate.dir))
+            })
             .filter_map(|t| {
                 let mut set = HashSet::new();
                 if let Some(a) = normalize_artist_key(&t.artist) {
@@ -186,18 +210,28 @@ pub async fn scan_directory_with_stamps(
             .flatten()
             .collect();
 
-        if artists.len() == 1
+        let dir_artist = candidate
+            .dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(normalize_artist_key);
+        if let Some(folder_artist) = dir_artist.filter(|name| artists.contains(name)) {
+            library
+                .local_artist_images
+                .entry(folder_artist)
+                .or_insert_with(|| candidate.path.clone());
+            continue;
+        }
+        if candidate.explicit
+            && artists.len() == 1
             && let Some(artist) = artists.iter().next()
         {
             library
                 .local_artist_images
                 .entry(artist.clone())
-                .or_insert(img_path);
+                .or_insert_with(|| candidate.path.clone());
         }
     }
-
-    tracing::info!(total_tracks = library.tracks.len(), "library scan complete");
-    Ok(fresh_stamps)
 }
 
 fn merge_album_state(mut new_album: Album, existing: &Album) -> Album {
@@ -550,16 +584,17 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
 /// the walk has not reached, and a link back up the tree is not followed.
 async fn collect_audio_files(
     root: &Path,
-) -> std::io::Result<(Vec<PathBuf>, Vec<(PathBuf, PathBuf)>)> {
+) -> std::io::Result<(Vec<PathBuf>, Vec<ArtistImageCandidate>)> {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
     let mut visited = HashSet::new();
     let root_canon = tokio::fs::canonicalize(root).await?;
-    // Verify the root itself is readable so a transient mount/permission failure surfaces as an error.
     let mut root_entries = tokio::fs::read_dir(root).await?;
     visited.insert(root_canon);
     let mut dirs = Vec::new();
     let mut linked = Vec::new();
+    let mut root_has_audio = false;
+    let mut root_folder_covers = Vec::new();
 
     while let Some(entry) = root_entries.next_entry().await? {
         let path = entry.path();
@@ -571,9 +606,25 @@ async fn collect_audio_files(
                 dirs.push(path);
             }
         } else if is_artist_image_file(&path) {
-            artist_image_dirs.push((root.to_path_buf(), path));
+            artist_image_dirs.push(ArtistImageCandidate {
+                dir: root.to_path_buf(),
+                path,
+                explicit: true,
+            });
+        } else if is_artist_folder_cover_file(&path) {
+            root_folder_covers.push(path);
         } else if is_audio_file(&path) {
+            root_has_audio = true;
             audio_files.push(path);
+        }
+    }
+    if !root_has_audio {
+        for path in root_folder_covers {
+            artist_image_dirs.push(ArtistImageCandidate {
+                dir: root.to_path_buf(),
+                path,
+                explicit: false,
+            });
         }
     }
 
@@ -588,6 +639,8 @@ async fn collect_audio_files(
             Ok(e) => e,
             Err(_) => continue,
         };
+        let mut dir_has_audio = false;
+        let mut dir_folder_covers = Vec::new();
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
@@ -599,9 +652,25 @@ async fn collect_audio_files(
                     dirs.push(path);
                 }
             } else if is_artist_image_file(&path) {
-                artist_image_dirs.push((dir.clone(), path));
+                artist_image_dirs.push(ArtistImageCandidate {
+                    dir: dir.clone(),
+                    path,
+                    explicit: true,
+                });
+            } else if is_artist_folder_cover_file(&path) {
+                dir_folder_covers.push(path);
             } else if is_audio_file(&path) {
+                dir_has_audio = true;
                 audio_files.push(path);
+            }
+        }
+        if !dir_has_audio {
+            for path in dir_folder_covers {
+                artist_image_dirs.push(ArtistImageCandidate {
+                    dir: dir.clone(),
+                    path,
+                    explicit: false,
+                });
             }
         }
     }
@@ -1225,5 +1294,42 @@ mod tests {
 
         assert_eq!(library.albums[1].cover_path, None);
         assert!(!library.albums[1].manual_cover);
+    }
+
+    #[test]
+    fn named_artist_folder_image_binds_even_with_featured_guests() {
+        let mut t1 = track("/music/Kenshi Yonezu/Album/01.flac", "al-1", "One");
+        t1.artist = "Kenshi Yonezu".into();
+        t1.artists = vec!["Kenshi Yonezu".into(), "Daoko".into()];
+        let mut library = Library {
+            tracks: vec![t1],
+            ..Default::default()
+        };
+
+        let candidates = vec![
+            ArtistImageCandidate {
+                dir: PathBuf::from("/music/Kenshi Yonezu"),
+                path: PathBuf::from("/music/Kenshi Yonezu/folder.jpg"),
+                explicit: false,
+            },
+            ArtistImageCandidate {
+                dir: PathBuf::from("/music/Kenshi Yonezu"),
+                path: PathBuf::from("/music/Kenshi Yonezu/artist.jpg"),
+                explicit: true,
+            },
+            ArtistImageCandidate {
+                dir: PathBuf::from("/music/Other"),
+                path: PathBuf::from("/music/Other/folder.jpg"),
+                explicit: false,
+            },
+        ];
+
+        assign_local_artist_images(&mut library, &candidates);
+
+        assert_eq!(
+            library.local_artist_images.get("kenshi yonezu"),
+            Some(&PathBuf::from("/music/Kenshi Yonezu/artist.jpg"))
+        );
+        assert!(!library.local_artist_images.contains_key("daoko"));
     }
 }

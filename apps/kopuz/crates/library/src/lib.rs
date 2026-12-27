@@ -805,6 +805,7 @@ impl Library {
         if self.frozen {
             return;
         }
+        self.asked_artwork.clear();
         self.rekey_offline(cx);
         if self.filters.facet == Facet::Playlists {
             self.rebuild(cx);
@@ -961,17 +962,15 @@ impl Library {
         {
             let total = page.total.max(page.artists.len() as u32) as usize;
             self.pager.adopt(page.offset, page.artists.len(), total);
-            let missing: Vec<String> = page
+            let unasked: Vec<String> = page
                 .artists
                 .iter()
-                .filter(|artist| artist.artwork.is_none())
                 .map(|artist| artist.key.clone())
                 .filter(|key| self.asked_artwork.insert(key.clone()))
                 .collect();
-            // Photos found arrive as a tracks invalidation, which reads this window again.
-            if !missing.is_empty() {
+            if !unasked.is_empty() {
                 Link::global(cx).fire(cx, "refresh artist artwork", move |api| async move {
-                    api.refresh_artist_artwork(missing, false).await
+                    api.refresh_artist_artwork(unasked, false).await
                 });
             }
         }
