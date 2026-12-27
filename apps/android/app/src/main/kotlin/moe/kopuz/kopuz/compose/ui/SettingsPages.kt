@@ -486,8 +486,10 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     }
     var server by remember(config?.hubUrl) { mutableStateOf(config?.hubUrl.orEmpty()) }
     var serverError by remember(config?.hubUrl) { mutableStateOf<String?>(null) }
-    // Signing in waits for a typed address to be saved, so credentials never go to the previous server.
-    val serverUnsaved = config != null && server.trim() != config.hubUrl
+    var savingServer by remember { mutableStateOf(false) }
+    // Signing in waits for a typed address to be saved, so credentials never go to another server.
+    val serverUnsaved = config != null && server.trim() != config.hubUrl.trim()
+    val serverPending = savingServer || serverUnsaved
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
     // The session applies the edit after it returns, so read again for a moment until the two agree.
     val wantSync = config?.hubSyncEnabled
@@ -540,8 +542,9 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (serverUnsaved) {
-                        FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = server.isNotBlank(), onClick = {
+                    if (serverPending) {
+                        FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = !savingServer && server.isNotBlank(), onClick = {
+                            savingServer = true
                             scope.launch {
                                 viewModel.submitConfigEdit(K.ConfigEdit.newBuilder().setHubUrl(server.trim()).build())
                                     .onSuccess { outcome ->
@@ -550,6 +553,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                                         }
                                     }
                                     .onFailure(viewModel::failed)
+                                savingServer = false
                             }
                         }) { Text(t("save")) }
                     }
@@ -560,7 +564,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(shapes = ButtonDefaults.shapes(), enabled = !serverUnsaved && email.isNotBlank() && password.isNotBlank(), onClick = {
+                        Button(shapes = ButtonDefaults.shapes(), enabled = !serverPending && email.isNotBlank() && password.isNotBlank(), onClick = {
                             run { if (registering) hubRegister(email, password, name) else hubLogin(email, password) }
                         }) { Text(t(if (registering) "hub_create_account" else "hub_sign_in")) }
                         TextButton(onClick = { registering = !registering }) { Text(t(if (registering) "hub_switch_to_login" else "hub_switch_to_register")) }
