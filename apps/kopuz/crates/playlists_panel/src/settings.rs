@@ -9,8 +9,8 @@ use gpui_kit::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled,
     Window,
 };
-use store::LayoutModel;
 use store::layout::{Panel, PinKind, Section as Group, Side};
+use store::{LayoutModel, SourcesModel};
 
 /// The widths the panel offers, inside what the drag handle allows.
 const WIDTHS: &[f32] = &[200., 260., 320., 380.];
@@ -32,12 +32,19 @@ impl PanelSettings {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&LayoutModel::global(cx), |_, _, cx| cx.notify())
             .detach();
+        cx.observe(&SourcesModel::global(cx), |_, _, cx| cx.notify())
+            .detach();
         Self
     }
 }
 
 fn pin_rows(panel: &Panel, cx: &App) -> Vec<SettingRow> {
-    let count = panel.pins.len();
+    let active_source = SourcesModel::global(cx)
+        .read(cx)
+        .active()
+        .map(|source| source.id.clone());
+    let pins = panel.pins_for(active_source.as_deref());
+    let count = pins.len();
     if count == 0 {
         return SettingRow::new(t("pinned"))
             .description(t("interface_panel_no_pins"))
@@ -45,9 +52,7 @@ fn pin_rows(panel: &Panel, cx: &App) -> Vec<SettingRow> {
             .into_iter()
             .collect();
     }
-    panel
-        .pins
-        .iter()
+    pins.iter()
         .enumerate()
         .filter_map(|(index, pin)| {
             let kind = match pin.kind {
@@ -61,9 +66,9 @@ fn pin_rows(panel: &Panel, cx: &App) -> Vec<SettingRow> {
                           tooltip: SharedString,
                           enabled: bool,
                           to: Option<usize>| {
-                let (kind, id) = (pin.kind, pin.id.clone());
+                let (kind, id, source) = (pin.kind, pin.id.clone(), active_source.clone());
                 Button::new(SharedString::from(format!(
-                    "pin-{name}-{:?}-{}",
+                    "pin-{name}-{:?}-{}-{index}",
                     pin.kind, pin.id
                 )))
                 .small()
@@ -72,13 +77,10 @@ fn pin_rows(panel: &Panel, cx: &App) -> Vec<SettingRow> {
                 .tooltip(tooltip)
                 .disabled(!enabled)
                 .on_click(move |_, _, cx| {
-                    let id = id.clone();
+                    let (id, source) = (id.clone(), source.clone());
                     LayoutModel::edit(cx, move |layout| match to {
-                        Some(to) => layout.panel.move_pin(kind, &id, to),
-                        None => layout
-                            .panel
-                            .pins
-                            .retain(|held| !(held.kind == kind && held.id == id)),
+                        Some(to) => layout.panel.move_pin_in(kind, &id, source.as_deref(), to),
+                        None => layout.panel.remove_pin_in(kind, &id, source.as_deref()),
                     });
                 })
             };

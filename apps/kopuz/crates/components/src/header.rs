@@ -175,7 +175,15 @@ impl RenderOnce for PageHeader {
                     )
                     .children(self.subtitle.map(quiet)),
             )
-            .child(h_flex().gap_2().items_center().children(self.actions))
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .max_w_full()
+                    .flex_shrink(1.)
+                    .gap_2()
+                    .items_center()
+                    .children(self.actions),
+            )
     }
 }
 

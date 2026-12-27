@@ -6,9 +6,10 @@ use config::TitlebarMode;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
     AnyElement, App, Decorations, Div, ElementId, Global, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Pixels, Point, ResizeEdge, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled, TitlebarOptions, Window, WindowControlArea,
-    WindowDecorations, WindowOptions, div, point, px,
+    IntoElement, MAX_BUTTONS_PER_SIDE, MouseButton, ParentElement as _, Pixels, Point, ResizeEdge,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, TitlebarOptions, Window,
+    WindowButton, WindowButtonLayout, WindowControlArea, WindowControls, WindowDecorations,
+    WindowOptions, div, point, px,
 };
 use store::ConfigModel;
 
@@ -31,6 +32,15 @@ const TITLE_INK: f32 = style::TEXT_MUTED;
 const BUTTON_INK: f32 = style::TEXT_MUTED;
 // `hover:bg-red-500/70` on the close button.
 const CLOSE_HOVER: f32 = 0.7;
+
+const DEFAULT_BUTTON_LAYOUT: WindowButtonLayout = WindowButtonLayout {
+    left: [None; MAX_BUTTONS_PER_SIDE],
+    right: [
+        Some(WindowButton::Minimize),
+        Some(WindowButton::Maximize),
+        Some(WindowButton::Close),
+    ],
+};
 
 /// The titlebar the settings ask for.
 pub fn mode(cx: &App) -> TitlebarMode {
@@ -127,15 +137,94 @@ fn double_click(window: &Window) {
     window.zoom_window();
 }
 
+fn shows_titlebar(mode: TitlebarMode, decorations: Decorations, fullscreen: bool) -> bool {
+    if draws_titlebar(mode) {
+        return true;
+    }
+    !fullscreen
+        && cfg!(target_os = "linux")
+        && mode == TitlebarMode::System
+        && client_side(decorations)
+}
+
+fn control_allowed(button: WindowButton, controls: WindowControls) -> bool {
+    match button {
+        WindowButton::Minimize => controls.minimize,
+        WindowButton::Maximize => controls.maximize,
+        WindowButton::Close => true,
+    }
+}
+
+fn titlebar_buttons(
+    layout: Option<WindowButtonLayout>,
+    controls: WindowControls,
+) -> (Vec<WindowButton>, Vec<WindowButton>) {
+    let layout = layout.unwrap_or(DEFAULT_BUTTON_LAYOUT);
+    let filter = |side: [Option<WindowButton>; MAX_BUTTONS_PER_SIDE]| -> Vec<WindowButton> {
+        side.into_iter()
+            .flatten()
+            .filter(|&button| control_allowed(button, controls))
+            .collect()
+    };
+    (filter(layout.left), filter(layout.right))
+}
+
 /// The app-drawn titlebar: a drag strip with the app's name over it and the window buttons at the end.
 pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
-    if !draws_titlebar(mode(cx)) {
+    if !shows_titlebar(
+        mode(cx),
+        window.window_decorations(),
+        window.is_fullscreen(),
+    ) {
         return None;
     }
-    let (zoom_glyph, zoom_label) = match window.is_maximized() {
-        true => (icons::WINDOW_RESTORE, t("restore_window")),
-        false => (icons::WINDOW_MAXIMIZE, t("maximize")),
+    let (left, right) = titlebar_buttons(cx.button_layout(), window.window_controls());
+    let maximized = window.is_maximized();
+    let render_button = |button: WindowButton| match button {
+        WindowButton::Minimize => window_button(
+            "titlebar-minimize",
+            icons::WINDOW_MINIMIZE,
+            t("minimize"),
+            style::white(style::RAISED, cx),
+            cx,
+        )
+        .window_control_area(WindowControlArea::Min)
+        .on_click(|_, window, _| window.minimize_window()),
+        WindowButton::Maximize => {
+            let (zoom_glyph, zoom_label) = match maximized {
+                true => (icons::WINDOW_RESTORE, t("restore_window")),
+                false => (icons::WINDOW_MAXIMIZE, t("maximize")),
+            };
+            window_button(
+                "titlebar-zoom",
+                zoom_glyph,
+                zoom_label,
+                style::white(style::RAISED, cx),
+                cx,
+            )
+            .window_control_area(WindowControlArea::Max)
+            .on_click(|_, window, _| window.zoom_window())
+        }
+        WindowButton::Close => window_button(
+            "titlebar-close",
+            icons::CLOSE,
+            t("close"),
+            cx.theme().danger.opacity(CLOSE_HOVER),
+            cx,
+        )
+        .window_control_area(WindowControlArea::Close)
+        .on_click(|_, window, _| window.remove_window()),
     };
+    let left_side = (!left.is_empty()).then(|| {
+        h_flex()
+            .h_full()
+            .children(left.into_iter().map(&render_button))
+    });
+    let right_side = (!right.is_empty()).then(|| {
+        h_flex()
+            .h_full()
+            .children(right.into_iter().map(&render_button))
+    });
     Some(
         h_flex()
             .relative()
@@ -145,7 +234,6 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
             .bg(style::black(STRIP_SCRIM, cx))
             .border_b_1()
             .border_color(style::white(style::BORDER_SOFT, cx))
-            .child(drag_region("titlebar-drag", window, cx).h_full().flex_1())
             .child(
                 div()
                     .absolute()
@@ -157,43 +245,9 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
                     .text_color(style::white(TITLE_INK, cx))
                     .child(config::flavor::Flavor::current().display_name()),
             )
-            .child(
-                h_flex()
-                    .h_full()
-                    .child(
-                        window_button(
-                            "titlebar-minimize",
-                            icons::WINDOW_MINIMIZE,
-                            t("minimize"),
-                            style::white(style::RAISED, cx),
-                            cx,
-                        )
-                        .window_control_area(WindowControlArea::Min)
-                        .on_click(|_, window, _| window.minimize_window()),
-                    )
-                    .child(
-                        window_button(
-                            "titlebar-zoom",
-                            zoom_glyph,
-                            zoom_label,
-                            style::white(style::RAISED, cx),
-                            cx,
-                        )
-                        .window_control_area(WindowControlArea::Max)
-                        .on_click(|_, window, _| window.zoom_window()),
-                    )
-                    .child(
-                        window_button(
-                            "titlebar-close",
-                            icons::CLOSE,
-                            t("close"),
-                            cx.theme().danger.opacity(CLOSE_HOVER),
-                            cx,
-                        )
-                        .window_control_area(WindowControlArea::Close)
-                        .on_click(|_, window, _| window.remove_window()),
-                    ),
-            )
+            .children(left_side)
+            .child(drag_region("titlebar-drag", window, cx).h_full().flex_1())
+            .children(right_side)
             .into_any_element(),
     )
 }
@@ -307,6 +361,85 @@ mod tests {
         assert_eq!(
             draws_titlebar(TitlebarMode::Custom),
             cfg!(any(target_os = "linux", target_os = "windows"))
+        );
+    }
+
+    #[test]
+    fn system_mode_draws_fallback_strip_on_linux_client_decorations() {
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        assert_eq!(
+            shows_titlebar(TitlebarMode::System, client, false),
+            cfg!(target_os = "linux")
+        );
+        assert!(!shows_titlebar(TitlebarMode::System, client, true));
+        assert!(!shows_titlebar(
+            TitlebarMode::System,
+            Decorations::Server,
+            false
+        ));
+        assert!(!shows_titlebar(TitlebarMode::Off, client, false));
+        assert_eq!(
+            shows_titlebar(TitlebarMode::Custom, Decorations::Server, false),
+            cfg!(any(target_os = "linux", target_os = "windows"))
+        );
+    }
+
+    #[test]
+    fn titlebar_buttons_follow_button_layout_and_window_controls() {
+        let gnome_close_only = WindowButtonLayout {
+            left: [None; MAX_BUTTONS_PER_SIDE],
+            right: [Some(WindowButton::Close), None, None],
+        };
+        assert_eq!(
+            titlebar_buttons(Some(gnome_close_only), WindowControls::default()),
+            (vec![], vec![WindowButton::Close])
+        );
+
+        let left_buttons = WindowButtonLayout {
+            left: [
+                Some(WindowButton::Close),
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Maximize),
+            ],
+            right: [None; MAX_BUTTONS_PER_SIDE],
+        };
+        assert_eq!(
+            titlebar_buttons(Some(left_buttons), WindowControls::default()),
+            (
+                vec![
+                    WindowButton::Close,
+                    WindowButton::Minimize,
+                    WindowButton::Maximize,
+                ],
+                vec![],
+            )
+        );
+
+        let restricted = WindowControls {
+            minimize: false,
+            maximize: false,
+            ..WindowControls::default()
+        };
+        assert_eq!(
+            titlebar_buttons(Some(left_buttons), restricted),
+            (vec![WindowButton::Close], vec![])
+        );
+        assert_eq!(
+            titlebar_buttons(None, restricted),
+            (vec![], vec![WindowButton::Close])
+        );
+        assert_eq!(
+            titlebar_buttons(None, WindowControls::default()),
+            (
+                vec![],
+                vec![
+                    WindowButton::Minimize,
+                    WindowButton::Maximize,
+                    WindowButton::Close,
+                ],
+            )
         );
     }
 
