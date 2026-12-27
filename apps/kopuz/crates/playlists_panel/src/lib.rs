@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use api::ArtworkRef;
 use store::layout::{Pin, PinKind};
-use store::{LayoutModel, Link, Navigator, PlaylistsModel, Route, Target};
+use store::{LayoutModel, Link, Navigator, PlaylistsModel, Route, SourcesModel, Target};
 
 use order::Entry;
 
@@ -140,6 +140,8 @@ pub struct PlaylistsPanel {
     width: Pixels,
     roving: Roving,
     merged: bool,
+    active_source: Option<String>,
+    art_generation: u64,
     pins: Vec<Pin>,
     /// How many pinned rows lead the keyboard walk, before the playlists.
     pinned_rows: usize,
@@ -153,6 +155,7 @@ impl PlaylistsPanel {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let playlists = PlaylistsModel::global(cx);
         let layout = LayoutModel::global(cx);
+        let sources = SourcesModel::global(cx);
         let subscriptions = vec![
             cx.observe(&Navigator::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&playlists, |this: &mut Self, _, cx| {
@@ -164,12 +167,19 @@ impl PlaylistsPanel {
                 this.fetch_art(cx);
                 cx.notify();
             }),
+            cx.observe(&sources, |this: &mut Self, _, cx| {
+                this.reread(cx);
+                this.fetch_art(cx);
+                cx.notify();
+            }),
         ];
         let mut this = Self {
             rows: Vec::new(),
             width: px(store::layout(cx).panel.width),
             roving: Roving::new(Axis::Column, cx),
             merged: false,
+            active_source: None,
+            art_generation: 0,
             pins: Vec::new(),
             pinned_rows: 0,
             art: HashMap::new(),
@@ -263,8 +273,20 @@ impl PlaylistsPanel {
                 }),
             })
             .collect();
+        let active_source = SourcesModel::global(cx)
+            .read(cx)
+            .active()
+            .map(|source| source.id.clone());
+        if self.active_source != active_source {
+            self.active_source = active_source;
+            self.art_generation = self.art_generation.wrapping_add(1);
+            self.art.clear();
+            self.asked.clear();
+        }
         self.width = px(store::layout(cx).panel.width);
-        self.pins = store::layout(cx).panel.pins.clone();
+        self.pins = store::layout(cx)
+            .panel
+            .pins_for(self.active_source.as_deref());
         self.pinned_rows = match store::layout(cx).panel.show_pins {
             true => self.pins.len(),
             false => 0,
@@ -291,9 +313,12 @@ impl PlaylistsPanel {
             .filter(|pin| !self.asked.contains(&(pin.kind, pin.id.clone())))
             .cloned()
             .collect();
+        let expected_source = self.active_source.clone();
+        let generation = self.art_generation;
         for pin in wanted {
             self.asked.insert((pin.kind, pin.id.clone()));
             let id = pin.id.clone();
+            let expected_source = expected_source.clone();
             let call = match pin.kind {
                 PinKind::Album => Link::global(cx).call(move |api| async move {
                     Ok(api.album(id).await?.and_then(|album| album.artwork))
@@ -309,13 +334,20 @@ impl PlaylistsPanel {
                     Err(error) => {
                         tracing::debug!(%error, "no artwork for a pinned item");
                         this.update(cx, |this, _| {
-                            this.asked.remove(&(pin.kind, pin.id.clone()));
+                            if this.art_generation == generation
+                                && this.active_source == expected_source
+                            {
+                                this.asked.remove(&(pin.kind, pin.id.clone()));
+                            }
                         })
                         .ok();
                         return;
                     }
                 };
                 this.update(cx, |this, cx| {
+                    if this.art_generation != generation || this.active_source != expected_source {
+                        return;
+                    }
                     this.art.insert((pin.kind, pin.id.clone()), artwork);
                     cx.notify();
                 })
@@ -333,14 +365,17 @@ impl PlaylistsPanel {
         let collapsed = self.collapsed();
         let rows = self.pins.iter().enumerate().map(|(index, pin)| {
             let route = pin.route();
+            let active_source = self.active_source.clone();
             let zones = ReorderDropZones::new(
                 ElementId::from(("pin-drop", index)),
                 components::tall_row(),
                 index,
             )
-            .on_drop::<PinDrag>(|drag, at, _, cx| {
-                let (kind, id) = (drag.kind, drag.id.clone());
-                LayoutModel::edit(cx, move |layout| layout.panel.move_pin(kind, &id, at));
+            .on_drop::<PinDrag>(move |drag, at, _, cx| {
+                let (kind, id, source) = (drag.kind, drag.id.clone(), active_source.clone());
+                LayoutModel::edit(cx, move |layout| {
+                    layout.panel.move_pin_in(kind, &id, source.as_deref(), at)
+                });
             });
             let (glyph, kind) = match pin.kind {
                 PinKind::Album => (icons::DISC, t("album")),
@@ -424,8 +459,10 @@ impl PlaylistsPanel {
                     return;
                 }
                 let Some(pin) = self.pins.get(at) else { return };
-                let (kind, id) = (pin.kind, pin.id.clone());
-                LayoutModel::edit(cx, move |layout| layout.panel.move_pin(kind, &id, slot));
+                let (kind, id, source) = (pin.kind, pin.id.clone(), self.active_source.clone());
+                LayoutModel::edit(cx, move |layout| {
+                    layout.panel.move_pin_in(kind, &id, source.as_deref(), slot)
+                });
             }
             Some(row) => {
                 let Some(held) = self.rows.get(row).map(|held| held.id.to_string()) else {
@@ -681,5 +718,41 @@ mod tests {
     fn the_rail_opens_only_past_the_upper_threshold() {
         assert_eq!(settle(RAIL_WIDTH, px(170.)), RAIL_WIDTH);
         assert_eq!(settle(RAIL_WIDTH, px(190.)), px(190.));
+    }
+
+    #[test]
+    fn panel_pins_filter_to_the_active_source_and_legacy_pins() {
+        let mut panel = store::layout::Panel::default();
+        panel.toggle_pin(Pin {
+            kind: PinKind::Artist,
+            id: "a1".into(),
+            name: "First Artist".into(),
+            source: Some("source-a".into()),
+        });
+        panel.toggle_pin(Pin {
+            kind: PinKind::Artist,
+            id: "a2".into(),
+            name: "Second Artist".into(),
+            source: Some("source-b".into()),
+        });
+        panel.toggle_pin(Pin {
+            kind: PinKind::Album,
+            id: "legacy".into(),
+            name: "Legacy Album".into(),
+            source: None,
+        });
+
+        let first: Vec<String> = panel
+            .pins_for(Some("source-a"))
+            .into_iter()
+            .map(|pin| pin.id)
+            .collect();
+        let second: Vec<String> = panel
+            .pins_for(Some("source-b"))
+            .into_iter()
+            .map(|pin| pin.id)
+            .collect();
+        assert_eq!(first, ["a1", "legacy"]);
+        assert_eq!(second, ["a2", "legacy"]);
     }
 }

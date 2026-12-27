@@ -168,7 +168,11 @@ fn client_playback_nonce() -> String {
         .collect()
 }
 
-pub async fn ping(url: &str, cookies: &str, visitor: Option<&str>) -> Result<u16, String> {
+pub async fn ping(
+    url: &str,
+    cookies: &str,
+    visitor: Option<impl AsRef<str>>,
+) -> Result<u16, String> {
     let auth = sapisid_hash(cookies, ORIGIN_YOUTUBE_MUSIC).ok_or("SAPISID missing")?;
     let mut req = http_client()
         .get(url)
@@ -183,7 +187,7 @@ pub async fn ping(url: &str, cookies: &str, visitor: Option<&str>) -> Result<u16
         .header("Cookie", cookies)
         .header("Authorization", auth);
     if let Some(visitor) = visitor {
-        req = req.header("X-Goog-Visitor-Id", visitor);
+        req = req.header("X-Goog-Visitor-Id", visitor.as_ref());
     }
     if let Some(page_id) = page_id() {
         req = req.header("X-Goog-PageId", page_id);

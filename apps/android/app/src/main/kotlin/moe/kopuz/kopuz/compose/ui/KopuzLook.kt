@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +41,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -48,7 +51,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -106,6 +112,7 @@ fun QuietButton(
     tone: Tone = Tone.Quiet,
     ink: Color? = null,
     enabled: Boolean = true,
+    toggleable: Boolean = false,
 ) {
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
@@ -129,13 +136,25 @@ fun QuietButton(
         Tone.Soft -> wash(if (pressed) 0.15f else Wash.HOVER)
     }
     val shape = RoundedCornerShape(size / 4)
+    val action = if (toggleable) {
+        Modifier.toggleable(
+            value = lit,
+            interactionSource = press,
+            indication = null,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = { onClick() },
+        )
+    } else {
+        Modifier.clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+    }
     Box(
         modifier
             .size(size)
             .clip(shape)
             .background(fill)
             .then(if (tone == Tone.Scrim) Modifier.border(1.dp, wash(Wash.BORDER), shape) else Modifier)
-            .clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+            .then(action),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, description, Modifier.size(glyph), tint = if (enabled) glyphInk else glyphInk.copy(alpha = 0.4f))
@@ -194,6 +213,7 @@ fun KopuzTabBar(entries: List<NavEntry>) {
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .semantics { selected = entry.selected }
                     .clickable(press, indication = null, role = Role.Tab, onClick = entry.onClick),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -228,6 +248,7 @@ fun KopuzRail(entries: List<NavEntry>, wide: Boolean) {
                         .padding(horizontal = 8.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (pressed) wash(Wash.HOVER) else Color.Transparent)
+                        .semantics { selected = entry.selected }
                         .clickable(press, indication = null, role = Role.Tab, onClick = entry.onClick)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -241,6 +262,7 @@ fun KopuzRail(entries: List<NavEntry>, wide: Boolean) {
                     Modifier
                         .fillMaxWidth()
                         .height(72.dp)
+                        .semantics { selected = entry.selected }
                         .clickable(press, indication = null, role = Role.Tab, onClick = entry.onClick),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
@@ -365,6 +387,7 @@ fun KopuzRow(
     trailing: (@Composable () -> Unit)? = null,
     selected: Boolean = false,
     enabled: Boolean = true,
+    toggle: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val press = remember { MutableInteractionSource() }
@@ -381,7 +404,22 @@ fun KopuzRow(
             .fillMaxWidth()
             .heightIn(min = 52.dp)
             .background(fill)
-            .then(if (onClick != null) Modifier.clickable(press, indication = null, enabled = enabled, onClick = onClick) else Modifier)
+            .then(
+                if (onClick == null) {
+                    Modifier
+                } else if (toggle != null) {
+                    Modifier.toggleable(
+                        value = toggle,
+                        interactionSource = press,
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        onValueChange = { onClick() },
+                    )
+                } else {
+                    Modifier.clickable(press, indication = null, enabled = enabled, onClick = onClick)
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -409,6 +447,17 @@ fun KopuzCell(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), content = content)
 }
 
+/** Scroll behavior for a page with a [PageBar]: collapsing in Material You, none for Kopuz's fixed header. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun pageScrollBehavior(): TopAppBarScrollBehavior? =
+    if (kopuzLook()) null else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+/** Attaches [scrollBehavior]'s nested scroll connection when present; no-op for fixed headers. */
+@OptIn(ExperimentalMaterial3Api::class)
+fun Modifier.pageNestedScroll(scrollBehavior: TopAppBarScrollBehavior?): Modifier =
+    if (scrollBehavior != null) nestedScroll(scrollBehavior.nestedScrollConnection) else this
+
 /** A page's top bar: Material's large flexible bar, or the desktop's slim header in the Kopuz style. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -421,7 +470,17 @@ fun PageBar(
     large: Boolean = true,
 ) {
     when {
-        kopuzLook() -> KopuzHeader(title, subtitle, navigationIcon, actions)
+        kopuzLook() -> {
+            // A TopAppBarState starts with heightOffsetLimit = -Float.MAX_VALUE until a Material top bar
+            // measures itself; zeroing it here ensures a caller-supplied scrollBehavior never swallows scrolls.
+            if (scrollBehavior != null) {
+                SideEffect {
+                    scrollBehavior.state.heightOffsetLimit = 0f
+                    scrollBehavior.state.heightOffset = 0f
+                }
+            }
+            KopuzHeader(title, subtitle, navigationIcon, actions)
+        }
         large -> LargeFlexibleTopAppBar(
             title = title, subtitle = subtitle, navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior,
         )

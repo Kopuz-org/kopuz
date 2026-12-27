@@ -98,6 +98,8 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             SystemKey::MinimizeToTray => SettingKey::MinimizeToTray,
             SystemKey::ConnectivityCheckUrls => SettingKey::ConnectivityCheckUrls,
             SystemKey::ListenAddress => SettingKey::ListenAddress,
+            SystemKey::LogCollectionEnabled => SettingKey::LogCollectionEnabled,
+            SystemKey::LogCollectionUrl => SettingKey::LogCollectionUrl,
         },
     }
 }
@@ -177,6 +179,8 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::MinimizeToTray => K::System(SystemKey::MinimizeToTray),
         SettingKey::ConnectivityCheckUrls => K::System(SystemKey::ConnectivityCheckUrls),
         SettingKey::ListenAddress => K::System(SystemKey::ListenAddress),
+        SettingKey::LogCollectionEnabled => K::System(SystemKey::LogCollectionEnabled),
+        SettingKey::LogCollectionUrl => K::System(SystemKey::LogCollectionUrl),
     })
 }
 
@@ -304,6 +308,8 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Sy::MinimizeToTray(value) => Edit::MinimizeToTray(value),
             Sy::ConnectivityCheckUrls(values) => Edit::ConnectivityCheckUrls(StringList { values }),
             Sy::ListenAddress(value) => Edit::ListenAddress(value),
+            Sy::LogCollectionEnabled(value) => Edit::LogCollectionEnabled(OptionalBool { value }),
+            Sy::LogCollectionUrl(value) => Edit::LogCollectionUrl(value),
         },
     };
     ConfigEdit { edit: Some(edit) }
@@ -427,6 +433,8 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         Edit::MinimizeToTray(value) => Se::System(Sy::MinimizeToTray(value)),
         Edit::ConnectivityCheckUrls(list) => Se::System(Sy::ConnectivityCheckUrls(list.values)),
         Edit::ListenAddress(value) => Se::System(Sy::ListenAddress(value)),
+        Edit::LogCollectionEnabled(value) => Se::System(Sy::LogCollectionEnabled(value.value)),
+        Edit::LogCollectionUrl(value) => Se::System(Sy::LogCollectionUrl(value)),
     })
 }
 

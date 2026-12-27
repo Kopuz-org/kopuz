@@ -450,7 +450,6 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
                     tfhd,
                     moof_start_pos,
                     mdat_payload_offset,
-                    &mdat_body_start,
                     mdat_total_size,
                 ),
                 None => (0, vec![]),
@@ -536,8 +535,7 @@ fn parse_trun(
     tfhd: Option<(usize, usize, usize)>,
     moof_start_pos: u64,
     mdat_payload_offset: u64,
-    _mdat_body_start: &usize,
-    _mdat_total_size: usize,
+    mdat_total_size: usize,
 ) -> (usize, Vec<u32>) {
     if trun_bs + 8 > trun_be {
         return (0, vec![]);
@@ -549,7 +547,6 @@ fn parse_trun(
 
     let mut has_data_offset = false;
     let mut trun_data_offset_i32 = 0i32;
-    let mut has_first_sample_flags = false;
 
     if trun_flags & 0x000001 != 0 && tpos + 4 <= trun_be {
         trun_data_offset_i32 = i32::from_be_bytes(data[tpos..tpos + 4].try_into().unwrap());
@@ -557,42 +554,42 @@ fn parse_trun(
         tpos += 4;
     }
     if trun_flags & 0x000004 != 0 && tpos + 4 <= trun_be {
-        has_first_sample_flags = true;
         tpos += 4;
     }
 
-    let mut durations = Vec::with_capacity(sample_count);
-    let mut sizes = Vec::with_capacity(sample_count);
-    let mut flags = Vec::with_capacity(sample_count);
-    let mut composition_offsets = Vec::with_capacity(sample_count);
+    let has_duration = trun_flags & 0x000100 != 0;
+    let has_size = trun_flags & 0x000200 != 0;
+    let has_flags = trun_flags & 0x000400 != 0;
+    let has_cto = trun_flags & 0x000800 != 0;
 
-    for i in 0..sample_count {
-        if trun_flags & 0x000100 != 0 && tpos + 4 <= trun_be {
-            durations.push(u32be(data, tpos));
-            tpos += 4;
-        }
-        if trun_flags & 0x000200 != 0 && tpos + 4 <= trun_be {
+    let mut sizes = if has_size {
+        let entry_bytes =
+            4 * (usize::from(has_duration) + 1 + usize::from(has_flags) + usize::from(has_cto));
+        let max_entries = trun_be.saturating_sub(tpos) / entry_bytes;
+        let count = sample_count.min(max_entries);
+        let mut sizes = Vec::with_capacity(count);
+        for _ in 0..count {
+            if has_duration {
+                tpos += 4;
+            }
             sizes.push(u32be(data, tpos));
             tpos += 4;
+            if has_flags {
+                tpos += 4;
+            }
+            if has_cto {
+                tpos += 4;
+            }
         }
-        if trun_flags & 0x000400 != 0 && tpos + 4 <= trun_be {
-            flags.push(u32be(data, tpos));
-            tpos += 4;
-        } else if i == 0 && has_first_sample_flags {
-            flags.push(u32be(
-                data,
-                trun_bs + 8 + if has_data_offset { 4 } else { 0 },
-            ));
-        }
-        if trun_flags & 0x000800 != 0 && tpos + 4 <= trun_be {
-            composition_offsets.push(i32::from_be_bytes(data[tpos..tpos + 4].try_into().unwrap()));
-            tpos += 4;
-        }
-    }
+        sizes
+    } else {
+        Vec::new()
+    };
 
     if sizes.is_empty()
         && sample_count > 0
-        && let Some((tfhd_bs, _, _)) = tfhd
+        && let Some((tfhd_bs, tfhd_be, _)) = tfhd
+        && tfhd_bs + 8 <= tfhd_be
     {
         let tfhd_version_flags = u32be(data, tfhd_bs);
         let tfhd_flags = tfhd_version_flags & 0x00FFFFFF;
@@ -606,10 +603,11 @@ fn parse_trun(
         if tfhd_flags & 0x000008 != 0 {
             off += 4;
         }
-        if tfhd_flags & 0x000010 != 0 && off + 4 <= data.len() {
+        if tfhd_flags & 0x000010 != 0 && off + 4 <= tfhd_be {
             let def_size = u32be(data, off);
             if def_size > 0 {
-                sizes = vec![def_size; sample_count];
+                let capped = sample_count.min(mdat_total_size / (def_size as usize));
+                sizes = vec![def_size; capped];
             }
         }
     }
@@ -735,6 +733,86 @@ pub fn audio_config(data: &[u8]) -> Option<AudioConfig> {
     })
 }
 
+const MDHD: u32 = u32::from_be_bytes(*b"mdhd");
+const MVHD: u32 = u32::from_be_bytes(*b"mvhd");
+const MEHD: u32 = u32::from_be_bytes(*b"mehd");
+
+/// Read a 32-bit (v0) or 64-bit (v1) MP4 duration field, rejecting each width's
+/// "unknown" sentinel (`0` or all ones) before widening.
+fn known_duration(data: &[u8], at: usize, wide: bool) -> Option<u64> {
+    if wide {
+        let raw = u64be(data, at);
+        (raw != 0 && raw != u64::MAX).then_some(raw)
+    } else {
+        let raw = u32be(data, at);
+        (raw != 0 && raw != u32::MAX).then_some(u64::from(raw))
+    }
+}
+
+/// Convert `duration` ticks at `timescale` Hz into a `Duration` without float
+/// rounding or panics.
+fn ticks_to_duration(timescale: u32, duration: u64) -> Option<std::time::Duration> {
+    if timescale == 0 || duration == 0 {
+        return None;
+    }
+    let scale = u64::from(timescale);
+    let secs = duration / scale;
+    let rem = u128::from(duration % scale);
+    let nanos = ((rem * 1_000_000_000) / u128::from(scale)) as u32;
+    Some(std::time::Duration::new(secs, nanos))
+}
+
+/// `(timescale, known_duration)` from an `mdhd` or `mvhd` body, which share a layout.
+fn header_times(data: &[u8], body_start: usize, body_end: usize) -> Option<(u32, Option<u64>)> {
+    let wide = *data.get(body_start)? == 1;
+    let (timescale_at, duration_at, duration_len) = if wide {
+        (body_start + 20, body_start + 24, 8)
+    } else {
+        (body_start + 12, body_start + 16, 4)
+    };
+    if duration_at + duration_len > body_end {
+        return None;
+    }
+    Some((
+        u32be(data, timescale_at),
+        known_duration(data, duration_at, wide),
+    ))
+}
+
+/// The track's length, read from its init segment.
+///
+/// A fragmented file may leave `mdhd` at zero, or all ones for "unknown", and
+/// state the length in `mehd` instead, counted in `mvhd`'s timescale. Each is
+/// tried in turn.
+pub fn track_duration(data: &[u8]) -> Option<std::time::Duration> {
+    let (moov_bs, moov_be) = find_deep(data, 0, data.len(), MOOV)?;
+    let movie =
+        find_child(data, moov_bs, moov_be, MVHD).and_then(|(bs, be, _)| header_times(data, bs, be));
+
+    let media = find_deep(data, moov_bs, moov_be, MDHD)
+        .and_then(|(bs, be)| header_times(data, bs, be))
+        .and_then(|(timescale, duration)| ticks_to_duration(timescale, duration?));
+    if media.is_some() {
+        return media;
+    }
+
+    let fragments = find_deep(data, moov_bs, moov_be, MEHD).and_then(|(bs, be)| {
+        let wide = *data.get(bs)? == 1;
+        let len = if wide { 8 } else { 4 };
+        if bs + 4 + len > be {
+            return None;
+        }
+        known_duration(data, bs + 4, wide)
+    });
+    if let (Some((timescale, _)), Some(duration)) = (movie, fragments)
+        && let Some(found) = ticks_to_duration(timescale, duration)
+    {
+        return Some(found);
+    }
+
+    movie.and_then(|(timescale, duration)| ticks_to_duration(timescale, duration?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -808,6 +886,60 @@ mod tests {
 
     fn concat(parts: &[Vec<u8>]) -> Vec<u8> {
         parts.iter().flatten().copied().collect()
+    }
+
+    fn version0_header(timescale: u32, duration: u32) -> Vec<u8> {
+        let mut body = vec![0u8; 12];
+        body.extend_from_slice(&timescale.to_be_bytes());
+        body.extend_from_slice(&duration.to_be_bytes());
+        body
+    }
+
+    fn movie(mvhd: Vec<u8>, trak_children: Vec<u8>, mvex_children: Vec<u8>) -> Vec<u8> {
+        let mdia = boxed(b"mdia", &trak_children);
+        let trak = boxed(b"trak", &mdia);
+        let mvex = boxed(b"mvex", &mvex_children);
+        boxed(b"moov", &concat(&[boxed(b"mvhd", &mvhd), trak, mvex]))
+    }
+
+    #[test]
+    fn the_media_header_gives_the_length_when_it_has_one() {
+        let data = movie(
+            version0_header(1000, 0),
+            boxed(b"mdhd", &version0_header(44_100, 44_100 * 3)),
+            Vec::new(),
+        );
+        assert_eq!(
+            track_duration(&data),
+            Some(std::time::Duration::from_secs(3))
+        );
+    }
+
+    /// Fragmented files often leave `mdhd` empty and put the length in `mehd`,
+    /// which counts in the movie's timescale rather than the track's.
+    #[test]
+    fn an_empty_media_header_falls_back_to_the_fragment_length() {
+        let mut mehd = vec![0u8; 4];
+        mehd.extend_from_slice(&5_000u32.to_be_bytes());
+        let data = movie(
+            version0_header(1000, 0),
+            boxed(b"mdhd", &version0_header(44_100, 0)),
+            boxed(b"mehd", &mehd),
+        );
+        assert_eq!(
+            track_duration(&data),
+            Some(std::time::Duration::from_secs(5))
+        );
+    }
+
+    #[test]
+    fn a_file_stating_no_length_anywhere_has_none() {
+        let data = movie(
+            version0_header(1000, u32::MAX),
+            boxed(b"mdhd", &version0_header(44_100, 0)),
+            Vec::new(),
+        );
+        assert_eq!(track_duration(&data), None);
     }
 
     /// An init segment whose sole track is encrypted and has id 1, so a
@@ -959,5 +1091,26 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 0, "no cached tracks to check");
+    }
+
+    #[test]
+    fn v1_duration_accepts_u32_max_and_large_values_without_panicking() {
+        let mdhd_v1 = |timescale: u32, duration: u64| {
+            let mut body = vec![1, 0, 0, 0];
+            body.extend_from_slice(&[0u8; 16]);
+            body.extend_from_slice(&timescale.to_be_bytes());
+            body.extend_from_slice(&duration.to_be_bytes());
+            boxed(b"moov", &boxed(b"trak", &boxed(b"mdhd", &body)))
+        };
+
+        let d = track_duration(&mdhd_v1(1_000_000, u64::from(u32::MAX)))
+            .expect("u32::MAX is a valid 64-bit duration");
+        assert_eq!(d, std::time::Duration::new(4294, 967_295_000));
+
+        let huge = track_duration(&mdhd_v1(1, u64::MAX - 1))
+            .expect("u64::MAX - 1 at 1 Hz must convert without panicking");
+        assert_eq!(huge, std::time::Duration::new(u64::MAX - 1, 0));
+
+        assert!(track_duration(&mdhd_v1(1_000, u64::MAX)).is_none());
     }
 }

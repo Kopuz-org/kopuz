@@ -3,7 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use api::{AlbumInfo, AlbumPage, ArtistPage, ArtworkRef, PlaylistInfo, TrackInfo, TrackPage};
+use api::{
+    AlbumInfo, AlbumPage, ArtistPage, ArtworkRef, CatalogItem, CatalogItemKind, PlaylistInfo,
+    TrackInfo, TrackPage,
+};
 use components::format::t_with;
 use components::icons;
 use gpui_kit::SharedString;
@@ -15,6 +18,9 @@ pub(crate) const RECENT_TRACKS_WINDOW: u32 = 50;
 
 /// How far a shelf reaches. Only the tiles in view are built, so this is reach, not cost.
 const SHELF: usize = 18;
+
+/// How many quick-launch entries Speed Dial holds (3 pages of 3x3).
+const SPEED_DIAL: usize = 27;
 
 /// Listen Now holds ten albums as cards; its list layout shows the first [`LISTEN_NOW_ROWS`].
 const LISTEN_NOW: usize = 10;
@@ -49,6 +55,8 @@ pub(crate) struct Tile {
 /// How a shelf is drawn, which follows from what it holds rather than from where it sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
+    /// Paged 3x3 grid of recent listens and quick picks.
+    SpeedDial,
     /// One album across the page, the one the last session was in.
     Featured,
     /// A flat list of equals: a row that glides sideways.
@@ -70,6 +78,7 @@ pub(crate) struct Shelf {
 impl Shelf {
     fn new(name: &'static str, tiles: Vec<Tile>) -> Self {
         let form = match name {
+            "speed_dial" => Form::SpeedDial,
             "hero" => Form::Featured,
             "jump_back_in" => Form::Mosaic,
             "top_artists" => Form::Ranked,
@@ -96,6 +105,7 @@ pub(crate) struct Inputs<'a> {
     pub genre: Option<&'a String>,
     pub playlists: &'a [PlaylistInfo],
     pub for_you: &'a [TrackInfo],
+    pub catalog_history: &'a [CatalogItem],
     pub seed: u64,
 }
 
@@ -169,6 +179,16 @@ pub(crate) fn build(inputs: Inputs<'_>) -> Vec<Shelf> {
     );
 
     vec![
+        Shelf::new(
+            "speed_dial",
+            speed_dial(
+                inputs.catalog_history,
+                recents,
+                inputs.for_you,
+                &recently_added,
+                albums,
+            ),
+        ),
         Shelf::new("for_you", for_you(inputs.for_you)),
         Shelf::new("hero", hero(recents, &by_id).into_iter().collect()),
         Shelf::new("jump_back_in", jump_back_in(recents, &by_id)),
@@ -216,6 +236,132 @@ pub(crate) fn build(inputs: Inputs<'_>) -> Vec<Shelf> {
         ),
         Shelf::new("recently_played", recently_played(recents)),
     ]
+}
+
+fn speed_dial(
+    history: &[CatalogItem],
+    recents: &[TrackInfo],
+    for_you: &[TrackInfo],
+    recently_added: &[AlbumInfo],
+    albums: &[AlbumInfo],
+) -> Vec<Tile> {
+    let mut seen = HashSet::new();
+    let mut tiles = Vec::new();
+    for item in history {
+        if tiles.len() >= SPEED_DIAL {
+            break;
+        }
+        let Some(tile) = catalog_dial_tile(item, &mut seen) else {
+            continue;
+        };
+        tiles.push(tile);
+    }
+    for track in recents.iter().chain(for_you.iter()) {
+        if tiles.len() >= SPEED_DIAL {
+            break;
+        }
+        if track.title.trim().is_empty() || !seen.insert(format!("t:{}", track.key)) {
+            continue;
+        }
+        tiles.push(track_dial_tile(track));
+    }
+    for album in recently_added
+        .iter()
+        .chain(albums.iter().filter(|a| named(a)))
+    {
+        if tiles.len() >= SPEED_DIAL {
+            break;
+        }
+        if !seen.insert(format!("a:{}", album.id)) {
+            continue;
+        }
+        tiles.push(album_tile("speed-dial", album));
+    }
+    tiles
+}
+
+fn catalog_dial_tile(item: &CatalogItem, seen: &mut HashSet<String>) -> Option<Tile> {
+    if item.title.trim().is_empty() {
+        return None;
+    }
+    if let Some(track) = &item.track {
+        if !seen.insert(format!("t:{}", track.key)) {
+            return None;
+        }
+        return Some(track_dial_tile(track));
+    }
+    let subtitle: SharedString = item.subtitle.clone().unwrap_or_default().into();
+    match item.kind {
+        CatalogItemKind::Album => {
+            if !seen.insert(format!("a:{}", item.id)) {
+                return None;
+            }
+            Some(Tile {
+                key: SharedString::from(format!("speed-dial-album-{}", item.id)),
+                title: item.title.clone().into(),
+                subtitle: subtitle.clone(),
+                artwork: item.artwork.clone(),
+                route: Some(Route::Album(item.id.clone().into())),
+                target: Target::Album {
+                    id: item.id.clone().into(),
+                    title: item.title.clone().into(),
+                },
+                play: Play::Album(item.id.clone()),
+                round: false,
+                placeholder: icons::DISC,
+                pictured: Pictured::Album {
+                    artist: subtitle,
+                    title: item.title.clone().into(),
+                },
+            })
+        }
+        CatalogItemKind::Playlist => {
+            if !seen.insert(format!("p:{}", item.id)) {
+                return None;
+            }
+            Some(Tile {
+                key: SharedString::from(format!("speed-dial-playlist-{}", item.id)),
+                title: item.title.clone().into(),
+                subtitle,
+                artwork: item.artwork.clone(),
+                route: Some(Route::DiscoverPlaylist {
+                    id: item.id.clone().into(),
+                    title: item.title.clone().into(),
+                }),
+                target: Target::Playlist {
+                    id: item.id.clone().into(),
+                    name: item.title.clone().into(),
+                },
+                play: Play::Playlist(item.id.clone()),
+                round: false,
+                placeholder: icons::LIST,
+                pictured: Pictured::Playlist(item.title.clone().into()),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn track_dial_tile(track: &TrackInfo) -> Tile {
+    let route = match track.album_id.is_empty() {
+        false => Some(Route::Album(track.album_id.clone().into())),
+        true => Route::artist_of(track),
+    };
+    Tile {
+        key: SharedString::from(format!("speed-dial-track-{}", track.key)),
+        title: track.title.clone().into(),
+        subtitle: track.artist.clone().into(),
+        artwork: track.artwork.clone(),
+        route,
+        target: Target::track(track.key.clone(), track.title.clone()),
+        play: Play::Track(track.key.clone()),
+        round: false,
+        placeholder: icons::MUSIC,
+        pictured: Pictured::Track {
+            artist: track.artist.clone().into(),
+            title: track.title.clone().into(),
+        },
+    }
 }
 
 fn album_tile(scope: &str, album: &AlbumInfo) -> Tile {
@@ -560,6 +706,7 @@ mod tests {
             genre: None,
             playlists: &[],
             for_you: &[],
+            catalog_history: &[],
             seed: 1,
         });
         let titles = |name: &str| -> Vec<SharedString> {
@@ -615,6 +762,7 @@ mod tests {
             genre: None,
             playlists: &[],
             for_you: &[],
+            catalog_history: &[],
             seed: 1,
         });
         let names: Vec<&str> = shelves.iter().map(|shelf| shelf.name).collect();
@@ -623,6 +771,7 @@ mod tests {
 
     #[test]
     fn a_shelf_is_drawn_the_way_its_contents_ask_to_be() {
+        assert_eq!(Shelf::new("speed_dial", Vec::new()).form, Form::SpeedDial);
         assert_eq!(Shelf::new("hero", Vec::new()).form, Form::Featured);
         assert_eq!(Shelf::new("jump_back_in", Vec::new()).form, Form::Mosaic);
         assert_eq!(Shelf::new("top_artists", Vec::new()).form, Form::Ranked);

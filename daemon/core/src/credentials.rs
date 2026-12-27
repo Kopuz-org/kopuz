@@ -15,7 +15,6 @@ const HUB_EMAIL: &str = "hub/email";
 const HUB_DISPLAY_NAME: &str = "hub/display_name";
 const HUB_DEVICE_ID: &str = "hub/device_id";
 const HUB_DEVICE_PUBLIC_KEY: &str = "hub/device_public_key";
-const HUB_DEVICE_SECRET_KEY: &str = "hub/device_secret_key";
 const HUB_URL: &str = "hub/url";
 const HUB_ACCOUNT_KEY: &str = "hub/account_key";
 const HUB_ACCOUNT_KEY_USER_ID: &str = "hub/account_key_user_id";
@@ -34,7 +33,6 @@ pub struct HubCredentials {
     pub display_name: String,
     pub device_id: String,
     pub device_public_key: String,
-    pub device_secret_key: String,
     pub url: String,
     /// The end-to-end key, base64url. Kept across sign-out so signing back in
     /// to the same account does not ask for the recovery code again.
@@ -81,7 +79,6 @@ impl Credentials {
             display_name: take(HUB_DISPLAY_NAME),
             device_id: take(HUB_DEVICE_ID),
             device_public_key: take(HUB_DEVICE_PUBLIC_KEY),
-            device_secret_key: take(HUB_DEVICE_SECRET_KEY),
             url: take(HUB_URL),
             account_key: take(HUB_ACCOUNT_KEY),
             account_key_user_id: take(HUB_ACCOUNT_KEY_USER_ID),
@@ -138,10 +135,6 @@ impl Credentials {
             (
                 HUB_DEVICE_PUBLIC_KEY.to_string(),
                 self.hub.device_public_key.clone(),
-            ),
-            (
-                HUB_DEVICE_SECRET_KEY.to_string(),
-                self.hub.device_secret_key.clone(),
             ),
             (HUB_URL.to_string(), self.hub.url.clone()),
             (HUB_ACCOUNT_KEY.to_string(), self.hub.account_key.clone()),
@@ -210,23 +203,42 @@ impl CredentialStore {
         let before = self.snapshot();
         let mut after = before.clone();
         change(&mut after);
-        let (old, new) = (before.rows(), after.rows());
-        // A row the change took away is stored as empty, which drops it.
-        // Each key once: one in both maps would otherwise be written twice.
-        let keys: std::collections::BTreeSet<&str> = old
-            .keys()
-            .chain(new.keys())
-            .map(|key| key.as_ref())
-            .collect();
-        for key in keys {
-            let value = new.get(key).map(String::as_str).unwrap_or_default();
-            if old.get(key).map(String::as_str).unwrap_or_default() != value {
-                self.db.set_integration_credential(key, value).await?;
-            }
-        }
+        let changes = credential_changes(&before, &after);
+        self.db.set_integration_credentials(&changes).await?;
         *self.held.write().unwrap_or_else(PoisonError::into_inner) = after.clone();
         Ok(after)
     }
+
+    pub async fn clear_hub_session_if_user(&self, user_id: &str) -> Result<bool, db::DbError> {
+        let _writing = self.writer.lock().await;
+        let before = self.snapshot();
+        if before.hub.user_id != user_id {
+            return Ok(false);
+        }
+        let mut after = before.clone();
+        after.hub.clear_session();
+        let changes = credential_changes(&before, &after);
+        self.db.set_integration_credentials(&changes).await?;
+        *self.held.write().unwrap_or_else(PoisonError::into_inner) = after;
+        Ok(true)
+    }
+}
+
+fn credential_changes(before: &Credentials, after: &Credentials) -> Vec<(String, String)> {
+    let (old, new) = (before.rows(), after.rows());
+    let keys: std::collections::BTreeSet<&str> = old
+        .keys()
+        .chain(new.keys())
+        .map(|key| key.as_ref())
+        .collect();
+    let mut changes = Vec::new();
+    for key in keys {
+        let value = new.get(key).map(String::as_str).unwrap_or_default();
+        if old.get(key).map(String::as_str).unwrap_or_default() != value {
+            changes.push((key.to_string(), value.to_string()));
+        }
+    }
+    changes
 }
 
 #[cfg(test)]

@@ -473,7 +473,18 @@ fn continuation(v: &Value) -> Option<String> {
                     .map(str::to_string)
             })
         })
-        .or_else(|| continuation_item(v["contents"].as_array()?.last()?))
+        .or_else(|| {
+            v["contents"]
+                .as_array()
+                .and_then(|arr| arr.last())
+                .and_then(continuation_item)
+        })
+        .or_else(|| {
+            v["items"]
+                .as_array()
+                .and_then(|arr| arr.last())
+                .and_then(continuation_item)
+        })
 }
 
 fn continuation_item(item: &Value) -> Option<String> {
@@ -559,5 +570,33 @@ mod tests {
         stop_repeats("same", &mut fresh);
         assert_eq!(fresh.continuation.as_deref(), Some("next"));
         assert_eq!(fresh.shelves[0].continuation.as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn continuation_reads_trailing_item_from_grid_items() {
+        let grid = json!({
+            "items": [
+                { "musicTwoRowItemRenderer": { "title": { "runs": [{ "text": "Album" }] } } },
+                {
+                    "continuationItemRenderer": {
+                        "continuationEndpoint": {
+                            "continuationCommand": { "token": "GRID_NEXT_TOKEN" }
+                        }
+                    }
+                }
+            ]
+        });
+        assert_eq!(continuation(&grid).as_deref(), Some("GRID_NEXT_TOKEN"));
+
+        let cont_resp = json!({
+            "continuationContents": {
+                "gridContinuation": grid
+            }
+        });
+        let page = parse_continuation(&cont_resp);
+        assert_eq!(
+            page.shelves[0].continuation.as_deref(),
+            Some("GRID_NEXT_TOKEN")
+        );
     }
 }

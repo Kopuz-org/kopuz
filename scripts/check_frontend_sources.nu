@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 
-# Frontend crates must not know the local-source concept; the daemon owns it.
-const FORBIDDEN = '(?i)Source::Local|LocalLibrary|local_source|local_library|music_directory|is_local\b|SourceKind|upsert_local|LocalSourceDraft|i18n::t\("local|i18n::t\("[a-z_]+_local"|local_?sources?\b|\blocal_?librar|(?-i:\bLocal\b)'
+# Frontend crates must not know the local-source concept; the daemon owns it. `chrono::Local` is the clock's.
+const FORBIDDEN = '(?i)Source::Local|LocalLibrary|local_source|local_library|music_directory|is_local\b|SourceKind|upsert_local|LocalSourceDraft|i18n::t\("local|i18n::t\("[a-z_]+_local"|local_?sources?\b|\blocal_?librar|(?-i:(?<!chrono::)\bLocal\b)'
 
 def main [] {
   let root = ($env.FILE_PWD | path dirname)

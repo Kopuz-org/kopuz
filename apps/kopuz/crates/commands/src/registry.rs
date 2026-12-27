@@ -5,7 +5,7 @@ use components::format::{t, t_with};
 use components::icons;
 use gpui_kit::App;
 use store::layout::Pin;
-use store::{Kind, LayoutModel, Navigator, Route, Target, actions};
+use store::{Kind, LayoutModel, Navigator, Route, SourcesModel, Target, actions};
 
 use crate::catalog;
 use crate::ops;
@@ -33,8 +33,21 @@ fn yes(_: &Target, _: &App) -> bool {
     true
 }
 
+fn active_source(cx: &App) -> Option<String> {
+    let sources = SourcesModel::global(cx).read(cx);
+    sources
+        .is_loaded()
+        .then(|| sources.active().map(|source| source.id.clone()))
+        .flatten()
+}
+
 fn pinned(target: &Target, cx: &App) -> bool {
-    Pin::of(target).is_some_and(|pin| store::layout(cx).panel.is_pinned(pin.kind, &pin.id))
+    let source = active_source(cx);
+    Pin::of(target).is_some_and(|pin| {
+        store::layout(cx)
+            .panel
+            .is_pinned_in(pin.kind, &pin.id, source.as_deref())
+    })
 }
 
 fn has_tracks(target: &Target, _: &App) -> bool {
@@ -761,9 +774,12 @@ static COMMANDS: &[Command] = &[
         keys: NO_KEYS,
         danger: false,
         applies: PINNABLE,
-        available: |target, _| Pin::of(target).is_some(),
+        available: |target, cx| Pin::of(target).is_some() && active_source(cx).is_some(),
         run: |target, _, cx| {
-            if let Some(pin) = Pin::of(&target) {
+            let Some(source) = active_source(cx) else {
+                return;
+            };
+            if let Some(pin) = Pin::of(&target).map(|pin| pin.with_source(Some(source))) {
                 LayoutModel::edit(cx, move |layout| layout.panel.toggle_pin(pin));
             }
         },

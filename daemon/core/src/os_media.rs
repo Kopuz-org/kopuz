@@ -24,7 +24,45 @@ async fn command(session: &SessionHandle, command: PlayerCommand) {
 fn seek_command(seconds: f64) -> PlayerCommand {
     PlayerCommand::Seek {
         position_ms: (seconds.max(0.0) * 1000.0) as u64,
+        expected_token: None,
     }
+}
+
+/// Whether the machine must stay awake for what the player is doing, wherever the sound comes
+/// out: AirPlay and Cast are fed from here, and an external player still needs its queue advanced.
+/// A stall keeps the phase at playing, and a load between two tracks counts, so neither lets go.
+#[cfg(any(target_os = "macos", test))]
+fn needs_awake(state: &api::PlayerState) -> bool {
+    match state.phase {
+        api::Phase::Playing => true,
+        api::Phase::Paused => false,
+        api::Phase::Idle | api::Phase::Ended => matches!(state.intent, api::Intent::Loading { .. }),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_sleep_guard(session: &SessionHandle) {
+    use tokio::sync::broadcast::error::RecvError;
+    let session = session.clone();
+    let mut events = session.subscribe();
+    tokio::spawn(async move {
+        player::systemint::set_playing(needs_awake(&session.state()));
+        loop {
+            match events.recv().await {
+                Ok(api::ApiEvent::PlayerState(state)) => {
+                    player::systemint::set_playing(needs_awake(&state));
+                }
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) => {
+                    player::systemint::set_playing(needs_awake(&session.state()));
+                }
+                Err(RecvError::Closed) => {
+                    player::systemint::set_playing(false);
+                    return;
+                }
+            }
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -34,6 +72,7 @@ pub fn spawn(session: &SessionHandle) {
     player::systemint::set_background_handler(move |event| {
         let _ = tx.send(event);
     });
+    spawn_sleep_guard(session);
     let session = session.clone();
     tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
@@ -60,6 +99,32 @@ pub fn spawn(session: &SessionHandle) {
     tokio::spawn(async move {
         let mut last_modes: Option<(bool, LoopMode)> = None;
         let mut last_volume: Option<f64> = None;
+        let sync_state = |state: &api::PlayerState,
+                          last_modes: &mut Option<(bool, LoopMode)>,
+                          last_volume: &mut Option<f64>| {
+            let modes = (state.queue.shuffle, state.queue.loop_mode);
+            if *last_modes != Some(modes) {
+                *last_modes = Some(modes);
+                player::systemint::update_modes(
+                    modes.0,
+                    match modes.1 {
+                        LoopMode::None => RepeatMode::Off,
+                        LoopMode::Queue => RepeatMode::Playlist,
+                        LoopMode::Track => RepeatMode::Track,
+                    },
+                );
+            }
+            let volume = if state.muted {
+                0.0
+            } else {
+                f64::from(state.volume)
+            };
+            if *last_volume != Some(volume) {
+                *last_volume = Some(volume);
+                player::systemint::update_volume(volume);
+            }
+        };
+        sync_state(&session.state(), &mut last_modes, &mut last_volume);
         loop {
             tokio::select! {
 
@@ -100,26 +165,12 @@ pub fn spawn(session: &SessionHandle) {
                 received = events.recv() => {
                     match received {
                         Ok(ApiEvent::PlayerState(state)) => {
-                            let modes = (state.queue.shuffle, state.queue.loop_mode);
-                            if last_modes != Some(modes) {
-                                last_modes = Some(modes);
-                                player::systemint::update_modes(
-                                    modes.0,
-                                    match modes.1 {
-                                        LoopMode::None => RepeatMode::Off,
-                                        LoopMode::Queue => RepeatMode::Playlist,
-                                        LoopMode::Track => RepeatMode::Track,
-                                    },
-                                );
-                            }
-                            let volume = if state.muted { 0.0 } else { f64::from(state.volume) };
-                            if last_volume != Some(volume) {
-                                last_volume = Some(volume);
-                                player::systemint::update_volume(volume);
-                            }
+                            sync_state(&state, &mut last_modes, &mut last_volume);
                         }
                         Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            sync_state(&session.state(), &mut last_modes, &mut last_volume);
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                     }
                 }
@@ -198,7 +249,8 @@ pub fn spawn(session: &SessionHandle) {
     });
 
     let mut events = session.subscribe();
-    let initial = session.state();
+    let mirror = session.clone();
+    let initial = mirror.state();
     tokio::spawn(async move {
         let mut last = (initial.queue.shuffle, initial.queue.loop_mode);
         player::systemint::update_modes(last.0, repeat_mode(last.1));
@@ -211,9 +263,52 @@ pub fn spawn(session: &SessionHandle) {
                         player::systemint::update_modes(modes.0, repeat_mode(modes.1));
                     }
                 }
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let state = mirror.state();
+                    let modes = (state.queue.shuffle, state.queue.loop_mode);
+                    if modes != last {
+                        last = modes;
+                        player::systemint::update_modes(modes.0, repeat_mode(modes.1));
+                    }
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_awake;
+    use api::{Intent, Phase, PlayerState};
+
+    fn awake(phase: Phase, intent: Intent) -> bool {
+        needs_awake(&PlayerState {
+            phase,
+            intent,
+            ..PlayerState::default()
+        })
+    }
+
+    #[test]
+    fn only_playback_keeps_the_machine_awake() {
+        let committed = Intent::Committed { token: 1 };
+        assert!(awake(Phase::Playing, committed));
+        assert!(!awake(Phase::Paused, committed));
+        assert!(!awake(Phase::Ended, Intent::Stopped));
+        assert!(!awake(Phase::Idle, Intent::Stopped));
+    }
+
+    #[test]
+    fn a_track_change_does_not_let_the_machine_sleep() {
+        let loading = Intent::Loading {
+            token: 2,
+            from_token: Some(1),
+        };
+        assert!(awake(Phase::Playing, loading));
+        assert!(awake(Phase::Ended, loading));
+        assert!(awake(Phase::Idle, loading));
+        assert!(!awake(Phase::Paused, loading));
+    }
 }

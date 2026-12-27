@@ -1,7 +1,7 @@
 //! Browse catalogs from the active source. Tracks are registered in the library
 //! so clients can queue them by key; tile images are served through `ArtworkApi`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -62,15 +62,9 @@ pub struct CatalogService {
     db: db::Db,
     session: SessionHandle,
     library: Arc<LibraryService>,
-    thumbnails: Mutex<Thumbnails>,
+    thumbnails: Mutex<crate::library::BoundedCache<String>>,
     for_you: ForYouMixes,
     discover: DiscoverPicks,
-}
-
-#[derive(Default)]
-struct Thumbnails {
-    by_id: HashMap<String, String>,
-    order: VecDeque<String>,
 }
 
 impl CatalogService {
@@ -79,7 +73,7 @@ impl CatalogService {
             db,
             session,
             library,
-            thumbnails: Mutex::new(Thumbnails::default()),
+            thumbnails: Mutex::new(crate::library::BoundedCache::new(MAX_REMEMBERED_TILES)),
             for_you: Mutex::default(),
             discover: Mutex::default(),
         })
@@ -99,20 +93,13 @@ impl CatalogService {
     /// The image for a tile, if one was remembered from a page this session
     /// served. Used by the artwork service, which is why it is public.
     pub fn thumbnail(&self, id: &str) -> Option<String> {
-        self.thumbnails.lock().ok()?.by_id.get(id).cloned()
+        self.thumbnails.lock().ok()?.get(id).cloned()
     }
 
     fn remember_thumbnail(&self, id: &str, url: Option<&str>) -> Option<ArtworkRef> {
         let url = url.filter(|url| !url.is_empty())?;
         let mut cache = self.thumbnails.lock().ok()?;
-        cache.order.retain(|saved| saved != id);
-        cache.order.push_back(id.to_string());
-        cache.by_id.insert(id.to_string(), url.to_string());
-        while cache.order.len() > MAX_REMEMBERED_TILES {
-            if let Some(oldest) = cache.order.pop_front() {
-                cache.by_id.remove(&oldest);
-            }
-        }
+        cache.insert(id.to_string(), url.to_string());
         Some(crate::artwork::url_ref(
             ArtworkTarget::Catalog(id.to_string()),
             url,
@@ -412,18 +399,25 @@ impl CatalogService {
             CatalogItemKind::Artist => {
                 let key = request.id;
                 let filed = crate::artist_row::find(&self.db, source.source(), &key).await?;
-                // An artist the library hasn't filed is one the source just listed, by the id it issued.
-                let channel_id = match filed {
-                    Some(row) => match row.source_id {
-                        Some(id) => id,
-                        None => return self.library_artist(&key).await,
-                    },
-                    None => key,
+                let is_filed = filed.is_some();
+                let Some(channel_id) = resolve_artist_channel(filed, &key, |name| {
+                    let source = &source;
+                    async move { source.resolve_artist_id(&name).await }
+                })
+                .await?
+                else {
+                    return self.library_artist(&key).await;
                 };
-                let artist = source
-                    .fetch_artist(&channel_id)
-                    .await
-                    .map_err(source_error)?;
+                let artist = match resolve_artist_detail(
+                    is_filed,
+                    || source.fetch_artist(&channel_id),
+                    || self.library_artist(&key),
+                )
+                .await?
+                {
+                    Ok(artist) => artist,
+                    Err(library_detail) => return Ok(library_detail),
+                };
                 if source
                     .name_artist(&channel_id, &artist.name)
                     .await
@@ -682,14 +676,7 @@ impl CatalogService {
             limit: u32::MAX,
         };
         let tracks = self.library.artist_tracks(key, every).await?.items;
-        Ok(CatalogDetail {
-            kind: CatalogItemKind::Artist,
-            id: key.to_string(),
-            title: artist.name,
-            artwork: artist.artwork,
-            tracks,
-            ..Default::default()
-        })
+        Ok(library_artist_detail(key, artist, tracks))
     }
 
     /// In offline mode an artist is the library's page of the songs with a copy here, and one the library does not file has none.
@@ -950,6 +937,85 @@ fn offline_refusal() -> ApiError {
         "offline mode is on, and this needs the source across the internet",
     )
     .because(api::ErrorReason::OfflineMode)
+}
+
+fn library_artist_detail(
+    key: &str,
+    artist: api::ArtistInfo,
+    tracks: Vec<api::TrackInfo>,
+) -> CatalogDetail {
+    let shelves = if tracks.is_empty() {
+        Vec::new()
+    } else {
+        vec![CatalogShelf {
+            title: "Songs".to_string(),
+            layout: ShelfLayout::List,
+            items: tracks
+                .iter()
+                .map(|track| CatalogItem {
+                    kind: CatalogItemKind::Track,
+                    id: track.key.clone(),
+                    title: track.title.clone(),
+                    subtitle: Some(track.artist.clone()),
+                    artwork: track.artwork.clone(),
+                    explicit: track.explicit,
+                    track: Some(track.clone()),
+                    ..CatalogItem::default()
+                })
+                .collect(),
+            ..CatalogShelf::default()
+        }]
+    };
+    CatalogDetail {
+        kind: CatalogItemKind::Artist,
+        id: key.to_string(),
+        title: artist.name,
+        artwork: artist.artwork,
+        header: CatalogHeader::Artist,
+        shelves,
+        tracks,
+        ..Default::default()
+    }
+}
+
+async fn resolve_artist_detail<F, Fut, L, LFut>(
+    is_filed: bool,
+    fetch: F,
+    fallback: L,
+) -> Result<Result<server::ytmusic::discover::YtArtist, CatalogDetail>, ApiError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<server::ytmusic::discover::YtArtist, server::source::SourceError>>,
+    L: FnOnce() -> LFut,
+    LFut: Future<Output = Result<CatalogDetail, ApiError>>,
+{
+    match fetch().await {
+        Ok(artist) => Ok(Ok(artist)),
+        Err(
+            server::source::SourceError::NotFound(_) | server::source::SourceError::InvalidInput(_),
+        ) if is_filed => Ok(Err(fallback().await?)),
+        Err(error) => Err(source_error(error)),
+    }
+}
+
+async fn resolve_artist_channel<F, Fut>(
+    filed: Option<db::ArtistRow>,
+    key: &str,
+    resolve: F,
+) -> Result<Option<String>, ApiError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<Option<String>, server::source::SourceError>>,
+{
+    match filed {
+        Some(row) => match row.source_id {
+            Some(id) => Ok(Some(id)),
+            None => resolve(row.name)
+                .await
+                .map_err(crate::sources::source_error),
+        },
+        None => Ok(Some(key.to_string())),
+    }
 }
 
 fn for_you_unavailable(track_radio: bool, likes: &[String]) -> Option<ForYouUnavailable> {
@@ -1774,6 +1840,230 @@ mod tests {
             assert_eq!(built.load(std::sync::atomic::Ordering::SeqCst), 1);
             assert!(build(true).await && build(false).await);
             assert_eq!(built.load(std::sync::atomic::Ordering::SeqCst), 2);
+        }
+    }
+
+    mod artist_resolution {
+        use std::sync::Arc;
+
+        use api::{CatalogHeader, CatalogItemKind, ErrorCode, Page, ShelfLayout};
+
+        use super::super::{CatalogService, resolve_artist_channel, resolve_artist_detail};
+        use super::track;
+
+        fn row(key: &str, source_id: Option<&str>, name: &str) -> db::ArtistRow {
+            db::ArtistRow {
+                key: key.to_string(),
+                source_id: source_id.map(str::to_string),
+                name: name.to_string(),
+                tracks: 3,
+                albums: 1,
+            }
+        }
+
+        async fn catalog_with_artist(
+            artist_name: &str,
+            song_titles: &[&str],
+        ) -> (tempfile::TempDir, Arc<CatalogService>, String) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let database = db::init(&dir.path().join("artist.db")).await.expect("db");
+            let source = config::Source::Server("am".into());
+            let tracks: Vec<reader::Track> = song_titles
+                .iter()
+                .enumerate()
+                .map(|(idx, title)| reader::Track {
+                    id: reader::TrackId::Server {
+                        service: config::MusicService::AppleMusic,
+                        item_id: format!("i.{idx}"),
+                    },
+                    title: (*title).to_string(),
+                    artist: artist_name.to_string(),
+                    artists: vec![artist_name.to_string()],
+                    credits: vec![reader::ArtistCredit::linked(artist_name, "r.LOCAL")],
+                    ..track(title)
+                })
+                .collect();
+            database
+                .upsert_tracks(&source, &tracks)
+                .await
+                .expect("tracks");
+            let library = Arc::new(crate::LibraryService::new(
+                database.clone(),
+                source.clone(),
+                Arc::new(radio::registry::StationRegistry::default()),
+                dir.path().join("covers"),
+            ));
+            let player =
+                player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                    .expect("headless player");
+            let session = crate::SessionHandle::spawn_with_player(
+                library.clone(),
+                player,
+                crate::PlaybackServices {
+                    sources: Arc::new(server::sources::Sources {
+                        active: source,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            );
+            library.attach_session(session.clone());
+            let catalog = CatalogService::new(database, session, library.clone());
+            let artist = library
+                .artists(api::ArtistQuery::default(), Page::default())
+                .await
+                .expect("artists")
+                .artists
+                .into_iter()
+                .next()
+                .expect("filed artist");
+            (dir, catalog, artist.key)
+        }
+
+        #[tokio::test]
+        async fn linked_filed_artist_uses_its_source_id_directly() {
+            let got = resolve_artist_channel(
+                Some(row("k1", Some("657515"), "Radiohead")),
+                "k1",
+                |_| async { panic!("linked row must not trigger name lookup") },
+            )
+            .await
+            .expect("linked");
+            assert_eq!(got.as_deref(), Some("657515"));
+        }
+
+        #[tokio::test]
+        async fn unlinked_filed_artist_resolves_by_name_when_source_finds_it() {
+            let got = resolve_artist_channel(
+                Some(row("k1", None, "Radiohead")),
+                "k1",
+                |name| async move {
+                    assert_eq!(name, "Radiohead");
+                    Ok(Some("657515".to_string()))
+                },
+            )
+            .await
+            .expect("resolved");
+            assert_eq!(got.as_deref(), Some("657515"));
+        }
+
+        #[tokio::test]
+        async fn unlinked_filed_artist_falls_back_to_library_on_miss_and_propagates_errors() {
+            let miss =
+                resolve_artist_channel(Some(row("k1", None, "Garage Band")), "k1", |_| async {
+                    Ok(None)
+                })
+                .await
+                .expect("miss");
+            assert_eq!(miss, None);
+
+            let err =
+                resolve_artist_channel(Some(row("k1", None, "Garage Band")), "k1", |_| async {
+                    Err(server::source::SourceError::Backend("offline".into()))
+                })
+                .await
+                .expect_err("lookup failure must propagate");
+            assert_eq!(err.code, api::ErrorCode::Internal);
+        }
+
+        #[tokio::test]
+        async fn unfiled_catalog_artist_uses_requested_id() {
+            let got = resolve_artist_channel(None, "657515", |_| async {
+                panic!("unfiled id must not trigger name lookup")
+            })
+            .await
+            .expect("unfiled");
+            assert_eq!(got.as_deref(), Some("657515"));
+        }
+
+        #[tokio::test]
+        async fn library_artist_populates_playable_songs_shelf_alongside_tracks() {
+            let (_dir, catalog, artist_key) =
+                catalog_with_artist("Garage Band", &["Demo One", "Demo Two"]).await;
+
+            let detail = catalog
+                .library_artist(&artist_key)
+                .await
+                .expect("library artist detail");
+
+            assert_eq!(detail.kind, CatalogItemKind::Artist);
+            assert_eq!(detail.header, CatalogHeader::Artist);
+            assert_eq!(detail.title, "Garage Band");
+            assert_eq!(detail.tracks.len(), 2);
+            assert_eq!(detail.shelves.len(), 1);
+            let shelf = &detail.shelves[0];
+            assert_eq!(shelf.layout, ShelfLayout::List);
+            assert_eq!(shelf.items.len(), 2);
+            assert!(
+                shelf
+                    .items
+                    .iter()
+                    .all(|item| { item.kind == CatalogItemKind::Track && item.track.is_some() })
+            );
+            let shelf_keys: Vec<&str> = shelf
+                .items
+                .iter()
+                .map(|item| item.track.as_ref().expect("track").key.as_str())
+                .collect();
+            let track_keys: Vec<&str> = detail.tracks.iter().map(|t| t.key.as_str()).collect();
+            assert_eq!(shelf_keys, track_keys);
+        }
+
+        #[tokio::test]
+        async fn catalog_artist_404_miss_falls_back_while_500_and_auth_propagate() {
+            let (_dir, catalog, artist_key) =
+                catalog_with_artist("Regional Artist", &["Saved Song"]).await;
+
+            let fallback = resolve_artist_detail(
+                true,
+                || async {
+                    Err(server::source::SourceError::NotFound(
+                        "get_artist 657515: HTTP 404".to_string(),
+                    ))
+                },
+                || catalog.library_artist(&artist_key),
+            )
+            .await
+            .expect("404 for filed artist falls back to library")
+            .expect_err("returns fallback CatalogDetail");
+            assert_eq!(fallback.title, "Regional Artist");
+            assert_eq!(fallback.shelves.len(), 1);
+            assert_eq!(fallback.shelves[0].items.len(), 1);
+
+            let unfiled_404 = resolve_artist_detail(
+                false,
+                || async {
+                    Err(server::source::SourceError::NotFound(
+                        "get_artist 657515: HTTP 404".to_string(),
+                    ))
+                },
+                || async { panic!("unfiled artist must not fall back to library") },
+            )
+            .await
+            .expect_err("unfiled 404 propagates");
+            assert_eq!(unfiled_404.code, ErrorCode::NotFound);
+
+            let server_500 = resolve_artist_detail(
+                true,
+                || async {
+                    Err(server::source::SourceError::Backend(
+                        "get_artist 657515: HTTP 500".to_string(),
+                    ))
+                },
+                || async { panic!("500 must not fall back to library") },
+            )
+            .await
+            .expect_err("500 propagates as error");
+            assert_eq!(server_500.code, ErrorCode::Internal);
+
+            let auth = resolve_artist_detail(
+                true,
+                || async { Err(server::source::SourceError::Auth) },
+                || async { panic!("auth failure must not fall back to library") },
+            )
+            .await
+            .expect_err("auth failure propagates");
+            assert_eq!(auth.code, ErrorCode::SourceAuthExpired);
         }
     }
 }

@@ -107,6 +107,10 @@ impl<'a> ResolvedStreamRef<'a> {
         format!("__PENDING:{item_id}")
     }
 
+    pub(crate) fn hls_marker(url: &str) -> String {
+        format!("__SC_HLS:{url}")
+    }
+
     pub fn parse(value: &'a str) -> Self {
         if let Some(item_id) = value.strip_prefix("__PENDING:") {
             Self::Pending(item_id)

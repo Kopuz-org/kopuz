@@ -6,6 +6,7 @@ use std::path::Path;
 use config::{Browser, MusicServer, MusicService, SavedServer, Settings, Source};
 use sqlx::SqlitePool;
 
+use super::rows::{parse_service, service_str};
 use super::server_stats::PLAY_COUNTS;
 use crate::DbError;
 
@@ -73,6 +74,13 @@ pub async fn play_history(
         .collect())
 }
 
+fn format_listen_uid(service: Option<&str>, track_key: String) -> String {
+    match service {
+        Some(service) => format!("{}:{}", parse_service(service).id(), track_key),
+        None => track_key,
+    }
+}
+
 /// Every play count, under the uid keys every reader of the map looks them up by.
 pub async fn listen_counts(pool: &SqlitePool) -> Result<HashMap<String, u64>, DbError> {
     let sql = format!(
@@ -84,21 +92,51 @@ pub async fn listen_counts(pool: &SqlitePool) -> Result<HashMap<String, u64>, Db
     Ok(counts
         .into_iter()
         .map(|(source, track_key, count, service)| {
-            let uid = match service {
-                Some(service) => format!("{}:{}", service.to_lowercase(), track_key),
-                None => track_key,
-            };
+            let uid = format_listen_uid(service.as_deref(), track_key);
             let key = Source::from_column(&source).listen_count_key(&uid);
             (key, count.max(0) as u64)
         })
         .collect())
 }
 
-pub async fn offline_tracks(pool: &SqlitePool) -> Result<HashMap<String, String>, DbError> {
-    let offline = sqlx::query!("SELECT item_id, path FROM offline_tracks")
+/// One source's play counts, keyed by each track's uid without cross-source collisions.
+pub async fn listen_counts_for(
+    pool: &SqlitePool,
+    source: &Source,
+) -> Result<HashMap<String, u64>, DbError> {
+    let sql = format!(
+        "SELECT lc.track_key, lc.count, s.service \
+           FROM {PLAY_COUNTS} lc LEFT JOIN servers s ON s.id = lc.source \
+          WHERE lc.source = ?1"
+    );
+    let counts: Vec<(String, i64, Option<String>)> = sqlx::query_as(&sql)
+        .bind(source.as_str())
         .fetch_all(pool)
         .await?;
-    Ok(offline.into_iter().map(|r| (r.item_id, r.path)).collect())
+    Ok(counts
+        .into_iter()
+        .map(|(track_key, count, service)| {
+            let uid = format_listen_uid(service.as_deref(), track_key);
+            (uid, count.max(0) as u64)
+        })
+        .collect())
+}
+
+pub async fn offline_tracks(pool: &SqlitePool) -> Result<HashMap<String, String>, DbError> {
+    let offline: Vec<(String, String)> = sqlx::query_as("SELECT item_id, path FROM offline_tracks")
+        .fetch_all(pool)
+        .await?;
+    Ok(offline.into_iter().collect())
+}
+
+pub async fn offline_tracks_scoped(
+    pool: &SqlitePool,
+) -> Result<Vec<(String, String, String)>, DbError> {
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT source, item_id, path FROM offline_tracks")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows)
 }
 
 pub async fn pinned_stations(pool: &SqlitePool) -> Result<Vec<String>, DbError> {
@@ -439,6 +477,90 @@ pub async fn delete_server(pool: &SqlitePool, id: &str) -> Result<(), DbError> {
     tx.commit().await
 }
 
+/// Apply all changes from a source mutation in one atomic transaction.
+pub async fn persist_source_changes(
+    pool: &SqlitePool,
+    changes: &crate::SourceChanges,
+) -> Result<(), DbError> {
+    let now = utils::unix_now();
+    let mut tx = super::begin_immediate(pool).await?;
+    for server in &changes.save_servers {
+        upsert_server_row(
+            &mut tx,
+            &server.id,
+            &server.name,
+            &server.url,
+            service_str(server.service),
+            now,
+        )
+        .await?;
+        let browser = server.yt_browser.map(browser_str);
+        let options = server_options(
+            browser.as_deref(),
+            server.yt_anonymous,
+            server.yt_profile.as_deref(),
+            server.account.as_deref(),
+            &server.apple_music_storefront,
+            &server.apple_music_language,
+            server.plugin_service.as_deref(),
+        );
+        write_server_options(&mut tx, &server.id, &options).await?;
+    }
+    if let Some(server) = &changes.save_active_server {
+        let id = server
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("legacy-{}", service_str(server.service)));
+        upsert_server_row(
+            &mut tx,
+            &id,
+            &server.name,
+            &server.url,
+            service_str(server.service),
+            now,
+        )
+        .await?;
+        let browser = server.yt_browser.map(browser_str);
+        let options = server_options(
+            browser.as_deref(),
+            server.yt_anonymous,
+            server.yt_profile.as_deref(),
+            server.account.as_deref(),
+            &server.apple_music_storefront,
+            &server.apple_music_language,
+            server.plugin_service.as_deref(),
+        );
+        write_server_options(&mut tx, &id, &options).await?;
+        write_server_credentials(
+            &mut tx,
+            &id,
+            server.access_token.as_deref(),
+            server.user_id.as_deref(),
+            now,
+        )
+        .await?;
+    }
+    for (id, folders) in &changes.server_folders {
+        write_server_folders(&mut tx, id, folders).await?;
+    }
+    if changes.active_source.is_some() || changes.device_id.is_some() {
+        write_source_state(
+            &mut tx,
+            changes.active_source.as_ref(),
+            changes.device_id.as_deref(),
+        )
+        .await?;
+    }
+    for id in &changes.delete_servers {
+        purge_source(&mut tx, id).await?;
+        sqlx::query("DELETE FROM servers WHERE id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
 /// The legacy importers' settings go to the settings file, every key of them, which is only rewritten when one of them changed.
 pub(crate) fn write_settings(settings: &Settings, settings_path: &Path) -> Result<(), DbError> {
     let every_key: Vec<config::SettingKey> = config::SettingKey::iter().collect();
@@ -668,12 +790,13 @@ pub(crate) async fn write_server_credentials(
     Ok(())
 }
 
-/// Increment one track's play count and stamp when it was played (1-row upsert — no whole-blob rewrite).
+/// Increment one track's play count and stamp when it was played atomically.
 pub async fn bump_listen_count(
     pool: &SqlitePool,
     source: &Source,
     track_key: &str,
 ) -> Result<(), DbError> {
+    let mut tx = super::begin_immediate(pool).await?;
     sqlx::query(
         "INSERT INTO listen_counts (source, track_key, count, last_played_at) \
          VALUES (?1, ?2, 1, unixepoch()) \
@@ -682,21 +805,23 @@ pub async fn bump_listen_count(
     )
     .bind(source.as_str())
     .bind(track_key)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     sqlx::query(
         "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, unixepoch())",
     )
     .bind(source.as_str())
     .bind(track_key)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
 /// Blend remote play counts and timestamps into `listen_counts` and `listen_events`.
-/// Counts take `MAX(local, remote)` so local listens are never lost, and only the
-/// missing event delta (`remote - existing`) is inserted so repeated syncs stay idempotent.
+/// Counts take `MAX(local, remote)` so local listens are never lost. Remote count gains
+/// since the last merge become one timestamped row with `plays` set to the gain, because
+/// the server only knows when the track was last played, not when each earlier play was.
 pub async fn merge_remote_play_history(
     pool: &SqlitePool,
     source: &Source,
@@ -742,22 +867,17 @@ pub async fn merge_remote_play_history(
         .execute(&mut *tx)
         .await?;
 
-        let existing_events: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM listen_events WHERE source = ?1 AND track_key = ?2",
-        )
-        .bind(source.as_str())
-        .bind(&record.track_key)
-        .fetch_one(&mut *tx)
-        .await?;
-
-        let missing = remote_count.saturating_sub(existing_events);
-        for _ in 0..missing {
+        let previous = before.as_ref().map_or(0, |(count, _)| (*count).max(0));
+        let new_plays = remote_count.saturating_sub(previous);
+        if new_plays > 0 {
             sqlx::query(
-                "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, ?3)",
+                "INSERT INTO listen_events (source, track_key, played_at, plays) \
+                 VALUES (?1, ?2, ?3, ?4)",
             )
             .bind(source.as_str())
             .bind(&record.track_key)
             .bind(played_at)
+            .bind(new_plays)
             .execute(&mut *tx)
             .await?;
         }
@@ -768,7 +888,7 @@ pub async fn merge_remote_play_history(
             (Some(old), Some(new)) => new > old,
             _ => false,
         };
-        if count_changed || ts_changed || missing > 0 {
+        if count_changed || ts_changed || new_plays > 0 {
             merged += 1;
         }
     }
@@ -784,36 +904,40 @@ pub async fn listening(
 ) -> Result<crate::ListeningRows, DbError> {
     const FROM: &str = "FROM listen_events e          LEFT JOIN tracks t ON t.source = e.source AND t.track_key = e.track_key          WHERE e.source = ?1 AND e.played_at >= ?2";
     let since = since.unwrap_or(0);
+    // A collapsed remote backfill row holds `plays` plays at one timestamp but contributes
+    // the track length once, since the server gave one time for all of them.
     let (plays, seconds): (i64, i64) = sqlx::query_as(&format!(
-        "SELECT COUNT(*), COALESCE(SUM(t.duration), 0) {FROM}"
+        "SELECT COALESCE(SUM(e.plays), 0), COALESCE(SUM(t.duration), 0) {FROM}"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_one(pool)
     .await?;
     let tracks: Vec<(String, Option<String>, Option<String>, i64)> = sqlx::query_as(&format!(
-        "SELECT e.track_key, MAX(t.title), MAX(t.artist), COUNT(*) AS plays {FROM}          GROUP BY e.track_key ORDER BY plays DESC LIMIT 25"
+        "SELECT e.track_key, MAX(t.title), MAX(t.artist), SUM(e.plays) AS plays {FROM}          GROUP BY e.track_key ORDER BY plays DESC LIMIT 25"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_all(pool)
     .await?;
     let artists: Vec<(String, i64)> = sqlx::query_as(&format!(
-        "SELECT t.artist, COUNT(*) AS plays {FROM} AND t.artist != ''          GROUP BY t.artist ORDER BY plays DESC LIMIT 15"
+        "SELECT t.artist, SUM(e.plays) AS plays {FROM} AND t.artist != ''          GROUP BY t.artist ORDER BY plays DESC LIMIT 15"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_all(pool)
     .await?;
     let albums: Vec<(String, String, i64)> = sqlx::query_as(&format!(
-        "SELECT t.album, MAX(t.artist), COUNT(*) AS plays {FROM} AND t.album != ''          GROUP BY t.album ORDER BY plays DESC LIMIT 15"
+        "SELECT MAX(t.album), MAX(t.artist), SUM(e.plays) AS plays {FROM} AND t.album != '' \
+         GROUP BY CASE WHEN t.source_album_id != '' THEN t.source_album_id ELSE t.album END \
+         ORDER BY plays DESC LIMIT 15"
     ))
     .bind(source.as_str())
     .bind(since)
     .fetch_all(pool)
     .await?;
     let days: Vec<(i64, i64)> = sqlx::query_as(&format!(
-        "SELECT e.played_at / 86400 AS day, COUNT(*) {FROM} GROUP BY day ORDER BY day"
+        "SELECT e.played_at / 86400 AS day, SUM(e.plays) {FROM} GROUP BY day ORDER BY day"
     ))
     .bind(source.as_str())
     .bind(since)
@@ -856,6 +980,15 @@ pub async fn listening(
             })
             .collect(),
     })
+}
+
+/// Total recently-played rows for `source`.
+pub async fn recently_played_count(pool: &SqlitePool, source: &Source) -> Result<u32, DbError> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM recently_played WHERE source = ?1")
+        .bind(source.as_str())
+        .fetch_one(pool)
+        .await?;
+    Ok(count.max(0) as u32)
 }
 
 /// One source's recently-played track keys, newest first.
@@ -904,40 +1037,6 @@ pub async fn push_recent(pool: &SqlitePool, source: &Source, key: &str) -> Resul
     .await?;
     tx.commit().await?;
     Ok(())
-}
-
-fn parse_service(s: &str) -> MusicService {
-    match s {
-        "Subsonic" => MusicService::Subsonic,
-        "Custom" => MusicService::Custom,
-        "YtMusic" => MusicService::YtMusic,
-        "SoundCloud" => MusicService::SoundCloud,
-        "AppleMusic" => MusicService::AppleMusic,
-        "Spotify" => MusicService::Spotify,
-        "Nextcloud" => MusicService::Nextcloud,
-        "Clippsly" => MusicService::Clippsly,
-        "Smb" => MusicService::Smb,
-        "AudioCd" => MusicService::AudioCd,
-        "Plugin" => MusicService::Plugin,
-        _ => MusicService::Jellyfin,
-    }
-}
-
-fn service_str(s: MusicService) -> &'static str {
-    match s {
-        MusicService::Jellyfin => "Jellyfin",
-        MusicService::Subsonic => "Subsonic",
-        MusicService::Custom => "Custom",
-        MusicService::YtMusic => "YtMusic",
-        MusicService::SoundCloud => "SoundCloud",
-        MusicService::AppleMusic => "AppleMusic",
-        MusicService::Spotify => "Spotify",
-        MusicService::Nextcloud => "Nextcloud",
-        MusicService::Clippsly => "Clippsly",
-        MusicService::Smb => "Smb",
-        MusicService::AudioCd => "AudioCd",
-        MusicService::Plugin => "Plugin",
-    }
 }
 
 /// An unknown id (an older row, or one written by a newer build) reads back as
@@ -1001,6 +1100,8 @@ pub(super) async fn purge_source(
         "DELETE FROM artist_images WHERE source = ?1",
         "DELETE FROM queue_tracks WHERE source = ?1",
         "DELETE FROM queue_state WHERE source = ?1",
+        "DELETE FROM offline_cache WHERE source = ?1",
+        "DELETE FROM offline_tracks WHERE source = ?1",
     ] {
         sqlx::query(sql).bind(source).execute(&mut *conn).await?;
     }
@@ -1198,5 +1299,62 @@ mod tests {
 
         let rows = listening(&pool, &source, None).await.expect("listening");
         assert_eq!(rows.plays, 7);
+    }
+
+    #[tokio::test]
+    async fn a_remote_backfill_counts_its_plays_once_and_times_them_once() {
+        let (_dir, pool) = file_pool().await;
+        let source = Source::Server("jf-1".into());
+        sqlx::query(
+            "INSERT INTO tracks (source, track_key, title, duration) VALUES (?1, 't-1', 'One', 200)",
+        )
+        .bind(source.as_str())
+        .execute(&pool)
+        .await
+        .expect("track");
+
+        let at = 1_700_000_000;
+        let records = vec![crate::PlayRecord {
+            track_key: "t-1".into(),
+            count: 140,
+            last_played_at: Some(at),
+        }];
+        merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("merge");
+
+        let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM listen_events")
+            .fetch_one(&pool)
+            .await
+            .expect("events");
+        assert_eq!(events, 1);
+
+        let rows = listening(&pool, &source, None).await.expect("listening");
+        assert_eq!(rows.plays, 140);
+        assert_eq!(rows.seconds, 200);
+        assert_eq!(
+            rows.days,
+            vec![crate::DayPlays {
+                day: at / 86_400,
+                plays: 140
+            }]
+        );
+
+        let again = merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("re-merge");
+        assert_eq!(again, 0);
+
+        let caught_up = vec![crate::PlayRecord {
+            track_key: "t-1".into(),
+            count: 140,
+            last_played_at: Some(at + 60),
+        }];
+        merge_remote_play_history(&pool, &source, &caught_up)
+            .await
+            .expect("catch-up");
+        let rows = listening(&pool, &source, None).await.expect("listening");
+        assert_eq!(rows.plays, 140);
+        assert_eq!(rows.seconds, 200);
     }
 }

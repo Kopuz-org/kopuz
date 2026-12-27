@@ -166,7 +166,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         Sheet.Panels -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             LazyColumn(Modifier.padding(bottom = 24.dp)) {
                 item {
-                    PluginPanels(viewModel, K.PanelPlace.PANEL_PLACE_NOW_PLAYING, actions ?: return@item) { it.setTrackKey(track.key) }
+                    PluginPanels(viewModel, K.PanelPlace.PANEL_PLACE_NOW_PLAYING, actions ?: return@item, targetKey = track.key) { it.setTrackKey(track.key) }
                 }
             }
         }

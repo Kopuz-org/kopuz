@@ -26,7 +26,6 @@ service AuthService {
   rpc GetProfile(GetProfileRequest) returns (UserProfile);
 
   // Registered Kopuz installations belonging to the authenticated account.
-  rpc RegisterDevice(RegisterDeviceRequest) returns (DeviceInfo);
   rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
   rpc RevokeDevice(RevokeDeviceRequest) returns (Empty);
 }
@@ -174,14 +173,6 @@ message AuthResponse {
   // True when an OAuth login was automatically linked to an existing account
   // through a verified matching email address.
   bool linked_existing_account = 7;
-}
-
-message RegisterDeviceRequest {
-  string device_id = 1;
-  string name = 2;
-  string platform = 3;
-  // Public key used by other devices for E2EE sync & remote control envelopes.
-  bytes public_key = 4;
 }
 
 message ListDevicesRequest {}

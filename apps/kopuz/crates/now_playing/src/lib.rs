@@ -1,5 +1,7 @@
 //! One now-playing entity, drawn at three sizes: the bar, the sheet that grows out of it, and the mini window.
 
+#[cfg(target_os = "macos")]
+mod airplay;
 mod bar;
 mod devices;
 mod lyrics_view;

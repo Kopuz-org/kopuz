@@ -52,13 +52,17 @@ impl Now {
     }
 
     /// Whether the current track is what `play` names.
-    fn is(&self, play: &Play) -> bool {
+    pub(crate) fn is(&self, play: &Play) -> bool {
         match play {
             Play::Album(id) => !self.album_id.is_empty() && &self.album_id == id,
             Play::Track(key) => !self.key.is_empty() && &self.key == key,
             Play::Playlist(id) => self.playlist.as_ref() == Some(id),
             _ => false,
         }
+    }
+
+    pub(crate) fn is_playing(&self) -> bool {
+        self.playing
     }
 }
 
@@ -124,7 +128,7 @@ pub(crate) fn row(tile: &Tile, now: &Now, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn start(play: &Play, current: bool, cx: &mut App) {
+pub(crate) fn start(play: &Play, current: bool, cx: &mut App) {
     if current {
         PlayerModel::global(cx).update(cx, |player, cx| player.toggle(cx));
         return;

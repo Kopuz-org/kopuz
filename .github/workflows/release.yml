@@ -245,6 +245,87 @@ jobs:
             dist/*.dmg.sha256
           if-no-files-found: error
 
+  macos-swiftui:
+    runs-on: macos-26
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: swiftui-macos
+
+      - name: Install protoc for the gRPC code generator
+        run: brew install protobuf
+
+      - uses: actions/cache@v4
+        with:
+          path: apps/swiftui/.build-native
+          key: swiftui-${{ runner.os }}-${{ hashFiles('apps/swiftui/Package.resolved') }}
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        run: bash scripts/release-version.sh
+
+      - name: Build the daemon
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          # Keep host proc macros loadable with the macOS linker.
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
+          SQLX_OFFLINE: "true"
+        run: cargo build --release --locked -p kopuz-kopuzd
+
+      - name: Bundle SwiftUI macOS application
+        working-directory: apps/swiftui
+        env:
+          KOPUZD: ${{ github.workspace }}/target/release/kopuzd
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          KOPUZ_VERSION: ${{ steps.version.outputs.version }}
+        run: ./bundle.sh release
+
+      - name: Free disk space for DMG
+        run: |
+          cargo clean
+          df -h /
+
+      - name: Create DMG and checksum
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRODUCT: ${{ steps.version.outputs.product }}
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+          app="apps/swiftui/build/${PRODUCT}.app"
+          test -d "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          dmg="dist/${ASSET}-SwiftUI_${VERSION}_aarch64.dmg"
+          hdiutil create -volname "$PRODUCT" -srcfolder "$app" -ov -format UDZO "$dmg"
+          for attempt in 1 2 3 4 5; do
+            hdiutil verify "$dmg" && break
+            [[ $attempt == 5 ]] && exit 1
+            sleep 10
+          done
+          shasum -a 256 "$dmg" > "${dmg}.sha256"
+
+      - name: Upload SwiftUI macOS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-macos-swiftui' || format('kopuz-release-macos-swiftui-{0}', steps.version.outputs.version) }}
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
   windows:
     runs-on: windows-latest
     # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
@@ -255,6 +336,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
 
       - uses: Swatinem/rust-cache@v2
         # A new key rebuilds v8, whose build script does not rerun when CARGO_FEATURE_CRT_STATIC changes.
@@ -319,6 +404,33 @@ jobs:
             Move-Item $msi[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_x64.msi"
           }
 
+      - name: Build WinUI installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.version.outputs.asset }}
+          FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $numeric = $env:VERSION -replace '-.*$', ''
+          $publish = Join-Path $PWD 'apps\winui\bin\publish\win-x64'
+          $daemon = Join-Path $PWD 'target\release'
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (!(Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (!(Test-Path $makensis)) { throw "makensis not found" }
+
+          $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_x64-setup.exe"
+          $channel = if ($env:FLAVOR -eq 'nightly') { '-DNIGHTLY' } else { '-DSTABLE' }
+          & $makensis -V2 "-DARCH=x64" $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" (Resolve-Path apps/winui/installer.nsi).Path
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
       - name: Create Windows checksums
         shell: pwsh
         run: |
@@ -336,6 +448,76 @@ jobs:
             dist/*.exe.sha256
             dist/*.msi
             dist/*.msi.sha256
+          if-no-files-found: error
+
+  windows-winui-arm64:
+    # Built natively: kopuzd and the WinUI app for ARM64 Windows, packed into its own NSIS installer.
+    runs-on: windows-11-arm
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: winui-arm64
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        run: bash scripts/release-version.sh
+
+      - name: Build the daemon and command-line client
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl
+
+      - name: Build WinUI installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.version.outputs.asset }}
+          FLAVOR: ${{ steps.version.outputs.flavor }}
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $numeric = $env:VERSION -replace '-.*$', ''
+          $publish = Join-Path $PWD 'apps\winui\bin\publish\win-arm64'
+          $daemon = Join-Path $PWD 'target\release'
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-arm64 --self-contained true -p:Platform=ARM64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (!(Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (!(Test-Path $makensis)) { throw "makensis not found" }
+
+          $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_arm64-setup.exe"
+          $channel = if ($env:FLAVOR -eq 'nightly') { '-DNIGHTLY' } else { '-DSTABLE' }
+          & $makensis -V2 "-DARCH=arm64" $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" (Resolve-Path apps/winui/installer.nsi).Path
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+
+          Get-ChildItem dist -File -Filter *.exe | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)" | Out-File -FilePath "$($_.FullName).sha256" -Encoding ascii
+          }
+
+      - name: Upload the ARM64 WinUI installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-windows-winui-arm64' || format('kopuz-release-windows-winui-arm64-{0}', steps.version.outputs.version) }}
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256
           if-no-files-found: error
 
   android:
@@ -501,7 +683,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [source, linux, macos, windows, android]
+    needs: [source, linux, macos, macos-swiftui, windows, windows-winui-arm64, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -513,6 +695,22 @@ jobs:
           pattern: ${{ contains(github.ref_name, '-nightly.') && 'kopuz-nightly-*' || 'kopuz-release-*' }}
           path: dist
           merge-multiple: true
+
+      - name: Verify WinUI and SwiftUI packages before publishing
+        working-directory: dist
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          prefix=Kopuz
+          if [[ "$version" == *-nightly.* ]]; then prefix=Kopuz-Nightly; fi
+          for arch in x64 arm64; do
+            file="${prefix}-WinUI_${version}_${arch}-setup.exe"
+            test -s "$file"
+            # PowerShell writes Windows line endings.
+            tr -d '\r' < "$file.sha256" | cmp - <(sha256sum "$file")
+          done
+          dmg="${prefix}-SwiftUI_${version}_aarch64.dmg"
+          test -s "$dmg"
+          cmp <(cut -d' ' -f1 "$dmg.sha256") <(sha256sum "$dmg" | cut -d' ' -f1)
 
       - name: Upload Kopuz Nightly as a pre-release
         if: contains(github.ref_name, '-nightly.')

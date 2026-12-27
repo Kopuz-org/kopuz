@@ -328,52 +328,59 @@ impl RenderOnce for NowPlayingMeta {
         });
 
         match self.layout {
-            MetaLayout::Bar => v_flex()
-                // Sized by its text, not by the room going spare: the marks belong beside it.
-                .min_w_0()
-                .justify_center()
-                // `gap-0.5` and `text-xs`, at the bar's scale.
-                .gap(rems(0.125 * scale))
-                .child(
-                    MarqueeText::new(key("title"), title)
-                        .route(album_route)
-                        .scale(scale),
-                )
-                .child(
+            MetaLayout::Bar => {
+                let artists =
+                    crate::link::artist_links(&track.artist, &track.credits, artist_route.as_ref());
+                let artist_el = if artists.len() <= 1 {
                     Link::new(key("artist"))
                         .label(artist)
                         .route(artist_route)
                         .tone(Tone::Muted)
                         .underline(true)
-                        .text_size(rems(0.75 * scale)),
-                )
-                .children(origin)
-                .into_any_element(),
-            // `text-xs font-semibold`, a faint separator, then the artist at 11px held to 40%.
-            MetaLayout::Inline => h_flex()
-                .min_w_0()
-                .items_baseline()
-                .gap(rems(0.375 * scale))
-                .text_color(style::white(style::TEXT_STRONG, cx))
-                .child(
-                    Link::new(key("title"))
-                        .label(title.clone())
-                        .route(album_route)
-                        .underline(true)
-                        .tooltip(Some(title))
-                        .min_w_0()
-                        .truncate()
                         .text_size(rems(0.75 * scale))
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(rems(0.625 * scale))
-                        .text_color(style::white(style::TEXT_FAINT, cx))
-                        .child("•"),
-                )
-                .child(
+                        .into_any_element()
+                } else {
+                    let mut row = h_flex()
+                        .min_w_0()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .items_center()
+                        .text_size(rems(0.75 * scale))
+                        .text_color(style::slate_400(cx));
+                    for (index, (name, route)) in artists.into_iter().enumerate() {
+                        if index > 0 {
+                            row = row.child(div().flex_shrink_0().whitespace_nowrap().child(", "));
+                        }
+                        row = row.child(
+                            Link::new(SharedString::from(format!("{id}-artist-{index}")))
+                                .label(name.clone())
+                                .route(route)
+                                .tone(Tone::Muted)
+                                .underline(true)
+                                .tooltip(Some(name))
+                                .min_w_0()
+                                .text_size(rems(0.75 * scale)),
+                        );
+                    }
+                    row.into_any_element()
+                };
+                v_flex()
+                    .min_w_0()
+                    .justify_center()
+                    .gap(rems(0.125 * scale))
+                    .child(
+                        MarqueeText::new(key("title"), title)
+                            .route(album_route)
+                            .scale(scale),
+                    )
+                    .child(artist_el)
+                    .children(origin)
+                    .into_any_element()
+            }
+            MetaLayout::Inline => {
+                let artists =
+                    crate::link::artist_links(&track.artist, &track.credits, artist_route.as_ref());
+                let artist_el = if artists.len() <= 1 {
                     Link::new(key("artist"))
                         .label(artist)
                         .route(artist_route)
@@ -382,63 +389,143 @@ impl RenderOnce for NowPlayingMeta {
                         .flex_shrink_0()
                         .max_w(relative(0.4))
                         .truncate()
-                        .text_size(rems(0.6875 * scale)),
-                )
-                .into_any_element(),
-            MetaLayout::Hero => v_flex()
-                .w_full()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .w_full()
-                        .text_center()
-                        .text_size(rems(1.75))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .line_clamp(2)
-                        .child(title),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
+                        .text_size(rems(0.6875 * scale))
+                        .into_any_element()
+                } else {
+                    let mut row = h_flex()
+                        .flex_shrink_0()
                         .min_w_0()
-                        .max_w_full()
-                        .gap_2()
-                        .items_center()
-                        .justify_center()
-                        .text_lg()
-                        .text_color(style::white(0.7, cx))
-                        .child(leave(
-                            Link::new(key("artist"))
-                                .label(artist.clone())
-                                .route(artist_route)
+                        .max_w(relative(0.4))
+                        .overflow_hidden()
+                        .items_baseline()
+                        .text_size(rems(0.6875 * scale))
+                        .text_color(style::slate_400(cx));
+                    for (index, (name, route)) in artists.into_iter().enumerate() {
+                        if index > 0 {
+                            row = row.child(div().flex_shrink_0().whitespace_nowrap().child(", "));
+                        }
+                        row = row.child(
+                            Link::new(SharedString::from(format!("{id}-artist-{index}")))
+                                .label(name.clone())
+                                .route(route)
+                                .tone(Tone::Muted)
                                 .underline(true)
-                                .tooltip(Some(artist))
+                                .tooltip(Some(name))
                                 .min_w_0()
-                                .max_w(relative(0.5)),
+                                .text_size(rems(0.6875 * scale)),
+                        );
+                    }
+                    row.into_any_element()
+                };
+                h_flex()
+                    .min_w_0()
+                    .items_baseline()
+                    .gap(rems(0.375 * scale))
+                    .text_color(style::white(style::TEXT_STRONG, cx))
+                    .child(
+                        Link::new(key("title"))
+                            .label(title.clone())
+                            .route(album_route)
+                            .underline(true)
+                            .tooltip(Some(title))
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems(0.75 * scale))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(rems(0.625 * scale))
+                            .text_color(style::white(style::TEXT_FAINT, cx))
+                            .child("•"),
+                    )
+                    .child(artist_el)
+                    .into_any_element()
+            }
+            MetaLayout::Hero => {
+                let artists =
+                    crate::link::artist_links(&track.artist, &track.credits, artist_route.as_ref());
+                let artist_el = if artists.len() <= 1 {
+                    leave(
+                        Link::new(key("artist"))
+                            .label(artist.clone())
+                            .route(artist_route)
+                            .underline(true)
+                            .tooltip(Some(artist))
+                            .min_w_0()
+                            .max_w(relative(0.5)),
+                        &before,
+                    )
+                    .into_any_element()
+                } else {
+                    let mut row = h_flex()
+                        .min_w_0()
+                        .max_w(relative(0.5))
+                        .overflow_hidden()
+                        .items_center();
+                    for (index, (name, route)) in artists.into_iter().enumerate() {
+                        if index > 0 {
+                            row = row.child(div().flex_shrink_0().whitespace_nowrap().child(", "));
+                        }
+                        row = row.child(leave(
+                            Link::new(SharedString::from(format!("{id}-artist-{index}")))
+                                .label(name.clone())
+                                .route(route)
+                                .underline(true)
+                                .tooltip(Some(name))
+                                .min_w_0(),
                             &before,
-                        ))
-                        .when(!album.is_empty(), |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(style::white(style::TEXT_DIM, cx))
-                                    .child("•"),
-                            )
-                            .child(leave(
-                                Link::new(key("album"))
-                                    .label(album.clone())
-                                    .route(album_route)
-                                    .tone(Tone::Faint)
-                                    .underline(true)
-                                    .tooltip(Some(album))
-                                    .min_w_0(),
-                                &before,
-                            ))
-                        }),
-                )
-                .children(origin)
-                .into_any_element(),
+                        ));
+                    }
+                    row.into_any_element()
+                };
+                v_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(rems(1.75))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_clamp(2)
+                            .child(title),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .max_w_full()
+                            .gap_2()
+                            .items_center()
+                            .justify_center()
+                            .text_lg()
+                            .text_color(style::white(0.7, cx))
+                            .child(artist_el)
+                            .when(!album.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(style::white(style::TEXT_DIM, cx))
+                                        .child("•"),
+                                )
+                                .child(leave(
+                                    Link::new(key("album"))
+                                        .label(album.clone())
+                                        .route(album_route)
+                                        .tone(Tone::Faint)
+                                        .underline(true)
+                                        .tooltip(Some(album))
+                                        .min_w_0(),
+                                    &before,
+                                ))
+                            }),
+                    )
+                    .children(origin)
+                    .into_any_element()
+            }
             MetaLayout::Mini => v_flex()
                 .flex_1()
                 .min_w_0()

@@ -1,0 +1,34 @@
+[package]
+name = "kopuz-cast"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+
+[lib]
+name = "cast"
+
+[lints]
+workspace = true
+
+[dependencies]
+player = { workspace = true }
+mdns-sd = { workspace = true }
+prost = { workspace = true }
+ring = { workspace = true }
+rustls = { workspace = true, features = ["tls12"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "macros", "rt"] }
+tokio-rustls = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+webpki = { workspace = true }
+x509-cert = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }

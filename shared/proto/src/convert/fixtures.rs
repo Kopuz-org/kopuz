@@ -76,5 +76,6 @@ pub(super) fn sample_state() -> api::PlayerState {
             system_default: true,
         }),
         speed: 1.25,
+        sleep: None,
     }
 }

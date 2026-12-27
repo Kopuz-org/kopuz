@@ -213,6 +213,8 @@ fn output_list(
         let owner = owner.clone();
         let changed = target != chosen;
         move |_: &mut Window, cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            crate::airplay::cancel_pending();
             // A new output brings playback home on it once the edit lands;
             // leaving by name first would play through the old output meanwhile.
             if changed {
@@ -271,16 +273,6 @@ fn output_list(
                 .text_color(cx.theme().danger)
                 .child(reason)
         }))
-        .when(cfg!(target_os = "macos"), |list| {
-            // macOS picks AirPlay speakers for the whole system, so the daemon follows them as the default output.
-            list.child(
-                DeviceRow::new("output-sound-settings", t("output_route_sound_settings"))
-                    .glyph(icons::AIRPLAY)
-                    .on_select(|_, cx| {
-                        cx.open_url("x-apple.systempreferences:com.apple.Sound-Settings.extension")
-                    }),
-            )
-        })
 }
 
 #[cfg(test)]

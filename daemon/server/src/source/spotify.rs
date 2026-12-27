@@ -205,9 +205,7 @@ impl MediaSource for SpotifySource {
         playlist_id: &str,
     ) -> Result<Vec<reader::Track>, SourceError> {
         let token = self.token()?;
-        crate::spotify::api::playlist_entries(token, playlist_id)
-            .await
-            .map_err(SourceError::from)
+        crate::spotify::api::playlist_entries(token, playlist_id).await
     }
 
     async fn add_to_playlist(

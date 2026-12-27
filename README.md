@@ -243,8 +243,9 @@ desktop without keeping a browser tab open.
 2. Enter your
    [personal Soloist API key](https://developer.spotify.com/dashboard/soloist).
    Kopuz saves it locally. On first play Kopuz looks for `soloist` on PATH. If
-   needed, it downloads and verifies Spotify's build for Apple Silicon, Linux
-   (x86-64, ARM32 or ARM64) or Windows x86-64.
+   needed, it downloads Spotify's latest build for Apple Silicon, Linux (x86-64,
+   ARM32 or ARM64) or Windows x86-64, and again once that build expires. Update
+   a `soloist` of your own yourself.
 3. Play a track. When prompted, open Spotify on the same network and choose
    **Kopuz** from the device list. The latest track you picked starts
    automatically. Soloist remembers the pairing for this source.

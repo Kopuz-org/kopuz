@@ -1,0 +1,15 @@
+target := source_directory() / "../../target"
+
+_default:
+    @just --list --justfile {{ source_file() }}
+
+_daemon:
+    CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP=none SQLX_OFFLINE=true cargo build --locked --target-dir "{{target}}" -p kopuz-kopuzd --release
+
+# Build the experimental macOS app with its own daemon.
+build: _daemon
+    KOPUZD="{{target}}/release/kopuzd" ./bundle.sh release
+
+# Include the local library round trip against this checkout.
+test: _daemon
+    KOPUZ_TEST_DAEMON="{{target}}/release/kopuzd" swift test --build-system native --scratch-path .build-native

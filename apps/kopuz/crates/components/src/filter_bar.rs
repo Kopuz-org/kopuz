@@ -88,6 +88,7 @@ impl RenderOnce for FilterChip {
         match self.kind {
             Kind::Toggle(toggle) => chip.on_click(move |_, window, cx| toggle(window, cx)),
             Kind::Menu(entries, pick) => chip.dropdown(move |mut menu, _, _| {
+                menu = menu.scrollable(true);
                 for entry in &entries {
                     let (value, pick) = (entry.value.clone(), pick.clone());
                     menu = menu.item(

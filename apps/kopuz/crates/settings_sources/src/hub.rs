@@ -6,6 +6,7 @@ use api::{
 };
 use components::ErrorBanner;
 use components::format::{t, t_with};
+use components::icons;
 use components::settings::{SettingRow, toggle_row};
 use components::style;
 use config::{HubEdit, SettingsEdit};
@@ -216,8 +217,8 @@ impl HubAccount {
         self.busy = true;
         self.error = None;
         cx.notify();
-        let call =
-            Link::global(cx).call(move |api| async move { api.hub_import_account_key(code).await });
+        let call = Link::global(cx)
+            .call(move |api| async move { api.hub_import_account_key(code, false).await });
         cx.spawn_in(window, async move |this, cx| {
             let result = call.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -375,6 +376,36 @@ impl HubAccount {
         .detach();
     }
 
+    fn remove_from_jam(&mut self, entry_id: String, cx: &mut Context<Self>) {
+        let call =
+            Link::global(cx).call(move |api| async move { api.jam_remove_track(entry_id).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    Notices::failed(&error, cx);
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn play_jam_track(&mut self, index: u32, cx: &mut Context<Self>) {
+        let call = Link::global(cx)
+            .call(move |api| async move { api.jam_set_playback(index, true, 0).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    Notices::failed(&error, cx);
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
     fn save_hub_url(&mut self, cx: &mut Context<Self>) {
         let value = self.hub_url.read(cx).value().trim().to_string();
         if value.is_empty() {
@@ -464,7 +495,7 @@ impl HubAccount {
         self.error = None;
         cx.notify();
 
-        let call = Link::global(cx).call(|api| async move { api.hub_logout().await });
+        let call = Link::global(cx).call(|api| async move { api.hub_logout(None).await });
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -1049,14 +1080,74 @@ impl Render for HubAccount {
                                 Button::new("hub-jam-add-current")
                                     .outline()
                                     .small()
-                                    .disabled(!has_track)
+                                    .disabled(
+                                        !has_track
+                                            || (!room.is_host
+                                                && room.policy == JamControlPolicy::HostOnly),
+                                    )
                                     .label(t("hub_jam_add_current"))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.add_current_to_jam(cx)),
                                     ),
                                 cx,
                             )),
-                    );
+                    )
+                    .when(!room.playback.queue.is_empty(), |card| {
+                        let current_index = room.playback.current_index as usize;
+                        let can_transport =
+                            room.is_host || room.policy == JamControlPolicy::Everyone;
+                        let can_edit_queue =
+                            room.is_host || room.policy != JamControlPolicy::HostOnly;
+                        card.child(v_flex().w_full().gap_1().children(
+                            room.playback.queue.iter().enumerate().map(|(idx, track)| {
+                                let entry_id = track.entry_id.clone();
+                                let active = idx == current_index;
+                                let title = if track.artist.is_empty() {
+                                    track.title.clone()
+                                } else {
+                                    format!("{} — {}", track.title, track.artist)
+                                };
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(style::radius_lg())
+                                    .when(active, |row| row.bg(style::accent(style::PLAYING, cx)))
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "hub-jam-play-{idx}"
+                                        )))
+                                        .ghost()
+                                        .xsmall()
+                                        .disabled(!can_transport)
+                                        .icon(icons::icon(icons::PLAY))
+                                        .label(SharedString::from(title))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.play_jam_track(idx as u32, cx);
+                                            }),
+                                        ),
+                                    )
+                                    .when(can_edit_queue, |row| {
+                                        row.child(
+                                            Button::new(SharedString::from(format!(
+                                                "hub-jam-remove-{idx}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(icons::icon(icons::CLOSE))
+                                            .tooltip(t("remove"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.remove_from_jam(entry_id.clone(), cx);
+                                            })),
+                                        )
+                                    })
+                            }),
+                        ))
+                    });
             } else {
                 card = card.child(
                     h_flex()

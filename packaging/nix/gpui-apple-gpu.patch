@@ -1,0 +1,20 @@
+--- a/src/wgpu_context.rs
++++ b/src/wgpu_context.rs
+@@ -290,7 +290,16 @@
+     pub fn instance(display: Box<dyn wgpu::wgt::WgpuHasDisplayHandle>) -> wgpu::Instance {
+         wgpu::Instance::new(wgpu::InstanceDescriptor {
+             backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+-            flags: wgpu::InstanceFlags::default(),
++            flags: {
++                let mut flags = wgpu::InstanceFlags::default();
++                if std::fs::read("/proc/device-tree/compatible").is_ok_and(|data| {
++                    data.split(|&b| b == 0)
++                        .any(|id| id == b"apple,arm-platform")
++                }) {
++                    flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
++                }
++                flags
++            },
+             backend_options: wgpu::BackendOptions::default(),
+             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+             display: Some(display),

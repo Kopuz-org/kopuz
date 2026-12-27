@@ -8,19 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use player::meter::{AudioMeter, Levels};
-use plugin_host::manifest::Listen;
 use plugin_host::wit;
 
 use crate::plugin_integrations::PluginIntegrations;
-use crate::plugin_listeners::{Queue, listening};
+use crate::plugin_listeners::Queue;
 
 const TICK: Duration = Duration::from_millis(50);
 
 /// How much audio each frame covers.
 const WINDOW: Duration = Duration::from_millis((player::meter::WINDOW_SECONDS * 1000.0) as u64);
-
-/// How often the listeners are looked up again, and how long to wait while none listen.
-const RECHECK: Duration = Duration::from_secs(1);
 
 /// Frames waiting for a plugin; a slow one misses the rest instead of hearing them late.
 const QUEUE: usize = 2;
@@ -115,21 +111,33 @@ fn audio_queue(integration: Arc<plugin_host::Integration>) -> Queue<Vec<wit::Aud
     )
 }
 
-/// Read the meter for as long as the daemon runs, measuring only while a plugin listens.
+/// Read the meter for as long as the daemon runs, measuring only while a plugin
+/// listens and its `audio-if` predicate (if any) holds.
 pub fn spawn(
     meter: Arc<AudioMeter>,
     plugins: Arc<PluginIntegrations>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut queues: HashMap<String, Queue<Vec<wit::AudioFrame>>> = HashMap::new();
+        let mut changes = plugins.subscribe_changes();
         let mut beats = Beats::default();
         let mut seen = meter.windows();
-        let mut since_recheck = RECHECK;
+        let mut dirty = true;
         let mut quiet = 0;
         loop {
-            if since_recheck >= RECHECK {
-                since_recheck = Duration::ZERO;
-                for integration in listening(&plugins, &mut queues, Listen::Audio) {
+            if dirty {
+                dirty = false;
+                let active: Vec<Arc<plugin_host::Integration>> = plugins
+                    .running()
+                    .into_iter()
+                    .filter(|integration| PluginIntegrations::wants_audio(integration))
+                    .collect();
+                queues.retain(|id, queue| {
+                    active.iter().any(|integration| {
+                        integration.plugin().id() == id && queue.same_integration(integration)
+                    })
+                });
+                for integration in active {
                     let id = integration.plugin().id().to_string();
                     queues.entry(id).or_insert_with(|| audio_queue(integration));
                 }
@@ -139,12 +147,24 @@ pub fn spawn(
                 beats = Beats::default();
                 // A plugin that starts listening hears the music from then, not what came before.
                 seen = meter.windows();
-                tokio::time::sleep(RECHECK).await;
-                since_recheck = RECHECK;
+                // Park with zero wakeups while no audio listener is active.
+                if changes.changed().await.is_err() {
+                    return;
+                }
+                dirty = true;
                 continue;
             }
-            tokio::time::sleep(TICK).await;
-            since_recheck += TICK;
+            tokio::select! {
+                _ = tokio::time::sleep(TICK) => {}
+                changed = changes.changed() => {
+                    if changed.is_err() {
+                        meter.set_wanted(false);
+                        return;
+                    }
+                    dirty = true;
+                    continue;
+                }
+            }
             let (windows, measured) = meter.since(seen);
             seen = windows;
             // Paused or between tracks: nothing was measured, so nothing is said.

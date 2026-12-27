@@ -11,28 +11,33 @@ pub fn now_millis() -> i64 {
 
 use crate::{DbError, MAX_PLUGIN_STORE_BYTES, MAX_PLUGIN_VALUE_BYTES};
 
-/// Reading an entry counts as a use.
+/// Reading an entry counts as a use; a miss stays read-only with no write transaction.
 pub async fn get(
     pool: &SqlitePool,
     plugin_id: &str,
     key: &str,
     at: i64,
 ) -> Result<Option<Vec<u8>>, DbError> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("UPDATE plugin_store SET used_at = ?3 WHERE plugin_id = ?1 AND key = ?2")
+    let found: Option<(Vec<u8>, i64)> =
+        sqlx::query_as("SELECT value, used_at FROM plugin_store WHERE plugin_id = ?1 AND key = ?2")
+            .bind(plugin_id)
+            .bind(key)
+            .fetch_optional(pool)
+            .await?;
+    let Some((value, used_at)) = found else {
+        return Ok(None);
+    };
+    if at > used_at {
+        sqlx::query(
+            "UPDATE plugin_store SET used_at = ?3 WHERE plugin_id = ?1 AND key = ?2 AND used_at < ?3",
+        )
         .bind(plugin_id)
         .bind(key)
         .bind(at)
-        .execute(&mut *tx)
+        .execute(pool)
         .await?;
-    let value: Option<(Vec<u8>,)> =
-        sqlx::query_as("SELECT value FROM plugin_store WHERE plugin_id = ?1 AND key = ?2")
-            .bind(plugin_id)
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await?;
-    tx.commit().await?;
-    Ok(value.map(|(value,)| value))
+    }
+    Ok(Some(value))
 }
 
 pub async fn put(
@@ -65,30 +70,39 @@ pub async fn put(
     .execute(&mut *tx)
     .await?;
 
-    // Oldest first, the entry just written last among equal stamps, so it is the one that stays.
-    let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT key, LENGTH(value) + LENGTH(CAST(key AS BLOB)) FROM plugin_store WHERE plugin_id = ?1 \
-          ORDER BY used_at, key = ?2, key",
+    let mut total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(LENGTH(value) + LENGTH(CAST(key AS BLOB))), 0) \
+           FROM plugin_store WHERE plugin_id = ?1",
     )
     .bind(plugin_id)
-    .bind(key)
-    .fetch_all(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    let mut total: i64 = rows.iter().map(|(_, size)| size).sum();
-    for (old, size) in rows {
-        if total <= MAX_PLUGIN_STORE_BYTES as i64 {
-            break;
+
+    if total > MAX_PLUGIN_STORE_BYTES as i64 {
+        // Oldest first, the entry just written last among equal stamps, so it is the one that stays.
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT key, LENGTH(value) + LENGTH(CAST(key AS BLOB)) FROM plugin_store WHERE plugin_id = ?1 \
+              ORDER BY used_at, key = ?2, key",
+        )
+        .bind(plugin_id)
+        .bind(key)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (old, size) in rows {
+            if total <= MAX_PLUGIN_STORE_BYTES as i64 {
+                break;
+            }
+            // The entry just written stays, wherever its stamp sorts.
+            if old == key {
+                continue;
+            }
+            sqlx::query("DELETE FROM plugin_store WHERE plugin_id = ?1 AND key = ?2")
+                .bind(plugin_id)
+                .bind(&old)
+                .execute(&mut *tx)
+                .await?;
+            total -= size;
         }
-        // The entry just written stays, wherever its stamp sorts.
-        if old == key {
-            continue;
-        }
-        sqlx::query("DELETE FROM plugin_store WHERE plugin_id = ?1 AND key = ?2")
-            .bind(plugin_id)
-            .bind(&old)
-            .execute(&mut *tx)
-            .await?;
-        total -= size;
     }
     tx.commit().await?;
     Ok(())

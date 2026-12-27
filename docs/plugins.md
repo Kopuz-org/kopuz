@@ -151,10 +151,15 @@ is unsupported unless the plugin implements it. Tracks carry
 `play-count`, `last-played` and `rating`, and a radio or mix page
 says its `basis` (`sonic` or `metadata`). `upload-track` takes the album the
 file should join, `upload-album` sends several files as one new album, and
-`upload-targets` says which of the two a source offers. The manifest's `api` is `"0.2"`;
-a plugin built against 0.1 is refused and needs a rebuild. 0.2 was widened
-while only in nightlies, so a plugin built against an earlier 0.2 nightly also
-needs a rebuild: its manifest still passes, but it fails to load.
+`upload-targets` says which of the two a source offers. The manifest's `api` is `"0.2"`.
+
+A source built against an older API keeps working without a rebuild, but only
+does what its API had. One built against 0.1 has no ratings, mixes, sonic
+paths, artist details, radio stations or album uploads, and its tracks carry no
+play counts. One built against 0.2 before albums were added to uploads
+(Kopuz 1.1 and 1.2.0) uploads single files only. Rebuild with the current SDK
+to add the rest. A plugin built against a 0.2 nightly from before Kopuz 1.1
+fails to load and needs a rebuild.
 
 ### Beyond HTTP
 

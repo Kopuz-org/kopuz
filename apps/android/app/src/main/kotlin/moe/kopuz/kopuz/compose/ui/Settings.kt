@@ -61,7 +61,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -73,7 +72,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,11 +98,11 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = pageScrollBehavior()
     val config = view?.config
     val scheme = MaterialTheme.colorScheme
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.pageNestedScroll(scroll),
         contentWindowInsets = pageInsets(outer),
         topBar = { PageBar(title = { Text(t("settings")) }, scrollBehavior = scroll) },
     ) { padding ->
@@ -120,7 +118,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
                 SettingsGroup {
                     category(
                         Icons.Rounded.PlayCircle, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("settings_group_playback"),
-                        summary(t("crossfade"), if (capabilities.streamQuality) t("stream_quality") else "", t("autoplay_radio")),
+                        summary(t("crossfade"), if (capabilities.streamQuality) t("stream_quality") else "", t("autoplay")),
                     ) { onPage(SettingsPage.Playback) }
                     category(
                         Icons.Rounded.GraphicEq, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("equalizer"),
@@ -316,7 +314,7 @@ internal fun PlaybackPage(viewModel: KopuzViewModel, padding: PaddingValues, onB
                 setting(t("smart_crossfade"), config.smartCrossfade, locks.lock(SettingKey.SETTING_KEY_SMART_CROSSFADE)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setSmartCrossfade(it).build())
                 }
-                setting(t("autoplay_radio"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO)) {
+                setting(t("autoplay"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO), t("autoplay_radio")) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(it).build())
                 }
                 if (capabilities.explicitFlags) {
@@ -373,8 +371,8 @@ internal fun LyricsPage(viewModel: KopuzViewModel, padding: PaddingValues, onBac
                     viewModel.editConfig(ConfigEdit.newBuilder().setLyricsOffsetAuto(it).build())
                 }
                 slider(
-                    t("lyrics_offset"), config.lyricsOffsetMs / 1000f, -3f..3f, { "%+.1f s".format(it) },
-                    locks.lock(SettingKey.SETTING_KEY_LYRICS_OFFSET_MS), enabled = !config.lyricsOffsetAuto, steps = 59,
+                    t("lyrics_offset"), config.lyricsOffsetMs / 1000f, -1f..1f, { "%+.1f s".format(it) },
+                    locks.lock(SettingKey.SETTING_KEY_LYRICS_OFFSET_MS), enabled = !config.lyricsOffsetAuto, steps = 39,
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setLyricsOffsetMs((it * 1000f).toInt()).build()) }
             }
         }
@@ -440,6 +438,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
             }
         }
         item {
+            val snow by viewModel.christmasSnow.enabled.collectAsStateWithLifecycle()
             SettingsGroup {
                 setting(
                     t("reduce_animations"),
@@ -447,6 +446,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
                     locks.lock(SettingKey.SETTING_KEY_REDUCE_ANIMATIONS),
                     t("reduce_animations_description"),
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setReduceAnimations(it).build()) }
+                toggle(t("interface_snow"), snow, t("interface_snow_description"), onChange = viewModel.christmasSnow::set)
                 setting(
                     t("show_row_images"),
                     config.showRowImages,
@@ -596,8 +596,8 @@ internal fun LibraryPage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
                 }
                 if (capabilities.sync) {
                     slider(
-                        t("sync_interval"), config.syncIntervalMinutes.toFloat().takeIf { config.hasSyncIntervalMinutes() } ?: 60f, 0f..240f,
-                        { "%.0f min".format(it) }, locks.lock(SettingKey.SETTING_KEY_SYNC_INTERVAL_MINUTES), steps = 15,
+                        t("sync_interval"), config.syncIntervalMinutes.toFloat().takeIf { config.hasSyncIntervalMinutes() } ?: 1440f, 0f..10080f,
+                        { "%.0f min".format(it) }, locks.lock(SettingKey.SETTING_KEY_SYNC_INTERVAL_MINUTES), steps = 27,
                     ) { viewModel.editConfig(ConfigEdit.newBuilder().setSyncIntervalMinutes(it.toInt()).build()) }
                 }
             }
@@ -628,7 +628,9 @@ internal fun OfflinePage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setOfflineCacheEnabled(it).build()) }
                 val gib = 1024f * 1024f * 1024f
                 slider(
-                    t("offline_cache_max_size"), if (config.hasOfflineCacheMaxBytes()) config.offlineCacheMaxBytes / gib else 2f, 0.5f..32f,
+                    t("offline_cache_max_size"),
+                    if (config.hasOfflineCacheMaxBytes()) config.offlineCacheMaxBytes / gib else 5_000_000_000L / gib,
+                    0.5f..32f,
                     { "%.1f GB".format(it) }, locks.lock(SettingKey.SETTING_KEY_OFFLINE_CACHE_MAX_BYTES),
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setOfflineCacheMaxBytes((it * gib).toLong()).build()) }
             }
@@ -640,6 +642,7 @@ internal fun OfflinePage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
                     lock = locks.lock(SettingKey.SETTING_KEY_OFFLINE_QUALITY),
                     options = listOf(
                         OfflineQuality.OFFLINE_QUALITY_KBPS128 to "128 kbps",
+                        OfflineQuality.OFFLINE_QUALITY_KBPS160 to "160 kbps",
                         OfflineQuality.OFFLINE_QUALITY_KBPS192 to "192 kbps",
                         OfflineQuality.OFFLINE_QUALITY_KBPS256 to "256 kbps",
                         OfflineQuality.OFFLINE_QUALITY_KBPS320 to "320 kbps",
@@ -681,7 +684,7 @@ internal fun OfflinePage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
 
 private fun ConfigView.lock(key: SettingKey): SettingLock? = locksList.firstOrNull { it.key == key }
 
-private fun lockText(lock: SettingLock): String = when (lock.byCase) {
+internal fun lockText(lock: SettingLock): String = when (lock.byCase) {
     SettingLock.ByCase.MANAGED_FILE -> t("setting_locked_by_file", "path" to lock.managedFile)
     SettingLock.ByCase.DROP_IN -> t("setting_locked_by_dropin", "path" to lock.dropIn)
     SettingLock.ByCase.ENV_VAR -> t("setting_locked_by_env", "var" to lock.envVar)
@@ -697,12 +700,14 @@ private fun <T> Choice(title: String, lock: SettingLock?, options: List<Pair<T, 
 }
 
 internal fun languageName(tag: String): String =
-    if (tag.isBlank()) t("system_language") else Locale.forLanguageTag(tag).let { it.getDisplayName(it) }.replaceFirstChar { it.uppercase() }
+    if (tag.isBlank() || tag == "auto") t("system_language")
+    else Locale.forLanguageTag(tag).let { it.getDisplayName(it) }.replaceFirstChar { it.uppercase() }
 
 @Composable
 internal fun LanguageDialog(current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val context = LocalContext.current
-    val languages = remember { listOf("") + I18n.languages(context) }
+    val languages = remember { listOf("auto") + I18n.languages(context) }
+    val chosen = current.ifBlank { "auto" }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("language")) },
@@ -710,9 +715,9 @@ internal fun LanguageDialog(current: String, onDismiss: () -> Unit, onPick: (Str
             LazyColumn {
                 items(languages) { tag ->
                     ListItem(
-                        modifier = Modifier.selectable(tag == current) { onPick(tag) },
+                        modifier = Modifier.selectable(tag == chosen) { onPick(tag) },
                         headlineContent = { Text(languageName(tag)) },
-                        leadingContent = { RadioButton(selected = tag == current, onClick = null) },
+                        leadingContent = { RadioButton(selected = tag == chosen, onClick = null) },
                     )
                 }
             }

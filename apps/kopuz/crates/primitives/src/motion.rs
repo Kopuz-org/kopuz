@@ -479,6 +479,7 @@ mod tests {
     fn motion_accent_returns_primary_while_worn(cx: &mut TestAppContext) {
         boot(cx);
         cx.update(|cx| {
+            store::LayoutModel::edit(cx, |layout| layout.accent = Accent::On);
             cx.set_global(theme::Worn {
                 shown: Some(cyan()),
                 cover_target: true,

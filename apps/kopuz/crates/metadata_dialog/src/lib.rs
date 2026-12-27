@@ -89,14 +89,16 @@ fn number_change(was: &str, is: &str) -> (Option<u32>, bool) {
 /// The tags a save should write: only what differs from what was loaded.
 fn patch(key: &str, loaded: &Fields, typed: &Fields) -> TrackMetadataPatch {
     let changed = |was: &str, is: &str| (was != is).then(|| is.to_string());
+    let artist = changed(&loaded.artist, &typed.artist);
+    let replace_artist = artist.is_some();
     let (track_number, clear_track_number) =
         number_change(&loaded.track_number, &typed.track_number);
     let (disc_number, clear_disc_number) = number_change(&loaded.disc_number, &typed.disc_number);
     TrackMetadataPatch {
         key: key.to_string(),
         title: changed(&loaded.title, &typed.title),
-        // Parked: the daemon writes `track.artist` for None, which drops an ARTISTS tag, so the artist is always sent.
-        artist: Some(typed.artist.clone()),
+        artist,
+        replace_artist,
         album: changed(&loaded.album, &typed.album),
         track_number,
         clear_track_number,
@@ -616,13 +618,25 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_editor_sends_only_the_artist() {
+    fn an_untouched_editor_sends_nothing() {
         let patch = patch("k", &loaded(), &loaded());
         assert_eq!(patch.title, None);
         assert_eq!(patch.album, None);
-        assert_eq!(patch.artist.as_deref(), Some("A, B"));
+        assert_eq!(patch.artist, None);
+        assert!(!patch.replace_artist);
         assert_eq!((patch.track_number, patch.disc_number), (None, None));
         assert!(!patch.clear_track_number && !patch.clear_disc_number);
+    }
+
+    #[test]
+    fn editing_the_artist_sets_replace_artist() {
+        let typed = Fields {
+            artist: "A".into(),
+            ..loaded()
+        };
+        let patch = patch("k", &loaded(), &typed);
+        assert_eq!(patch.artist.as_deref(), Some("A"));
+        assert!(patch.replace_artist);
     }
 
     #[test]

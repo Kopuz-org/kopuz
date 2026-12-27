@@ -666,7 +666,13 @@ impl Render for Radio {
         if ::theme::mobile::is_compact(cx) {
             return self.phone(cx).into_any_element();
         }
-        let search = self.search(cx).w_full().max_w(search_width()).min_w_0();
+        let search = self
+            .search(cx)
+            .id("radio-search")
+            .w(search_width())
+            .max_w_full()
+            .min_w(rems(12.))
+            .flex_shrink(1.);
         components::page()
             .child(
                 div().w_full().mb_8().child(
@@ -699,5 +705,89 @@ impl Radio {
             )
             .child(search)
             .child(self.rows(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{ElementId, Entity, TestAppContext, px};
+
+    struct ViewportFixture {
+        width: gpui_kit::Pixels,
+        radio: Entity<Radio>,
+    }
+
+    impl Render for ViewportFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(self.width).h(px(600.)).child(self.radio.clone())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn search_box_renders_with_finite_width_and_shrinks_in_narrow_layouts(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            i18n::init("en");
+            link::init(
+                link::Address::Socket("/nonexistent/kopuz.sock".into()),
+                false,
+                cx,
+            )
+            .expect("a link that has not connected yet");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+        });
+
+        let (wide, wide_input) = {
+            let mut input_id = None;
+            let handle = cx.add_window(|window, cx| {
+                let radio = cx.new(|cx| Radio::new(window, cx));
+                input_id = Some(ElementId::from((
+                    "input",
+                    radio.read(cx).filter.entity_id().as_u64(),
+                )));
+                let fixture = cx.new(|_| ViewportFixture {
+                    width: px(960.),
+                    radio,
+                });
+                Root::new(fixture, window, cx)
+            });
+            (handle, input_id.unwrap())
+        };
+        cx.update_window(wide.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let bounds = window.find(wide_input).bounds();
+            assert!(bounds.size.width > px(200.));
+            assert!(bounds.right() <= px(960.));
+        })
+        .unwrap();
+
+        let (narrow, narrow_input) = {
+            let mut input_id = None;
+            let handle = cx.add_window(|window, cx| {
+                let radio = cx.new(|cx| Radio::new(window, cx));
+                input_id = Some(ElementId::from((
+                    "input",
+                    radio.read(cx).filter.entity_id().as_u64(),
+                )));
+                let fixture = cx.new(|_| ViewportFixture {
+                    width: px(320.),
+                    radio,
+                });
+                Root::new(fixture, window, cx)
+            });
+            (handle, input_id.unwrap())
+        };
+        cx.update_window(narrow.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let bounds = window.find(narrow_input).bounds();
+            assert!(bounds.size.width >= px(180.));
+            assert!(bounds.right() <= px(320.));
+        })
+        .unwrap();
     }
 }

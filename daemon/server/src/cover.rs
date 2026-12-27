@@ -1,6 +1,6 @@
 //! Source-agnostic cover resolution against the active server, as free functions because they run per row and must not allocate a `Box<dyn MediaSource>`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use config::{MusicServer, MusicService};
 use reader::{CoverRef, Track};
@@ -14,20 +14,35 @@ pub(crate) fn jellyfin_item_url(
     max_width: u32,
     quality: u32,
 ) -> String {
+    let base = server_url.trim_end_matches('/');
+    let encoded_item = urlencoding::encode(item_id);
+    let path = format!("{base}/Items/{encoded_item}/Images/Primary");
+    if let Ok(mut url) = reqwest::Url::parse(&path) {
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs
+                .append_pair("maxWidth", &max_width.to_string())
+                .append_pair("quality", &quality.to_string());
+            if let Some(tag) = image_tag {
+                pairs.append_pair("tag", tag);
+            }
+            if let Some(token) = access_token {
+                pairs.append_pair("api_key", token);
+            }
+        }
+        return url.to_string();
+    }
     let mut params = vec![
         format!("maxWidth={max_width}"),
         format!("quality={quality}"),
     ];
     if let Some(tag) = image_tag {
-        params.push(format!("tag={tag}"));
+        params.push(format!("tag={}", urlencoding::encode(tag)));
     }
     if let Some(token) = access_token {
-        params.push(format!("api_key={token}"));
+        params.push(format!("api_key={}", urlencoding::encode(token)));
     }
-    format!(
-        "{server_url}/Items/{item_id}/Images/Primary?{}",
-        params.join("&")
-    )
+    format!("{path}?{}", params.join("&"))
 }
 
 /// A signed Subsonic `getCoverArt` URL. The Subsonic source itself is a
@@ -45,18 +60,23 @@ pub(crate) fn subsonic_cover_art_url(
     let base_url = base_url.trim_end_matches('/');
     let mut url = reqwest::Url::parse(&format!("{base_url}/rest/getCoverArt.view"))
         .map_err(|e| format!("Invalid Subsonic base URL '{base_url}': {e}"))?;
-    let salt: String = rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(16)
-        .map(char::from)
-        .collect();
-    let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
+    let use_legacy =
+        url.scheme().eq_ignore_ascii_case("https") && crate::subsonic::uses_legacy_auth(base_url);
     {
         let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("u", username);
+        if use_legacy {
+            pairs.append_pair("p", &format!("enc:{}", hex::encode(password)));
+        } else {
+            let salt: String = rand::rng()
+                .sample_iter(&Alphanumeric)
+                .take(16)
+                .map(char::from)
+                .collect();
+            let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
+            pairs.append_pair("t", &token).append_pair("s", &salt);
+        }
         pairs
-            .append_pair("u", username)
-            .append_pair("t", &token)
-            .append_pair("s", &salt)
             .append_pair("v", "1.16.1")
             .append_pair("c", "kopuz")
             .append_pair("f", "json")
@@ -68,7 +88,7 @@ pub(crate) fn subsonic_cover_art_url(
     Ok(url.to_string())
 }
 
-pub fn remote_artwork_url_at_size(url: String, max_width: u32) -> String {
+fn remote_artwork_url_at_size(url: String, max_width: u32) -> String {
     let Ok(mut parsed) = reqwest::Url::parse(&url) else {
         return url;
     };
@@ -122,7 +142,7 @@ pub fn locate(server: Option<&MusicServer>, cover: CoverRef, max_width: u32) -> 
 }
 
 /// Resolve a typed cover reference to a renderable URL against the active server, if any.
-pub fn resolve(server: Option<&MusicServer>, cover: CoverRef, max_width: u32) -> Option<CoverUrl> {
+fn resolve(server: Option<&MusicServer>, cover: CoverRef, max_width: u32) -> Option<CoverUrl> {
     let url = match cover {
         CoverRef::Local(path) => return utils::format_artwork_url(Some(&path)),
         CoverRef::EmbeddedUrl(url) => remote_artwork_url_at_size(url, max_width),
@@ -168,9 +188,10 @@ pub fn resolve(server: Option<&MusicServer>, cover: CoverRef, max_width: u32) ->
 /// remote ref against the wrong arm — feeding a remote ref to the local
 /// `artwork://` path makes the artwork server `open()` it as a filename (→
 /// `ENAMETOOLONG`), and a stale local path would hit the remote resolver.
-pub fn from_path(
+#[cfg(test)]
+fn from_path(
     server: Option<&MusicServer>,
-    cover_path: Option<&Path>,
+    cover_path: Option<&std::path::Path>,
     max_width: u32,
 ) -> Option<CoverUrl> {
     let stored = cover_path?.to_string_lossy();
@@ -349,6 +370,48 @@ mod tests {
     }
 
     #[test]
+    fn jellyfin_cover_url_trims_trailing_slash_and_encodes_components() {
+        let server = MusicServer {
+            url: "https://jelly.example.com/jf///".into(),
+            service: MusicService::Jellyfin,
+            access_token: Some("tok+1&evil=yes".to_string()),
+            ..Default::default()
+        };
+        let got = resolve(
+            Some(&server),
+            CoverRef::JellyfinItem {
+                item_id: "id/with?hash#1".to_string(),
+                tag: Some("tag&x=1".to_string()),
+            },
+            512,
+        )
+        .expect("jellyfin cover");
+        let raw: &str = &got;
+        assert!(
+            !raw.contains("//Items"),
+            "must not produce double slash: {raw}"
+        );
+        assert!(
+            raw.starts_with(
+                "https://jelly.example.com/jf/Items/id%2Fwith%3Fhash%231/Images/Primary?"
+            ),
+            "unexpected path: {raw}"
+        );
+        let parsed = reqwest::Url::parse(raw).expect("valid url");
+        let param = |name: &str| {
+            parsed
+                .query_pairs()
+                .find_map(|(k, v)| (k == name).then(|| v.into_owned()))
+        };
+        assert_eq!(param("maxWidth").as_deref(), Some("512"));
+        assert_eq!(param("quality").as_deref(), Some("80"));
+        assert_eq!(param("tag").as_deref(), Some("tag&x=1"));
+        assert_eq!(param("api_key").as_deref(), Some("tok+1&evil=yes"));
+        assert_eq!(param("evil"), None);
+        assert_eq!(param("x"), None);
+    }
+
+    #[test]
     fn embedded_url_resolves_without_an_active_server() {
         let url = "https://images.example/cover.jpg";
         let got = resolve(
@@ -397,8 +460,7 @@ mod tests {
             let cover =
                 from_path(local_active().as_ref(), Some(path), max_width).expect("local cover");
             assert!(
-                cover.starts_with("artwork://")
-                    || cover.starts_with("http://artwork.dioxus.localhost/"),
+                cover.starts_with("artwork://"),
                 "local cover must use the artwork protocol: {cover}"
             );
         }

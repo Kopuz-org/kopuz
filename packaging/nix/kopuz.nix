@@ -1,5 +1,6 @@
 {
   lib,
+  stdenv,
   craneLib,
   gitRev ? null,
   makeWrapper,
@@ -119,6 +120,19 @@ craneLib.buildPackage (
   }
   // {
     inherit cargoArtifacts;
+
+    # Borealis reports Vulkan conformance 0.0.0.0, so wgpu hides the Apple GPU
+    # before GPUI can test it. This GPUI snapshot ignores wgpu's environment flags.
+    postPatch = lib.optionalString stdenv.hostPlatform.isAarch64 ''
+      cd apps/kopuz
+      cp -rL "$cargoVendorDir"/*/gpui-pre-wgpu-* vendor/gpui-pre-wgpu
+      chmod -R u+w vendor/gpui-pre-wgpu
+      patch -d vendor/gpui-pre-wgpu -p1 < ${./gpui-apple-gpu.patch}
+      substituteInPlace Cargo.toml --replace-fail '[patch.crates-io]' \
+        '[patch.crates-io]
+      gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }'
+      cd ../..
+    '';
 
     # crane's own install only finds binaries of kopuz's workspace, and the app is in its own.
     installPhaseCommand = ''

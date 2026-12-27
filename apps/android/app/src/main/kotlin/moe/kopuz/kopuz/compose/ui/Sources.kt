@@ -140,7 +140,7 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
                                         if (reauth == SignInKind.SIGN_IN_KIND_PASSWORD) {
                                             signingIn = source
                                         } else {
-                                            scope.launch { viewModel.authenticate(source) }
+                                            scope.launch { viewModel.authenticate(source).onFailure(viewModel::failed) }
                                         }
                                     })
                                 }
@@ -311,7 +311,7 @@ fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Un
             when (check.signIn) {
                 SignInKind.SIGN_IN_KIND_PASSWORD -> signIn = saved
                 SignInKind.SIGN_IN_KIND_BROWSER -> {
-                    viewModel.authenticate(saved)
+                    viewModel.authenticate(saved).onFailure(viewModel::failed)
                     onDone()
                 }
                 else -> onDone()

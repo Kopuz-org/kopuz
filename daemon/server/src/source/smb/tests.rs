@@ -196,7 +196,8 @@ fn smb_indexes_flac_without_downloading_large_embedded_art() {
     assert_eq!(remote.track.khz, local.track.khz);
     assert_eq!(remote.track.bitrate, local.track.bitrate);
     assert!(remote.album.cover_path.is_none());
-    assert!(read.load(Ordering::Relaxed) < 1024);
+    // Lofty probes up to DEFAULT_MAX_JUNK_BYTES (1024) for leading ID3v2 headers before reading FLAC blocks.
+    assert!(read.load(Ordering::Relaxed) < 4096);
 }
 
 #[test]

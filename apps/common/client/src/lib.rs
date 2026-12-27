@@ -160,9 +160,15 @@ impl api::PlayerApi for GrpcApi {
                     .stop(Request::new(proto::StopRequest {}))
                     .await
             }
-            PlayerCommand::Seek { position_ms } => {
+            PlayerCommand::Seek {
+                position_ms,
+                expected_token,
+            } => {
                 self.client()
-                    .seek(Request::new(proto::Seek { position_ms }))
+                    .seek(Request::new(proto::Seek {
+                        position_ms,
+                        expected_token,
+                    }))
                     .await
             }
             PlayerCommand::SetVolume { volume } => {
@@ -173,6 +179,16 @@ impl api::PlayerApi for GrpcApi {
             PlayerCommand::SetMuted { muted } => {
                 self.client()
                     .set_muted(Request::new(proto::SetMuted { muted }))
+                    .await
+            }
+            PlayerCommand::SetSleepTimer { after } => {
+                use proto::set_sleep_timer::After;
+                let after = after.map(|after| match after {
+                    api::SleepAfter::Millis(ms) => After::AfterMs(ms),
+                    api::SleepAfter::EndOfTrack => After::EndOfTrack(proto::Unit {}),
+                });
+                self.client()
+                    .set_sleep_timer(Request::new(proto::SetSleepTimer { after }))
                     .await
             }
             PlayerCommand::SetSpeed { speed } => {
@@ -729,9 +745,15 @@ impl api::LibraryApi for GrpcApi {
         Ok(())
     }
 
-    async fn refresh_artist_artwork(&self, artists: Vec<String>) -> Result<(), ApiError> {
+    async fn refresh_artist_artwork(
+        &self,
+        artists: Vec<String>,
+        force: bool,
+    ) -> Result<(), ApiError> {
         self.client()
-            .refresh_artist_artwork(Request::new(convert::refresh_artists_to_proto(&artists)))
+            .refresh_artist_artwork(Request::new(convert::refresh_artists_to_proto(
+                &artists, force,
+            )))
             .await
             .map_err(wire_error)?;
         Ok(())
@@ -2335,9 +2357,11 @@ impl api::HubApi for GrpcApi {
         Ok(())
     }
 
-    async fn hub_logout(&self) -> Result<(), ApiError> {
+    async fn hub_logout(&self, expected_user_id: Option<String>) -> Result<(), ApiError> {
         self.client()
-            .hub_logout(Request::new(proto::HubLogoutRequest {}))
+            .hub_logout(Request::new(proto::HubLogoutRequest {
+                user_id: expected_user_id.unwrap_or_default(),
+            }))
             .await
             .map_err(wire_error)?;
         Ok(())
@@ -2491,11 +2515,13 @@ impl api::HubApi for GrpcApi {
     async fn hub_import_account_key(
         &self,
         code: String,
+        replace: bool,
     ) -> Result<api::HubAccountKeyStatus, ApiError> {
         let resp = self
             .client()
             .import_hub_account_key(Request::new(proto::ImportHubAccountKeyRequest {
                 recovery_code: code,
+                replace,
             }))
             .await
             .map_err(wire_error)?

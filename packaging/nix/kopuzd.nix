@@ -14,6 +14,8 @@
   ffmpeg,
   libcdio,
   libcdio-paranoia,
+  pipewire,
+  libpulseaudio,
 }:
 let
   # The daemon and its command-line client; both frontends run on it.
@@ -79,12 +81,19 @@ craneLib.buildPackage (
         --replace-fail "ExecStart=kopuzd" "ExecStart=$out/bin/kopuzd"
 
       # kopuzd dlopens libcdio for audio CDs, so it is found at runtime rather than linked.
+      # Spotify's Soloist, which kopuzd downloads and starts, opens its audio output the same way.
       wrapProgram $out/bin/kopuzd --prefix PATH : ${lib.makeBinPath [ ffmpeg ]} \
         --prefix LD_LIBRARY_PATH : ${
-          lib.makeLibraryPath [
-            libcdio
-            libcdio-paranoia
-          ]
+          lib.makeLibraryPath (
+            [
+              libcdio
+              libcdio-paranoia
+            ]
+            ++ lib.optionals stdenv.hostPlatform.isLinux [
+              pipewire
+              libpulseaudio
+            ]
+          )
         }
     '';
 

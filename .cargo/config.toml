@@ -6,6 +6,9 @@ rustc-wrapper = ""
 SQLX_OFFLINE = "true"
 # The v8 crate links the C++ library statically only when this is set, and nothing else reads it; it acts on MSVC targets alone.
 CARGO_FEATURE_CRT_STATIC = "1"
+# jemalloc bakes in the build host's page size and aborts on a larger one; aarch64 Linux kernels
+# run 4, 16 or 64 KiB pages (Asahi uses 16), so size it for the largest.
+AARCH64_UNKNOWN_LINUX_GNU_JEMALLOC_SYS_WITH_LG_PAGE = "16"
 
 # Google Play mandates 16 KB page-size support for native libraries (all new
 # apps and updates since Nov 2025); NDK r26 still links 4 KB-aligned ELF

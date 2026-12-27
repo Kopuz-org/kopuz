@@ -44,6 +44,9 @@ pub async fn reconcile_favorites(
     source: &dyn MediaSource,
     reason: SyncReason,
 ) -> Result<SyncReport, SyncError> {
+    if !source.has_remote_favorites() {
+        return Ok(SyncReport::default());
+    }
     let db = source.db();
     let server_id = source.source().as_str();
 
@@ -93,6 +96,7 @@ pub async fn reconcile_favorites(
                 report.pushed_likes += 1;
                 pushed_like_refs.push(r);
             }
+            Err(SourceError::Auth) => return Err(SyncError::Expired),
             Err(e) => {
                 tracing::warn!(error = %e, item = %r, "favorite like push failed");
                 report.failed_pushes += 1;
@@ -106,6 +110,7 @@ pub async fn reconcile_favorites(
                 report.pushed_unlikes += 1;
                 pushed_unlike_refs.insert(r);
             }
+            Err(SourceError::Auth) => return Err(SyncError::Expired),
             Err(e) => {
                 tracing::warn!(error = %e, item = %r, "favorite unlike push failed");
                 report.failed_pushes += 1;
@@ -141,4 +146,151 @@ pub async fn reconcile_favorites(
         "favorites reconciled"
     );
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use config::Source;
+    use db::Db;
+
+    use super::*;
+    use crate::source::{Capabilities, StreamInfo};
+
+    struct StubSource {
+        db: Db,
+        source: Source,
+        remote_favorites: bool,
+        push_auth_error: bool,
+        validate_calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl MediaSource for StubSource {
+        fn source(&self) -> &Source {
+            &self.source
+        }
+        fn db(&self) -> &Db {
+            &self.db
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                edit_tags: false,
+                delete_from_disk: false,
+                scan_folders: false,
+                folders: false,
+                browse_folders: false,
+                external_devices: false,
+                browser_playback: false,
+                accounts: false,
+                sync: true,
+                downloads: false,
+                uploads: false,
+                storage_quota: false,
+                discover: false,
+                dont_recommend: false,
+                music_videos: false,
+                radio: crate::source::RadioSeeds::NONE,
+                play_queue: false,
+                playlists: crate::source::PlaylistOps::None,
+                artist_view: crate::source::ArtistView::Library,
+                albums: crate::source::AlbumType::Standard,
+                favorites_sync: crate::source::FavoritesSync::Instant,
+                account_avatar: false,
+                stream_quality: false,
+                explicit_flags: false,
+                watch_history: false,
+                complete_play_history: false,
+                ratings: false,
+                artist_info: false,
+                radio_stations: false,
+                sonic_path: false,
+                library_actions: crate::source::LibraryActions::NONE,
+            }
+        }
+        fn has_remote_favorites(&self) -> bool {
+            self.remote_favorites
+        }
+        async fn add_to_playlist(&self, _: &str, _: &[String]) -> Result<Vec<String>, SourceError> {
+            Ok(Vec::new())
+        }
+        async fn create_playlist(&self, _: &str, _: &[String]) -> Result<String, SourceError> {
+            Ok(String::new())
+        }
+        async fn remove_from_playlist(
+            &self,
+            _: &str,
+            _: &reader::Track,
+            _: usize,
+        ) -> Result<(), SourceError> {
+            Ok(())
+        }
+        async fn resolve_stream(
+            &self,
+            _: &str,
+            _: config::StreamQuality,
+        ) -> Result<StreamInfo, SourceError> {
+            Err(SourceError::unsupported("stream"))
+        }
+        async fn validate(&self) -> AuthOutcome {
+            self.validate_calls.fetch_add(1, Ordering::Relaxed);
+            AuthOutcome::Valid
+        }
+        async fn fetch_favorites(&self) -> Result<Vec<String>, SourceError> {
+            Ok(Vec::new())
+        }
+        async fn push_favorite(&self, _: &str, _: bool) -> Result<(), SourceError> {
+            if self.push_auth_error {
+                Err(SourceError::Auth)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn push_auth_failure_immediately_returns_expired_without_pull() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("test.db")).await.expect("db");
+        let source = StubSource {
+            db: db.clone(),
+            source: Source::Server("srv-1".into()),
+            remote_favorites: true,
+            push_auth_error: true,
+            validate_calls: AtomicUsize::new(0),
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        db.meta_put("fav_pull", "srv-1", &now.to_string())
+            .await
+            .expect("meta");
+        db.set_favorite("srv-1", "t-1", true).await.expect("fav");
+
+        let err = reconcile_favorites(&source, SyncReason::AfterMutation)
+            .await
+            .expect_err("auth error must return Expired");
+        assert_eq!(err, SyncError::Expired);
+    }
+
+    #[tokio::test]
+    async fn sources_without_remote_favorites_skip_validation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("test.db")).await.expect("db");
+        let source = StubSource {
+            db,
+            source: Source::Server("smb-1".into()),
+            remote_favorites: false,
+            push_auth_error: false,
+            validate_calls: AtomicUsize::new(0),
+        };
+        let report = reconcile_favorites(&source, SyncReason::Manual)
+            .await
+            .expect("skip ok");
+        assert!(!report.did_pull);
+        assert_eq!(source.validate_calls.load(Ordering::Relaxed), 0);
+    }
 }

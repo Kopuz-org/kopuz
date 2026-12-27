@@ -1,0 +1,1 @@
+Early support for Apple Music. Songs played from a shelf carry on through it where a source has no radio, and older plugins load again. On Christmas Eve and Christmas Day it snows when the app starts: swipe through it, or shake your phone.

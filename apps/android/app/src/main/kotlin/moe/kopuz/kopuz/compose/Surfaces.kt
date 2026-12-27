@@ -63,8 +63,8 @@ object NowPlayingSurfaces {
 class SurfaceActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.getStringExtra(NowPlayingSurfaces.EXTRA) ?: return
-        KopuzCore.load()
-        MediaReceiver.nativeOnAction(action)
+        val pending = goAsync()
+        KopuzCore.dispatch(context, action) { pending.finish() }
     }
 }
 
@@ -136,7 +136,6 @@ class PlaybackTile : TileService() {
             androidx.core.service.quicksettings.TileServiceCompat.startActivityAndCollapse(this, wrapper)
             return
         }
-        KopuzCore.load()
-        MediaReceiver.nativeOnAction(if (state.playing) "pause" else "play")
+        KopuzCore.dispatch(this, if (state.playing) "pause" else "play") {}
     }
 }

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use api::{ApiEvent, Phase as ApiPhase, PlayerState};
+use api::{ApiEvent, Phase as ApiPhase, PlayerState, PositionAnchor};
 use player::engine::{Event as EngineEvent, Phase as EnginePhase};
 use tokio::sync::watch;
 
@@ -46,6 +46,9 @@ impl Session {
                 phase: phase @ (EnginePhase::Playing | EnginePhase::Paused),
             } => {
                 if token == self.intent.token() {
+                    if phase == EnginePhase::Playing {
+                        self.clear_auto_skip_state();
+                    }
                     let next_phase = engine_phase(phase);
                     if self.phase != next_phase {
                         self.phase = next_phase;
@@ -85,6 +88,14 @@ impl Session {
             | EngineEvent::Ended { token }
                 if token == self.intent.token() || self.waiting_from(token) =>
             {
+                if matches!(self.sleep, Some(super::Sleep::EndOfTrack(_))) {
+                    self.sleep = None;
+                    self.set_intent(PlaybackIntent::Stopped);
+                    self.phase = ApiPhase::Ended;
+                    self.pause(state_tx);
+                    self.publish(state_tx, false);
+                    return;
+                }
                 if let Some(pending) = self.pending_transition.as_ref().filter(|pending| {
                     pending.from_token == token && pending.stage == TransitionStage::Loading
                 }) {
@@ -96,6 +107,7 @@ impl Session {
                         idx,
                         deferred: false,
                         from_token: token,
+                        auto_advance: true,
                     });
                     self.phase = ApiPhase::Ended;
                     self.publish(state_tx, false);
@@ -113,7 +125,7 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 self.phase = ApiPhase::Ended;
-                let _ = self.play_next(false, state_tx);
+                let _ = self.play_next(false, true, state_tx);
                 self.publish(state_tx, false);
             }
             EngineEvent::TrackSwitched { token, .. }
@@ -128,6 +140,7 @@ impl Session {
                     .is_some_and(|pending| pending.gapless);
                 let committed = self.commit_transition(token);
                 debug_assert!(committed);
+                self.clear_auto_skip_state();
                 if gapless && let Some(track) = self.model.current_track().cloned() {
                     self.track_committed(track, token);
                 }
@@ -141,8 +154,16 @@ impl Session {
                 self.maybe_record_recent();
                 let _ = self.arm_gapless_now();
                 self.prefetch_next();
+                let position = self.displayed_position();
+                let anchor_playing = playing && self.stalled != Some(token);
+                self.position = Some(PositionAnchor {
+                    ms: position.as_millis() as u64,
+                    at_ms: self.now_ms(),
+                    playing: anchor_playing,
+                });
+                self.position_token = Some(token);
                 self.publish(state_tx, false);
-                self.publish_position_anchor(state_tx, Some(token), None, playing);
+                self.publish_position_anchor(state_tx, Some(token), Some(position), playing);
             }
             // A seek back into the outgoing track reached the engine after the fade
             // it undid had finished (an output move finishes a fade at once), so the
@@ -153,13 +174,25 @@ impl Session {
                     && self.pending_transition.is_none()
                     && self.player.session_token() == token =>
             {
-                if let (Some(track), Some(position)) = (self.model.current_track(), self.position) {
+                let recovery_ms = if let (Some(track), Some(position)) =
+                    (self.model.current_track(), self.position)
+                {
                     self.pending_resume = Some(super::PendingResumeState {
                         track_key: track.id.uid(),
                         position_ms: position.ms,
                     });
+                    Some(position.ms)
+                } else {
+                    None
+                };
+                let idx = self.model.current_position();
+                if self.start_load(idx, false, false) {
+                    if let Some(position_ms) = recovery_ms {
+                        self.pending_seek_notify = Some((self.intent.token(), position_ms));
+                    }
+                } else {
+                    self.fail_unresolvable(idx);
                 }
-                self.start_load(self.model.current_position(), false);
                 self.publish(state_tx, false);
             }
             EngineEvent::Loaded { token }
@@ -188,6 +221,7 @@ impl Session {
                     token,
                     super::load::engine_failure_code(message.kind),
                     message,
+                    state_tx,
                 ) {
                     self.publish(state_tx, false);
                 }
@@ -209,6 +243,18 @@ impl Session {
                 self.arm_transition();
                 self.publish(state_tx, false);
             }
+            EngineEvent::Seeked { token, position } if token == self.visible_token() => {
+                if self
+                    .pending_seek_notify
+                    .is_some_and(|(notify_token, _)| notify_token == token)
+                {
+                    self.pending_seek_notify = None;
+                }
+                let playing = self.phase == ApiPhase::Playing;
+                self.publish_position_anchor(state_tx, Some(token), Some(position), playing);
+                #[cfg(target_os = "linux")]
+                player::systemint::notify_seeked(position.as_secs_f64());
+            }
             EngineEvent::OutputChanged => {
                 self.publish(state_tx, false);
             }
@@ -223,7 +269,10 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 if resume && matches!(self.phase, ApiPhase::Playing | ApiPhase::Ended) {
-                    self.start_load(self.model.current_position(), false);
+                    let idx = self.model.current_position();
+                    if !self.start_load(idx, false, false) {
+                        self.fail_unresolvable(idx);
+                    }
                 }
                 self.publish(state_tx, false);
             }
@@ -292,6 +341,7 @@ impl Session {
     /// Nothing is in the way of arming the next track.
     fn can_arm_transition(&self) -> bool {
         self.phase == ApiPhase::Playing
+            && !matches!(self.sleep, Some(super::Sleep::EndOfTrack(_)))
             && !self.intent.is_loading()
             && self.pending_transition.is_none()
             && !self.current_track_is_radio()
@@ -413,7 +463,7 @@ impl Session {
             length: mix.length,
             deck: mix.incoming,
         });
-        let loading = self.start_load(idx, true);
+        let loading = self.start_load(idx, true, true);
         self.mixes.staged = None;
 
         let carried = self
@@ -432,7 +482,7 @@ impl Session {
         let Some(idx) = self.peek_next_index() else {
             return;
         };
-        self.start_load(idx, true);
+        self.start_load(idx, true, true);
     }
 
     /// The queue position that plays next, skipping what cannot play.
@@ -440,6 +490,19 @@ impl Session {
         let gate = self.offline_gate();
         let playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
         match self.model.peek_next_where(playable) {
+            NextOutcome::Play(idx) => Some(idx),
+            _ => None,
+        }
+    }
+
+    pub(super) fn peek_next_auto_skip_index(&mut self) -> Option<usize> {
+        let gate = self.offline_gate();
+        let base_playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let failed = &self.auto_skip_failed;
+        match self
+            .model
+            .peek_next_where(|track| base_playable(track) && !failed.contains(&track.id.uid()))
+        {
             NextOutcome::Play(idx) => Some(idx),
             _ => None,
         }

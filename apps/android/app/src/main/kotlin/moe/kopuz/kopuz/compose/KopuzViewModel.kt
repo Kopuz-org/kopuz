@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
@@ -56,9 +55,9 @@ import kopuz.v1.KopuzOuterClass.PlayerState
 import kopuz.v1.KopuzOuterClass.TrackInfo
 
 /** Where playback stood at a moment on this device's monotonic clock, so the playhead moves between events. */
-data class Playhead(val ms: Long, val atElapsed: Long, val playing: Boolean) {
+data class Playhead(val ms: Long, val atElapsed: Long, val playing: Boolean, val speed: Float = 1f) {
     fun now(elapsed: Long = SystemClock.elapsedRealtime()): Long =
-        if (playing) ms + (elapsed - atElapsed).coerceAtLeast(0) else ms
+        if (playing) ms + ((elapsed - atElapsed).coerceAtLeast(0) * speed).toLong() else ms
 }
 
 data class LibraryState(
@@ -76,6 +75,8 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val motionArtwork = PhoneOption(app, "motion_artwork")
+    val christmasSnow = PhoneOption(app, "christmas_snow", default = true)
+    internal val snowLaunch = moe.kopuz.kopuz.compose.ui.SnowLaunch()
     private var daemon: Daemon? = null
 
     private val _library = MutableStateFlow(LibraryState())
@@ -222,6 +223,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                     ms = position.positionMs,
                     atElapsed = position.atMs + clockOffset,
                     playing = position.playing,
+                    speed = _player.value?.speed?.takeIf { it > 0f } ?: 1f,
                 )
             }
             Event.KindCase.LIBRARY_INVALIDATED -> daemon?.let {
@@ -257,20 +259,33 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun applyPlayerState(state: PlayerState) {
         clockOffset = SystemClock.elapsedRealtime() - state.nowMs
+        _sleep.value = when {
+            state.sleep.hasDeadline() -> Sleep.At(state.sleep.deadline.atMs + clockOffset)
+            state.sleep.hasEndOfTrack() -> Sleep.EndOfTrack
+            else -> null
+        }
         _player.value = state
+        val speed = state.speed.takeIf { it > 0f } ?: 1f
         if (state.hasPosition()) {
             _playhead.value = Playhead(
                 ms = state.position.ms,
                 atElapsed = state.position.atMs + clockOffset,
                 playing = state.position.playing && state.phase == Phase.PHASE_PLAYING,
+                speed = speed,
             )
         }
     }
 
-    fun command(block: suspend Daemon.() -> Unit) {
-        val daemon = daemon ?: return
+    fun command(onFailure: ((Throwable) -> Unit)? = null, block: suspend Daemon.() -> Unit) {
+        val daemon = daemon ?: run {
+            onFailure?.invoke(IllegalStateException("core not started"))
+            return
+        }
         viewModelScope.launch {
-            catching { daemon.block() }.onFailure { failed(it) }
+            catching { daemon.block() }.onFailure {
+                failed(it)
+                onFailure?.invoke(it)
+            }
         }
     }
 
@@ -320,6 +335,13 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     fun editConfig(vararg edits: ConfigEdit) = command {
         _config.value = editConfig(edits.toList()).view
     }
+
+    suspend fun submitConfigEdit(edit: ConfigEdit): Result<kopuz.v1.KopuzOuterClass.EditOutcome> =
+        attempt {
+            val report = editConfig(listOf(edit))
+            _config.value = report.view
+            report.outcomesList.firstOrNull() ?: kopuz.v1.KopuzOuterClass.EditOutcome.getDefaultInstance()
+        }
 
     fun setOffline(offline: Boolean) = command { _network.value = setOffline(offline) }
     fun download(keys: List<String>) = command { download(keys) }
@@ -397,10 +419,10 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The installed plugins' actions, read once and again after a plugin changes. */
     suspend fun pluginActions(): List<kopuz.v1.KopuzOuterClass.PluginAction> =
-        actionCache ?: fetch { pluginActions() }.orEmpty().also { actionCache = it }
+        actionCache ?: fetch { pluginActions() }?.also { actionCache = it }.orEmpty()
 
     suspend fun pluginPanels(): List<kopuz.v1.KopuzOuterClass.PluginPanel> =
-        panelCache ?: fetch { pluginPanels() }.orEmpty().also { panelCache = it }
+        panelCache ?: fetch { pluginPanels() }?.also { panelCache = it }.orEmpty()
 
     fun forgetPlugins() {
         actionCache = null
@@ -427,12 +449,49 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         insert(current + 1, listOf(track.key))
     }
 
-    fun addToQueue(track: TrackInfo) = command { insert(_queue.value.size, listOf(track.key)) }
+    fun addToQueue(track: TrackInfo) = addToQueue(listOf(track))
+
+    fun addToQueue(tracks: List<TrackInfo>) = command {
+        if (tracks.isEmpty()) return@command
+        insert(queueSize(), tracks.map { it.key })
+    }
 
     fun toggleFavorite(key: String) {
         val favorite = key !in _favorites.value
         _favorites.update { if (favorite) it + key else it - key }
-        command { setFavorite(key, favorite) }
+        // After a failure take the daemon's set, but only once no write is in flight:
+        // undoing one tap, or reading while another lands, goes wrong when taps overlap.
+        command(onFailure = {
+            favoritesStale = true
+            settleFavorites()
+        }) {
+            favoriteWrites++
+            favoriteEpoch++
+            try {
+                setFavorite(key, favorite)
+            } finally {
+                favoriteWrites--
+                settleFavorites()
+            }
+        }
+    }
+
+    // Main thread only, as viewModelScope is.
+    private var favoriteWrites = 0
+    private var favoritesStale = false
+    private var favoriteEpoch = 0
+
+    private fun settleFavorites() {
+        if (favoriteWrites > 0 || !favoritesStale) return
+        val epoch = favoriteEpoch
+        viewModelScope.launch {
+            val fresh = fetch { favorites() } ?: return@launch
+            // A write that started since may have landed after this read; its own settle reads again.
+            if (favoriteWrites == 0 && favoriteEpoch == epoch) {
+                _favorites.value = fresh
+                favoritesStale = false
+            }
+        }
     }
 
     fun toggleShuffle() = command { setShuffle(!(_player.value?.queue?.shuffle ?: false)) }
@@ -470,43 +529,16 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _sleep = MutableStateFlow<Sleep?>(null)
     val sleep: StateFlow<Sleep?> = _sleep.asStateFlow()
-    private var sleeping: kotlinx.coroutines.Job? = null
 
-    /** Arm the sleep timer for `minutes`, to the end of the playing track, or, with neither, turn it off. */
-    fun setSleep(minutes: Int?, endOfTrack: Boolean = false) {
-        sleeping?.cancel()
-        sleeping = null
-        val playing = _player.value?.takeIf { it.hasRow() }?.row?.key
-        _sleep.value = when {
-            endOfTrack -> Sleep.EndOfTrack(playing)
-            minutes != null -> Sleep.At(SystemClock.elapsedRealtime() + minutes * 60_000L)
-            else -> null
+    fun setSleep(minutes: Int?, endOfTrack: Boolean = false) = command {
+        val timer = kopuz.v1.KopuzOuterClass.SetSleepTimer.newBuilder()
+        when {
+            endOfTrack -> timer.setEndOfTrack(kopuz.v1.KopuzOuterClass.Unit.getDefaultInstance())
+            minutes != null -> timer.setAfterMs(minutes * 60_000L)
         }
-        sleeping = when (val armed = _sleep.value) {
-            is Sleep.At -> viewModelScope.launch {
-                delay(armed.deadline - SystemClock.elapsedRealtime())
-                fallAsleep()
-            }
-            is Sleep.EndOfTrack -> viewModelScope.launch {
-                _player.map { it?.takeIf { state -> state.hasRow() }?.row?.key }.distinctUntilChanged().collect { now ->
-                    val track = (_sleep.value as? Sleep.EndOfTrack)?.track
-                    when {
-                        track == null -> _sleep.value = Sleep.EndOfTrack(now)
-                        now != track -> fallAsleep()
-                    }
-                }
-            }
-            null -> null
-        }
+        stub.setSleepTimer(timer.build())
     }
 
-    private fun fallAsleep() {
-        _sleep.value = null
-        val job = sleeping
-        sleeping = null
-        if (_player.value?.phase == Phase.PHASE_PLAYING) command { toggle() }
-        job?.cancel()
-    }
     fun next() = command { next() }
     fun previous() = command { previous() }
 
@@ -517,6 +549,16 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cachedCover(art: Art, hq: Boolean): ImageBitmap? =
         covers.get("${art.id}:$hq") ?: if (hq) covers.get("${art.id}:false") else null
+
+    /** Drops cached covers for [art] after its image changed. */
+    fun invalidateCover(art: Art) {
+        covers.remove("${art.id}:true")
+        covers.remove("${art.id}:false")
+    }
+
+    fun fetchTrackWebUrl(track: TrackInfo, onResult: (String?) -> Unit) {
+        viewModelScope.launch { onResult(fetch { trackWebUrl(track.key) }) }
+    }
 
     /** A cover, decoded once and kept while it is in use. */
     suspend fun cover(art: Art, hq: Boolean): ImageBitmap? {
@@ -554,8 +596,8 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-/** An armed sleep timer: a deadline on the elapsed-realtime clock, or the track whose end pauses playback. */
+/** An armed sleep timer: a deadline on the elapsed-realtime clock, or the end of the current track. */
 sealed interface Sleep {
     data class At(val deadline: Long) : Sleep
-    data class EndOfTrack(val track: String?) : Sleep
+    data object EndOfTrack : Sleep
 }

@@ -23,7 +23,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div, px,
 };
 use store::layout::{NavPosition, Ordered as _};
-use store::{ConfigModel, LayoutModel, Navigator, Route, SourcesModel};
+use store::{ConfigModel, LayoutModel, Navigator, PlayerModel, Route, SourcesModel};
 
 pub use bounds::{remember as remember_bounds, saved_bounds};
 pub use settings::register as register_settings;
@@ -97,6 +97,23 @@ const SIDEBAR_TRAFFIC_LIGHTS: Pixels = px(40.);
 const SECTION_INK: f32 = style::TEXT_SUBTLE;
 const DIVIDER: f32 = 0.06;
 
+/// Surface and divider for desktop chrome: raised theme surface by default, scrim over ambient/wallpaper.
+fn chrome_surface(cx: &App) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
+    let over_art = theme::ambient(cx).is_some() || {
+        let config = ConfigModel::global(cx);
+        let background = &config.read(cx).config().background;
+        background.cover_art_background || !background.custom_background_path.is_empty()
+    };
+    if over_art {
+        (
+            style::black(SCRIM, cx),
+            style::white(style::BORDER_SOFT, cx),
+        )
+    } else {
+        (cx.theme().popover, style::white(style::BORDER, cx))
+    }
+}
+
 /// The frame a page draws inside, so a table stops stretching and a grid centres.
 pub fn content_frame(cx: &App) -> gpui_kit::Div {
     let frame = div().w_full().mx_auto();
@@ -137,12 +154,15 @@ pub struct TopBar {
     label_chars: Vec<usize>,
     source: bool,
     search_collapsed: bool,
+    shown_artwork: Option<api::ArtworkRef>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl TopBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let layout = LayoutModel::global(cx);
+        let player = PlayerModel::global(cx);
+        let shown_artwork = player.read(cx).track().and_then(|t| t.artwork.clone());
         let subscriptions = vec![
             // Derived here rather than in render: the bar redraws on every notify in the app.
             cx.observe_in(&layout, window, |this: &mut Self, _, window, cx| {
@@ -159,6 +179,13 @@ impl TopBar {
             }),
             cx.observe(&SourcesModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe(&store::Chrome::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&player, |this, player, cx| {
+                let artwork = player.read(cx).track().and_then(|t| t.artwork.clone());
+                if artwork != this.shown_artwork {
+                    this.shown_artwork = artwork;
+                    cx.notify();
+                }
+            }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 bounds::remember(window, cx);
                 if this.fit(window) {
@@ -178,6 +205,7 @@ impl TopBar {
             source: false,
             search_collapsed: false,
             phone_entries: None,
+            shown_artwork,
             _subscriptions: subscriptions,
         };
         this.reread(cx);
@@ -361,6 +389,7 @@ impl TopBar {
                         })
                     }),
             );
+        let (chrome_bg, chrome_border) = chrome_surface(cx);
         h_flex()
             .w_full()
             .h(style::chrome().bar_height)
@@ -368,9 +397,9 @@ impl TopBar {
             .items_center()
             .gap_2()
             .px_2()
-            .bg(style::black(SCRIM, cx))
+            .bg(chrome_bg)
             .border_b_1()
-            .border_color(style::white(style::BORDER_SOFT, cx))
+            .border_color(chrome_border)
             .child(start)
             .child(
                 div()
@@ -561,6 +590,7 @@ impl Render for TopBar {
 
         let traffic_lights = frame::traffic_lights(window, cx);
         let rtl = i18n::is_rtl();
+        let (chrome_bg, chrome_border) = chrome_surface(cx);
 
         match self.position() {
             NavPosition::Top => h_flex()
@@ -568,9 +598,9 @@ impl Render for TopBar {
                 .h(style::chrome().bar_height)
                 .flex_shrink_0()
                 .items_center()
-                .bg(style::black(SCRIM, cx))
+                .bg(chrome_bg)
                 .border_b_1()
-                .border_color(style::white(style::BORDER_SOFT, cx))
+                .border_color(chrome_border)
                 // The window buttons stay at the left whichever way the bar reads.
                 .when_some(traffic_lights, |bar, inset| {
                     bar.child(
@@ -626,12 +656,12 @@ impl Render for TopBar {
                 .flex_shrink_0()
                 .gap_2()
                 .p_2()
-                .bg(style::black(SCRIM, cx))
+                .bg(chrome_bg)
                 .map(|rail| match rtl {
                     true => rail.border_l_1(),
                     false => rail.border_r_1(),
                 })
-                .border_color(style::white(style::BORDER_SOFT, cx))
+                .border_color(chrome_border)
                 .when(
                     traffic_lights.is_some() && !self.controls_on_top(),
                     |rail| {

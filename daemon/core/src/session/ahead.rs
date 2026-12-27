@@ -66,12 +66,19 @@ impl Session {
     /// quarter of it has played, once the next song has its own: that
     /// download comes first. Only a pair of files is asked.
     pub(super) fn fetch_playing_ahead(&mut self, position: Duration) {
+        let token = self.intent.token();
+        if self.mix_ahead_playing_tried == Some(token) {
+            return;
+        }
         let Some((idx, _)) = self.mix_pair() else {
             return;
         };
         let Some(track) = self.model.current_track() else {
             return;
         };
+        if track.duration == 0 || track.duration == u64::MAX {
+            return;
+        }
         let Some(item_id) = server_item(track) else {
             return;
         };
@@ -82,6 +89,7 @@ impl Session {
         {
             return;
         }
+        self.mix_ahead_playing_tried = Some(token);
 
         self.offline.mix_ahead().fetch(
             crate::offline_cache::PrefetchRequest {
@@ -124,7 +132,13 @@ impl Session {
             .and_then(|(idx, _)| Some((idx, self.model.track_at(idx)?)));
         let next_item = next.and_then(|(_, track)| server_item(track));
         let current_item = self.model.current_track().and_then(server_item);
-        let kept: Vec<&str> = [&current_item, &next_item]
+        // Keep any fading-in/queued track's copy alive even if shuffle is toggled mid-fade.
+        let transition_item = self
+            .pending_transition
+            .as_ref()
+            .and_then(|pending| self.model.track_at(pending.to_position))
+            .and_then(server_item);
+        let kept: Vec<&str> = [&current_item, &next_item, &transition_item]
             .into_iter()
             .flatten()
             .map(String::as_str)

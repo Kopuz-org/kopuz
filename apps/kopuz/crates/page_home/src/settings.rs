@@ -1,7 +1,7 @@
 //! Settings → Interface → Home: which shelves the page draws, and in what order.
 
 use components::format::t;
-use components::settings::{order_row, section};
+use components::settings::{order_row, section, toggle_row};
 use gpui_kit::component::v_flex;
 use gpui_kit::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled, Window,
@@ -37,7 +37,13 @@ impl Shelves {
 impl Render for Shelves {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = store::layout(cx);
-        let rows = match SourcesModel::global(cx).read(cx).has_catalog() {
+        let sources = SourcesModel::global(cx).read(cx);
+        let forced_random =
+            sources.capabilities().pages.iter().any(
+                |page| matches!(&page.label, api::Text::Key(k) if k == "catalog_page_history"),
+            );
+        let speed_dial_random = layout.home.speed_dial_random;
+        let mut rows = match sources.has_catalog() {
             true => CATALOG_SHELVES
                 .iter()
                 .filter_map(|name| {
@@ -67,6 +73,17 @@ impl Render for Shelves {
                 })
                 .collect::<Vec<_>>(),
         };
+        if !forced_random {
+            rows.extend(
+                toggle_row(
+                    "home-speed-dial-random",
+                    t("speed_dial_random"),
+                    speed_dial_random,
+                    |on, cx| LayoutModel::edit(cx, |layout| layout.home.speed_dial_random = on),
+                )
+                .shown(cx),
+            );
+        }
         v_flex()
             .w_full()
             .child(section(t("home")).children(rows))

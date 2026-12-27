@@ -182,16 +182,30 @@ pub(crate) fn network_factory(
                 .map_err(std::io::Error::other)?;
 
                 let len = Some(track.total_size());
+                let extension = track.extension();
                 let (source, mut hint) = decoder::from_stream_with_len(track, len);
-                hint.with_extension("m4a");
+                hint.with_extension(extension);
                 Ok((source, hint))
             } else {
-                match server::stream::range_source::RangeStreamSource::new_with_progress(
-                    stream_url.clone(),
-                    yt_user_agent.clone(),
-                    buffer_progress.clone(),
-                    guard.clone(),
-                ) {
+                // Jellyfin `/universal` HTTP transcodes are chunked streams without
+                // range support; probing with `bytes=0-0` would spawn a second
+                // server-side FFmpeg transcode only to discard it.
+                let skip_range_probe = stream_url.contains("/universal?")
+                    && stream_url.contains("transcodingProtocol=http");
+                let ranged = if skip_range_probe {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "chunked transcode stream",
+                    ))
+                } else {
+                    server::stream::range_source::RangeStreamSource::new_with_progress(
+                        stream_url.clone(),
+                        yt_user_agent.clone(),
+                        buffer_progress.clone(),
+                        guard.clone(),
+                    )
+                };
+                match ranged {
                     Ok(mut range) => {
                         if let Some(sink) = complete.take() {
                             range.capture(sink);

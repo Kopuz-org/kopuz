@@ -14,6 +14,7 @@ mod links;
 mod menus;
 mod router;
 mod shell;
+mod snow;
 mod system_ease;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod tray;

@@ -159,6 +159,8 @@ pub enum SystemEdit {
     MinimizeToTray(bool),
     ConnectivityCheckUrls(Vec<String>),
     ListenAddress(String),
+    LogCollectionEnabled(Option<bool>),
+    LogCollectionUrl(String),
 }
 
 /// One change to one setting.
@@ -526,6 +528,8 @@ impl System {
             SystemEdit::MinimizeToTray(value) => self.minimize_to_tray = value,
             SystemEdit::ConnectivityCheckUrls(value) => self.connectivity_check_urls = value,
             SystemEdit::ListenAddress(value) => self.listen_address = value,
+            SystemEdit::LogCollectionEnabled(value) => self.log_collection_enabled = value,
+            SystemEdit::LogCollectionUrl(value) => self.log_collection_url = value,
         }
     }
 }
@@ -649,6 +653,10 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
             "https://check.example/up".into(),
         ])),
         SettingsEdit::System(SystemEdit::ListenAddress("127.0.0.1:7700".into())),
+        SettingsEdit::System(SystemEdit::LogCollectionEnabled(Some(true))),
+        SettingsEdit::System(SystemEdit::LogCollectionUrl(
+            "https://logs.example.org".into(),
+        )),
     ]
 }
 

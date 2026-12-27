@@ -15,6 +15,8 @@ const SCHEME: &str = "kopuz://j/";
 const VERSION: &str = "1";
 /// Discord refuses a button whose URL is longer.
 const MAX_URL: usize = 512;
+/// Bounds fan-out catalog lookups for a single inbound share link.
+const MAX_KEYS: usize = 100;
 /// A link older than this would land somewhere arbitrary in the song, so it starts from the top.
 const STALE_SECS: u64 = 12 * 60 * 60;
 
@@ -83,7 +85,7 @@ impl ListenLink {
         let mut keys = keys.into_iter();
         let first = keys.next().filter(|key| is_key(key))?;
         url.push_str(first);
-        for key in keys.filter(|key| is_key(key)) {
+        for key in keys.filter(|key| is_key(key)).take(MAX_KEYS - 1) {
             if url.len() + 1 + key.len() > MAX_URL {
                 break;
             }
@@ -96,6 +98,9 @@ impl ListenLink {
     /// A link as the website hands it over, as the button carries it, or its bare payload.
     pub fn parse(link: &str) -> Option<Self> {
         let link = link.trim();
+        if link.len() > MAX_URL {
+            return None;
+        }
         let payload = link
             .strip_prefix(SCHEME)
             .or_else(|| link.strip_prefix(SITE))
@@ -108,7 +113,11 @@ impl ListenLink {
         let service = MusicService::from_id(parts.next()?)?;
         let at = At::decode(parts.next()?)?;
         let keys: Vec<String> = parts.next()?.split(',').map(str::to_string).collect();
-        if parts.next().is_some() || !keys.iter().all(|key| is_key(key)) {
+        if parts.next().is_some()
+            || keys.is_empty()
+            || keys.len() > MAX_KEYS
+            || !keys.iter().all(|key| is_key(key))
+        {
             return None;
         }
         Some(Self { service, at, keys })
@@ -151,10 +160,15 @@ pub(crate) async fn play(
             ApiError::invalid_input("not a Listen on Kopuz link"),
         )
     })?;
-    let candidates: Vec<SourceInfo> = sources
+    let all = sources
         .sources()
         .await
-        .map_err(|error| Refusal::new("listen_link_failed", error))?
+        .map_err(|error| Refusal::new("listen_link_failed", error))?;
+    let previous = all
+        .iter()
+        .find(|source| source.active)
+        .map(|source| source.id.clone());
+    let candidates: Vec<SourceInfo> = all
         .into_iter()
         .filter(|source| source.service.id == link.service.id())
         .collect();
@@ -173,7 +187,8 @@ pub(crate) async fn play(
                 ApiError::not_found(format!("no {} source to play from", link.service.id())),
             )
         })?;
-    if !source.active {
+    let switched = !source.active;
+    if switched {
         sources
             .switch_source(&source.id)
             .await
@@ -195,6 +210,16 @@ pub(crate) async fn play(
         .collect()
         .await;
     if found.first().is_none_or(Option::is_none) {
+        if switched
+            && let Some(previous) = previous.as_deref()
+            && previous != source.id
+            && sources
+                .sources()
+                .await
+                .is_ok_and(|list| list.iter().any(|s| s.active && s.id == source.id))
+        {
+            let _ = sources.switch_source(previous).await;
+        }
         return Err(Refusal::new(
             "listen_link_failed",
             ApiError::not_found("the shared song is not on this source"),
@@ -204,7 +229,7 @@ pub(crate) async fn play(
     let first = keys[0].clone();
 
     let mut events = session.subscribe();
-    session
+    let ack = session
         .set_queue(SetQueueRequest {
             mode: QueueMode::Replace,
             context: QueueContext::Tracks { keys },
@@ -214,7 +239,31 @@ pub(crate) async fn play(
         .await
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
     if link.at.position_ms(utils::unix_now() as u64) > 0 {
-        catch_up(session, &mut events, &first, link.at).await;
+        let state = session.state();
+        let expected_queue_rev = state.queue.rev;
+        let waiting_external = state.external.is_some();
+        let expected = if state.track.as_ref().is_some_and(|track| track.key == first) {
+            match state.intent {
+                Intent::Committed { token } | Intent::Loading { token, .. } => Some(token),
+                Intent::Stopped => None,
+            }
+        } else {
+            None
+        };
+        let _ = ack;
+        let session = session.clone();
+        let at = link.at;
+        tokio::spawn(async move {
+            catch_up(
+                &session,
+                &mut events,
+                &first,
+                at,
+                expected,
+                waiting_external.then_some(expected_queue_rev),
+            )
+            .await;
+        });
     }
     Ok(())
 }
@@ -228,28 +277,71 @@ async fn catch_up(
     events: &mut broadcast::Receiver<ApiEvent>,
     key: &str,
     at: At,
+    expected: Option<u64>,
+    external_queue_rev: Option<u64>,
 ) {
-    let sounding = |state: &PlayerState| {
-        state.track.as_ref().is_some_and(|track| track.key == key)
-            && state.phase == Phase::Playing
-            && matches!(state.intent, Intent::Committed { .. })
-    };
-    let started = tokio::time::timeout(SEEK_PATIENCE, async {
-        while !sounding(&session.state()) {
-            if let Err(broadcast::error::RecvError::Closed) = events.recv().await {
-                return false;
+    enum Outcome {
+        Ready(u64),
+        Aborted,
+        Wait,
+    }
+    let inspect = |state: &PlayerState| -> Outcome {
+        let track_matches = state.track.as_ref().is_some_and(|track| track.key == key);
+        if let Some(expected_qrev) = external_queue_rev {
+            if state.queue.rev != expected_qrev || state.external.is_none() {
+                return Outcome::Aborted;
+            }
+            if track_matches
+                && let Intent::Committed { token } = state.intent
+                && state.phase == Phase::Playing
+            {
+                return Outcome::Ready(token);
+            }
+            return Outcome::Wait;
+        }
+        match state.intent {
+            Intent::Stopped => Outcome::Aborted,
+            Intent::Committed { token } => {
+                if !track_matches || expected.is_some_and(|exp| token != exp) {
+                    Outcome::Aborted
+                } else if state.phase == Phase::Playing {
+                    Outcome::Ready(token)
+                } else {
+                    Outcome::Wait
+                }
+            }
+            Intent::Loading { token, .. } => {
+                if !track_matches || expected.is_some_and(|exp| token != exp) {
+                    Outcome::Aborted
+                } else {
+                    Outcome::Wait
+                }
             }
         }
-        true
+    };
+    let committed = tokio::time::timeout(SEEK_PATIENCE, async {
+        loop {
+            match inspect(&session.state()) {
+                Outcome::Ready(token) => return Some(token),
+                Outcome::Aborted => return None,
+                Outcome::Wait => {}
+            }
+            if let Err(broadcast::error::RecvError::Closed) = events.recv().await {
+                return None;
+            }
+        }
     })
     .await;
-    if started != Ok(true) {
+    let Ok(Some(committed_token)) = committed else {
         tracing::debug!("the shared song never started; it plays from the top");
         return;
-    }
+    };
     let position_ms = at.position_ms(utils::unix_now() as u64);
     if let Err(error) = session
-        .player_command(PlayerCommand::Seek { position_ms })
+        .player_command(PlayerCommand::Seek {
+            position_ms,
+            expected_token: Some(committed_token),
+        })
         .await
     {
         tracing::debug!(%error, "could not seek to where the sharer is");
@@ -338,5 +430,16 @@ mod tests {
             0,
             "a day-old link"
         );
+    }
+
+    #[test]
+    fn parse_rejects_oversized_url_and_excessive_key_count() {
+        let oversized = format!("1/ytmusic/p0/{}", vec!["abcdefgh"; 70].join(","));
+        assert!(oversized.len() > MAX_URL);
+        assert_eq!(ListenLink::parse(&oversized), None);
+
+        let too_many_keys = format!("1/ytmusic/p0/{}", vec!["a"; MAX_KEYS + 1].join(","));
+        assert!(too_many_keys.len() <= MAX_URL);
+        assert_eq!(ListenLink::parse(&too_many_keys), None);
     }
 }

@@ -95,6 +95,18 @@ impl Sources {
         self.server.as_ref().map(|server| server.service)
     }
 
+    pub fn service_for(&self, source: &Source) -> Option<MusicService> {
+        let id = source.server_id()?;
+        self.find_saved_server(id)
+            .map(|saved| saved.service)
+            .or_else(|| {
+                self.server
+                    .as_ref()
+                    .filter(|server| server.id.as_deref() == Some(id))
+                    .map(|server| server.service)
+            })
+    }
+
     /// The active source's server id, falling back to the hydrated server's own (the legacy single-server shape).
     pub fn active_server_id(&self) -> Option<String> {
         self.active

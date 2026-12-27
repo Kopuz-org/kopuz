@@ -11,6 +11,8 @@
   ffmpeg,
   libcdio,
   libcdio-paranoia,
+  pipewire,
+  libpulseaudio,
   glib-networking,
   glib,
   gtk3,
@@ -74,8 +76,13 @@ mkShell {
       lib.makeLibraryPath [
         libcdio
         libcdio-paranoia
+        # Soloist's audio output
+        pipewire
+        libpulseaudio
       ]
-    }:${lib.makeLibraryPath (kopuzPkg.buildInputs ++ gpuiLibs)}:${libayatana-appindicator}/lib:$LD_LIBRARY_PATH";
+    }:${
+      lib.makeLibraryPath (kopuzPkg.buildInputs ++ gpuiLibs)
+    }:${libayatana-appindicator}/lib:$LD_LIBRARY_PATH";
     WEBKIT_DISABLE_COMPOSITING_MODE = "1";
     RUSTFLAGS = "-C link-arg=-fuse-ld=lld";
   };

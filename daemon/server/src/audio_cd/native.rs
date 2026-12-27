@@ -400,7 +400,8 @@ impl Drive {
         if let Some(cdda) = self.cdda {
             return Ok(cdda);
         }
-        // SAFETY: cdio is live; cdda is retained immediately and closed without freeing cdio.
+        // SAFETY: cdio is live; cdda is closed without freeing cdio if open fails
+        // and only cached on `self.cdda` once opened.
         unsafe {
             let cdda = NonNull::new((self.api.identify)(
                 self.cdio.as_ptr(),
@@ -408,10 +409,11 @@ impl Drive {
                 std::ptr::null_mut(),
             ))
             .ok_or_else(|| io::Error::other("Cannot initialize CD audio reading"))?;
-            self.cdda = Some(cdda);
             if (self.api.cdda_open)(cdda.as_ptr()) != 0 {
+                (self.api.cdda_close)(cdda.as_ptr());
                 return Err(io::Error::other("Cannot read audio from this CD drive"));
             }
+            self.cdda = Some(cdda);
             Ok(cdda)
         }
     }

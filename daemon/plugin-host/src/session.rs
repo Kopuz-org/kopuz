@@ -4,13 +4,14 @@
 //! be swapped while it runs: calls already going finish on the instance they
 //! started on, and every later call opens on the new code.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use tokio::sync::{Mutex, Semaphore};
 use wasmtime::component::ResourceAny;
 
-use crate::plugin::{Instance, Plugin};
+use crate::plugin::{Instance, Plugin, Source};
+use crate::v01::{self, Modern};
 use crate::{PluginError, wit};
 
 const MAX_INSTANCES: usize = 4;
@@ -38,6 +39,33 @@ struct Live {
     session: ResourceAny,
 }
 
+#[derive(Default)]
+struct DecryptionCache {
+    map: HashMap<String, crate::Decryption>,
+    order: VecDeque<String>,
+}
+
+impl DecryptionCache {
+    fn get(&self, url: &str) -> Option<crate::Decryption> {
+        self.map.get(url).copied()
+    }
+
+    fn insert(&mut self, url: String, decryption: crate::Decryption) {
+        if let Some(slot) = self.map.get_mut(&url) {
+            *slot = decryption;
+            return;
+        }
+        while self.map.len() >= MAX_DECRYPTIONS {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.map.remove(&oldest);
+        }
+        self.order.push_back(url.clone());
+        self.map.insert(url, decryption);
+    }
+}
+
 pub struct Session {
     plugin: RwLock<Arc<Plugin>>,
     connection: wit::Connection,
@@ -48,7 +76,7 @@ pub struct Session {
     /// Every tempo a call reported, kept like `bit_depths`.
     bpms: std::sync::Mutex<HashMap<String, f32>>,
     /// How to decrypt the streams a call resolved, by URL, until each is opened.
-    decryptions: std::sync::Mutex<HashMap<String, crate::Decryption>>,
+    decryptions: std::sync::Mutex<DecryptionCache>,
 }
 
 impl std::fmt::Debug for Session {
@@ -99,7 +127,6 @@ impl Session {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(url)
-            .copied()
     }
 
     fn keep_details(&self, live: &mut Live) {
@@ -109,10 +136,9 @@ impl Session {
                 .decryptions
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if kept.len() >= MAX_DECRYPTIONS {
-                kept.clear();
+            for (url, dec) in decryptions {
+                kept.insert(url, dec);
             }
-            kept.extend(decryptions);
         }
         let bpms = std::mem::take(&mut live.instance.store.data_mut().bpms);
         if !bpms.is_empty() {
@@ -178,16 +204,27 @@ impl Session {
         let mut instance = plugin
             .instantiate(&self.connection.url, &self.connection.folders)
             .await?;
+        let _epoch = crate::plugin::enter_epoch();
         let guest = plugin.guest_connection(&self.connection);
         let constructed = plugin
-            .starting(
-                "opening a session",
-                instance
-                    .bindings
-                    .kopuz_plugin_source()
-                    .session()
-                    .call_constructor(&mut instance.store, &guest),
-            )
+            .starting("opening a session", async {
+                match &instance.bindings {
+                    Source::Current(source) => {
+                        source
+                            .kopuz_plugin_source()
+                            .session()
+                            .call_constructor(&mut instance.store, &guest)
+                            .await
+                    }
+                    Source::V01(source) => {
+                        source
+                            .kopuz_plugin_source()
+                            .session()
+                            .call_constructor(&mut instance.store, &v01::connection(&guest))
+                            .await
+                    }
+                }
+            })
             .await?;
         let session = constructed.map_err(|error| plugin.trapped(error))?;
         Ok(Live {
@@ -220,6 +257,62 @@ impl Session {
     }
 }
 
+/// A call to a source built against 0.1, answering for the calls it lacks.
+macro_rules! v01_call {
+    ($guest:expr, $store:expr, $session:expr, call_upload_track, $file:expr, $data:expr, $album:expr) => {
+        if $album.is_some() {
+            Ok(Err(wit::SourceError::Unsupported("uploading into an album".into())))
+        } else {
+            $guest.call_upload_track($store, $session, $file, $data).await.map(Modern::modern)
+        }
+    };
+    ($guest:expr, $store:expr, $session:expr, call_upload_targets) => {
+        Ok(Ok(wit::UploadTargets { albums: Vec::new(), new_albums: false }))
+    };
+    ($guest:expr, $store:expr, $session:expr, call_upload_album, $($arg:expr),*) => {
+        v01_call!(@lacks "uploading albums")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_set_rating, $($arg:expr),*) => {
+        v01_call!(@lacks "ratings")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_start_mix, $($arg:expr),*) => {
+        v01_call!(@lacks "mixes")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_sonic_path, $($arg:expr),*) => {
+        v01_call!(@lacks "sonic paths")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_fetch_artist_info, $($arg:expr),*) => {
+        v01_call!(@lacks "artist details")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_fetch_radio_stations) => {
+        v01_call!(@lacks "radio stations")
+    };
+    ($guest:expr, $store:expr, $session:expr, call_remove_from_playlist, $playlist:expr, $entry:expr, $position:expr) => {
+        $guest
+            .call_remove_from_playlist($store, $session, $playlist, &v01::entry($entry), $position)
+            .await
+            .map(Modern::modern)
+    };
+    ($guest:expr, $store:expr, $session:expr, call_reorder_playlist, $playlist:expr, $ordered:expr, $moved:expr, $index:expr) => {
+        $guest
+            .call_reorder_playlist($store, $session, $playlist, &v01::entries($ordered), &v01::entry($moved), $index)
+            .await
+            .map(Modern::modern)
+    };
+    ($guest:expr, $store:expr, $session:expr, call_resolve_stream, $item:expr, $quality:expr) => {
+        $guest
+            .call_resolve_stream($store, $session, $item, v01::quality($quality))
+            .await
+            .map(Modern::modern)
+    };
+    (@lacks $what:literal) => {
+        Ok(Err(wit::SourceError::Unsupported(concat!($what, " in a plugin built for API 0.1").into())))
+    };
+    ($guest:expr, $store:expr, $session:expr, $call:ident $(, $arg:expr)*) => {
+        $guest.$call($store, $session, $($arg),*).await.map(Modern::modern)
+    };
+}
+
 /// One method per session call. An instance that trapped is dropped, since
 /// its memory may be half-written.
 macro_rules! calls {
@@ -241,8 +334,14 @@ macro_rules! calls {
                         .await
                         .map_err(|_| PluginError::Runtime("plugins have stopped".into()))?;
                     let mut live = self.checkout().await?;
-                    let guest = live.instance.bindings.kopuz_plugin_source().session();
-                    let call = guest.$call(&mut live.instance.store, live.session, $( $pass ),*);
+                    let _epoch = crate::plugin::enter_epoch();
+                    let call = async {
+                        let store = &mut live.instance.store;
+                        match &live.instance.bindings {
+                            Source::Current(source) => source.kopuz_plugin_source().session().$call(store, live.session, $( $pass ),*).await,
+                            Source::V01(_source) => v01_call!(_source.kopuz_plugin_source().session(), store, live.session, $call $(, $pass)*),
+                        }
+                    };
                     match tokio::time::timeout(CALL_LIMIT, call).await {
                         Ok(Ok(value)) => {
                             self.keep_details(&mut live);

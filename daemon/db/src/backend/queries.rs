@@ -91,17 +91,10 @@ fn order_terms(sort: &TrackSort) -> Vec<Term> {
         TrackSort::PlayCount => vec![("COALESCE(lc.count, 0)", true), TITLE],
         TrackSort::TrackNumber => vec![DISC, TRACK, TITLE],
         // A new like takes a rank below every other, so ascending rank is newest first.
+        // Joined once in tracks_page as `f` instead of running correlated subqueries per row.
         TrackSort::Liked => vec![
-            (
-                "COALESCE((SELECT f.rank FROM favorites f \
-                 WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2), 9223372036854775807)",
-                false,
-            ),
-            (
-                "(SELECT f.rowid FROM favorites f \
-                 WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2)",
-                false,
-            ),
+            ("COALESCE(f.rank, 9223372036854775807)", false),
+            ("f.rowid", false),
             TITLE,
         ],
         TrackSort::Fields(criteria) => {
@@ -205,11 +198,11 @@ fn bind_scalar_args<'q, O>(
     query
 }
 
-/// Whether the track keyed by `key` has a downloaded or a cached copy (`true`), or neither.
-fn plays_offline(key: &str, offline: bool) -> String {
+/// Whether the track keyed by `(source_col, key)` has a downloaded or a cached copy (`true`), or neither.
+fn plays_offline(source_col: &str, key: &str, offline: bool) -> String {
     let copy = format!(
-        "(EXISTS (SELECT 1 FROM offline_tracks o WHERE o.item_id = {key}) \
-          OR EXISTS (SELECT 1 FROM offline_cache oc WHERE oc.track_key = {key}))"
+        "(EXISTS (SELECT 1 FROM offline_tracks o WHERE (o.source = {source_col} OR o.source = '') AND o.item_id = {key}) \
+          OR EXISTS (SELECT 1 FROM offline_cache oc WHERE oc.source = {source_col} AND oc.track_key = {key}))"
     );
     match offline {
         true => copy,
@@ -253,12 +246,14 @@ fn filter_clauses(filter: &TrackFilter) -> Clauses {
         // A downloaded server track is registered under its item id, which is its track_key.
         let exists = if downloaded { "EXISTS" } else { "NOT EXISTS" };
         c.sql.push_str(&format!(
-            " AND {exists} (SELECT 1 FROM offline_tracks o WHERE o.item_id = t.track_key)"
+            " AND {exists} (SELECT 1 FROM offline_tracks o WHERE (o.source = t.source OR o.source = '') AND o.item_id = t.track_key)"
         ));
     }
     if let Some(offline) = filter.offline {
-        c.sql
-            .push_str(&format!(" AND {}", plays_offline("t.track_key", offline)));
+        c.sql.push_str(&format!(
+            " AND {}",
+            plays_offline("t.source", "t.track_key", offline)
+        ));
     }
     // A subquery rather than the album join, so the count query needs no join.
     let years = c.year_range("y.year", filter.year_from, filter.year_to);
@@ -280,18 +275,22 @@ pub async fn tracks_page(
     let (limit_n, offset_n) = c.page_slots();
     let clauses = &c.sql;
     let order = order_by(&filter.sort, filter.reverse);
-    // PlayCount needs the PLAY_COUNTS join; the other sorts stay join-free
+    // PlayCount needs PLAY_COUNTS and Liked needs favorites; the other sorts stay join-free
     // so they read straight off the tracks indexes.
-    let sql = if filter.sort == TrackSort::PlayCount {
-        format!(
+    let sql = match filter.sort {
+        TrackSort::PlayCount => format!(
             "SELECT {TRACK_COLUMNS} {TRACKS_FROM} \
              LEFT JOIN {PLAY_COUNTS} lc ON lc.source = t.source AND lc.track_key = t.track_key \
              WHERE t.source = ?1{clauses} ORDER BY {order} LIMIT ?{limit_n} OFFSET ?{offset_n}",
-        )
-    } else {
-        format!(
+        ),
+        TrackSort::Liked => format!(
+            "SELECT {TRACK_COLUMNS} {TRACKS_FROM} \
+             LEFT JOIN favorites f ON f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2 \
+             WHERE t.source = ?1{clauses} ORDER BY {order} LIMIT ?{limit_n} OFFSET ?{offset_n}",
+        ),
+        _ => format!(
             "SELECT {TRACK_COLUMNS} {TRACKS_FROM} WHERE t.source = ?1{clauses} ORDER BY {order} LIMIT ?{limit_n} OFFSET ?{offset_n}",
-        )
+        ),
     };
     let q = sqlx::query_as::<_, TrackRow>(&sql).bind(filter.source.as_str());
     let rows = bind_args(q, &c.args)
@@ -405,6 +404,31 @@ pub async fn artist_sample_tracks(
     source: &Source,
     limit: u32,
 ) -> Result<Vec<Track>, DbError> {
+    Ok(
+        artist_sample_tracks_page(pool, source, Page { offset: 0, limit })
+            .await?
+            .rows,
+    )
+}
+
+/// One window of [`artist_sample_tracks`] with total distinct billed artist count.
+pub async fn artist_sample_tracks_page(
+    pool: &SqlitePool,
+    source: &Source,
+    page: Page,
+) -> Result<Listing<Track>, DbError> {
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ( \
+            SELECT (SELECT c.artist_pk FROM track_credits c \
+                     WHERE c.track_pk = s.rowid_pk ORDER BY c.position LIMIT 1) AS billed \
+              FROM tracks s \
+             WHERE s.source = ?1 \
+             GROUP BY billed \
+         ) first JOIN artists ar ON ar.id = first.billed",
+    )
+    .bind(source.as_str())
+    .fetch_one(pool)
+    .await?;
     let sql = format!(
         r#"SELECT {TRACK_COLUMNS}
              FROM tracks t
@@ -418,14 +442,18 @@ pub async fn artist_sample_tracks(
              LEFT JOIN albums a ON a.source = t.source AND a.source_album_id = t.source_album_id
              LEFT JOIN track_musicbrainz mb ON mb.track_pk = t.rowid_pk
             ORDER BY ar.name COLLATE LOCALE
-            LIMIT ?2"#
+            LIMIT ?2 OFFSET ?3"#
     );
     let rows = sqlx::query_as::<_, TrackRow>(&sql)
         .bind(source.as_str())
-        .bind(i64::from(limit))
+        .bind(i64::from(page.limit))
+        .bind(i64::from(page.offset))
         .fetch_all(pool)
         .await?;
-    with_credits(pool, rows).await
+    Ok(Listing {
+        total: total.max(0) as u32,
+        rows: with_credits(pool, rows).await?,
+    })
 }
 
 pub async fn top_genre(pool: &SqlitePool, source: &Source) -> Result<Option<String>, DbError> {
@@ -530,19 +558,21 @@ pub(crate) async fn refresh_from_library(
     )
     .fetch_all(pool)
     .await?;
-    let library = with_credits(pool, rows).await?;
+    let library: std::collections::HashMap<reader::TrackId, Track> = with_credits(pool, rows)
+        .await?
+        .into_iter()
+        .map(|row| (row.id.clone(), row))
+        .collect();
     Ok(queue
         .into_iter()
-        .map(
-            |queued| match library.iter().find(|row| row.id == queued.id) {
-                // The playlist entry is the queued row's own; the library row has none.
-                Some(row) => Track {
-                    playlist_item_id: queued.playlist_item_id,
-                    ..row.clone()
-                },
-                None => queued,
+        .map(|queued| match library.get(&queued.id) {
+            // The playlist entry is the queued row's own; the library row has none.
+            Some(row) => Track {
+                playlist_item_id: queued.playlist_item_id,
+                ..row.clone()
             },
-        )
+            None => queued,
+        })
         .collect())
 }
 
@@ -597,7 +627,7 @@ fn artist_filter(query: &ArtistQuery) -> Clauses {
         c.sql.push_str(&format!(
             " AND {exists} (SELECT 1 FROM artist_credit_rows dc \
                 JOIN tracks dt ON dt.rowid_pk = dc.track_pk \
-                JOIN offline_tracks o ON o.item_id = dt.track_key \
+                JOIN offline_tracks o ON (o.source = dt.source OR o.source = '') AND o.item_id = dt.track_key \
                WHERE dc.source = ?1 AND dc.artist_pk = ar.id)"
         ));
     }
@@ -607,7 +637,7 @@ fn artist_filter(query: &ArtistQuery) -> Clauses {
             " AND {exists} (SELECT 1 FROM artist_credit_rows fc \
                 JOIN tracks ft ON ft.rowid_pk = fc.track_pk \
                WHERE fc.source = ?1 AND fc.artist_pk = ar.id AND {})",
-            plays_offline("ft.track_key", true)
+            plays_offline("ft.source", "ft.track_key", true)
         ));
     }
     c
@@ -795,25 +825,238 @@ pub async fn artist(
     }))
 }
 
-/// What each artist of `source` (or just `one`) shows without a photo, by key: its first covered album, else its first credited track's cover.
+/// What each artist in `keys` of `source` shows without a photo, by key: its first covered album, else an exclusive track cover.
+pub async fn artist_fallback_covers_for(
+    pool: &SqlitePool,
+    source: &Source,
+    keys: &[String],
+) -> Result<std::collections::HashMap<String, CoverRef>, DbError> {
+    if keys.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let keys_json = serde_json::to_string(keys)?;
+    let albums: Vec<(String, String)> = sqlx::query_as(
+        "WITH target_artists AS MATERIALIZED ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
+        ), \
+        candidate_albums AS MATERIALIZED ( \
+            SELECT DISTINCT al.source_album_id AS album_id \
+              FROM target_artists ar \
+              CROSS JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none') \
+               AND al.source_album_id != '' \
+        ), \
+        album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM candidate_albums ca \
+              CROSS JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             GROUP BY t.source_album_id \
+        ) \
+        SELECT key, cover_path FROM ( \
+            SELECT ar.key AS key, al.cover_path AS cover_path, \
+                   ROW_NUMBER() OVER (PARTITION BY ar.id \
+                       ORDER BY CASE WHEN aa.artist_count IS NULL \
+                                       OR (aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
+                                     THEN 0 ELSE 1 END, \
+                                al.year = 0, al.year, al.title, al.rowid_pk) AS n \
+              FROM target_artists ar \
+              CROSS JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
+              LEFT JOIN album_artists aa ON aa.album_id = al.source_album_id \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none')) \
+          WHERE n = 1",
+    )
+    .bind(source.as_str())
+    .bind(&keys_json)
+    .fetch_all(pool)
+    .await?;
+    let mut covers: std::collections::HashMap<String, CoverRef> = albums
+        .into_iter()
+        .map(|(key, cover)| (key, CoverRef::parse(&cover)))
+        .filter(|(_, cover)| *cover != CoverRef::None)
+        .collect();
+
+    let missing_keys: Vec<&String> = keys
+        .iter()
+        .filter(|key| !covers.contains_key(*key))
+        .collect();
+    if missing_keys.is_empty() {
+        return Ok(covers);
+    }
+    let missing_json = serde_json::to_string(&missing_keys)?;
+    let firsts: Vec<(String, String)> = sqlx::query_as(
+        "WITH target_artists AS MATERIALIZED ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
+        ), \
+        candidate_tracks AS MATERIALIZED ( \
+            SELECT DISTINCT t.rowid_pk AS track_pk, t.source_album_id AS album_id, t.cover_path AS cover_path \
+              FROM target_artists ar \
+              CROSS JOIN track_credits c ON c.artist_pk = ar.id \
+              CROSS JOIN tracks t ON t.rowid_pk = c.track_pk \
+             WHERE t.source = ?1 \
+        ), \
+        track_artists AS ( \
+            SELECT c.track_pk AS track_pk, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM candidate_tracks ct \
+              CROSS JOIN track_credits c ON c.track_pk = ct.track_pk \
+             GROUP BY c.track_pk \
+        ), \
+        candidate_albums AS MATERIALIZED ( \
+            SELECT DISTINCT album_id FROM candidate_tracks WHERE album_id != '' \
+        ), \
+        album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM candidate_albums ca \
+              CROSS JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             GROUP BY t.source_album_id \
+        ) \
+        SELECT key, track_key FROM ( \
+            SELECT ar.key AS key, t.track_key AS track_key, \
+                   ROW_NUMBER() OVER (PARTITION BY ar.id \
+                       ORDER BY COALESCE(NULLIF(NULLIF(t.cover_path, ''), 'none'), NULLIF(NULLIF(al.cover_path, ''), 'none')) IS NULL, t.rowid_pk) AS n \
+              FROM target_artists ar \
+              CROSS JOIN track_credits c ON c.artist_pk = ar.id \
+              CROSS JOIN tracks t ON t.rowid_pk = c.track_pk \
+              CROSS JOIN track_artists ta ON ta.track_pk = t.rowid_pk \
+              LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
+              LEFT JOIN album_artists aa ON aa.album_id = t.source_album_id \
+             WHERE t.source = ?1 \
+               AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
+               AND ( \
+                   t.source_album_id = '' \
+                   OR al.artist_pk = ar.id \
+                   OR (al.artist_pk IS NULL AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
+               )) \
+          WHERE n = 1",
+    )
+    .bind(source.as_str())
+    .bind(&missing_json)
+    .fetch_all(pool)
+    .await?;
+    let track_keys: Vec<String> = firsts.iter().map(|(_, track)| track.clone()).collect();
+    let tracks: std::collections::HashMap<String, Track> =
+        tracks_by_keys(pool, source, &track_keys)
+            .await?
+            .into_iter()
+            .map(|track| (track.id.key().into_owned(), track))
+            .collect();
+    for (artist, key) in firsts {
+        let cover = tracks.get(&key).map_or(CoverRef::None, CoverRef::for_track);
+        if cover != CoverRef::None {
+            covers.insert(artist, cover);
+        }
+    }
+    Ok(covers)
+}
+
+/// Whether any album, artist image, playlist, or track cover override references `path`.
+pub async fn artwork_path_in_use(pool: &SqlitePool, path: &str) -> Result<bool, DbError> {
+    let used: i64 = sqlx::query_scalar(
+        "SELECT EXISTS ( \
+            SELECT 1 FROM albums WHERE cover_path = ?1 \
+            UNION ALL \
+            SELECT 1 FROM artist_images WHERE image_ref = ?1 \
+            UNION ALL \
+            SELECT 1 FROM playlists WHERE cover_path = ?1 \
+            UNION ALL \
+            SELECT 1 FROM tracks WHERE cover_path = ?1 \
+        )",
+    )
+    .bind(path)
+    .fetch_one(pool)
+    .await?;
+    Ok(used != 0)
+}
+
+/// Explicit per-track cover overrides stored on `tracks.cover_path` (excluding inherited album covers).
+pub async fn track_cover_overrides(
+    pool: &SqlitePool,
+    source: &Source,
+) -> Result<std::collections::HashMap<String, String>, DbError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT track_key, cover_path FROM tracks \
+          WHERE source = ?1 AND cover_path IS NOT NULL AND cover_path != ''",
+    )
+    .bind(source.as_str())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Stored `(file_mtime, file_size)` per local track key in `source`.
+pub async fn local_file_stamps(
+    pool: &SqlitePool,
+    source: &Source,
+) -> Result<std::collections::HashMap<String, (i64, i64)>, DbError> {
+    let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT track_key, file_mtime, file_size FROM tracks \
+          WHERE source = ?1 AND file_mtime IS NOT NULL AND file_size IS NOT NULL",
+    )
+    .bind(source.as_str())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(key, mtime, size)| (key, (mtime, size)))
+        .collect())
+}
+
+/// What each artist of `source` (or just `one`) shows without a photo, by key: its first covered album, else an exclusive track cover.
 pub async fn artist_fallback_covers(
     pool: &SqlitePool,
     source: &Source,
     one: Option<&str>,
 ) -> Result<std::collections::HashMap<String, CoverRef>, DbError> {
-    // Ordered by ids and stored fields only, so the listing's ref and the fetched bytes name the same picture.
+    if let Some(key) = one {
+        return artist_fallback_covers_for(pool, source, &[key.to_string()]).await;
+    }
     let albums: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, cover_path FROM ( \
+        "WITH target_artists AS MATERIALIZED ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 \
+        ), \
+        candidate_albums AS MATERIALIZED ( \
+            SELECT DISTINCT al.source_album_id AS album_id \
+              FROM target_artists ar \
+              CROSS JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none') \
+               AND al.source_album_id != '' \
+        ), \
+        album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM candidate_albums ca \
+              CROSS JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             GROUP BY t.source_album_id \
+        ) \
+        SELECT key, cover_path FROM ( \
             SELECT ar.key AS key, al.cover_path AS cover_path, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY al.year = 0, al.year, al.title, al.rowid_pk) AS n \
-              FROM artists ar JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
-             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
-               AND al.cover_path IS NOT NULL AND al.cover_path != '') \
+                       ORDER BY CASE WHEN aa.artist_count IS NULL \
+                                       OR (aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
+                                     THEN 0 ELSE 1 END, \
+                                al.year = 0, al.year, al.title, al.rowid_pk) AS n \
+              FROM target_artists ar \
+              CROSS JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
+              LEFT JOIN album_artists aa ON aa.album_id = al.source_album_id \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none')) \
           WHERE n = 1",
     )
     .bind(source.as_str())
-    .bind(one)
     .fetch_all(pool)
     .await?;
     let mut covers: std::collections::HashMap<String, CoverRef> = albums
@@ -823,19 +1066,58 @@ pub async fn artist_fallback_covers(
         .collect();
 
     let firsts: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, track_key FROM ( \
+        "WITH target_artists AS MATERIALIZED ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 \
+        ), \
+        candidate_tracks AS MATERIALIZED ( \
+            SELECT DISTINCT t.rowid_pk AS track_pk, t.source_album_id AS album_id, t.cover_path AS cover_path \
+              FROM target_artists ar \
+              CROSS JOIN track_credits c ON c.artist_pk = ar.id \
+              CROSS JOIN tracks t ON t.rowid_pk = c.track_pk \
+             WHERE t.source = ?1 \
+        ), \
+        track_artists AS ( \
+            SELECT c.track_pk AS track_pk, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM candidate_tracks ct \
+              CROSS JOIN track_credits c ON c.track_pk = ct.track_pk \
+             GROUP BY c.track_pk \
+        ), \
+        candidate_albums AS MATERIALIZED ( \
+            SELECT DISTINCT album_id FROM candidate_tracks WHERE album_id != '' \
+        ), \
+        album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM candidate_albums ca \
+              CROSS JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             GROUP BY t.source_album_id \
+        ) \
+        SELECT key, track_key FROM ( \
             SELECT ar.key AS key, t.track_key AS track_key, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY COALESCE(t.cover_path, al.cover_path) IS NULL, t.rowid_pk) AS n \
-              FROM artists ar \
-              JOIN track_credits c ON c.artist_pk = ar.id \
-              JOIN tracks t ON t.rowid_pk = c.track_pk \
+                       ORDER BY COALESCE(NULLIF(NULLIF(t.cover_path, ''), 'none'), NULLIF(NULLIF(al.cover_path, ''), 'none')) IS NULL, t.rowid_pk) AS n \
+              FROM target_artists ar \
+              CROSS JOIN track_credits c ON c.artist_pk = ar.id \
+              CROSS JOIN tracks t ON t.rowid_pk = c.track_pk \
+              CROSS JOIN track_artists ta ON ta.track_pk = t.rowid_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
-             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2)) \
+              LEFT JOIN album_artists aa ON aa.album_id = t.source_album_id \
+             WHERE t.source = ?1 \
+               AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
+               AND ( \
+                   t.source_album_id = '' \
+                   OR al.artist_pk = ar.id \
+                   OR (al.artist_pk IS NULL AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
+               )) \
           WHERE n = 1",
     )
     .bind(source.as_str())
-    .bind(one)
     .fetch_all(pool)
     .await?;
     let firsts: Vec<(String, String)> = firsts
@@ -924,7 +1206,7 @@ fn album_filter(query: &AlbumQuery) -> Clauses {
         let exists = if downloaded { "EXISTS" } else { "NOT EXISTS" };
         c.sql.push_str(&format!(
             " AND {exists} (SELECT 1 FROM tracks dt \
-                JOIN offline_tracks o ON o.item_id = dt.track_key \
+                JOIN offline_tracks o ON (o.source = dt.source OR o.source = '') AND o.item_id = dt.track_key \
                WHERE dt.source = al.source AND dt.source_album_id = al.source_album_id)"
         ));
     }
@@ -933,7 +1215,7 @@ fn album_filter(query: &AlbumQuery) -> Clauses {
         c.sql.push_str(&format!(
             " AND {exists} (SELECT 1 FROM tracks ft \
                WHERE ft.source = al.source AND ft.source_album_id = al.source_album_id AND {})",
-            plays_offline("ft.track_key", true)
+            plays_offline("ft.source", "ft.track_key", true)
         ));
     }
     if let Some(ids) = &query.ids {
@@ -1588,6 +1870,13 @@ mod tests {
     async fn fallbacks(pool: &SqlitePool, source: &Source, names: &[&str]) -> Vec<CoverRef> {
         let listed = artists(pool, source).await.unwrap();
         let covers = artist_fallback_covers(pool, source, None).await.unwrap();
+        let keys: Vec<String> = names
+            .iter()
+            .map(|name| named(&listed, name).key.clone())
+            .collect();
+        let scoped = artist_fallback_covers_for(pool, source, &keys)
+            .await
+            .unwrap();
         let mut found = Vec::new();
         for name in names {
             let key = &named(&listed, name).key;
@@ -1596,6 +1885,7 @@ mod tests {
                 .unwrap()
                 .remove(key);
             assert_eq!(one.as_ref(), covers.get(key), "{name} alone");
+            assert_eq!(scoped.get(key), covers.get(key), "{name} scoped");
             found.push(covers.get(key).cloned().unwrap_or(CoverRef::None));
         }
         found
@@ -1606,7 +1896,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_artist_with_no_album_falls_back_to_its_first_tracks_cover() {
+    async fn guests_and_compilation_artists_do_not_inherit_shared_album_covers() {
         let (pool, source) = seeded().await;
 
         let covers = fallbacks(&pool, &source, &["Ada", "Various Artists", "Boris", "Cyd"]).await;
@@ -1616,9 +1906,50 @@ mod tests {
             [
                 local("/covers/one.jpg"),
                 local("/covers/two.jpg"),
-                // Boris has no album of his own, so his one track speaks for him.
-                local("/covers/one.jpg"),
-                local("/covers/two.jpg"),
+                CoverRef::None,
+                CoverRef::None,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn compilation_artists_do_not_inherit_album_or_track_covers() {
+        let pool = mem_pool().await;
+        let source = Source::default();
+        let tracks = [
+            Track {
+                cover: Some("/covers/shared.jpg".into()),
+                ..track("/t1.flac", "Aoi", &["Aoi"], "comp")
+            },
+            Track {
+                cover: Some("/covers/shared.jpg".into()),
+                ..track("/t2.flac", "Ren", &["Ren"], "comp")
+            },
+            Track {
+                cover: Some("/covers/hana-single.jpg".into()),
+                ..track("/t3.flac", "Hana", &["Hana"], "comp")
+            },
+        ];
+        super::super::writes::upsert_tracks(&pool, &source, &tracks)
+            .await
+            .unwrap();
+        super::super::writes::upsert_albums(
+            &pool,
+            &source,
+            &[album("comp", "Various Artists", Some("/covers/shared.jpg"))],
+        )
+        .await
+        .unwrap();
+
+        let covers = fallbacks(&pool, &source, &["Various Artists", "Aoi", "Ren", "Hana"]).await;
+
+        assert_eq!(
+            covers,
+            [
+                local("/covers/shared.jpg"),
+                CoverRef::None,
+                CoverRef::None,
+                CoverRef::None,
             ]
         );
     }

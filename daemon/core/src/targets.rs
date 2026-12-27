@@ -15,6 +15,39 @@ use player::engine::{AudioSink, TargetLink};
 
 use crate::session::SessionHandle;
 
+#[cfg(target_os = "macos")]
+mod airplay;
+mod google_cast;
+
+/// The backends this platform offers.
+pub fn local() -> Targets {
+    Targets::new(airplay().into_iter().chain(cast()).collect())
+}
+
+#[cfg(target_os = "macos")]
+fn airplay() -> Option<Arc<dyn TargetBackend>> {
+    let airplay = airplay::AirPlay::open();
+    if airplay.is_none() {
+        tracing::info!("this macOS offers no AirPlay output context; AirPlay targets are off");
+    }
+    Some(Arc::new(airplay?))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn airplay() -> Option<Arc<dyn TargetBackend>> {
+    None
+}
+
+fn cast() -> Option<Arc<dyn TargetBackend>> {
+    match google_cast::Cast::start() {
+        Ok(cast) => Some(Arc::new(cast)),
+        Err(error) => {
+            tracing::warn!(%error, "could not browse for Cast receivers");
+            None
+        }
+    }
+}
+
 /// One device a backend found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -22,6 +55,8 @@ pub struct Target {
     pub id: String,
     pub name: String,
     pub kind: OutputKind,
+    /// See [`ExternalDevice::picker`].
+    pub picker: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -80,6 +115,7 @@ impl Targets {
                         kind: backend.label().to_string(),
                         icon: api::schema::Icon::default(),
                         output: Some(target.kind),
+                        picker: target.picker,
                     })
             })
             .collect()
@@ -146,11 +182,13 @@ mod tests {
                 id: "cast:tv".into(),
                 name: "Living Room TV".into(),
                 kind: OutputKind::Cast,
+                picker: None,
             },
             Target {
                 id: "cast:kitchen".into(),
                 name: "Kitchen".into(),
                 kind: OutputKind::Cast,
+                picker: None,
             },
         ]))]);
 

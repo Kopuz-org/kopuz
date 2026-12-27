@@ -240,6 +240,7 @@ pub(crate) async fn children(api: &dyn KopuzApi, parent: &str) -> Result<Vec<Car
             .await?
             .playlists
             .into_iter()
+            .take(LIST_LIMIT as usize)
             .map(|playlist| {
                 let tracks = count(playlist.track_keys.len(), "track", "tracks");
                 let id = MediaId::List(Container::Playlist, playlist.id).encode();

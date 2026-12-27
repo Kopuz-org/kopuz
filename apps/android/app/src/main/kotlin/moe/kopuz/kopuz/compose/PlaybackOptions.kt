@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-class PhoneOption(context: Context, private val key: String) {
+class PhoneOption(context: Context, private val key: String, default: Boolean = false) {
     private val prefs = context.getSharedPreferences("kopuz", Context.MODE_PRIVATE)
-    private val state = MutableStateFlow(prefs.getBoolean(key, false))
+    private val state = MutableStateFlow(prefs.getBoolean(key, default))
     val enabled = state.asStateFlow()
 
     fun set(value: Boolean) {

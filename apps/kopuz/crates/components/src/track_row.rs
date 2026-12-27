@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use api::{ArtworkRef, TrackInfo};
+use api::{ArtistCredit, ArtworkRef, TrackInfo};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
@@ -50,6 +50,7 @@ pub struct TrackRow {
     slot: usize,
     title: SharedString,
     artist: SharedString,
+    credits: Vec<ArtistCredit>,
     album: SharedString,
     genre: SharedString,
     explicit: bool,
@@ -90,6 +91,7 @@ impl TrackRow {
             slot,
             title: track.title.clone().into(),
             artist: track.artist.clone().into(),
+            credits: track.credits.clone(),
             album: track.album.clone().into(),
             genre: SharedString::default(),
             explicit: track.explicit,
@@ -481,11 +483,13 @@ impl RenderOnce for TrackRow {
                             }),
                     )
                     .into_any_element(),
-                "artist" => link(
+                "artist" => artist_cell(
                     cell,
-                    ("track-artist", slot),
-                    self.artist.clone(),
-                    self.artist_route.clone(),
+                    slot,
+                    &self.artist,
+                    &self.credits,
+                    self.artist_route.as_ref(),
+                    cx,
                 ),
                 "album" => link(
                     cell,
@@ -832,6 +836,49 @@ pub fn title(id: impl Into<ElementId>, title: SharedString, ink: Hsla) -> Statef
             move |window, cx| Tooltip::new(title.clone()).build(window, cx)
         })
         .child(title)
+}
+
+fn artist_cell(
+    cell: Div,
+    slot: usize,
+    artist: &SharedString,
+    credits: &[ArtistCredit],
+    artist_route: Option<&Route>,
+    cx: &App,
+) -> AnyElement {
+    let links = crate::link::artist_links(artist, credits, artist_route);
+    if links.len() <= 1 {
+        return link(
+            cell,
+            ("track-artist", slot),
+            artist.clone(),
+            artist_route.cloned(),
+        );
+    }
+    let mut row = div()
+        .flex()
+        .items_center()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_sm()
+        .text_color(style::slate_500(cx));
+    for (index, (name, route)) in links.into_iter().enumerate() {
+        if index > 0 {
+            row = row.child(div().flex_shrink_0().whitespace_nowrap().child(", "));
+        }
+        row = row.child(
+            Link::new(SharedString::from(format!("track-artist-{slot}-{index}")))
+                .label(name.clone())
+                .route(route)
+                .tone(Tone::Dim)
+                .stop_propagation(true)
+                .tooltip(Some(name))
+                .min_w_0()
+                .text_sm(),
+        );
+    }
+    cell.child(row).into_any_element()
 }
 
 /// An artist or album cell that opens what it names, and brightens to say so.

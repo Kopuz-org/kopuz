@@ -24,8 +24,12 @@ pub(super) async fn fetch_from_paxsenix_apple_music(
         return None;
     }
 
-    let client = utils::http::client();
-    let search = client
+    if utils::http::offline() {
+        return None;
+    }
+
+    let client = super::shared_http();
+    let search_resp = client
         .get(ITUNES_SEARCH_ROOT_URL)
         .query(&[
             ("term", query),
@@ -43,7 +47,11 @@ pub(super) async fn fetch_from_paxsenix_apple_music(
             );
             reach.unreachable();
         })
-        .ok()?
+        .ok()?;
+    if !super::check_provider_status(search_resp.status(), reach) {
+        return None;
+    }
+    let search = search_resp
         .json::<ItunesSearchResponse>()
         .await
         .map_err(|error| {
@@ -75,7 +83,7 @@ pub(super) async fn fetch_from_paxsenix_apple_music(
         search.results.len()
     );
 
-    let response = client
+    let lyrics_resp = client
         .get(format!("{PAXSENIX_ROOT_URL}/apple-music/lyrics"))
         .query(&[("id", song.track_id.to_string())])
         .timeout(PAXSENIX_APPLE_LYRICS_TIMEOUT)
@@ -88,7 +96,11 @@ pub(super) async fn fetch_from_paxsenix_apple_music(
             );
             reach.unreachable();
         })
-        .ok()?
+        .ok()?;
+    if !super::check_provider_status(lyrics_resp.status(), reach) {
+        return None;
+    }
+    let response = lyrics_resp
         .json::<PaxsenixAppleLyricsResponse>()
         .await
         .map_err(|error| {

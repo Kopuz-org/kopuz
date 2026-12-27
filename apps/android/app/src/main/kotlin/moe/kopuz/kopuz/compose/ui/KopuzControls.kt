@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -30,12 +31,19 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -230,6 +238,7 @@ fun OutlinedTextField(
     trailingIcon: (@Composable () -> Unit)? = null,
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
+    enabled: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     singleLine: Boolean = false,
@@ -240,6 +249,7 @@ fun OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
+        enabled = enabled,
         readOnly = readOnly,
         label = label,
         placeholder = placeholder,
@@ -265,7 +275,7 @@ fun OutlinedTextField(
 }
 
 @Composable
-private fun KopuzChip(selected: Boolean, onClick: () -> Unit, enabled: Boolean, leading: (@Composable () -> Unit)?, label: @Composable () -> Unit) {
+private fun KopuzChip(selected: Boolean, onClick: () -> Unit, enabled: Boolean, leading: (@Composable () -> Unit)?, label: @Composable () -> Unit, selectable: Boolean = false) {
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     val fill = when {
@@ -279,6 +289,7 @@ private fun KopuzChip(selected: Boolean, onClick: () -> Unit, enabled: Boolean, 
             .clip(Corner)
             .background(fill)
             .border(1.dp, wash(if (selected) Wash.ACTIVE else Wash.BORDER), Corner)
+            .then(if (selectable) Modifier.semantics { this.selected = selected } else Modifier)
             .clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -297,9 +308,9 @@ private fun KopuzChip(selected: Boolean, onClick: () -> Unit, enabled: Boolean, 
 
 /** A filter: Material's filter chip, or the desktop's pick button, washed while picked. */
 @Composable
-fun FilterChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit) {
-    if (kopuzLook()) KopuzChip(selected, onClick, true, null, label)
-    else androidx.compose.material3.FilterChip(selected = selected, onClick = onClick, label = label)
+fun FilterChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, enabled: Boolean = true) {
+    if (kopuzLook()) KopuzChip(selected, onClick, enabled, null, label, selectable = true)
+    else androidx.compose.material3.FilterChip(selected = selected, onClick = onClick, label = label, enabled = enabled)
 }
 
 /** A shortcut: Material's assist chip, or the desktop's ringed pick button. */
@@ -323,25 +334,30 @@ fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
     )
 }
 
-/** A search field: Material's search bar, or the desktop's slim input with its glyph inside. */
+/** A search field: Material's search input, or the desktop's slim input with its glyph inside. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun SearchField(query: String, onQueryChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+) {
     if (!kopuzLook()) {
-        androidx.compose.material3.SearchBar(
-            state = androidx.compose.material3.rememberSearchBarState(),
-            inputField = {
-                androidx.compose.material3.SearchBarDefaults.InputField(
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    onSearch = { },
-                    expanded = false,
-                    onExpandedChange = { },
-                    placeholder = { androidx.compose.material3.Text(placeholder) },
-                    leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Search, null) },
-                )
-            },
-            modifier = modifier,
+        // InputField on its own: the state-based SearchBar wrapper disables the soft keyboard
+        // while collapsed, so a field that never expands could not type.
+        var expanded by remember { mutableStateOf(false) }
+        androidx.compose.material3.SearchBarDefaults.InputField(
+            query = query,
+            onQueryChange = onQueryChange,
+            onSearch = { },
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            placeholder = { androidx.compose.material3.Text(placeholder) },
+            leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Search, null) },
+            modifier = (if (focusRequester != null) modifier.focusRequester(focusRequester) else modifier)
+                .onFocusChanged { if (!it.isFocused) expanded = false },
         )
         return
     }
@@ -365,7 +381,7 @@ fun SearchField(query: String, onQueryChange: (String) -> Unit, placeholder: Str
             singleLine = true,
             textStyle = style,
             cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
             decorationBox = { field ->
                 androidx.compose.foundation.layout.Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) androidx.compose.material3.Text(placeholder, style = style.copy(color = muted))

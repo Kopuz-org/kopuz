@@ -10,6 +10,7 @@ mod actor;
 mod deck;
 mod filter;
 mod mix;
+mod resample;
 mod rt;
 mod sink;
 #[cfg(test)]
@@ -21,7 +22,8 @@ pub use actor::EngineHandle;
 pub(crate) use mix::MixDrift;
 pub use mix::{DeckMix, IncomingMix, MixCurves, MixError, MixFilters};
 pub use sink::{
-    AudioSink, CpalSink, DataCallback, DataCallbackFactory, NullSink, SinkConfig, SinkEvent,
+    AudioSink, CallbackOutput, CpalSink, DataCallback, DataCallbackFactory, FreezeResult, NullSink,
+    SinkConfig, SinkEvent,
 };
 
 use std::sync::Arc;
@@ -224,7 +226,6 @@ pub enum Command {
     },
     /// Bring the output back to this machine's device.
     PlayHere,
-    SetDuration(Duration),
     Subscribe(tokio::sync::mpsc::UnboundedSender<Event>),
     Shutdown,
 }
@@ -277,6 +278,11 @@ pub enum Event {
         token: u64,
         message: Failure,
     },
+    /// An accepted seek landed on the visible session at `position`.
+    Seeked {
+        token: u64,
+        position: Duration,
+    },
     /// The sink moved to another device, or the one it holds was described anew.
     OutputChanged,
     /// Moving the output cut off a live stream that cannot seek back in, so the
@@ -324,8 +330,22 @@ impl TargetLink {
         self.id
     }
 
-    pub(crate) fn is_lost(&self) -> bool {
+    /// A link to no engine, for a target sink's own tests; what it reports goes nowhere but [`Self::is_lost`].
+    pub fn detached() -> Self {
+        let (tx, _) = std::sync::mpsc::channel();
+        Self::new(u64::MAX, tx)
+    }
+
+    pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    /// The target was paused (`true`) or resumed from its own controls; the player follows.
+    pub fn held(&self, held: bool) {
+        let _ = self.tx.send(ActorMsg::TargetHeld {
+            target: self.id,
+            held,
+        });
     }
 
     pub fn lost(&self, message: impl Into<String>) {
@@ -334,6 +354,16 @@ impl TargetLink {
             target: self.id,
             message: message.into(),
         });
+    }
+
+    /// The target now plays on other speakers; the engine publishes its route again.
+    pub fn rerouted(&self) {
+        let _ = self.tx.send(ActorMsg::Rerouted);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn gapless_boundary_reached(&self) {
+        let _ = self.tx.send(ActorMsg::GaplessProgress);
     }
 }
 
@@ -344,6 +374,7 @@ pub struct FadingStatus {
     pub token: u64,
     pub duration: Duration,
     pub(crate) base_micros: u64,
+    pub(crate) base_samples: u64,
     pub(crate) played_samples: Arc<AtomicU64>,
     pub(crate) drift_micros: Arc<MixDrift>,
 }
@@ -355,6 +386,7 @@ pub struct EngineStatus {
     pub token: u64,
     pub phase: Phase,
     pub paused: bool,
+    pub seekable: bool,
     pub duration: Duration,
     /// A load is resolving (probe/network); its token. The current session
     /// keeps playing until it lands.
@@ -363,6 +395,7 @@ pub struct EngineStatus {
     /// `TrackSwitched` (fade completion) or when a seek cancels the fade.
     pub fading: Option<FadingStatus>,
     pub(crate) base_micros: u64,
+    pub(crate) base_samples: u64,
     pub(crate) played_samples: Arc<AtomicU64>,
     /// Source time a planned mix's speed curve moved the track past `played`.
     pub(crate) drift_micros: Arc<MixDrift>,
@@ -380,22 +413,25 @@ pub(crate) const SPEED_NORMAL: u32 = 1_000;
 /// current and fading sessions.
 fn position_from(
     base_micros: u64,
-    played_samples: &AtomicU64,
+    base_samples: u64,
+    played: u64,
     drift: &MixDrift,
     channels: u32,
     sample_rate: u32,
     speed_permille: u32,
     duration: Duration,
 ) -> Duration {
-    let played = played_samples.load(Ordering::Relaxed);
+    let delta = played.saturating_sub(base_samples);
     let micros = if channels > 0 && sample_rate > 0 {
         base_micros
-            + (played * 1_000 * u64::from(speed_permille.max(1)))
+            + (delta * 1_000 * u64::from(speed_permille.max(1)))
                 / (channels as u64 * sample_rate as u64)
     } else {
         base_micros
     };
-    let micros = micros.saturating_add_signed(drift.at(played));
+    // Keep checkpoints behind the submitted cursor for sinks that buffer PCM ahead.
+    let history = u64::from(channels) * u64::from(sample_rate) * 3;
+    let micros = micros.saturating_add_signed(drift.at(played, history));
     let raw = Duration::from_micros(micros);
     if duration > Duration::ZERO && raw > duration {
         duration
@@ -410,10 +446,12 @@ impl EngineStatus {
             token: 0,
             phase: Phase::Idle,
             paused: false,
+            seekable: true,
             duration: Duration::ZERO,
             pending_token: None,
             fading: None,
             base_micros: 0,
+            base_samples: 0,
             played_samples: Arc::new(AtomicU64::new(0)),
             drift_micros: Arc::default(),
             channels: 0,
@@ -434,19 +472,14 @@ impl EngineStatus {
         Duration::from_micros(self.output_latency_micros.load(Ordering::Relaxed))
     }
 
-    /// True while a load is resolving or a crossfade is mixing out — the single
-    /// source of truth the UI gates its transition handling on.
-    pub fn transition_in_flight(&self) -> bool {
-        self.pending_token.is_some() || self.fading.is_some()
-    }
-
     pub fn position(&self) -> Duration {
         if self.phase == Phase::Idle {
             return Duration::ZERO;
         }
         position_from(
             self.base_micros,
-            &self.played_samples,
+            self.base_samples,
+            self.played_samples.load(Ordering::Relaxed),
             &self.drift_micros,
             self.channels,
             self.sample_rate,
@@ -462,7 +495,8 @@ impl EngineStatus {
         let fading = self.fading.as_ref()?;
         Some(position_from(
             fading.base_micros,
-            &fading.played_samples,
+            fading.base_samples,
+            fading.played_samples.load(Ordering::Relaxed),
             &fading.drift_micros,
             self.channels,
             self.sample_rate,

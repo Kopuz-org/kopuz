@@ -1,0 +1,100 @@
+name: Android bundle
+
+# Builds the signed Play Store bundle (.aab) for a release tag that is already out, and only that:
+# it publishes nothing, so the release, its packages and the other workflows stay as they are.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, e.g. v1.3.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    env:
+      HAS_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Add the Android target
+        run: rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/android/core
+
+      - name: Install the Android platform and NDK the app builds against
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "ndk;26.3.11579264" >/dev/null
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$TAG" bash scripts/release-version.sh
+
+      # Play rejects a bundle signed with any other key, so never fall back to the debug one.
+      - name: Require signing secrets
+        if: env.HAS_ANDROID_KEYSTORE != 'true'
+        run: |
+          echo "ANDROID_KEYSTORE_BASE64 is not set; refusing to build an unsigned bundle"
+          exit 1
+
+      - name: Decode the signing keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kopuz.keystore"
+          echo "KOPUZ_ANDROID_KEYSTORE=$RUNNER_TEMP/kopuz.keystore" >> "$GITHUB_ENV"
+
+      - name: Build the release bundle
+        shell: bash
+        env:
+          KOPUZ_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KOPUZ_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KOPUZ_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "sdk.dir=$ANDROID_HOME" > apps/android/local.properties
+          (cd apps/android && ./gradlew --no-daemon :app:bundleStandardRelease)
+          rm -f "$KOPUZ_ANDROID_KEYSTORE"
+
+      - name: Check the bundle and name it
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          aab=apps/android/app/build/outputs/bundle/standardRelease/app-standard-release.aab
+          unzip -Z1 "$aab" | grep -Fx 'base/lib/arm64-v8a/libkopuz_compose.so'
+          # The certificate's fingerprint, to compare with the upload key in Play Console.
+          keytool -printcert -jarfile "$aab" | grep -E 'Owner|SHA256:'
+          mkdir -p target/android
+          cp "$aab" "target/android/kopuz-${VERSION}.aab"
+          (cd target/android && sha256sum "kopuz-${VERSION}.aab" > "kopuz-${VERSION}.aab.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kopuz-android-bundle-${{ steps.version.outputs.version }}
+          path: |
+            target/android/*.aab
+            target/android/*.aab.sha256
+          if-no-files-found: error

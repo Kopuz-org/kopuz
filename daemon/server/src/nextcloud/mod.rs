@@ -8,9 +8,26 @@
 //! userinfo and covers cache to disk (an img tag won't send credentials).
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use nextcloud::files::path as dav_path;
 use nextcloud::{Depth, Nextcloud};
+
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
+const SCAN_TIMEOUT: Duration = Duration::from_secs(180);
+
+fn shared_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .user_agent(concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(SCAN_TIMEOUT) // scans run long
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
 
 mod tree;
 
@@ -66,17 +83,9 @@ fn encode_segment(s: &str) -> percent_encoding::PercentEncode<'_> {
     percent_encoding::utf8_percent_encode(s, SEGMENT)
 }
 
-pub fn stream_url(
-    server_url: &str,
-    user_id: &str,
-    password: &str,
-    remote_path: &str,
-) -> Result<String, String> {
-    Ok(NextcloudClient::new(server_url, user_id, password)?.stream_url(remote_path))
-}
-
 /// The containing directory of a remote path, clamped at the root.
-pub fn parent_dir(remote_path: &str) -> String {
+#[cfg(test)]
+fn parent_dir(remote_path: &str) -> String {
     dav_path::parent(remote_path)
 }
 
@@ -120,15 +129,10 @@ pub(crate) struct NextcloudClient {
 
 impl NextcloudClient {
     pub(crate) fn new(url: &str, user_id: &str, password: &str) -> Result<Self, String> {
-        let http = utils::http::builder()
-            .user_agent(concat!("Kopuz/", env!("CARGO_PKG_VERSION")))
-            .timeout(std::time::Duration::from_secs(180)) // scans run long
-            .build()
-            .map_err(|e| format!("HTTP client unavailable: {e}"))?;
         let nc = Nextcloud::builder(url)
             .basic_auth(user_id, password)
             .user_id(user_id)
-            .http_client(http)
+            .http_client(shared_http().clone())
             .build()
             .map_err(|e| format!("invalid Nextcloud server URL: {e}"))?;
 
@@ -150,8 +154,12 @@ impl NextcloudClient {
         })
     }
 
-    pub(crate) async fn ping(&self) -> Result<(), nextcloud::Error> {
-        self.nc.files().stat("/").await.map(|_| ())
+    pub(crate) async fn ping(&self) -> Result<(), crate::source::SourceError> {
+        match tokio::time::timeout(CONTROL_TIMEOUT, self.nc.files().stat("/")).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) => Err(source_error(error)),
+            Err(_) => Err(crate::source::SourceError::Connectivity),
+        }
     }
 
     pub(crate) fn stream_url(&self, remote_path: &str) -> String {
@@ -239,12 +247,15 @@ impl NextcloudClient {
         path: &str,
     ) -> Result<Vec<String>, crate::source::SourceError> {
         let path = dav_path::normalise(path);
-        let entries = self
-            .nc
-            .files()
-            .propfind(&path, Depth::One, nextcloud::files::DEFAULT_PROPS)
-            .await
-            .map_err(source_error)?;
+        let entries = tokio::time::timeout(
+            CONTROL_TIMEOUT,
+            self.nc
+                .files()
+                .propfind(&path, Depth::One, nextcloud::files::DEFAULT_PROPS),
+        )
+        .await
+        .map_err(|_| crate::source::SourceError::Connectivity)?
+        .map_err(source_error)?;
 
         let mut dirs: Vec<String> = entries
             .into_iter()
@@ -351,7 +362,7 @@ impl NextcloudClient {
     pub(crate) async fn cache_cover(&self, remote_path: &str) -> Option<PathBuf> {
         let dir = cover_cache_dir()?;
         let target = dir.join(cover_cache_name(remote_path));
-        if target.exists() {
+        if tokio::fs::try_exists(&target).await.unwrap_or(false) {
             return Some(target);
         }
 
@@ -371,7 +382,7 @@ impl NextcloudClient {
     pub(crate) async fn cache_track_art(&self, track: &ArtTrack) -> Option<PathBuf> {
         let dir = cover_cache_dir()?;
         let stem = cover_cache_stem(&track.path);
-        if let Some(cached) = cached_art(&dir, &stem) {
+        if let Some(cached) = cached_art(&dir, &stem).await {
             return Some(cached);
         }
 
@@ -484,11 +495,18 @@ impl NextcloudClient {
 }
 
 fn cover_cache_dir() -> Option<PathBuf> {
-    Some(
-        config::flavor::project_dirs()?
-            .cache_dir()
-            .join("nextcloud-covers"),
-    )
+    #[cfg(target_os = "android")]
+    {
+        Some(db::config_dir().join("cache/nextcloud-covers"))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Some(
+            config::flavor::project_dirs()?
+                .cache_dir()
+                .join("nextcloud-covers"),
+        )
+    }
 }
 
 /// Digest of the remote path, so albums sharing a directory name stay apart
@@ -509,11 +527,14 @@ fn cover_cache_name(remote_path: &str) -> String {
 
 /// A cached cover under any extension art can arrive as, for the hit check that
 /// runs before a fetch settles the format.
-fn cached_art(dir: &Path, stem: &str) -> Option<PathBuf> {
-    ART_EXTENSIONS
-        .iter()
-        .map(|ext| dir.join(format!("{stem}.{ext}")))
-        .find(|candidate| candidate.exists())
+async fn cached_art(dir: &Path, stem: &str) -> Option<PathBuf> {
+    for ext in ART_EXTENSIONS {
+        let candidate = dir.join(format!("{stem}.{ext}"));
+        if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Write `bytes` to `target`, returning it, or `None` if the cache is unwritable.
@@ -524,7 +545,7 @@ async fn write_cached(dir: &Path, target: &Path, bytes: &[u8]) -> Option<PathBuf
     let staging = target.with_extension(format!(
         "{}.{}.part",
         target.extension().and_then(|e| e.to_str()).unwrap_or("bin"),
-        std::process::id(),
+        uuid::Uuid::new_v4(),
     ));
     if tokio::fs::write(&staging, bytes).await.is_err() {
         let _ = tokio::fs::remove_file(&staging).await;

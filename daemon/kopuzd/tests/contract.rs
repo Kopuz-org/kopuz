@@ -679,7 +679,7 @@ async fn cli_playback_and_search_work_over_each_transport() {
 #[tokio::test]
 async fn cli_source_credentials_are_write_only_over_each_transport() {
     let pair = spawn_pair().await;
-    for api in [&pair.local as &dyn KopuzApi, &pair.wire, &pair.tcp] {
+    for api in [&pair.local as &dyn KopuzApi, &pair.wire] {
         let added = ctl::execute(
             api,
             ctl::Command::Source {
@@ -1199,6 +1199,72 @@ async fn plugins_are_not_installed_or_removed_over_tcp() {
             .await
             .expect_err("uninstall over tcp"),
     );
+    refused(
+        pair.tcp
+            .hub_export_account_key()
+            .await
+            .expect_err("export hub key over tcp"),
+    );
+    refused(
+        pair.tcp
+            .delete_tracks(vec!["/a.wav".into()], true)
+            .await
+            .expect_err("delete tracks from disk over tcp"),
+    );
+    refused(
+        pair.tcp
+            .delete_album("alb".into(), true)
+            .await
+            .expect_err("delete album from disk over tcp"),
+    );
+    refused(
+        pair.tcp
+            .rip_audio(vec!["/a.wav".into()], "/tmp".into())
+            .await
+            .expect_err("rip audio over tcp"),
+    );
+    refused(
+        pair.tcp
+            .download_url("https://example.invalid/a".into(), "flac".into())
+            .await
+            .expect_err("download url over tcp"),
+    );
+    refused(
+        pair.tcp
+            .edit_config(vec![])
+            .await
+            .expect_err("edit config over tcp"),
+    );
+    refused(
+        pair.tcp
+            .browser_sessions("ytmusic".into())
+            .await
+            .expect_err("browser sessions over tcp"),
+    );
+    refused(
+        pair.tcp
+            .browser_profiles()
+            .await
+            .expect_err("browser profiles over tcp"),
+    );
+    refused(
+        pair.tcp
+            .hub_logout(None)
+            .await
+            .expect_err("hub logout over tcp"),
+    );
+    refused(
+        pair.tcp
+            .delete_source("local".into())
+            .await
+            .expect_err("delete source over tcp"),
+    );
+    refused(
+        pair.tcp
+            .clear_credentials("local".into())
+            .await
+            .expect_err("clear credentials over tcp"),
+    );
 }
 
 #[tokio::test]
@@ -1306,6 +1372,41 @@ async fn commands_and_errors_map_identically() {
         .expect("tracks over the wire");
     assert_eq!(local_page, wire_page);
     assert_eq!(wire_page.total, 2);
+}
+
+#[tokio::test]
+async fn sleep_timer_is_shared_across_transports() {
+    let pair = spawn_pair().await;
+    pair.wire
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::Millis(60_000)),
+        })
+        .await
+        .unwrap();
+    let armed = pair.local.player_state().await.unwrap();
+    let Some(api::SleepTimer::At { at_ms, duration_ms }) = armed.sleep else {
+        panic!("expected a timed pause");
+    };
+    assert_eq!(duration_ms, 60_000);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let later = pair.tcp.player_state().await.unwrap();
+    assert_eq!(later.sleep, armed.sleep);
+    assert!(later.now_ms > armed.now_ms && later.now_ms < at_ms);
+    pair.tcp
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::EndOfTrack),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        pair.wire.player_state().await.unwrap().sleep,
+        Some(api::SleepTimer::EndOfTrack)
+    );
+    pair.wire
+        .player_command(PlayerCommand::SetSleepTimer { after: None })
+        .await
+        .unwrap();
+    assert_eq!(pair.local.player_state().await.unwrap().sleep, None);
 }
 
 #[tokio::test]
@@ -2184,7 +2285,8 @@ async fn the_tcp_transport_serves_a_client_without_a_token() {
 
     let over_socket = pair.wire.player_state().await.expect("socket");
     let over_tcp = pair.tcp.player_state().await.expect("tcp without a token");
-    assert_eq!(over_socket, over_tcp);
+    assert!(over_tcp.now_ms >= over_socket.now_ms);
+    assert_eq!(normalized(over_socket), normalized(over_tcp));
 }
 
 /// The other half of the UNAVAILABLE split: tonic raises that code itself

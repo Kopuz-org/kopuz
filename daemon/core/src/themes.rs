@@ -16,11 +16,14 @@ pub const DEFAULT_INDEX_URL: &str =
 pub const DEFAULT_SUBMIT_URL: &str = "https://themes.kopuz.moe/api/themes";
 
 const INDEX_TTL: Duration = Duration::from_secs(10 * 60);
+const ERROR_TTL: Duration = Duration::from_secs(30);
 const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const MAX_NAME_LEN: usize = 64;
 const MAX_AUTHOR_LEN: usize = 64;
 const MAX_DESCRIPTION_LEN: usize = 240;
+const MAX_VARS: usize = 128;
+const MAX_VAR_KEY_LEN: usize = 64;
 const REQUIRED_VARS: [&str; 3] = ["bg", "text", "accent"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,11 +70,17 @@ struct SubmitPayload<'a> {
     vars: &'a BTreeMap<String, String>,
 }
 
+enum CachedIndex {
+    Ready(Arc<Vec<CommunityTheme>>),
+    Failed(String),
+}
+
 pub struct ThemeService {
     index_url: String,
     submit_url: String,
     http: Option<reqwest::Client>,
-    index: Mutex<Option<(Instant, Arc<Vec<CommunityTheme>>)>>,
+    index: Mutex<Option<(Instant, CachedIndex)>>,
+    fetching: Mutex<()>,
 }
 
 impl Default for ThemeService {
@@ -105,6 +114,7 @@ impl ThemeService {
             submit_url,
             http,
             index: Mutex::new(None),
+            fetching: Mutex::new(()),
         }
     }
 
@@ -148,18 +158,33 @@ impl ThemeService {
         Ok(body)
     }
 
-    pub async fn catalog(&self) -> ThemeCatalog {
-        let mut cached = self.index.lock().await;
-        if let Some((fetched, themes)) = cached.as_ref()
-            && fetched.elapsed() < INDEX_TTL
-        {
-            return ThemeCatalog {
+    fn cached_catalog(slot: &Option<(Instant, CachedIndex)>) -> Option<ThemeCatalog> {
+        let (fetched, entry) = slot.as_ref()?;
+        match entry {
+            CachedIndex::Ready(themes) if fetched.elapsed() < INDEX_TTL => Some(ThemeCatalog {
                 themes: (**themes).clone(),
                 marketplace_error: None,
-            };
+            }),
+            CachedIndex::Failed(error) if fetched.elapsed() < ERROR_TTL => Some(ThemeCatalog {
+                themes: Vec::new(),
+                marketplace_error: Some(error.clone()),
+            }),
+            _ => None,
+        }
+    }
+
+    pub async fn catalog(&self) -> ThemeCatalog {
+        if let Some(hit) = Self::cached_catalog(&*self.index.lock().await) {
+            return hit;
+        }
+        // Coalesce concurrent fetches without holding `self.index` across network I/O,
+        // and briefly cache failures so offline callers do not pile into 30s timeouts.
+        let _fetch_guard = self.fetching.lock().await;
+        if let Some(hit) = Self::cached_catalog(&*self.index.lock().await) {
+            return hit;
         }
 
-        match self.fetch(&self.index_url, MAX_INDEX_BYTES).await {
+        let (entry, result) = match self.fetch(&self.index_url, MAX_INDEX_BYTES).await {
             Ok(bytes) => match serde_json::from_slice::<ThemeIndex>(&bytes) {
                 Ok(parsed) if parsed.schema == 1 => {
                     let themes: Vec<CommunityTheme> = parsed
@@ -168,34 +193,52 @@ impl ThemeService {
                         .filter(|item| !item.id.trim().is_empty() && !item.name.trim().is_empty())
                         .map(CommunityTheme::from)
                         .collect();
-                    *cached = Some((Instant::now(), Arc::new(themes.clone())));
-                    ThemeCatalog {
-                        themes,
-                        marketplace_error: None,
-                    }
+                    let entry = CachedIndex::Ready(Arc::new(themes.clone()));
+                    (
+                        entry,
+                        ThemeCatalog {
+                            themes,
+                            marketplace_error: None,
+                        },
+                    )
                 }
-                Ok(parsed) => ThemeCatalog {
-                    themes: Vec::new(),
-                    marketplace_error: Some(format!(
+                Ok(parsed) => {
+                    let msg = format!(
                         "theme marketplace index is format {}, which this version of kopuz does not read",
                         parsed.schema
-                    )),
-                },
-                Err(error) => ThemeCatalog {
-                    themes: Vec::new(),
-                    marketplace_error: Some(format!(
-                        "theme marketplace index is not valid: {error}"
-                    )),
-                },
+                    );
+                    (
+                        CachedIndex::Failed(msg.clone()),
+                        ThemeCatalog {
+                            themes: Vec::new(),
+                            marketplace_error: Some(msg),
+                        },
+                    )
+                }
+                Err(error) => {
+                    let msg = format!("theme marketplace index is not valid: {error}");
+                    (
+                        CachedIndex::Failed(msg.clone()),
+                        ThemeCatalog {
+                            themes: Vec::new(),
+                            marketplace_error: Some(msg),
+                        },
+                    )
+                }
             },
             Err(error) => {
                 tracing::warn!(%error, url = %self.index_url, "theme marketplace unreadable");
-                ThemeCatalog {
-                    themes: Vec::new(),
-                    marketplace_error: Some(error),
-                }
+                (
+                    CachedIndex::Failed(error.clone()),
+                    ThemeCatalog {
+                        themes: Vec::new(),
+                        marketplace_error: Some(error),
+                    },
+                )
             }
-        }
+        };
+        *self.index.lock().await = Some((Instant::now(), entry));
+        result
     }
 
     pub async fn submit(&self, submission: ThemeSubmission) -> Result<CommunityTheme, ApiError> {
@@ -205,6 +248,7 @@ impl ThemeService {
         } else {
             self.submit_remote(&normalized).await?
         };
+        let _fetch_guard = self.fetching.lock().await;
         *self.index.lock().await = None;
         Ok(published)
     }
@@ -285,6 +329,11 @@ fn validate_submission(mut submission: ThemeSubmission) -> Result<ThemeSubmissio
     if submission.description.chars().count() > MAX_DESCRIPTION_LEN {
         return Err(ApiError::invalid_input("theme description is too long"));
     }
+    if submission.vars.len() > MAX_VARS {
+        return Err(ApiError::invalid_input(
+            "theme defines too many color variables",
+        ));
+    }
     for required in REQUIRED_VARS {
         if !submission.vars.contains_key(required) {
             return Err(ApiError::invalid_input(format!(
@@ -293,6 +342,11 @@ fn validate_submission(mut submission: ThemeSubmission) -> Result<ThemeSubmissio
         }
     }
     for (key, value) in &submission.vars {
+        if key.is_empty() || key.len() > MAX_VAR_KEY_LEN {
+            return Err(ApiError::invalid_input(
+                "theme color variable key is empty or too long",
+            ));
+        }
         if !is_hex_color(value) {
             return Err(ApiError::invalid_input(format!(
                 "invalid color for `{key}`: `{value}`"
@@ -396,6 +450,32 @@ mod tests {
             vars: bad_vars,
         };
         assert!(validate_submission(bad_color).is_err());
+
+        let mut too_many = sample_vars();
+        for i in 0..=MAX_VARS {
+            too_many.insert(format!("v{i}"), "#112233".into());
+        }
+        assert!(
+            validate_submission(ThemeSubmission {
+                name: "Huge".into(),
+                author: "alice".into(),
+                description: String::new(),
+                vars: too_many,
+            })
+            .is_err()
+        );
+
+        let mut long_key = sample_vars();
+        long_key.insert("k".repeat(MAX_VAR_KEY_LEN + 1), "#112233".into());
+        assert!(
+            validate_submission(ThemeSubmission {
+                name: "LongKey".into(),
+                author: "alice".into(),
+                description: String::new(),
+                vars: long_key,
+            })
+            .is_err()
+        );
     }
 
     #[tokio::test]

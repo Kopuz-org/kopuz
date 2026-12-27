@@ -15,15 +15,16 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, UNIX_EPOCH};
 
 use api::{ApiError, ArtworkRef, ArtworkTarget};
 use reader::CoverRef;
 use server::cover::Located;
 use sha2::{Digest, Sha256};
-use tokio::sync::{OnceCell, Semaphore, SemaphorePermit, watch};
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 
 use crate::session::SessionHandle;
 
@@ -33,11 +34,17 @@ use utils::artwork_image::{
 const MAX_REMOTE_ARTWORK_BYTES: usize = 32 * 1024 * 1024;
 const REMOTE_ARTWORK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ARTWORK_REDIRECTS: usize = 10;
+/// Cap the resized/proxied artwork disk cache so it cannot grow unbounded.
+const MAX_ARTWORK_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+/// Evict at most once every N cache writes to amortize directory scans.
+const EVICT_EVERY_WRITES: u64 = 64;
 /// A cover cached by item id rather than URL never sees its URL change, so it is fetched again after this.
 const REMOTE_ARTWORK_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How many remote covers download at once. A grid of covers otherwise opens a
 /// connection per tile, which on HTTP/1.1 servers runs past macOS's 256 open files.
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
+
+type InFlightArtwork = Arc<tokio::sync::OnceCell<Result<(Vec<u8>, &'static str), ApiError>>>;
 
 /// The version an [`ArtworkRef`] carries: a hash of the resolved cover
 /// reference, so it changes when and only when the picture would -- a photo
@@ -59,6 +66,11 @@ fn ref_for(target: ArtworkTarget, cover: CoverRef) -> Option<ArtworkRef> {
     }
 }
 
+/// Whether `images` already holds a usable portrait for `key` under `source`, so fallback album/track covers are unnecessary.
+pub fn has_stored_artist_image(source: &str, key: &str, images: &db::ArtistImages) -> bool {
+    artist_cover(source, key, images, None) != CoverRef::None
+}
+
 /// An artist's picture: a custom override, then the source's own photo, then the cover of its first album or else its first track.
 pub fn artist_cover(
     source: &str,
@@ -66,20 +78,47 @@ pub fn artist_cover(
     images: &db::ArtistImages,
     fallback: Option<&CoverRef>,
 ) -> CoverRef {
+    artist_cover_inner(source, key, images, fallback, true)
+}
+
+/// An artist's picture restricted to custom overrides and source-provided images (excluding web lookups and album/track fallbacks).
+pub fn artist_cover_native(source: &str, key: &str, images: &db::ArtistImages) -> CoverRef {
+    artist_cover_inner(source, key, images, None, false)
+}
+
+fn artist_cover_inner(
+    source: &str,
+    key: &str,
+    images: &db::ArtistImages,
+    fallback: Option<&CoverRef>,
+    allow_web: bool,
+) -> CoverRef {
     let (overrides, photos) = images;
     let identity = (source.to_string(), key.to_string());
     if let Some(path) = overrides.get(&identity) {
         return CoverRef::Local(path.clone());
     }
     if let Some(photo) = photos.get(&identity) {
-        return match photo {
-            reader::ArtistImageRef::Local(path) => CoverRef::Local(path.clone()),
-            // A Subsonic photo is kept as its cover id and signed when fetched; anything else is a plain URL.
-            reader::ArtistImageRef::Remote(url) => match CoverRef::parse(url) {
-                CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
-                typed => typed,
-            },
-        };
+        match photo {
+            reader::ArtistImageRef::Local(path) => return CoverRef::Local(path.clone()),
+            reader::ArtistImageRef::Remote(url)
+                if !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Web(url)
+                if allow_web && !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Remote(_) | reader::ArtistImageRef::Web(_) => {}
+        }
     }
     fallback.cloned().unwrap_or(CoverRef::None)
 }
@@ -152,6 +191,17 @@ pub fn artist_ref(
     )
 }
 
+pub fn artist_ref_native(
+    artist: &db::ArtistRow,
+    source: &config::Source,
+    images: &db::ArtistImages,
+) -> Option<ArtworkRef> {
+    ref_for(
+        ArtworkTarget::Artist(artist.key.clone()),
+        artist_cover_native(source.as_str(), &artist.key, images),
+    )
+}
+
 pub fn playlist_ref(
     playlist: &reader::models::Playlist,
     server: Option<&config::MusicServer>,
@@ -163,8 +213,6 @@ pub fn playlist_ref(
     )
 }
 
-type Fetch = OnceCell<Result<ArtworkPayload, ApiError>>;
-
 pub struct ArtworkService {
     db: db::Db,
     session: SessionHandle,
@@ -175,10 +223,12 @@ pub struct ArtworkService {
     http: reqwest::Client,
     downloads: Semaphore,
     playback: Semaphore,
-    pending: Mutex<HashMap<PathBuf, Weak<Fetch>>>,
+    /// Deduplicates concurrent resizes/downloads for the same cache key.
+    in_flight: Mutex<HashMap<String, InFlightArtwork>>,
+    cache_writes: AtomicU64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ArtworkPayload {
     pub bytes: Vec<u8>,
     pub content_type: &'static str,
@@ -247,6 +297,56 @@ fn remote_cache_name(server: Option<&config::MusicServer>, cover: &CoverRef, url
     }
 }
 
+/// Delete the oldest cached artwork files once `dir` exceeds `max_bytes`.
+fn evict_disk_cache(dir: &Path, max_bytes: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    const STALE_PART_AGE: Duration = Duration::from_secs(10 * 60);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.starts_with("part-"))
+        {
+            if meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age >= STALE_PART_AGE)
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        let len = meta.len();
+        total = total.saturating_add(len);
+        let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+        files.push((path, len, mtime));
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, mtime)| *mtime);
+    for (path, len, _) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
 /// Applies the shared resize policy to a fetched remote cover, the way
 /// `local_payload` does to one off disk. A cover that will not decode is
 /// served as it arrived, which is what the local path does too.
@@ -283,7 +383,8 @@ impl ArtworkService {
             http: utils::http::client(),
             downloads: Semaphore::new(MAX_CONCURRENT_DOWNLOADS - 1),
             playback: Semaphore::new(1),
-            pending: Mutex::default(),
+            in_flight: Mutex::new(HashMap::new()),
+            cache_writes: AtomicU64::new(0),
         })
     }
 
@@ -324,8 +425,46 @@ impl ArtworkService {
             Located::Url(url) => {
                 let cache_name = remote_cache_name(server, &cover, &url);
                 let reach = server.and_then(server::plugins::Reach::of_installed);
-                self.proxied_payload(&url, &cache_name, hq, reach.as_ref(), version_of(&cover))
+                match self
+                    .proxied_payload(&url, &cache_name, hq, reach.as_ref(), version_of(&cover))
                     .await
+                {
+                    Ok(payload) => Ok(payload),
+                    Err(error)
+                        if error.code == api::ErrorCode::SourceAuthExpired
+                            && matches!(cover, CoverRef::SubsonicItem { .. }) =>
+                    {
+                        let Some(subsonic) = server.filter(|s| {
+                            matches!(
+                                s.service,
+                                config::MusicService::Subsonic | config::MusicService::Custom
+                            )
+                        }) else {
+                            return Err(error);
+                        };
+                        if server::subsonic::url_has_legacy_password(&url)
+                            || !server::subsonic::mark_legacy_auth(&subsonic.url)
+                        {
+                            return Err(error);
+                        }
+                        let Located::Url(retry_url) =
+                            server::cover::locate(Some(subsonic), cover.clone(), width)
+                                .ok_or_else(missing)?
+                        else {
+                            return Err(error);
+                        };
+                        let retry_cache = remote_cache_name(Some(subsonic), &cover, &retry_url);
+                        self.proxied_payload(
+                            &retry_url,
+                            &retry_cache,
+                            hq,
+                            reach.as_ref(),
+                            version_of(&cover),
+                        )
+                        .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
         }
     }
@@ -353,12 +492,17 @@ impl ArtworkService {
             ArtworkTarget::Artist(key) => {
                 let artist = crate::artist_row::require(&self.db, active, key).await?;
                 let images = self.db.artist_images().await.map_err(db_error)?;
-                // The cover the listing advertised, so the bytes served are the picture its ref was versioned on.
-                let fallback = self
-                    .db
-                    .artist_fallback_cover(active, &artist.key)
-                    .await
-                    .map_err(db_error)?;
+                if sources.service_for(active) == Some(config::MusicService::Jellyfin) {
+                    return Ok(artist_cover_native(active.as_str(), &artist.key, &images));
+                }
+                let fallback = if !has_stored_artist_image(active.as_str(), &artist.key, &images) {
+                    self.db
+                        .artist_fallback_cover(active, &artist.key)
+                        .await
+                        .map_err(db_error)?
+                } else {
+                    None
+                };
                 Ok(artist_cover(
                     active.as_str(),
                     &artist.key,
@@ -444,45 +588,133 @@ impl ArtworkService {
             .ok_or_else(|| ApiError::not_found("unknown track key"))
     }
 
+    async fn dedup_build<F>(
+        &self,
+        key: String,
+        build: F,
+    ) -> Result<(Vec<u8>, &'static str), ApiError>
+    where
+        F: std::future::Future<Output = Result<(Vec<u8>, &'static str), ApiError>>,
+    {
+        let (cell, leader) = {
+            let mut map = self
+                .in_flight
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if let Some(existing) = map.get(&key) {
+                (existing.clone(), false)
+            } else {
+                let cell = Arc::new(tokio::sync::OnceCell::new());
+                map.insert(key.clone(), cell.clone());
+                (cell, true)
+            }
+        };
+        if leader {
+            struct Guard<'a> {
+                map: &'a Mutex<HashMap<String, InFlightArtwork>>,
+                key: String,
+            }
+            impl Drop for Guard<'_> {
+                fn drop(&mut self) {
+                    if let Ok(mut map) = self.map.lock() {
+                        map.remove(&self.key);
+                    }
+                }
+            }
+            let _guard = Guard {
+                map: &self.in_flight,
+                key,
+            };
+            cell.get_or_init(|| build).await.clone()
+        } else {
+            // Wait for the leader to initialize the cell.
+            cell.get_or_init(|| async {
+                Err(ApiError::internal("artwork leader dropped without result"))
+            })
+            .await
+            .clone()
+        }
+    }
+
+    async fn write_cache_atomic(&self, cache_path: &Path, bytes: &[u8]) {
+        if let Some(parent) = cache_path.parent() {
+            let _ = tokio::fs::create_dir_all(parent).await;
+        }
+        let part = cache_path.with_extension(format!("part-{}", uuid::Uuid::new_v4()));
+        if tokio::fs::write(&part, bytes).await.is_ok() {
+            if tokio::fs::rename(&part, cache_path).await.is_err() {
+                let _ = tokio::fs::remove_file(&part).await;
+                return;
+            }
+            let writes = self.cache_writes.fetch_add(1, Ordering::Relaxed) + 1;
+            if writes.is_multiple_of(EVICT_EVERY_WRITES) {
+                let dir = self.cache_dir.clone();
+                tokio::spawn(async move {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        evict_disk_cache(&dir, MAX_ARTWORK_CACHE_BYTES)
+                    })
+                    .await;
+                });
+            }
+        } else {
+            let _ = tokio::fs::remove_file(&part).await;
+        }
+    }
+
     /// Resized by the shared policy in `utils::artwork_image`, then cached on
-    /// disk; an HQ original under the re-encode threshold is served as-is.
+    /// disk keyed by `(path, mtime, len)` so replaced covers never serve stale thumbnails.
     async fn local_payload(&self, path: &str, hq: bool) -> Result<ArtworkPayload, ApiError> {
-        let cache_path = self.cache_dir.join(format!(
+        let meta = tokio::fs::metadata(path)
+            .await
+            .map_err(|_| ApiError::not_found("artwork file missing"))?;
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0u128, |d| d.as_nanos());
+        let len = meta.len();
+        let cache_key = format!(
             "{}_{}.jpg",
             if hq { "hq" } else { "thumb" },
-            hash_name(path)
-        ));
+            hash_name(&format!("{path}|{mtime_nanos}|{len}"))
+        );
+        let cache_path = self.cache_dir.join(&cache_key);
         if let Ok(bytes) = tokio::fs::read(&cache_path).await {
             return Ok(self.payload(bytes, "image/jpeg"));
         }
-        let raw = tokio::fs::read(path)
-            .await
-            .map_err(|_| ApiError::not_found("artwork file missing"))?;
-        let (bytes, content_type) = if hq && raw.len() <= HQ_REENCODE_THRESHOLD {
-            let sniffed = sniff_content_type(&raw);
-            (raw, sniffed)
-        } else {
-            let max = if hq { HQ_MAX } else { THUMB_MAX };
-            let quality = if hq { HQ_QUALITY } else { THUMB_QUALITY };
-            let raw_for_shrink = raw.clone();
-            match tokio::task::spawn_blocking(move || shrink_jpeg(&raw_for_shrink, max, quality))
+        let (bytes, content_type) = self
+            .dedup_build(cache_key, async {
+                if let Ok(bytes) = tokio::fs::read(&cache_path).await {
+                    return Ok((bytes, "image/jpeg"));
+                }
+                let raw = tokio::fs::read(path)
+                    .await
+                    .map_err(|_| ApiError::not_found("artwork file missing"))?;
+                if hq && raw.len() <= HQ_REENCODE_THRESHOLD {
+                    let sniffed = sniff_content_type(&raw);
+                    return Ok((raw, sniffed));
+                }
+                let max = if hq { HQ_MAX } else { THUMB_MAX };
+                let quality = if hq { HQ_QUALITY } else { THUMB_QUALITY };
+                let raw_for_shrink = raw.clone();
+                match tokio::task::spawn_blocking(move || {
+                    shrink_jpeg(&raw_for_shrink, max, quality)
+                })
                 .await
                 .ok()
                 .flatten()
-            {
-                Some(shrunk) => {
-                    if let Some(parent) = cache_path.parent() {
-                        let _ = tokio::fs::create_dir_all(parent).await;
+                {
+                    Some(shrunk) => {
+                        self.write_cache_atomic(&cache_path, &shrunk).await;
+                        Ok((shrunk, "image/jpeg"))
                     }
-                    let _ = tokio::fs::write(&cache_path, &shrunk).await;
-                    (shrunk, "image/jpeg")
+                    None => {
+                        let sniffed = sniff_content_type(&raw);
+                        Ok((raw, sniffed))
+                    }
                 }
-                None => {
-                    let sniffed = sniff_content_type(&raw);
-                    (raw, sniffed)
-                }
-            }
-        };
+            })
+            .await?;
         Ok(self.payload(bytes, content_type))
     }
 
@@ -499,41 +731,8 @@ impl ArtworkService {
         reach: Option<&server::plugins::Reach>,
         version: u64,
     ) -> Result<ArtworkPayload, ApiError> {
-        let cache_path = self.cache_dir.join(format!(
-            "remote_{}_{cache_name}",
-            if hq { "hq2" } else { "thumb" },
-        ));
-        // Join before reading the file so a reader cannot race another request's write.
-        let fetch = {
-            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            pending.retain(|_, entry| entry.strong_count() > 0);
-            if let Some(fetch) = pending.get(&cache_path).and_then(Weak::upgrade) {
-                fetch
-            } else {
-                let fetch = Arc::new(Fetch::new());
-                pending.insert(cache_path.clone(), Arc::downgrade(&fetch));
-                fetch
-            }
-        };
-        let _ = fetch
-            .get_or_init(|| self.read_or_download(cache_path, url, hq, reach, version))
-            .await;
-        // Move the bytes out for a lone reader, cloning only for concurrent consumers.
-        match Arc::try_unwrap(fetch) {
-            Ok(cell) => cell.into_inner(),
-            Err(shared) => shared.get().cloned(),
-        }
-        .ok_or_else(|| ApiError::internal("cover fetch lost its result"))?
-    }
-
-    async fn read_or_download(
-        &self,
-        cache_path: PathBuf,
-        url: &str,
-        hq: bool,
-        reach: Option<&server::plugins::Reach>,
-        version: u64,
-    ) -> Result<ArtworkPayload, ApiError> {
+        let cache_key = format!("remote_{}_{cache_name}", if hq { "hq2" } else { "thumb" },);
+        let cache_path = self.cache_dir.join(&cache_key);
         let cached = read_cached(&cache_path).await;
         let fresh = tokio::fs::metadata(&cache_path)
             .await
@@ -545,14 +744,15 @@ impl ArtworkService {
             let content_type = sniff_content_type(bytes);
             return Ok(self.payload(bytes.clone(), content_type));
         }
-        match self.download(url, hq, reach, version).await {
-            Ok((bytes, content_type)) => {
-                if let Some(parent) = cache_path.parent() {
-                    let _ = tokio::fs::create_dir_all(parent).await;
-                }
-                let _ = tokio::fs::write(&cache_path, &bytes).await;
-                Ok(self.payload(bytes, content_type))
-            }
+        match self
+            .dedup_build(cache_key, async {
+                let (bytes, content_type) = self.download(url, hq, reach, version).await?;
+                self.write_cache_atomic(&cache_path, &bytes).await;
+                Ok((bytes, content_type))
+            })
+            .await
+        {
+            Ok((bytes, content_type)) => Ok(self.payload(bytes, content_type)),
             // A stale cover beats none while the server is away.
             Err(error) => match cached {
                 Some(bytes) => {
@@ -615,6 +815,12 @@ impl ArtworkService {
 
         // Kept out of the cache, or the error would be served as a cover for a week.
         if !is_picture(&bytes) {
+            if server::subsonic::is_token_auth_error_41_body(&bytes) {
+                return Err(ApiError::new(
+                    api::ErrorCode::SourceAuthExpired,
+                    "Subsonic server requires legacy authentication",
+                ));
+            }
             return Err(ApiError::not_found(
                 "the server answered with an error, not artwork",
             ));
@@ -706,7 +912,12 @@ pub(crate) async fn get(
     reach: Option<&server::plugins::Reach>,
 ) -> Result<reqwest::Response, ApiError> {
     let Some(reach) = reach else {
-        return http
+        let client = if server::subsonic::url_has_legacy_password(url) {
+            server::subsonic::legacy_https_client()
+        } else {
+            http
+        };
+        return client
             .get(url)
             .timeout(REMOTE_ARTWORK_TIMEOUT)
             .send()
@@ -741,6 +952,14 @@ pub(crate) async fn get(
             .ok_or_else(|| ApiError::internal("artwork redirect names no location"))?;
         if !reach.allows(next.as_str()) {
             return Err(outside());
+        }
+        if (server::subsonic::url_has_legacy_password(url.as_str())
+            || server::subsonic::url_has_legacy_password(next.as_str()))
+            && !next.scheme().eq_ignore_ascii_case("https")
+        {
+            return Err(ApiError::internal(
+                "refusing non-https redirect for legacy Subsonic auth",
+            ));
         }
         url = next;
     }
@@ -1208,6 +1427,29 @@ mod tests {
         assert_eq!(artist_cover("a", "k2", &images, None), CoverRef::None);
         assert_eq!(artist_cover("b", "k1", &images, None), CoverRef::None);
     }
+
+    #[test]
+    fn evict_disk_cache_trims_oldest_files_to_cap() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let f1 = dir.path().join("a.jpg");
+        let f2 = dir.path().join("b.jpg");
+        let f3 = dir.path().join("c.jpg");
+        std::fs::write(&f1, vec![1u8; 100]).expect("write f1");
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&f2, vec![2u8; 100]).expect("write f2");
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&f3, vec![3u8; 100]).expect("write f3");
+
+        evict_disk_cache(dir.path(), 200);
+
+        let kept: Vec<bool> = [f1.exists(), f2.exists(), f3.exists()].into();
+        let remaining = kept.iter().filter(|&&b| b).count();
+        assert!(
+            remaining <= 2,
+            "cache should trim down to <= 200 bytes: {kept:?}"
+        );
+        assert!(f3.exists(), "newest entry stays");
+    }
 }
 
 /// Whether missing covers are fetched from MusicBrainz.
@@ -1288,6 +1530,28 @@ pub mod settings {
                     "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
                     lh3,
                 ]
+            );
+        }
+
+        #[test]
+        fn artist_cover_ignores_cached_placeholder_urls() {
+            let mut photos = std::collections::HashMap::new();
+            photos.insert(
+                ("local".to_string(), "k1".to_string()),
+                reader::ArtistImageRef::Remote(
+                    "https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"
+                        .into(),
+                ),
+            );
+            let images = (std::collections::HashMap::new(), photos);
+            assert_eq!(
+                super::super::artist_cover("local", "k1", &images, None),
+                reader::CoverRef::None
+            );
+            let fallback = reader::CoverRef::Local("/covers/solo.jpg".into());
+            assert_eq!(
+                super::super::artist_cover("local", "k1", &images, Some(&fallback)),
+                fallback
             );
         }
     }

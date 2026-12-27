@@ -145,6 +145,8 @@ class Daemon(socketPath: String) {
         stub.getQueue(page(offset, limit).build()).let { it.itemsList to it.total }
     }
 
+    suspend fun queueSize(): Int = stub.getQueue(page(0, 1).build()).total
+
     suspend fun favorites(): Set<String> =
         stub.getFavorites(GetFavoritesRequest.getDefaultInstance()).refsList.toSet()
 

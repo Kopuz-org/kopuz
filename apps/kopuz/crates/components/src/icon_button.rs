@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -30,6 +31,8 @@ const RING: Pixels = px(1.);
 pub enum IconTone {
     /// `bg-indigo-500 hover:bg-indigo-400`: the one filled action, such as play.
     Accent,
+    /// Solid foreground circle with background glyph: the primary play/pause control.
+    Inverted,
     /// No fill until the pointer washes it; slate glyph that whitens, or the accent while lit.
     #[default]
     Quiet,
@@ -71,6 +74,14 @@ impl IconTone {
                     false => cx.theme().primary,
                 },
                 cx.theme().primary_foreground,
+                None,
+            ),
+            IconTone::Inverted => (
+                match hot {
+                    true => cx.theme().foreground.opacity(0.85),
+                    false => cx.theme().foreground,
+                },
+                cx.theme().background,
                 None,
             ),
             IconTone::Quiet => (wash, ink(style::slate_400(cx)), None),
@@ -341,16 +352,20 @@ impl RenderOnce for IconButton {
             None => self.click,
         };
         let name = self.label.or_else(|| self.tooltip.clone());
-        let dotted = self.lit && self.mark && self.tone != IconTone::Accent;
+        let dotted =
+            self.lit && self.mark && !matches!(self.tone, IconTone::Accent | IconTone::Inverted);
+        // Render the spinner as a child so loading buttons stay clickable to pause or cancel.
         let button = Button::new(SharedString::from(format!("{id}-button")))
             .custom(style::bare_button(arriving, cx))
-            .icon(icons::icon(self.icon))
+            .when(!self.loading, |button| button.icon(icons::icon(self.icon)))
+            .when(self.loading, |button| {
+                button.child(Spinner::new().with_size(glyph).color(arriving))
+            })
             .with_size(glyph / 0.75)
             .size(inner)
             .w(inner_width)
             .rounded(corner)
             .disabled(self.disabled)
-            .loading(self.loading)
             .when_some(name, |button, name| button.accessibility_label(name))
             .when_some(self.toggled, |button, on| button.toggled(on))
             .when_some(self.tooltip, |button, tip| match &self.action {

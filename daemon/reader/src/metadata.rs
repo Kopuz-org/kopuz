@@ -3,8 +3,8 @@ use lofty::config::ParseOptions;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
-use lofty::tag::ItemKey;
-use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties, tag::Tag};
+use lofty::tag::{ItemKey, ItemValue, Tag, TagItem};
+use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties};
 use std::path::Path;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
@@ -71,7 +71,7 @@ pub(crate) fn title_key(title: &str) -> String {
     }
 }
 
-fn fnv(bytes: &[u8]) -> String {
+pub(crate) fn fnv(bytes: &[u8]) -> String {
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     });
@@ -238,8 +238,13 @@ pub fn extract_metadata(
 
     let sample_rate = properties.sample_rate().unwrap_or(0);
     let duration_secs = properties.duration().as_secs().max(1);
-    let bitrate_kbps =
-        (file_size.saturating_mul(8) / duration_secs / 1000).min(u16::MAX as u64) as u16;
+    let bitrate_kbps = properties
+        .audio_bitrate()
+        .filter(|&kbps| kbps > 0)
+        .map(|kbps| kbps.min(u32::from(u16::MAX)) as u16)
+        .unwrap_or_else(|| {
+            (file_size.saturating_mul(8) / duration_secs / 1000).min(u16::MAX as u64) as u16
+        });
 
     Track {
         id: TrackId::Local(track_path.to_path_buf()),
@@ -304,6 +309,7 @@ pub fn from_tagged_file(
     let track = extract_metadata(tag, properties, track_path, file_size);
     let album_artist = tag
         .and_then(|t| t.get_string(ItemKey::AlbumArtist))
+        .filter(|value| !value.trim().is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| track.artist.clone());
     let genre = tag
@@ -325,8 +331,13 @@ pub fn from_tagged_file(
     ScannedTrack { track, album }
 }
 
-pub fn read(track_path: &Path, _cover_cache: &Path, library: &mut Library) -> Option<Track> {
-    let scanned = read_metadata(track_path)?;
+pub fn read(track_path: &Path, cover_cache: &Path, library: &mut Library) -> Option<Track> {
+    let mut scanned = read_metadata(track_path)?;
+    if is_untitled_album(&scanned.track.album_id)
+        && let Ok(Some(cover)) = crate::cover_indexer::resolve_track_cover(track_path, cover_cache)
+    {
+        scanned.track.cover = Some(cover.to_string_lossy().into_owned());
+    }
     library.add_album(scanned.album);
     library.add_track(scanned.track.clone());
     Some(scanned.track)
@@ -360,26 +371,58 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         tag.set_title(title.to_string());
     }
 
-    let artist = edits.artist.trim();
+    if !edits.preserve_artist {
+        let artist = edits.artist.trim();
+        let explicit_artists: Vec<String> = edits
+            .artists
+            .iter()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .collect();
 
-    let existing_track_artists: Vec<String> = tag
-        .get_strings(ItemKey::TrackArtists)
-        .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
-        .filter(|s| !s.is_empty())
-        .collect();
-    let existing_artist_repr = if existing_track_artists.is_empty() {
-        tag.artist().map(|a| a.to_string()).unwrap_or_default()
-    } else {
-        existing_track_artists.join(", ")
-    };
-    if artist != existing_artist_repr {
-        if artist.is_empty() {
-            tag.remove_artist();
+        if explicit_artists.len() > 1 {
+            tag.remove_key(ItemKey::TrackArtists);
+            let mut wrote_track_artists = false;
+            for name in &explicit_artists {
+                if tag.push(TagItem::new(
+                    ItemKey::TrackArtists,
+                    ItemValue::Text(name.clone()),
+                )) {
+                    wrote_track_artists = true;
+                }
+            }
+            if wrote_track_artists {
+                let display = if artist.is_empty() {
+                    explicit_artists.join(", ")
+                } else {
+                    artist.to_string()
+                };
+                tag.set_artist(display);
+            } else {
+                tag.set_artist(explicit_artists.join("; "));
+            }
+        } else if explicit_artists.len() == 1 {
+            let display = if artist.is_empty() {
+                explicit_artists[0].as_str()
+            } else {
+                artist
+            };
+            tag.set_artist(display.to_string());
+            tag.remove_key(ItemKey::TrackArtists);
         } else {
-            tag.set_artist(artist.to_string());
+            let existing_display = tag
+                .artist()
+                .map(|a| a.trim().to_string())
+                .unwrap_or_default();
+            if artist.is_empty() {
+                tag.remove_artist();
+                tag.remove_key(ItemKey::TrackArtists);
+            } else if artist != existing_display {
+                tag.set_artist(artist.to_string());
+                tag.remove_key(ItemKey::TrackArtists);
+            }
         }
-
-        tag.remove_key(ItemKey::TrackArtists);
     }
 
     let album = edits.album.trim();
@@ -556,7 +599,8 @@ pub fn read_with_symphonia(
     })
     .unwrap_or_else(|| "Unknown Title".to_string());
 
-    let bitrate_kbps = (file_size * 8)
+    let bitrate_kbps = file_size
+        .saturating_mul(8)
         .checked_div(duration)
         .map(|bps| (bps / 1000).min(u16::MAX as u64) as u16)
         .unwrap_or(0);
@@ -863,5 +907,113 @@ mod tests {
             Some(3)
         );
         assert_eq!(disc("/music/Live Set/01.flac", None), None);
+    }
+
+    #[test]
+    fn write_tags_preserves_multiple_artists_on_round_trip() {
+        let dir = std::env::temp_dir().join(format!("kopuz-multi-artist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("collab.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+
+        let edits = TrackEdits {
+            title: "Bonito Jingle".to_string(),
+            artist: "Kero Kero Bonito, Douglas Lobban, Sarah Perry".to_string(),
+            artists: vec![
+                "Kero Kero Bonito".to_string(),
+                "Douglas Lobban".to_string(),
+                "Sarah Perry".to_string(),
+            ],
+            album: "Intro Bonito".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+            ..Default::default()
+        };
+        write_tags(&path, &edits).expect("write tags");
+
+        let scanned = read_metadata(&path).expect("read metadata");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(scanned.track.title, "Bonito Jingle");
+        assert_eq!(
+            scanned.track.artists,
+            vec![
+                "Kero Kero Bonito".to_string(),
+                "Douglas Lobban".to_string(),
+                "Sarah Perry".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn write_tags_preserves_track_artists_on_title_only_edit_with_primary_display_artist() {
+        let dir = std::env::temp_dir().join(format!(
+            "kopuz-primary-display-artist-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("duet.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+
+        let initial = TrackEdits {
+            title: "Original Title".to_string(),
+            artist: "Ada".to_string(),
+            artists: vec!["Ada".to_string(), "Boris".to_string()],
+            album: "Duet Album".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+            ..Default::default()
+        };
+        write_tags(&path, &initial).expect("write initial tags");
+
+        let first = read_metadata(&path).expect("read initial metadata");
+        assert_eq!(first.track.artist, "Ada");
+        assert_eq!(
+            first.track.artists,
+            vec!["Ada".to_string(), "Boris".to_string()]
+        );
+
+        let title_only = TrackEdits {
+            title: "Renamed Title".to_string(),
+            artist: "Ada".to_string(),
+            artists: Vec::new(),
+            album: "Duet Album".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+            ..Default::default()
+        };
+        write_tags(&path, &title_only).expect("write title-only edit");
+
+        let after_title_edit = read_metadata(&path).expect("read metadata after title edit");
+        assert_eq!(after_title_edit.track.title, "Renamed Title");
+        assert_eq!(after_title_edit.track.artist, "Ada");
+        assert_eq!(
+            after_title_edit.track.artists,
+            vec!["Ada".to_string(), "Boris".to_string()]
+        );
+
+        let artist_change = TrackEdits {
+            title: "Renamed Title".to_string(),
+            artist: "Charlie".to_string(),
+            artists: Vec::new(),
+            album: "Duet Album".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+            ..Default::default()
+        };
+        write_tags(&path, &artist_change).expect("write artist change");
+
+        let after_artist_change = read_metadata(&path).expect("read metadata after artist change");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(after_artist_change.track.artist, "Charlie");
+        assert_eq!(
+            after_artist_change.track.artists,
+            vec!["Charlie".to_string()]
+        );
     }
 }

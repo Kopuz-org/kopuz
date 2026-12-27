@@ -4,45 +4,21 @@
 use serde_json::{Value, json};
 
 use super::actions::{ItemRef, bare_playlist_id, privacy_name};
-use super::clients::{ORIGIN_YOUTUBE_MUSIC, WEB_REMIX};
+use super::clients::WEB_REMIX;
 use super::discover::{Privacy, Rating};
-use super::innertube::{SIGNED_OUT, sapisid_hash, signed};
+use super::innertube;
 
-async fn post(endpoint: &str, mut body: Value, cookies: &str) -> Result<Value, String> {
-    let client = WEB_REMIX;
-    let auth =
-        sapisid_hash(cookies, ORIGIN_YOUTUBE_MUSIC).ok_or_else(|| "SAPISID missing".to_string())?;
-    let req = super::innertube::http_client()
-        .clone()
-        .post(format!(
-            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/{endpoint}?prettyPrint=false"
-        ))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)
-        .header("Referer", format!("{ORIGIN_YOUTUBE_MUSIC}/"));
-    let resp = signed(req, &mut body, cookies, auth)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("{endpoint} HTTP: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(refused(endpoint, resp.status()));
-    }
-    resp.json::<Value>()
-        .await
-        .map_err(|e| format!("{endpoint} JSON parse: {e}"))
+async fn post(endpoint: &str, body: Value, cookies: &str) -> Result<Value, String> {
+    innertube::post(WEB_REMIX, endpoint, body, Some(cookies)).await
 }
 
 /// A write is refused with a bare 401 where a read on the same dead session
 /// gets a 200 marked `logged_in=0`, so both have to name the session as signed
 /// out for the caller to recover it and retry.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn refused(endpoint: &str, status: reqwest::StatusCode) -> String {
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        SIGNED_OUT.to_string()
+        innertube::SIGNED_OUT.to_string()
     } else {
         format!("{endpoint} HTTP {status}")
     }

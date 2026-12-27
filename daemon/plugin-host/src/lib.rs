@@ -15,15 +15,16 @@ mod plugin;
 mod registry;
 mod session;
 pub mod transition;
+mod v01;
 
 pub use bridge::{Answer, Bridge, MAX_EXCERPT_SECONDS, MAX_PAGE};
 pub use host::{Decryption, Opener};
 pub use integration::{Integration, Setpoint};
 pub use plugin::{Code, Origin, Plugin};
 pub use registry::{
-    AUDIO_GRANT, Bundled, COMPONENT_FILE, FOLDERS_GRANT, LIBRARY_GRANT, MANIFEST_FILE,
-    PLAYBACK_GRANT, Pending, Registry, STORAGE_GRANT, grants, host_set, listing_grants,
-    plugin_dirs,
+    AUDIO_GRANT, Bundled, COMPONENT_FILE, CapabilityGrants, FOLDERS_GRANT, LIBRARY_GRANT,
+    MANIFEST_FILE, PLAYBACK_GRANT, Pending, Registry, STORAGE_GRANT, grants, host_set,
+    listing_grants, plugin_dirs,
 };
 pub use session::Session;
 

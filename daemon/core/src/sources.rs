@@ -86,6 +86,8 @@ pub(crate) trait Upstream: Send + Sync {
     /// the profile it signed in with.
     async fn recover_ytmusic(&self, server: &config::MusicServer, id: &str) -> Option<String>;
 
+    async fn recover_soundcloud(&self, server: &config::MusicServer, id: &str) -> Option<String>;
+
     /// Ask the connectivity check addresses whether the internet is there.
     async fn internet(&self, urls: &[String]) -> Verdict;
 }
@@ -129,6 +131,55 @@ impl Upstream for Network {
             .await
         }
     }
+
+    async fn recover_soundcloud(&self, server: &config::MusicServer, id: &str) -> Option<String> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (server, id);
+            None
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(expected) = verified_soundcloud_user_id(server.user_id.as_deref()) else {
+                tracing::warn!(
+                    source = %id,
+                    "cannot verify SoundCloud account identity without a stored user id; skipping automatic recovery"
+                );
+                return None;
+            };
+            let browser = server::cookies::resolve_browser(server.yt_browser).await;
+            let token = match server::soundcloud::signin::extract_from_profile(browser, id).await {
+                Ok(Some(token)) => token,
+                Ok(None) => return None,
+                Err(error) => {
+                    tracing::debug!(%error, source = %id, "reading the SoundCloud browser profile failed");
+                    return None;
+                }
+            };
+            let user_id = server::soundcloud::derive_user_id(&token).await?;
+            if !soundcloud_account_matches(Some(expected), &user_id) {
+                tracing::warn!(
+                    source = %id,
+                    "the recovered SoundCloud session belongs to another account; not taking it"
+                );
+                return None;
+            }
+            Some(token)
+        }
+    }
+}
+
+fn verified_soundcloud_user_id(stored: Option<&str>) -> Option<&str> {
+    stored.map(str::trim).filter(|uid| {
+        !uid.is_empty()
+            && !uid.eq_ignore_ascii_case("me")
+            && uid.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn soundcloud_account_matches(stored: Option<&str>, recovered_user_id: &str) -> bool {
+    verified_soundcloud_user_id(stored).is_some_and(|expected| expected == recovered_user_id.trim())
 }
 
 pub(crate) type SessionRepair = std::sync::OnceLock<std::sync::Weak<SourceService>>;
@@ -165,33 +216,34 @@ pub async fn load(db: &db::Db) -> Result<Sources, db::DbError> {
     Ok(sources)
 }
 
-/// Write what moved between `before` and `after`; a removed server goes last, once nothing else names it.
+/// Write what moved between `before` and `after` in one atomic transaction; a removed server goes last.
 async fn persist(db: &db::Db, before: &Sources, after: &Sources) -> Result<(), db::DbError> {
+    let mut changes = db::SourceChanges::default();
     for saved in &after.servers {
         if before.find_saved_server(&saved.id) != Some(saved) {
-            db.save_server(saved).await?;
+            changes.save_servers.push(saved.clone());
         }
     }
     if let Some(server) = &after.server
         && before.server.as_ref() != Some(server)
     {
-        db.save_active_server(server).await?;
+        changes.save_active_server = Some(server.clone());
     }
     for (id, folders) in &after.folders {
         if before.folders.get(id) != Some(folders) {
-            db.set_server_folders(id, folders).await?;
+            changes.server_folders.push((id.clone(), folders.clone()));
         }
     }
     for id in before.folders.keys() {
         if !after.folders.contains_key(id) {
-            db.set_server_folders(id, &[]).await?;
+            changes.server_folders.push((id.clone(), Vec::new()));
         }
     }
     if before.active != after.active {
-        db.set_active_source(&after.active).await?;
+        changes.active_source = Some(after.active.clone());
     }
     if before.device_id != after.device_id {
-        db.set_device_id(&after.device_id).await?;
+        changes.device_id = Some(after.device_id.clone());
     }
     let active_id = after
         .server
@@ -199,10 +251,10 @@ async fn persist(db: &db::Db, before: &Sources, after: &Sources) -> Result<(), d
         .and_then(|server| server.id.as_deref());
     for saved in &before.servers {
         if after.find_saved_server(&saved.id).is_none() && active_id != Some(saved.id.as_str()) {
-            db.delete_server(&saved.id).await?;
+            changes.delete_servers.push(saved.id.clone());
         }
     }
-    Ok(())
+    db.persist_source_changes(&changes).await
 }
 
 /// The in-process capability struct, as the wire describes it.
@@ -302,6 +354,7 @@ pub(crate) fn source_error(error: server::source::SourceError) -> ApiError {
     use server::source::SourceError;
     match error {
         SourceError::Unsupported(what) => ApiError::unsupported(what),
+        SourceError::NotFound(message) => ApiError::not_found(message),
         SourceError::InvalidInput(message) => ApiError::invalid_input(message),
         SourceError::Backend(message) => ApiError::internal(message),
         SourceError::Auth | SourceError::Connectivity => {
@@ -319,6 +372,7 @@ pub(crate) fn source_error_code(error: &server::source::SourceError) -> ErrorCod
     use server::source::{Refusal, SourceError};
     match error {
         SourceError::Unsupported(_) => ErrorCode::Unsupported,
+        SourceError::NotFound(_) => ErrorCode::NotFound,
         SourceError::InvalidInput(_) => ErrorCode::InvalidInput,
         SourceError::Backend(_) => ErrorCode::Internal,
         SourceError::Auth | SourceError::Refused(Refusal::SessionExpired, _) => {
@@ -425,6 +479,7 @@ impl SourceService {
         sources: Arc<Sources>,
         upstream: Arc<dyn Upstream>,
     ) -> Arc<Self> {
+        session.offline().set_active_source(sources.active.as_str());
         Arc::new_cyclic(|me| Self {
             db,
             session,
@@ -479,6 +534,9 @@ impl SourceService {
             held.temporary = None;
         }
         let next = held.running();
+        self.session
+            .offline()
+            .set_active_source(next.active.as_str());
         self.session
             .set_active_source(Some(self.build_active(&next)));
         let adopted = self.session.adopt_sources(next.clone());
@@ -734,6 +792,7 @@ impl SourceService {
             Table::Servers,
             Table::Tracks,
             Table::Albums,
+            Table::Artists,
             Table::Playlists,
             Table::Folders,
             Table::Favorites,
@@ -1068,14 +1127,21 @@ impl SourceService {
         {
             self.save_soloist_key(&id, "").await?;
         }
-        // Changing where the active server points invalidates whatever is
-        // loaded from it, so playback stops rather than carrying on against
-        // the old backend.
+        // Changing where a server points invalidates its credentials so old tokens/cookies
+        // are never sent to a different host or service.
+        let endpoint_changed = current
+            .find_saved_server(&id)
+            .is_some_and(|old| old.service != saved.service || old.url != saved.url);
         let backend_changed = current.active.server_id() == Some(id.as_str())
             && current
                 .server
                 .as_ref()
                 .is_some_and(|server| server.service != saved.service || server.url != saved.url);
+        let _credentials = if endpoint_changed {
+            Some(self.credentials.lock().await)
+        } else {
+            None
+        };
         self.mutate(move |sources| {
             match sources
                 .servers
@@ -1101,8 +1167,15 @@ impl SourceService {
             if sources.active.server_id() == Some(saved.id.as_str())
                 && let Some(server) = sources.server.as_mut()
             {
-                if server.service != saved.service {
+                let service_changed = server.service != saved.service;
+                let url_changed = server.url != saved.url;
+                if service_changed {
                     server.account = None;
+                    server.yt_profile = None;
+                }
+                if service_changed || url_changed {
+                    server.access_token = None;
+                    server.user_id = None;
                 }
                 server.name.clone_from(&saved.name);
                 server.url.clone_from(&saved.url);
@@ -1115,9 +1188,17 @@ impl SourceService {
                 server
                     .apple_music_language
                     .clone_from(&saved.apple_music_language);
+                server.plugin_service.clone_from(&saved.plugin_service);
             }
         })
         .await?;
+        if endpoint_changed {
+            self.db
+                .set_server_credentials(&id, None, None)
+                .await
+                .map_err(db_error)?;
+        }
+        drop(_credentials);
         if service == config::MusicService::Spotify
             && let Some(key) = api::schema::value_of(&draft.secrets, crate::services::SOLOIST_KEY)
             && !key.trim().is_empty()
@@ -1264,6 +1345,19 @@ impl SourceService {
         })
         .await?;
         drop(_soloist_lock);
+        if let Ok(mut status) = self.status.lock() {
+            status.remove(id);
+        }
+        self.session.offline().cache().forget_source(id).await;
+        let download_paths = self.session.offline().forget_source(&self.db, id).await;
+        if !download_paths.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for path in download_paths {
+                    let _ = std::fs::remove_file(path);
+                }
+            })
+            .await;
+        }
         if was_active {
             self.finish_source_change();
         } else {
@@ -1392,16 +1486,13 @@ impl SourceService {
         if user_changed {
             server.account = None;
         }
-        let active = self
-            .snapshot()
-            .await
-            .active
-            .server_id()
-            .is_some_and(|id| id == provision.server_id);
         let token = server.access_token.clone();
         let user = server.user_id.clone();
         let mut saved = config::SavedServer::from_music_server(&server);
         let mut live = server.clone();
+        let server_id = provision.server_id.clone();
+        let was_active = Arc::new(AtomicBool::new(false));
+        let was_active_in_mutate = was_active.clone();
         self.mutate(move |sources| {
             match sources
                 .servers
@@ -1418,11 +1509,13 @@ impl SourceService {
                 }
                 None => sources.servers.push(saved),
             }
-            if active {
+            if sources.active.server_id() == Some(server_id.as_str()) {
                 sources.server = Some(live);
+                was_active_in_mutate.store(true, Ordering::Relaxed);
             }
         })
         .await?;
+        let active = was_active.load(Ordering::Relaxed);
         self.db
             .set_server_credentials(&provision.server_id, token.as_deref(), user.as_deref())
             .await
@@ -1480,22 +1573,22 @@ impl SourceService {
         let had_credentials = server.access_token.is_some() || server.user_id.is_some();
         server.access_token = None;
         server.user_id = None;
-        let active = self
-            .snapshot()
-            .await
-            .active
-            .server_id()
-            .is_some_and(|server_id| server_id == id);
         self.db
             .set_server_credentials(id, None, None)
             .await
             .map_err(db_error)?;
-        if active {
-            self.mutate(move |sources| sources.server = Some(server))
-                .await?;
-            if had_credentials {
-                self.session.reset_playback().await?;
+        let target_id = id.to_string();
+        let was_active = Arc::new(AtomicBool::new(false));
+        let was_active_in_mutate = was_active.clone();
+        self.mutate(move |sources| {
+            if sources.active.server_id() == Some(target_id.as_str()) {
+                sources.server = Some(server);
+                was_active_in_mutate.store(true, Ordering::Relaxed);
             }
+        })
+        .await?;
+        if was_active.load(Ordering::Relaxed) && had_credentials {
+            self.session.reset_playback().await?;
         }
         self.session.invalidate(Table::Servers);
         Ok(())
@@ -2268,24 +2361,25 @@ impl SourceService {
 
     async fn recover_session(&self, id: &str) -> bool {
         let server = match self.db.load_server(id).await {
-            Ok(Some(server))
-                if server.service == config::MusicService::YtMusic
-                    && server.access_token.is_some() =>
-            {
-                server
-            }
+            Ok(Some(server)) if server.access_token.is_some() => server,
             Ok(_) => return false,
             Err(error) => {
                 tracing::warn!(%error, source = %id, "loading a source to recover its session failed");
                 return false;
             }
         };
+        match server.service {
+            config::MusicService::YtMusic => self.recover_ytmusic_session(id, server).await,
+            config::MusicService::SoundCloud => self.recover_soundcloud_session(id, server).await,
+            _ => false,
+        }
+    }
+
+    async fn recover_ytmusic_session(&self, id: &str, server: config::MusicServer) -> bool {
         let Some(cookies) = self.upstream.recover_ytmusic(&server, id).await else {
             tracing::warn!(source = %id, "the YouTube Music session expired and could not be recovered");
             return false;
         };
-        // A browser profile signed in to another account would hand over that
-        // account, and the retried write would land on it.
         let account = ytmusic_account(&server);
         if !server::ytmusic::same_account(&account, &cookies) {
             tracing::warn!(source = %id, "the recovered YouTube Music session belongs to another account; not taking it");
@@ -2295,9 +2389,6 @@ impl SourceService {
         let Some(from) = server.access_token.as_deref() else {
             return false;
         };
-        // The stored session still stands, so the retry is all there is to do.
-        // Storing it again would invalidate the servers table, and a read that
-        // table re-runs would then recover on every answer.
         if from == cookies && user == server.user_id {
             return true;
         }
@@ -2306,12 +2397,43 @@ impl SourceService {
                 tracing::info!(source = %id, "recovered the YouTube Music session");
                 true
             }
-            // Whatever replaced the session meanwhile is the source's now, so
-            // it is not marked expired; whether a replay may use it is for
-            // `replays_on` to say.
             Err(error) if error.code == ErrorCode::Conflict => true,
             Err(error) => {
                 tracing::warn!(%error, source = %id, "storing the recovered YouTube Music session failed");
+                false
+            }
+        }
+    }
+
+    async fn recover_soundcloud_session(&self, id: &str, server: config::MusicServer) -> bool {
+        if verified_soundcloud_user_id(server.user_id.as_deref()).is_none() {
+            tracing::warn!(
+                source = %id,
+                "cannot verify SoundCloud account identity without a stored user id; skipping automatic recovery"
+            );
+            return false;
+        }
+        let Some(token) = self.upstream.recover_soundcloud(&server, id).await else {
+            tracing::warn!(source = %id, "the SoundCloud session expired and could not be recovered");
+            return false;
+        };
+        let Some(from) = server.access_token.as_deref() else {
+            return false;
+        };
+        if from == token {
+            return false;
+        }
+        match self
+            .refresh_credentials(id, from, token, server.user_id.clone())
+            .await
+        {
+            Ok(_) => {
+                tracing::info!(source = %id, "recovered the SoundCloud session");
+                true
+            }
+            Err(error) if error.code == ErrorCode::Conflict => true,
+            Err(error) => {
+                tracing::warn!(%error, source = %id, "storing the recovered SoundCloud session failed");
                 false
             }
         }
@@ -2390,7 +2512,13 @@ impl SourceService {
     }
 
     async fn refresh_ytmusic_client_version(&self) {
-        if self.snapshot().await.active_service() != Some(config::MusicService::YtMusic) {
+        let sources = self.snapshot().await;
+        let has_yt = sources.active_service() == Some(config::MusicService::YtMusic)
+            || sources
+                .servers
+                .iter()
+                .any(|saved| saved.service == config::MusicService::YtMusic);
+        if !has_yt {
             return;
         }
         if let Err(error) = server::ytmusic::clients::refresh_live_version().await {
@@ -2399,47 +2527,89 @@ impl SourceService {
     }
 
     async fn rotate_ytmusic(&self) {
-        let Some((cookies, id)) = ytmusic_rotation(&*self.snapshot().await) else {
-            return;
-        };
-        match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
-            Ok(Some(rotated)) => {
-                let user = server::ytmusic::derive_user_id(&rotated);
-                if let Err(error) = self.refresh_credentials(&id, &cookies, rotated, user).await {
-                    tracing::warn!(%error, "storing rotated YouTube Music cookies failed");
+        let targets = self.ytmusic_rotation_targets().await;
+        for (cookies, id) in targets {
+            match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
+                Ok(Some(rotated)) => {
+                    let user = server::ytmusic::derive_user_id(&rotated);
+                    if let Err(error) = self.refresh_credentials(&id, &cookies, rotated, user).await
+                    {
+                        tracing::warn!(%error, server = %id, "storing rotated YouTube Music cookies failed");
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::debug!(%error, server = %id, "YouTube Music keepalive failed")
                 }
             }
-            Ok(None) => {}
-            Err(error) => tracing::debug!(%error, "YouTube Music keepalive failed"),
         }
+    }
+
+    async fn ytmusic_rotation_targets(&self) -> Vec<(String, String)> {
+        let sources = self.snapshot().await;
+        let mut seen = std::collections::HashSet::new();
+        let mut targets = Vec::new();
+        if let Some((cookies, id)) = ytmusic_rotation(&sources) {
+            seen.insert(id.clone());
+            targets.push((cookies, id));
+        }
+        for saved in &sources.servers {
+            if saved.service != config::MusicService::YtMusic
+                || saved.yt_anonymous
+                || !seen.insert(saved.id.clone())
+            {
+                continue;
+            }
+            if let Ok(Some(server)) = self.db.load_server(&saved.id).await
+                && let Some(cookies) = server.ytmusic_cookies()
+            {
+                targets.push((cookies.to_string(), saved.id.clone()));
+            }
+        }
+        targets
     }
 
     async fn refresh_spotify(&self) {
         let sources = self.snapshot().await;
-        let Some(server) = sources
+        let mut seen = std::collections::HashSet::new();
+        let mut targets: Vec<(String, String, String)> = Vec::new();
+        if let Some(server) = sources
             .server
             .as_ref()
             .filter(|server| server.service == config::MusicService::Spotify)
-        else {
-            return;
-        };
-        let (Some(packed), Some(id)) = (
-            server.access_token.clone(),
-            sources.active.server_id().map(str::to_string),
-        ) else {
-            return;
-        };
-        match server::spotify::auth::refresh_packed(&packed, server.url.clone()).await {
-            Ok(refreshed) if refreshed != packed => {
-                if let Err(error) = self
-                    .refresh_credentials(&id, &packed, refreshed, None)
-                    .await
-                {
-                    tracing::warn!(%error, "storing the refreshed Spotify token failed");
+            && let (Some(packed), Some(id)) = (
+                server.access_token.clone(),
+                sources.active.server_id().map(str::to_string),
+            )
+        {
+            seen.insert(id.clone());
+            targets.push((id, packed, server.url.clone()));
+        }
+        for saved in &sources.servers {
+            if saved.service != config::MusicService::Spotify || !seen.insert(saved.id.clone()) {
+                continue;
+            }
+            if let Ok(Some(server)) = self.db.load_server(&saved.id).await
+                && let Some(packed) = server.access_token
+            {
+                targets.push((saved.id.clone(), packed, server.url));
+            }
+        }
+        for (id, packed, url) in targets {
+            match server::spotify::auth::refresh_packed(&packed, url).await {
+                Ok(refreshed) if refreshed != packed => {
+                    if let Err(error) = self
+                        .refresh_credentials(&id, &packed, refreshed, None)
+                        .await
+                    {
+                        tracing::warn!(%error, server = %id, "storing the refreshed Spotify token failed");
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::debug!(%error, server = %id, "Spotify token refresh failed")
                 }
             }
-            Ok(_) => {}
-            Err(error) => tracing::debug!(%error, "Spotify token refresh failed"),
         }
     }
 }
@@ -2464,6 +2634,10 @@ fn replays_on(served: &Sources, now: &Sources) -> bool {
             server::ytmusic::same_account(&ytmusic_account(before), token)
         }
         (config::MusicService::YtMusic, None) => false,
+        (config::MusicService::SoundCloud, Some(token)) => {
+            !token.is_empty() && before.user_id == after.user_id
+        }
+        (config::MusicService::SoundCloud, None) => false,
         _ => before.access_token == after.access_token,
     }
 }
@@ -2669,6 +2843,12 @@ mod tests {
                 let sources = sources.upgrade().expect("sources");
                 what.happen(&sources, id).await;
             }
+            self.recoveries.fetch_add(1, Ordering::SeqCst);
+            self.recovered.clone()
+        }
+
+        async fn recover_soundcloud(&self, _: &config::MusicServer, _: &str) -> Option<String> {
+            tokio::task::yield_now().await;
             self.recoveries.fetch_add(1, Ordering::SeqCst);
             self.recovered.clone()
         }
@@ -3500,6 +3680,154 @@ mod tests {
             ytmusic_rotation(&youtube_music(false)),
             Some(("SAPISID=leftover".into(), "yt".into()))
         );
+    }
+
+    #[tokio::test]
+    async fn recovering_soundcloud_session_replays_request_with_fresh_token() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("sc-sources.db"))
+            .await
+            .expect("db");
+        let mut server = config::MusicServer::new_with_service(
+            "SoundCloud".into(),
+            "https://soundcloud.com".into(),
+            config::MusicService::SoundCloud,
+        );
+        server.id = Some("sc".into());
+        server.access_token = Some("old-oauth-token".into());
+        server.user_id = Some("42".into());
+        let mut seeded = server::sources::Sources {
+            active: config::Source::Server("sc".into()),
+            server: Some(server.clone()),
+            ..Default::default()
+        };
+        seeded
+            .servers
+            .push(config::SavedServer::from_music_server(&server));
+        persist(&db, &Sources::default(), &seeded)
+            .await
+            .expect("seed soundcloud");
+        let config = Arc::new(ConfigService::new(
+            db.clone(),
+            dir.path().join("settings.toml"),
+            config::Settings::default(),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player starts");
+        let session = SessionHandle::spawn_with_factory(
+            Arc::new(NoLibrary),
+            player,
+            crate::PlaybackServices::default(),
+            Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
+        );
+        config.attach_session(session.clone());
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("fresh-oauth-token")));
+        let sources = SourceService::with_upstream(
+            db.clone(),
+            session,
+            config,
+            Arc::new(seeded),
+            upstream.clone(),
+        );
+        let fixture = Fixture {
+            _dir: dir,
+            db,
+            sources,
+        };
+
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        let token = request(&fixture, &attempts).await.expect("recovered");
+        assert_eq!(token.as_deref(), Some("fresh-oauth-token"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(upstream.recoveries(), 1);
+        let stored = fixture
+            .db
+            .load_server("sc")
+            .await
+            .expect("load")
+            .expect("server");
+        assert_eq!(stored.access_token.as_deref(), Some("fresh-oauth-token"));
+        assert_eq!(stored.user_id.as_deref(), Some("42"));
+    }
+
+    #[tokio::test]
+    async fn soundcloud_recovery_rejects_missing_empty_or_placeholder_user_id() {
+        assert!(!soundcloud_account_matches(None, "42"));
+        assert!(!soundcloud_account_matches(Some(""), "42"));
+        assert!(!soundcloud_account_matches(Some("me"), "42"));
+        assert!(!soundcloud_account_matches(Some("ME"), "42"));
+        assert!(!soundcloud_account_matches(Some("99"), "42"));
+        assert!(soundcloud_account_matches(Some("42"), "42"));
+
+        for stored_uid in [None, Some(""), Some("me")] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let db = db::init(&dir.path().join("sc-unverified.db"))
+                .await
+                .expect("db");
+            let mut server = config::MusicServer::new_with_service(
+                "SoundCloud".into(),
+                "https://soundcloud.com".into(),
+                config::MusicService::SoundCloud,
+            );
+            server.id = Some("sc".into());
+            server.access_token = Some("old-oauth-token".into());
+            server.user_id = stored_uid.map(str::to_string);
+            let mut seeded = server::sources::Sources {
+                active: config::Source::Server("sc".into()),
+                server: Some(server.clone()),
+                ..Default::default()
+            };
+            seeded
+                .servers
+                .push(config::SavedServer::from_music_server(&server));
+            persist(&db, &Sources::default(), &seeded)
+                .await
+                .expect("seed soundcloud");
+            let config = Arc::new(ConfigService::new(
+                db.clone(),
+                dir.path().join("settings.toml"),
+                config::Settings::default(),
+            ));
+            let player =
+                player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                    .expect("headless player starts");
+            let session = SessionHandle::spawn_with_factory(
+                Arc::new(NoLibrary),
+                player,
+                crate::PlaybackServices::default(),
+                Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
+            );
+            config.attach_session(session.clone());
+            let upstream = Arc::new(FakeUpstream::recovering_to(Some("other-account-token")));
+            let sources = SourceService::with_upstream(
+                db.clone(),
+                session,
+                config,
+                Arc::new(seeded),
+                upstream.clone(),
+            );
+            let fixture = Fixture {
+                _dir: dir,
+                db,
+                sources,
+            };
+
+            let attempts = std::sync::atomic::AtomicUsize::new(0);
+            let err = request(&fixture, &attempts)
+                .await
+                .expect_err("unverified SoundCloud account must not auto-recover");
+            assert_eq!(err.code, ErrorCode::SourceAuthExpired);
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            assert_eq!(upstream.recoveries(), 0);
+            let stored = fixture
+                .db
+                .load_server("sc")
+                .await
+                .expect("load")
+                .expect("server");
+            assert_eq!(stored.access_token.as_deref(), Some("old-oauth-token"));
+        }
     }
 
     struct NoTracks;

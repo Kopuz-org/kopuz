@@ -4,9 +4,10 @@ use std::rc::Rc;
 
 use components::format::{duration, t};
 use components::{
-    Axis, EmptyState, Heading, Link, PlayingFromLink, QueueRow, ReorderDropZones, Roving,
-    SectionHeading, Step, Tone, TrackDrag, dialogs, focus, icons, style,
+    Axis, EmptyState, Heading, IconButton, Link, PlayingFromLink, QueueRow, ReorderDropZones,
+    Roving, SectionHeading, Step, Tone, TrackDrag, dialogs, focus, icons, style,
 };
+use config::{PlaybackEdit, SettingsEdit};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -441,6 +442,13 @@ impl QueueView {
         let upcoming = queue.upcoming().len();
         let empty = queue.is_empty();
         let can_mix = SourcesModel::global(cx).read(cx).capabilities().mix_radio;
+        let (autoplay, autoplay_locked) = {
+            let config = ConfigModel::global(cx).read(cx);
+            (
+                config.config().playback.autoplay_radio,
+                config.is_locked("autoplay_radio"),
+            )
+        };
         let place = match summary.position {
             0 => summary.count.to_string(),
             at => format!("{at}/{}", summary.count),
@@ -515,16 +523,36 @@ impl QueueView {
                             .disabled(upcoming == 0)
                             .on_click(cx.listener(|this, _, _, cx| this.clear_upcoming(cx))),
                     )
-                    .when(can_mix, |bar| {
-                        bar.child(
-                            div().ml_auto().child(
-                                tool("queue-mix", icons::RADIO, cx)
-                                    .tooltip(t("mix_from_queue"))
-                                    .disabled(empty)
-                                    .on_click(|_, _, cx| store::actions::start_queue_mix(cx)),
-                            ),
-                        )
-                    }),
+                    .child(
+                        h_flex()
+                            .ml_auto()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                IconButton::new("queue-autoplay", icons::INFINITY)
+                                    .size(style::chrome().tool_button)
+                                    .glyph(TOOL_GLYPH)
+                                    .toggled(autoplay)
+                                    .disabled(autoplay_locked)
+                                    .tooltip(t("autoplay_radio"))
+                                    .on_click(move |_, _, cx| {
+                                        ConfigModel::edit(
+                                            cx,
+                                            SettingsEdit::Playback(PlaybackEdit::AutoplayRadio(
+                                                !autoplay,
+                                            )),
+                                        );
+                                    }),
+                            )
+                            .when(can_mix, |bar| {
+                                bar.child(
+                                    tool("queue-mix", icons::RADIO, cx)
+                                        .tooltip(t("mix_from_queue"))
+                                        .disabled(empty)
+                                        .on_click(|_, _, cx| store::actions::start_queue_mix(cx)),
+                                )
+                            }),
+                    ),
             )
     }
 }

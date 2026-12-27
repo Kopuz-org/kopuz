@@ -1150,6 +1150,115 @@ async fn crossfade_load_can_be_superseded_without_a_stale_switch() {
 }
 
 #[tokio::test]
+async fn sleep_timer_expires_once_without_a_subscriber() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-track"])).await.unwrap();
+    wait_committed(api).await;
+    api.player_command(PlayerCommand::SetSleepTimer {
+        after: Some(api::SleepAfter::Millis(100)),
+    })
+    .await
+    .unwrap();
+    let state = api.player_state().await.unwrap();
+    assert!(
+        matches!(state.sleep, Some(api::SleepTimer::At { at_ms, duration_ms: 100 }) if at_ms >= state.now_ms)
+    );
+    wait_state(api, "sleep timer expired", |s| {
+        s.phase == ApiPhase::Paused && s.sleep.is_none()
+    })
+    .await;
+    api.player_command(PlayerCommand::Play).await.unwrap();
+    wait_committed(api).await;
+}
+
+#[tokio::test]
+async fn sleep_timer_can_be_replaced_and_cancelled() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-track", "next"]))
+        .await
+        .unwrap();
+    wait_committed(api).await;
+    for after in [
+        Some(api::SleepAfter::Millis(100)),
+        Some(api::SleepAfter::EndOfTrack),
+        None,
+    ] {
+        api.player_command(PlayerCommand::SetSleepTimer { after })
+            .await
+            .unwrap();
+    }
+    api.player_command(PlayerCommand::Next).await.unwrap();
+    wait_committed(api).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let state = api.player_state().await.unwrap();
+    assert_eq!(state.phase, ApiPhase::Playing);
+    assert_eq!(state.sleep, None);
+}
+
+#[tokio::test]
+async fn sleep_timer_follows_an_external_track_once() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.attach_external(stub.clone());
+    let report = |title| {
+        harness.api.session.report_external(crate::ExternalReport {
+            track: Some(external_track(title)),
+            playing: true,
+            ..Default::default()
+        })
+    };
+    report("one");
+    harness
+        .api
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::EndOfTrack),
+        })
+        .await
+        .unwrap();
+    report("one");
+    report("two");
+    report("three");
+    wait_state(&harness.api, "external pause", |s| {
+        s.sleep.is_none() && !transport_calls(&stub).is_empty()
+    })
+    .await;
+    assert_eq!(transport_calls(&stub), ["pause"]);
+}
+
+#[tokio::test]
+async fn sleep_timer_stops_before_gapless_advance() {
+    for before_play in [true, false] {
+        let harness = harness(|s| s.playback.crossfade_seconds = 0);
+        let api = &harness.api;
+        let arm = || {
+            api.player_command(PlayerCommand::SetSleepTimer {
+                after: Some(api::SleepAfter::EndOfTrack),
+            })
+        };
+        if before_play {
+            arm().await.unwrap();
+        }
+        api.set_queue(replace(&["short-track", "next"]))
+            .await
+            .unwrap();
+        wait_state(api, "first track", |s| s.phase == ApiPhase::Playing).await;
+        if !before_play {
+            arm().await.unwrap();
+        }
+        assert_eq!(
+            api.player_state().await.unwrap().sleep,
+            Some(api::SleepTimer::EndOfTrack)
+        );
+        let state = drive_until(&harness, "sleep at track end", |s| s.sleep.is_none()).await;
+        assert_eq!(state.phase, ApiPhase::Ended);
+        assert_eq!(state.queue.index, Some(0));
+        assert_eq!(state.intent, Intent::Stopped);
+    }
+}
+
+#[tokio::test]
 async fn end_of_queue_pauses_the_live_engine_session() {
     let harness = harness(|_| {});
     harness
@@ -1406,7 +1515,10 @@ async fn seek_during_crossfade_is_guarded_to_the_visible_token() {
 
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 1_500 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 1_500,
+            expected_token: None,
+        })
         .await
         .expect("seek visible track");
     let state = wait_state(&harness.api, "outgoing session restored", |state| {
@@ -1521,7 +1633,10 @@ async fn a_seek_into_what_has_not_arrived_holds_the_anchor_at_the_target() {
 
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 4_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 4_000,
+            expected_token: None,
+        })
         .await
         .expect("seek");
     let held = drive_until(&harness, "the seek waits on the stream", |state| {
@@ -1551,7 +1666,10 @@ async fn radio_tracks_reject_seek_commands() {
     wait_committed(&harness.api).await;
     let error = harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 1_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 1_000,
+            expected_token: None,
+        })
         .await
         .expect_err("radio seek rejected");
     assert_eq!(error.code, ErrorCode::InvalidInput);
@@ -1630,11 +1748,12 @@ impl crate::persistence::QueueStore for MemoryStore {
             .unwrap_or_default())
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
         self.saved
             .lock()
             .expect("store lock")
             .push((source.clone(), snapshot));
+        true
     }
 
     async fn forget(&self, source: &config::Source) {
@@ -2509,7 +2628,10 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
     for command in [
         PlayerCommand::Next,
         PlayerCommand::Previous,
-        PlayerCommand::Seek { position_ms: 4200 },
+        PlayerCommand::Seek {
+            position_ms: 4200,
+            expected_token: None,
+        },
         PlayerCommand::Toggle,
     ] {
         harness
@@ -2524,6 +2646,116 @@ async fn transport_commands_reach_the_integration_that_owns_playback() {
         vec!["seek:4200", "pause"],
         "next and previous drive the queue, not the integration"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn correcting_the_position_follows_the_integration_not_the_idle_engine() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .session
+        .attach_external(Arc::new(StubExternal::default()));
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 42_000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external track shown", |state| {
+        state.external.is_some() && state.phase == ApiPhase::Playing
+    })
+    .await;
+
+    let mut events = harness.api.session.subscribe();
+    let corrected = tokio::time::timeout(POSITION_CORRECTION_INTERVAL * 3, async {
+        loop {
+            if let Ok(envelope) = events.recv().await
+                && let ApiEvent::PlayerPosition { position_ms, .. } = envelope
+            {
+                return position_ms;
+            }
+        }
+    })
+    .await
+    .expect("the position is corrected while it plays");
+    assert!(corrected >= 42_000, "{corrected}");
+}
+
+/// Once the queue's track ended, resuming the integration would start whatever it picked next.
+#[tokio::test]
+async fn playing_after_an_integration_finished_starts_the_queues_track_again() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+    harness
+        .api
+        .session
+        .restore_queue(db::QueueSnapshot {
+            queue: vec![external_track("remote")],
+            ..Default::default()
+        })
+        .await
+        .expect("restored");
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    let loads = || {
+        stub.calls()
+            .iter()
+            .filter(|call| *call == "load:remote")
+            .count()
+    };
+    let report = |completed: bool| crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: !completed,
+        completed,
+        ..Default::default()
+    };
+    for round in 1..=2 {
+        harness.api.session.report_external(report(false));
+        wait_state(&harness.api, "playing", |state| {
+            state.phase == ApiPhase::Playing
+        })
+        .await;
+        assert_eq!(loads(), round);
+        harness.api.session.report_external(report(true));
+        wait_state(&harness.api, "the queue ended", |state| {
+            state.phase != ApiPhase::Playing
+        })
+        .await;
+        harness
+            .api
+            .player_command(PlayerCommand::Toggle)
+            .await
+            .expect("command accepted");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(loads(), round + 1);
+    }
+    assert!(!stub.calls().iter().any(|call| call == "resume"));
+
+    // Started again on the device itself, it is there to resume.
+    harness.api.session.report_external(report(true));
+    harness.api.session.report_external(report(false));
+    harness.api.session.report_external(crate::ExternalReport {
+        playing: false,
+        ..report(false)
+    });
+    wait_state(&harness.api, "paused on the device", |state| {
+        state.phase == ApiPhase::Paused
+    })
+    .await;
+    let before = loads();
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("command accepted");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(loads(), before);
+    assert!(stub.calls().iter().any(|call| call == "resume"));
 }
 
 /// An integration has no mute of its own: muting sends volume zero, unmuting the level back.
@@ -2637,8 +2869,8 @@ impl crate::persistence::QueueStore for UnreadableStore {
         self.inner.load(source).await
     }
 
-    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) {
-        self.inner.save(source, snapshot).await;
+    async fn save(&self, source: &config::Source, snapshot: db::QueueSnapshot) -> bool {
+        self.inner.save(source, snapshot).await
     }
 
     async fn forget(&self, source: &config::Source) {
@@ -3417,7 +3649,10 @@ async fn late_successful_gapless_preload_commits_history_and_seek_duration() {
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 3_000 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 3_000,
+            expected_token: None,
+        })
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -3984,6 +4219,7 @@ async fn a_remote_queue_push_counts_only_once_the_server_takes_it() {
     let writer_store: Arc<dyn crate::persistence::QueueStore> = store.clone();
     tokio::spawn(write_remote_queue(rx, synced.clone(), Some(writer_store)));
     let mark = RemoteQueueMark {
+        source: config::Source::default(),
         tracks: 1,
         current_key: Some("a".into()),
         playing: false,
@@ -6083,7 +6319,10 @@ async fn a_missed_mix_is_not_armed_again() {
     // A seek drops the engine's plan and reverts the transition.
     harness
         .api
-        .player_command(PlayerCommand::Seek { position_ms: 200 })
+        .player_command(PlayerCommand::Seek {
+            position_ms: 200,
+            expected_token: None,
+        })
         .await
         .expect("seek");
     wait_state(&harness.api, "outgoing session restored", |state| {
@@ -6350,9 +6589,12 @@ async fn undo_puts_back_the_replaced_queue_where_it_was() {
             && matches!(state.intent, Intent::Committed { .. })
     })
     .await;
-    api.player_command(PlayerCommand::Seek { position_ms: 3_000 })
-        .await
-        .expect("seek");
+    api.player_command(PlayerCommand::Seek {
+        position_ms: 3_000,
+        expected_token: None,
+    })
+    .await
+    .expect("seek");
     tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = harness.engine_events.recv().await {
             if matches!(event, EngineEvent::Position { position, .. } if position >= Duration::from_secs(3)) {
@@ -6752,9 +6994,12 @@ async fn a_seek_back_into_the_outgoing_track_while_a_target_opens_plays_it() {
         tokio::task::spawn_blocking(move || waiting.wait_for_open())
             .await
             .expect("open wait");
-        api.player_command(PlayerCommand::Seek { position_ms: 1_500 })
-            .await
-            .expect("seek the visible track");
+        api.player_command(PlayerCommand::Seek {
+            position_ms: 1_500,
+            expected_token: None,
+        })
+        .await
+        .expect("seek the visible track");
         let state = api.player_state().await.expect("player state");
         gate.finish_open();
         state
@@ -6841,4 +7086,607 @@ async fn leaving_devices_with_nothing_to_leave_is_no_error() {
         .select_external_device("local".into(), None)
         .await
         .expect("going home from home is fine");
+}
+
+#[tokio::test]
+async fn failed_non_deferred_load_stops_engine_and_sets_idle() {
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(StubLibrary),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| {
+            if track.title == "bad" {
+                Some(Box::new(|| Err(std::io::Error::other("corrupt stream"))))
+            } else {
+                Some(wav_factory(track.duration.min(6)))
+            }
+        }),
+    );
+    let api = LocalApi::new(session.clone());
+    api.set_queue(replace(&["good", "bad"]))
+        .await
+        .expect("set queue");
+    wait_committed(&api).await;
+
+    api.queue_edit(QueueEdit::Jump { index: 1 })
+        .await
+        .expect("jump to failing track");
+    let state = wait_state(&api, "failed load settles to idle", |state| {
+        state.error.is_some() && state.intent == Intent::Stopped
+    })
+    .await;
+    assert_eq!(state.phase, ApiPhase::Idle);
+    assert!(
+        state.position.is_none_or(|p| !p.playing),
+        "anchor must not advertise playing after failed load"
+    );
+}
+
+#[tokio::test]
+async fn slow_queue_materialization_does_not_block_transport_commands() {
+    struct SlowMaterializer(Arc<tokio::sync::Notify>);
+    #[async_trait::async_trait]
+    impl QueueMaterializer for SlowMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            if keys.iter().any(|k| k == "slow") {
+                self.0.notified().await;
+            }
+            Ok(keys.iter().map(test_track).collect())
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(SlowMaterializer(gate.clone())),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    let api = LocalApi::new(session.clone());
+    api.set_queue(replace(&["first"])).await.expect("initial");
+    wait_committed(&api).await;
+
+    let session_slow = session.clone();
+    let slow_task = tokio::spawn(async move { session_slow.set_queue(replace(&["slow"])).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Transport commands must complete immediately while materialize() is suspended.
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        api.player_command(PlayerCommand::Pause),
+    )
+    .await
+    .expect("pause must not block behind materialize")
+    .expect("pause ok");
+    assert_eq!(session.state().phase, ApiPhase::Paused);
+
+    gate.notify_one();
+    slow_task.await.expect("join").expect("slow set_queue");
+}
+
+#[tokio::test]
+async fn toggle_while_loading_pauses_and_duplicate_play_does_not_restart_load() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let loads = Arc::new(AtomicUsize::new(0));
+    let provider_gate = gate.clone();
+    let provider_loads = loads.clone();
+    let provider: FactoryOverride = Arc::new(move |_| {
+        provider_loads.fetch_add(1, Ordering::Relaxed);
+        Some(gated_factory(6, provider_gate.clone()))
+    });
+    let harness = harness_with_provider(|_| {}, provider);
+    harness
+        .api
+        .set_queue(replace(&["slow"]))
+        .await
+        .expect("set queue");
+    let loading = wait_state(&harness.api, "loading intent", |state| {
+        matches!(state.intent, Intent::Loading { .. })
+    })
+    .await;
+    let first_token = match loading.intent {
+        Intent::Loading { token, .. } => token,
+        other => panic!("expected loading intent, got {other:?}"),
+    };
+
+    // A duplicate Play while already loading the same track must not cancel and restart it.
+    harness
+        .api
+        .player_command(PlayerCommand::Play)
+        .await
+        .expect("duplicate play");
+    let after_play = harness.api.player_state().await.expect("state");
+    assert_eq!(
+        after_play.intent,
+        Intent::Loading {
+            token: first_token,
+            from_token: None
+        }
+    );
+    assert_eq!(loads.load(Ordering::Relaxed), 1);
+
+    // Toggle while loading must cancel/pause instead of starting yet another load.
+    harness
+        .api
+        .player_command(PlayerCommand::Toggle)
+        .await
+        .expect("toggle while loading");
+    let after_toggle = harness.api.player_state().await.expect("state");
+    assert_eq!(after_toggle.intent, Intent::Stopped);
+    assert_ne!(after_toggle.phase, ApiPhase::Playing);
+
+    {
+        *gate.0.lock().expect("gate lock") = false;
+        gate.1.notify_all();
+    }
+}
+
+#[tokio::test]
+async fn seek_on_non_seekable_stream_returns_unsupported_without_fake_anchor() {
+    let provider: FactoryOverride = Arc::new(|_| {
+        let bytes = wav_bytes(6);
+        Some(Box::new(move || {
+            Ok(player::decoder::from_stream_with_hint(
+                std::io::Cursor::new(bytes),
+                "wav",
+            ))
+        }))
+    });
+    let harness = harness_with_provider(|_| {}, provider);
+    harness
+        .api
+        .set_queue(replace(&["transcoded"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let before = harness.api.player_state().await.expect("state");
+    let err = harness
+        .api
+        .player_command(PlayerCommand::Seek {
+            position_ms: 3_000,
+            expected_token: None,
+        })
+        .await
+        .expect_err("seeking non-seekable stream must be rejected");
+    assert_eq!(err.code, ErrorCode::Unsupported);
+
+    let after = harness.api.player_state().await.expect("state");
+    assert!(
+        after.position.map(|p| p.ms).unwrap_or(0) < 2_500,
+        "failed seek must not publish a fake 3s anchor: before={:?} after={:?}",
+        before.position,
+        after.position
+    );
+}
+
+#[tokio::test]
+async fn append_during_slow_replace_waits_and_survives_replace() {
+    struct DelayedReplaceMaterializer {
+        gate: Arc<tokio::sync::Notify>,
+    }
+    #[async_trait::async_trait]
+    impl QueueMaterializer for DelayedReplaceMaterializer {
+        async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+            let QueueContext::Tracks { keys } = context else {
+                return Ok(Vec::new());
+            };
+            if keys.iter().any(|k| k == "slow-replace") {
+                self.gate.notified().await;
+            }
+            Ok(keys.iter().map(test_track).collect())
+        }
+    }
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(DelayedReplaceMaterializer {
+            gate: Arc::clone(&gate),
+        }),
+        player,
+        PlaybackServices::default(),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+
+    let s1 = session.clone();
+    let replace_task = tokio::spawn(async move {
+        s1.set_queue(SetQueueRequest {
+            mode: QueueMode::Replace,
+            context: QueueContext::Tracks {
+                keys: vec!["slow-replace".into()],
+            },
+            start_index: Some(0),
+            shuffle: None,
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let s2 = session.clone();
+    let append_task = tokio::spawn(async move {
+        s2.set_queue(SetQueueRequest {
+            mode: QueueMode::Append,
+            context: QueueContext::Tracks {
+                keys: vec!["fast-append".into()],
+            },
+            start_index: None,
+            shuffle: None,
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // Release slow-replace: fast-append must land AFTER it instead of being wiped.
+    gate.notify_waiters();
+    replace_task.await.expect("join").expect("replace ok");
+    append_task.await.expect("join").expect("append ok");
+
+    let window = session
+        .queue_window(Page {
+            offset: 0,
+            limit: 10,
+        })
+        .await
+        .expect("window");
+    let keys: Vec<&str> = window.items.iter().map(|i| i.track.key.as_str()).collect();
+    assert_eq!(keys, ["slow-replace", "fast-append"]);
+}
+
+#[tokio::test]
+async fn adopt_queue_synced_preserves_unread_local_store() {
+    use crate::persistence::QueueStore as _;
+    let store = Arc::new(MemoryStore::default());
+    let player = Player::try_with_sink(Box::new(FakeSink(FakeSinkHandle::default())))
+        .expect("headless player starts");
+    let services = PlaybackServices {
+        queue_store: Some(store.clone()),
+        ..Default::default()
+    };
+    let session = SessionHandle::spawn_with_factory(
+        Arc::new(StubLibrary),
+        player,
+        services,
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    // Mark the local queue unreadable as boot does after a transient DB read error.
+    session.hold_unread_queue();
+
+    let remote = db::QueueSnapshot {
+        version: 1,
+        queue: vec![test_track(&"remote-0".to_string())],
+        progress_secs: 2,
+        ..Default::default()
+    };
+    let adopted = session
+        .adopt_queue_synced(
+            remote,
+            &config::Source::default(),
+            session.state().queue.rev,
+            "fp-remote".into(),
+        )
+        .await
+        .expect("adopt ok");
+    assert!(adopted.is_some());
+    session.persist_now().await;
+
+    assert!(
+        store.saved.lock().expect("saved lock").is_empty(),
+        "adoption must not overwrite an unread local queue store"
+    );
+    assert!(
+        store
+            .synced_remote(&config::Source::default())
+            .await
+            .is_none(),
+        "adoption must not advance synced_remote when the local store was preserved unread"
+    );
+}
+
+#[tokio::test]
+async fn auto_advance_skips_missing_track_and_plays_next() {
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(|track| {
+            if track.title == "missing-b" {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            } else {
+                Some(wav_factory(track.duration))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(replace(&["short-a", "missing-b", "track-c"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let landed = drive_until(&harness, "auto-advance skips missing track", |state| {
+        state.queue.index == Some(2) && state.phase == ApiPhase::Playing && state.error.is_none()
+    })
+    .await;
+    assert_eq!(landed.queue.index, Some(2));
+    assert_eq!(landed.phase, ApiPhase::Playing);
+    assert!(landed.error.is_none());
+}
+
+#[tokio::test]
+async fn auto_advance_stops_when_all_tracks_are_missing() {
+    let attempts = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+    let provider_attempts = attempts.clone();
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(move |track| {
+            let count = {
+                let mut map = provider_attempts.lock().expect("attempts lock");
+                let entry = map.entry(track.title.clone()).or_insert(0);
+                *entry += 1;
+                *entry
+            };
+            if track.title == "long-a" && count == 1 {
+                Some(wav_factory(1))
+            } else {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(replace(&["long-a", "missing-b"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    harness
+        .api
+        .player_command(PlayerCommand::SetMode {
+            shuffle: None,
+            loop_mode: Some(LoopMode::Queue),
+        })
+        .await
+        .expect("loop queue");
+
+    let stopped = drive_until(&harness, "all-missing queue stops cleanly", |state| {
+        state.intent == Intent::Stopped && state.error.is_some()
+    })
+    .await;
+    assert_eq!(stopped.intent, Intent::Stopped);
+    assert!(stopped.error.is_some());
+    let recorded = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(recorded.get("long-a"), Some(&2));
+    assert_eq!(recorded.get("missing-b"), Some(&1));
+}
+
+#[tokio::test]
+async fn auto_advance_shuffle_loop_skips_failed_tracks_to_find_valid_track() {
+    let attempts = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+    let provider_attempts = attempts.clone();
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(move |track| {
+            {
+                let mut map = provider_attempts.lock().expect("attempts lock");
+                *map.entry(track.title.clone()).or_insert(0) += 1;
+            }
+            if track.title == "long-a" {
+                Some(wav_factory(1))
+            } else {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(SetQueueRequest {
+            mode: QueueMode::Replace,
+            context: QueueContext::Tracks {
+                keys: vec![
+                    "long-a".into(),
+                    "missing-b".into(),
+                    "missing-c".into(),
+                    "missing-d".into(),
+                ],
+            },
+            start_index: Some(0),
+            shuffle: Some(true),
+        })
+        .await
+        .expect("set shuffled queue");
+    wait_committed(&harness.api).await;
+    harness
+        .api
+        .player_command(PlayerCommand::SetMode {
+            shuffle: None,
+            loop_mode: Some(LoopMode::Queue),
+        })
+        .await
+        .expect("enable loop queue");
+
+    let landed = drive_until(
+        &harness,
+        "shuffled auto-skip wraps round without revisiting failed tracks and plays long-a",
+        |state| {
+            let retried_valid = attempts
+                .lock()
+                .expect("attempts lock")
+                .get("long-a")
+                .copied()
+                .unwrap_or(0)
+                >= 2;
+            retried_valid
+                && state
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.title == "long-a")
+                && state.phase == ApiPhase::Playing
+                && state.error.is_none()
+        },
+    )
+    .await;
+    assert_eq!(landed.phase, ApiPhase::Playing);
+    assert!(landed.error.is_none());
+    let recorded = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(recorded.get("long-a"), Some(&2));
+    for failing in ["missing-b", "missing-c", "missing-d"] {
+        assert_eq!(
+            recorded.get(failing),
+            Some(&1),
+            "failed track {failing} must be attempted exactly once during shuffle recovery: {recorded:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn auto_advance_to_external_track_clears_previous_local_error() {
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(|track| {
+            if track.title == "missing-b" {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            } else {
+                Some(wav_factory(1))
+            }
+        }),
+    );
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+
+    harness
+        .api
+        .set_queue(replace(&["long-a", "missing-b", "spotify:ext-c"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let landed = drive_until(
+        &harness,
+        "auto-advance hands off to external sink",
+        |state| {
+            state.external.is_some() && stub.calls().iter().any(|call| call == "load:spotify:ext-c")
+        },
+    )
+    .await;
+    assert!(
+        landed.error.is_none(),
+        "accepting an external load must clear the skipped local track error: {:?}",
+        landed.error
+    );
+}
+
+#[tokio::test]
+async fn pause_and_wait_awaits_external_pause_with_bounded_timeout() {
+    struct SlowPauseExternal {
+        delay: Duration,
+        paused: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::external::ExternalPlayer for SlowPauseExternal {
+        fn kind(&self) -> &'static str {
+            "slow-pause"
+        }
+
+        fn service(&self) -> config::MusicService {
+            config::MusicService::Spotify
+        }
+
+        async fn load(&self, _track: &Track, _artwork: Option<String>) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn resume(&self) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn pause(&self) -> Result<(), ApiError> {
+            tokio::time::sleep(self.delay).await;
+            self.paused.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn seek(&self, _position_ms: u64) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn set_volume(&self, _volume: f32) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn stop(&self) -> Result<(), ApiError> {
+            Ok(())
+        }
+    }
+
+    let harness = harness(|_| {});
+    let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let slow = Arc::new(SlowPauseExternal {
+        delay: Duration::from_millis(80),
+        paused: Arc::clone(&paused),
+    });
+    harness.api.session.attach_external(slow);
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external playing", |state| {
+        state.external.is_some() && state.phase == ApiPhase::Playing
+    })
+    .await;
+
+    harness
+        .api
+        .session
+        .pause_and_wait(Duration::from_secs(2))
+        .await
+        .expect("pause_and_wait succeeds");
+    assert!(
+        paused.load(Ordering::SeqCst),
+        "pause_and_wait must wait for external pause completion"
+    );
+
+    let hung_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hung = Arc::new(SlowPauseExternal {
+        delay: Duration::from_secs(10),
+        paused: Arc::clone(&hung_paused),
+    });
+    harness.api.session.attach_external(hung);
+    let started = Instant::now();
+    harness
+        .api
+        .session
+        .pause_and_wait(Duration::from_millis(60))
+        .await
+        .expect("bounded timeout returns cleanly");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!hung_paused.load(Ordering::SeqCst));
 }

@@ -454,6 +454,7 @@ pub fn track_patch_to_proto(value: &api::TrackMetadataPatch) -> TrackMetadataPat
         disc_number: value.disc_number,
         clear_disc_number: value.clear_disc_number,
         cover: artwork_change_to_proto(&value.cover),
+        replace_artist: value.replace_artist,
     }
 }
 
@@ -468,6 +469,7 @@ pub fn track_patch_from_proto(value: &TrackMetadataPatch) -> api::TrackMetadataP
         disc_number: value.disc_number,
         clear_disc_number: value.clear_disc_number,
         cover: artwork_change_from_proto(value.cover.as_ref()),
+        replace_artist: value.replace_artist,
     }
 }
 

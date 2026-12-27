@@ -322,6 +322,13 @@ pub(crate) fn rerouted<D>(opened: Pick, default: impl FnOnce() -> Option<D>) -> 
     default().map(|device| (device, opened))
 }
 
+/// The system default output, described as a stream following it would be.
+#[cfg(target_os = "macos")]
+pub(crate) fn default_route() -> Option<OutputRoute> {
+    let device = cpal::default_host().default_output_device()?;
+    Some(OutputRoute::of(&device, Pick::Default))
+}
+
 /// The device the setting names on the default host, with how it was picked; `exclusive` swaps in its raw hardware device.
 pub(crate) fn pick_device(
     preferred: Option<&str>,

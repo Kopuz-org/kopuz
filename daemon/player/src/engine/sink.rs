@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::player::PlayerInitError;
@@ -9,12 +11,48 @@ pub struct SinkConfig {
     pub sample_rate: u32,
 }
 
-pub type DataCallback = Box<dyn FnMut(&mut [f32]) + Send + 'static>;
+/// What the callback handed over, excluding any padding after the audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallbackOutput {
+    pub samples: usize,
+    /// The callback replaced its ring without a transition. Drop previously queued audio
+    /// before enqueueing these samples.
+    pub flush: bool,
+    /// The queued track's token when this block reaches the outgoing PCM boundary.
+    pub gapless_boundary: Option<u64>,
+    /// Token of the admitted buffered track supplying this block's PCM.
+    pub gapless_pcm: Option<u64>,
+    /// Discard this tentative handoff's PCM while preserving the previous track's tail.
+    pub cancelled_gapless: Option<u64>,
+    /// The current track reached EOF and its remaining PCM and any fading tail were read.
+    pub eof: bool,
+}
+
+/// An empty buffer applies pending commands without consuming audio.
+pub type DataCallback = Box<dyn FnMut(&mut [f32]) -> CallbackOutput + Send + 'static>;
 
 /// Builds the data callback once the final stream config is known — the device
 /// may not honor the desired rate, and the callback's state (scratch buffers,
 /// EQ) is sized from what was actually opened.
 pub type DataCallbackFactory = Box<dyn FnOnce(SinkConfig) -> DataCallback>;
+
+/// What the output clock could report after a request to stop advancing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreezeResult {
+    Unsupported,
+    Confirmed(Duration),
+    /// The pump exited before acknowledging. This is its last measured latency.
+    Stopped(Duration),
+}
+
+impl FreezeResult {
+    pub(crate) fn latency(self) -> Option<Duration> {
+        match self {
+            Self::Unsupported => None,
+            Self::Confirmed(latency) | Self::Stopped(latency) => Some(latency),
+        }
+    }
+}
 
 /// Minimal seam over the audio backend so the actor's state machine can run
 /// headless in tests. The real implementation is [`CpalSink`].
@@ -35,13 +73,54 @@ pub trait AudioSink: Send {
     fn output_latency_micros(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0))
     }
+    /// Whether a queue with its own playback clock has played its last submitted
+    /// audio. Other sinks use the actor's latency-based estimate.
+    fn output_drained(&self) -> Option<bool> {
+        None
+    }
+    /// A sink feeding ahead must keep a queued track out of its renderer
+    /// until the actor has resolved cancellation of the gapless handoff.
+    fn confirms_gapless_advance(&self) -> bool {
+        false
+    }
+    /// A confirmed gapless boundary this sink's playback clock has reached.
+    fn audible_gapless_token(&self) -> Option<u64> {
+        None
+    }
+    /// Remaining time until the end of the outgoing track during a buffered
+    /// handoff. The ordinary latency can also include the incoming track.
+    fn gapless_tail_latency_micros(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicU64>> {
+        None
+    }
+    /// For an independently advancing playback clock, synchronously stop its
+    /// progress and publish its latest audible token and tail before returning
+    /// the remaining buffered PCM duration. Simpler sinks let the actor stop
+    /// consumption from the callback.
+    fn freeze_for_move(&mut self) -> FreezeResult {
+        FreezeResult::Unsupported
+    }
+
+    #[cfg(test)]
+    fn drain_now(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
     fn play(&mut self) -> Result<(), String>;
     fn pause(&mut self);
     fn close(&mut self);
+    /// Drop audio queued ahead of the speakers, so what the callback hands over next is heard at once.
+    fn flush(&mut self) {}
     /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
     fn set_device(&mut self, _device: Option<String>) {}
+    /// The configured preferred device id, for rollback initialization.
+    fn preferred_device(&self) -> Option<String> {
+        None
+    }
     /// Whether the next `open` should hold its device alone.
     fn set_exclusive(&mut self, _exclusive: bool) {}
+    /// Whether exclusive mode was requested in configuration, for rollback initialization.
+    fn exclusive_requested(&self) -> bool {
+        self.exclusive()
+    }
     /// The next `open` holds a hardware device alone, so it must run at the source's rate.
     fn exclusive(&self) -> bool {
         false
@@ -172,6 +251,8 @@ pub struct CpalSink {
     route: crate::output::OutputRoute,
     /// How the open stream's device was picked, decided when it opened.
     pick: crate::output::Pick,
+    /// Monotonic stream generation; `err_fn` ignores callbacks from superseded/closed streams.
+    stream_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CpalSink {
@@ -207,6 +288,7 @@ impl CpalSink {
             watcher_stop,
             follow_default,
             latency_micros: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            stream_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
 
@@ -216,11 +298,16 @@ impl CpalSink {
         let mut stream_config = supported_config.config();
         stream_config.buffer_size = match supported_config.buffer_size() {
             cpal::SupportedBufferSize::Range { min, max } => {
-                #[cfg(target_os = "android")]
-                let target = 2048u32.clamp(*min, *max);
-                #[cfg(not(target_os = "android"))]
-                let target = 512u32.clamp(*min, *max);
-                cpal::BufferSize::Fixed(target)
+                // Target ~40–45 ms of hardware buffer so music playback rides
+                // through CPU spikes without XRuns (512 frames @ 48 kHz was ~10.7 ms).
+                let target = if stream_config.sample_rate > 96_000 {
+                    8192u32
+                } else if stream_config.sample_rate > 48_000 {
+                    4096u32
+                } else {
+                    2048u32
+                };
+                cpal::BufferSize::Fixed(target.clamp(*min, *max))
             }
             cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
         };
@@ -241,22 +328,23 @@ impl CpalSink {
     fn reacquire(&mut self) -> Result<(DeviceCaps, crate::output::Pick), String> {
         let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
             .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
-        self.device = device;
-        self.caps = None;
-        self.follow_default
-            .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
-        let caps = match DeviceCaps::query(&self.device) {
+        let caps = match DeviceCaps::query(&device) {
             Ok(caps) => caps,
             // A raw hw: device admits one opener, and that may be the stream being replaced.
             Err(e) if e.kind() == cpal::ErrorKind::DeviceBusy && self.stream.is_some() => {
+                self.stream_gen
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 self.stream = None;
                 self.running = false;
                 self.config = None;
-                DeviceCaps::query(&self.device)
+                DeviceCaps::query(&device)
                     .map_err(|e| PlayerInitError::OutputStream(e).to_string())?
             }
             Err(e) => return Err(PlayerInitError::OutputStream(e).to_string()),
         };
+        self.device = device;
+        self.follow_default
+            .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
         self.caps = Some(caps.clone());
         Ok((caps, pick))
     }
@@ -407,6 +495,15 @@ impl AudioSink for CpalSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
+        let gen_id = self
+            .stream_gen
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        let stream_gen = self.stream_gen.clone();
+        self.stream = None;
+        self.running = false;
+        self.config = None;
+
         let (caps, pick) = self.reacquire()?;
         let supported = choose_config(&caps, desired_sample_rate)?;
         let sample_format = supported.sample_format();
@@ -453,6 +550,9 @@ impl AudioSink for CpalSink {
                     write_converted(data, samples);
                 },
                 move |err: cpal::Error| {
+                    if stream_gen.load(std::sync::atomic::Ordering::Acquire) != gen_id {
+                        return;
+                    }
                     let event = match err.kind() {
                         cpal::ErrorKind::DeviceNotAvailable => SinkEvent::DeviceLost,
 
@@ -462,9 +562,20 @@ impl AudioSink for CpalSink {
                         }
 
                         cpal::ErrorKind::DeviceChanged => {
-                            tracing::info!("audio stream rerouted by the backend");
-                            on_event(SinkEvent::Rerouted);
-                            return;
+                            #[cfg(target_os = "windows")]
+                            {
+                                tracing::info!(
+                                    "WASAPI default output device changed; rebuilding stream"
+                                );
+                                on_event(SinkEvent::DefaultDeviceChanged);
+                                return;
+                            }
+                            #[cfg(not(target_os = "windows"))]
+                            {
+                                tracing::info!("audio stream rerouted by the backend");
+                                on_event(SinkEvent::Rerouted);
+                                return;
+                            }
                         }
 
                         _ => SinkEvent::StreamStalled,
@@ -511,6 +622,8 @@ impl AudioSink for CpalSink {
     }
 
     fn close(&mut self) {
+        self.stream_gen
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.stream = None;
         self.running = false;
         self.config = None;
@@ -520,8 +633,16 @@ impl AudioSink for CpalSink {
         self.preferred = device;
     }
 
+    fn preferred_device(&self) -> Option<String> {
+        self.preferred.clone()
+    }
+
     fn set_exclusive(&mut self, exclusive: bool) {
         self.exclusive = exclusive;
+    }
+
+    fn exclusive_requested(&self) -> bool {
+        self.exclusive
     }
 
     fn exclusive(&self) -> bool {
@@ -678,5 +799,50 @@ mod tests {
         );
         assert!(choose_config_for(&caps, None, false).is_err());
         assert!(choose_config_for(&caps, None, true).is_err());
+    }
+
+    #[test]
+    fn preferred_buffer_scales_with_sample_rate_and_clamps_to_device_range() {
+        let cfg_48k = cpal::SupportedStreamConfig::new(
+            2,
+            48_000,
+            cpal::SupportedBufferSize::Range {
+                min: 128,
+                max: 16_384,
+            },
+            cpal::SampleFormat::F32,
+        );
+        assert_eq!(
+            CpalSink::preferred_stream_config(&cfg_48k).buffer_size,
+            cpal::BufferSize::Fixed(2048)
+        );
+
+        let cfg_96k = cpal::SupportedStreamConfig::new(
+            2,
+            96_000,
+            cpal::SupportedBufferSize::Range {
+                min: 128,
+                max: 16_384,
+            },
+            cpal::SampleFormat::F32,
+        );
+        assert_eq!(
+            CpalSink::preferred_stream_config(&cfg_96k).buffer_size,
+            cpal::BufferSize::Fixed(4096)
+        );
+
+        let cfg_192k_tight = cpal::SupportedStreamConfig::new(
+            2,
+            192_000,
+            cpal::SupportedBufferSize::Range {
+                min: 128,
+                max: 4096,
+            },
+            cpal::SampleFormat::F32,
+        );
+        assert_eq!(
+            CpalSink::preferred_stream_config(&cfg_192k_tight).buffer_size,
+            cpal::BufferSize::Fixed(4096)
+        );
     }
 }

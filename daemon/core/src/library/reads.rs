@@ -46,18 +46,24 @@ struct ArtistArt {
     images: db::ArtistImages,
     covers: std::collections::HashMap<String, reader::CoverRef>,
     source: config::Source,
+    native_only: bool,
 }
 
 impl ArtistArt {
     fn info(&self, artist: db::ArtistRow) -> ArtistInfo {
-        ArtistInfo {
-            key: artist.key.clone(),
-            artwork: crate::artwork::artist_ref(
+        let artwork = if self.native_only {
+            crate::artwork::artist_ref_native(&artist, &self.source, &self.images)
+        } else {
+            crate::artwork::artist_ref(
                 &artist,
                 &self.source,
                 &self.images,
                 self.covers.get(&artist.key),
-            ),
+            )
+        };
+        ArtistInfo {
+            key: artist.key.clone(),
+            artwork,
             name: artist.name,
             track_count: artist.tracks,
             album_count: artist.albums,
@@ -247,7 +253,14 @@ impl LibraryService {
             .artists_page(&query, db_page(page))
             .await
             .map_err(db_error)?;
-        let art = self.artist_art(None).await?;
+        if listing.rows.is_empty() {
+            return Ok(ArtistPage {
+                artists: Vec::new(),
+                total: listing.total,
+            });
+        }
+        let keys: Vec<String> = listing.rows.iter().map(|row| row.key.clone()).collect();
+        let art = self.artist_art_for(&keys).await?;
         Ok(ArtistPage {
             artists: listing.rows.into_iter().map(|row| art.info(row)).collect(),
             total: listing.total,
@@ -291,25 +304,70 @@ impl LibraryService {
     /// The photos and fallback covers an artist's artwork chain reads: for every artist, or just `one`.
     async fn artist_art(&self, one: Option<&str>) -> Result<ArtistArt, ApiError> {
         let source = self.query_source();
-        let covers = match one {
-            None => self
-                .db
-                .artist_fallback_covers(&source)
-                .await
-                .map_err(db_error)?,
-            Some(key) => self
-                .db
-                .artist_fallback_cover(&source, key)
-                .await
-                .map_err(db_error)?
-                .map(|cover| (key.to_string(), cover))
-                .into_iter()
-                .collect(),
+        let images = self.db.artist_images().await.map_err(db_error)?;
+        let native_only =
+            self.current_sources().service_for(&source) == Some(config::MusicService::Jellyfin);
+        let covers = if native_only {
+            std::collections::HashMap::new()
+        } else {
+            match one {
+                None => self
+                    .db
+                    .artist_fallback_covers(&source)
+                    .await
+                    .map_err(db_error)?,
+                Some(key) => {
+                    if crate::artwork::has_stored_artist_image(source.as_str(), key, &images) {
+                        std::collections::HashMap::new()
+                    } else {
+                        self.db
+                            .artist_fallback_cover(&source, key)
+                            .await
+                            .map_err(db_error)?
+                            .map(|cover| (key.to_string(), cover))
+                            .into_iter()
+                            .collect()
+                    }
+                }
+            }
         };
         Ok(ArtistArt {
-            images: self.db.artist_images().await.map_err(db_error)?,
+            images,
             covers,
             source,
+            native_only,
+        })
+    }
+
+    /// Fallback covers scoped strictly to the requested page of artist keys lacking a stored portrait.
+    async fn artist_art_for(&self, keys: &[String]) -> Result<ArtistArt, ApiError> {
+        let source = self.query_source();
+        let images = self.db.artist_images().await.map_err(db_error)?;
+        let native_only =
+            self.current_sources().service_for(&source) == Some(config::MusicService::Jellyfin);
+        let covers = if native_only {
+            std::collections::HashMap::new()
+        } else {
+            let scope = source.as_str();
+            let missing: Vec<String> = keys
+                .iter()
+                .filter(|key| !crate::artwork::has_stored_artist_image(scope, key, &images))
+                .cloned()
+                .collect();
+            if missing.is_empty() {
+                std::collections::HashMap::new()
+            } else {
+                self.db
+                    .artist_fallback_covers_for(&source, &missing)
+                    .await
+                    .map_err(db_error)?
+            }
+        };
+        Ok(ArtistArt {
+            images,
+            covers,
+            source,
+            native_only,
         })
     }
 
@@ -335,17 +393,40 @@ impl LibraryService {
 
     pub async fn artist_sample_tracks(&self, page: Page) -> Result<TrackPage, ApiError> {
         let offline = self.offline();
-        let mut rows = self
+        if self.offline_reads() {
+            let listing = self
+                .db
+                .artist_sample_tracks_page(
+                    &self.query_source(),
+                    db::Page {
+                        offset: 0,
+                        limit: u32::MAX,
+                    },
+                )
+                .await
+                .map_err(db_error)?;
+            let mut rows = listing.rows;
+            self.keep_offline(&mut rows);
+            let (total, items) = window(&rows, page);
+            return Ok(TrackPage {
+                total,
+                offset: page.offset,
+                items: items
+                    .iter()
+                    .map(|track| crate::wire::track_info(track, &offline))
+                    .collect(),
+            });
+        }
+        let listing = self
             .db
-            .artist_sample_tracks(&self.query_source(), page.limit)
+            .artist_sample_tracks_page(&self.query_source(), db_page(page))
             .await
             .map_err(db_error)?;
-        self.keep_offline(&mut rows);
-        let total = rows.len() as u32;
         Ok(TrackPage {
-            total,
-            offset: 0,
-            items: rows
+            total: listing.total,
+            offset: page.offset,
+            items: listing
+                .rows
                 .iter()
                 .map(|track| crate::wire::track_info(track, &offline))
                 .collect(),
@@ -386,9 +467,24 @@ impl LibraryService {
         let offline = self.offline();
         let source = self.query_source();
 
+        let total_stored = self
+            .db
+            .recently_played_count(&source)
+            .await
+            .map_err(db_error)?;
+        if total_stored == 0 {
+            return Ok(TrackPage {
+                total: 0,
+                offset: page.offset,
+                items: Vec::new(),
+            });
+        }
+        // `recently_played` is capped (RECENT_LIMIT = 50); loading all keys lets us
+        // compute the true count of resolved (and offline-available) tracks rather than
+        // capping `total` at `offset + limit`.
         let keys = self
             .db
-            .recently_played(&source, page.offset.saturating_add(page.limit))
+            .recently_played(&source, total_stored)
             .await
             .map_err(db_error)?;
         let mut rows = self
@@ -397,9 +493,13 @@ impl LibraryService {
             .await
             .map_err(db_error)?;
         self.keep_offline(&mut rows);
-        let ordered: Vec<_> = keys
+        let by_key: std::collections::HashMap<String, reader::Track> = rows
+            .into_iter()
+            .map(|track| (track.id.key().into_owned(), track))
+            .collect();
+        let ordered: Vec<&reader::Track> = keys
             .iter()
-            .filter_map(|key| rows.iter().find(|track| track.id.key() == key.as_str()))
+            .filter_map(|key| by_key.get(key.as_str()))
             .collect();
         let total = ordered.len() as u32;
         Ok(TrackPage {
