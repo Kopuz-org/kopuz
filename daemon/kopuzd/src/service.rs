@@ -3003,6 +3003,11 @@ fn bind_private_unix_socket(
                 std::fs::set_permissions(&stage_sock, std::fs::Permissions::from_mode(0o600))?;
                 // Publish with hard_link so a concurrent daemon gets EEXIST instead of
                 // silently replacing another live daemon's socket path.
+                // Android's SELinux policy denies apps hard links, and there the socket sits in
+                // the app's private directory, where only this process serves it.
+                #[cfg(target_os = "android")]
+                std::fs::rename(&stage_sock, path)?;
+                #[cfg(not(target_os = "android"))]
                 std::fs::hard_link(&stage_sock, path)?;
                 Ok(listener)
             })();
