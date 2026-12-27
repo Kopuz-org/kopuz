@@ -537,7 +537,9 @@ impl UrlDownloadService {
             output_dir,
             format,
             options: config.downloads.downloader_options.clone(),
-            downloader: YoutubeDownloader::new(youtube_cookies(&*self.sources.snapshot().await)),
+            downloader: YoutubeDownloader::new(
+                youtube_cookies(&*self.sources.snapshot().await, &self.db).await,
+            ),
             ffmpeg,
         };
         let service = self.clone();
@@ -553,7 +555,9 @@ impl UrlDownloadService {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let downloader = YoutubeDownloader::new(youtube_cookies(&*self.sources.snapshot().await));
+        let downloader = YoutubeDownloader::new(
+            youtube_cookies(&*self.sources.snapshot().await, &self.db).await,
+        );
         let tracks = match youtube_download::parse_link(query) {
             Some(link) => downloader.tracks(&link).await.map_err(ApiError::internal)?,
             None => downloader
@@ -894,12 +898,35 @@ impl Step<'_> {
 
 /// The signed-in YouTube Music session's cookies, when that is the configured
 /// server, so Premium streams download at Premium quality.
-fn youtube_cookies(sources: &server::sources::Sources) -> Option<String> {
-    sources
+async fn youtube_cookies(sources: &server::sources::Sources, db: &db::Db) -> Option<String> {
+    if let Some(cookies) = sources
         .server
         .as_ref()
         .and_then(|server| server.ytmusic_cookies())
-        .map(str::to_string)
+        .filter(|cookies| !cookies.is_empty())
+    {
+        return Some(cookies.to_string());
+    }
+    let active_id = sources
+        .server
+        .as_ref()
+        .and_then(|server| server.id.as_deref());
+    for saved in &sources.servers {
+        if saved.service != config::MusicService::YtMusic
+            || saved.yt_anonymous
+            || active_id == Some(saved.id.as_str())
+        {
+            continue;
+        }
+        if let Ok(Some(server)) = db.load_server(&saved.id).await
+            && let Some(cookies) = server
+                .ytmusic_cookies()
+                .filter(|cookies| !cookies.is_empty())
+        {
+            return Some(cookies.to_string());
+        }
+    }
+    None
 }
 
 fn toggle_field(key: &str, label: &str, on: bool) -> FieldSpec {
@@ -936,8 +963,12 @@ fn apply_options(values: &[FieldValue], options: &mut config::DownloaderOptions)
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_anonymous_source_downloads_without_a_leftover_token() {
+    #[tokio::test]
+    async fn an_anonymous_source_downloads_without_a_leftover_token() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("url-download.db"))
+            .await
+            .expect("db");
         let mut server = config::MusicServer::new_with_service(
             "YouTube Music".into(),
             "https://music.youtube.com".into(),
@@ -949,14 +980,88 @@ mod tests {
             server: Some(server),
             ..Default::default()
         };
-        assert_eq!(youtube_cookies(&sources), None);
+        assert_eq!(youtube_cookies(&sources, &database).await, None);
         if let Some(server) = sources.server.as_mut() {
             server.yt_anonymous = false;
         }
         assert_eq!(
-            youtube_cookies(&sources).as_deref(),
+            youtube_cookies(&sources, &database).await.as_deref(),
             Some("SAPISID=leftover")
         );
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_a_saved_signed_in_ytmusic_server_when_another_source_is_active() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("url-download-fallback.db"))
+            .await
+            .expect("db");
+
+        let mut anon_yt = config::MusicServer::new_with_service(
+            "YT Anon".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        anon_yt.id = Some("yt-anon".into());
+        anon_yt.access_token = Some("SAPISID=stale".into());
+        anon_yt.yt_anonymous = true;
+        database
+            .save_active_server(&anon_yt)
+            .await
+            .expect("save anon");
+
+        let mut signed_yt = config::MusicServer::new_with_service(
+            "YT Signed".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        signed_yt.id = Some("yt-signed".into());
+        signed_yt.access_token = Some("SAPISID=saved-session".into());
+        signed_yt.yt_anonymous = false;
+        database
+            .save_active_server(&signed_yt)
+            .await
+            .expect("save signed");
+
+        let jellyfin = config::MusicServer::new_with_service(
+            "Jellyfin".into(),
+            "https://jf.example".into(),
+            config::MusicService::Jellyfin,
+        );
+
+        let local_sources = server::sources::Sources {
+            active: config::Source::default(),
+            server: None,
+            servers: vec![
+                config::SavedServer::from_music_server(&anon_yt),
+                config::SavedServer::from_music_server(&jellyfin),
+                config::SavedServer::from_music_server(&signed_yt),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            youtube_cookies(&local_sources, &database).await.as_deref(),
+            Some("SAPISID=saved-session")
+        );
+
+        let jellyfin_active = server::sources::Sources {
+            server: Some(jellyfin),
+            ..local_sources.clone()
+        };
+        assert_eq!(
+            youtube_cookies(&jellyfin_active, &database)
+                .await
+                .as_deref(),
+            Some("SAPISID=saved-session")
+        );
+
+        let only_anon = server::sources::Sources {
+            active: config::Source::default(),
+            server: None,
+            servers: vec![config::SavedServer::from_music_server(&anon_yt)],
+            ..Default::default()
+        };
+        assert_eq!(youtube_cookies(&only_anon, &database).await, None);
     }
 
     /// History written before the rename stored the label, and the yt-dlp
