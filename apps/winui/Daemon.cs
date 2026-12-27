@@ -36,7 +36,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     private readonly GrpcChannel _channel;
     private readonly V1.Kopuz.KopuzClient _client;
     private CancellationTokenSource? _retryDelay;
-    private Process? _spawnedProcess;
+    private volatile Process? _spawnedProcess;
     private volatile bool _launchedOwnDaemon;
 
     private bool _connected;
@@ -124,7 +124,34 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         ? NormalizePipeName(socket)
         : $"{App.Channel}-{User?.Value}";
 
-    internal bool LaunchedOwn => _launchedOwnDaemon;
+    internal bool LaunchedOwn
+    {
+        get
+        {
+            if (!_launchedOwnDaemon) return false;
+            var process = _spawnedProcess;
+            if (process is null) return false;
+            try
+            {
+                if (process.HasExited)
+                {
+                    _launchedOwnDaemon = false;
+                    return false;
+                }
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                _launchedOwnDaemon = false;
+                return false;
+            }
+            catch (ObjectDisposedException)
+            {
+                _launchedOwnDaemon = false;
+                return false;
+            }
+        }
+    }
 
     private static string NormalizePipeName(string socket)
     {
@@ -727,7 +754,20 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             _spawnedProcess?.Dispose();
             var process = Process.Start(start);
             _spawnedProcess = process;
-            _launchedOwnDaemon = process is not null;
+            if (process is not null)
+            {
+                process.EnableRaisingEvents = true;
+                process.Exited += (_, _) =>
+                {
+                    if (ReferenceEquals(_spawnedProcess, process))
+                        _launchedOwnDaemon = false;
+                };
+                _launchedOwnDaemon = !process.HasExited;
+            }
+            else
+            {
+                _launchedOwnDaemon = false;
+            }
             return process is not null
                 ? null
                 : "Couldn't start kopuzd. Make sure kopuzd.exe is installed beside Kopuz.exe or on PATH.";

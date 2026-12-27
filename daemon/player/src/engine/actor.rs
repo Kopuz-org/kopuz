@@ -1509,11 +1509,11 @@ impl Actor {
         } = plan;
 
         let desired_rate = self.desired_output_rate(source_sample_rate);
+        self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
         let config = match self.open_output(desired_rate) {
             Ok(config) => config,
             Err(error) => {
                 self.retire_worker(worker);
-                self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
                 self.close_output();
                 self.publish();
                 self.emit(Event::Error {

@@ -3670,15 +3670,25 @@ impl Session {
                 }
                 self.consecutive_auto_skips += 1;
                 let limit = self.model.len().max(1);
-                let has_retry_candidate = self.consecutive_auto_skips < limit
-                    && self
-                        .peek_next_auto_skip_index()
-                        .is_some_and(|next| next != self.model.current_position());
                 self.pending_transition = None;
                 self.model.clear_transition_round();
                 self.armed_transition = None;
-                if has_retry_candidate && self.play_next(false, true, state_tx).is_ok() {
-                    return true;
+                while self.consecutive_auto_skips < limit {
+                    let Some(next_idx) = self
+                        .peek_next_auto_skip_index()
+                        .filter(|next| *next != self.model.current_position())
+                    else {
+                        break;
+                    };
+                    if self.play_next(false, true, state_tx).is_ok() {
+                        return true;
+                    }
+                    if let Some(rejected) = self.model.track_at(next_idx) {
+                        self.auto_skip_failed.insert(rejected.id.uid());
+                    } else {
+                        break;
+                    }
+                    self.consecutive_auto_skips += 1;
                 }
                 self.set_intent(PlaybackIntent::Stopped);
                 self.player.stop_for_transition();
