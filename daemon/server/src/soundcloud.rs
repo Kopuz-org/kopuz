@@ -114,8 +114,33 @@ pub mod signin {
 
     const PROFILE_PREFIX: &str = "sc-profile";
 
+    pub fn profile_dir(server_id: &str) -> std::path::PathBuf {
+        cookies::profile_dir(PROFILE_PREFIX, server_id)
+    }
+
     pub fn delete_profile(server_id: &str) -> std::io::Result<()> {
         cookies::delete_profile(PROFILE_PREFIX, server_id)
+    }
+
+    pub fn extract_oauth_token(cookies: &[cookies::Cookie]) -> Option<String> {
+        cookies
+            .iter()
+            .find(|c| c.name == "oauth_token" && !c.value.is_empty())
+            .map(|c| c.value.clone())
+    }
+
+    pub async fn extract_from_profile(
+        browser: Browser,
+        server_id: &str,
+    ) -> Result<Option<String>, String> {
+        let profile = profile_dir(server_id);
+        if !profile.is_dir() {
+            return Ok(None);
+        }
+        let args = vec!["--password-store=basic".to_string()];
+        let stored =
+            cookies::read_profile_cookies(browser, &profile, "soundcloud.com", &args).await?;
+        Ok(extract_oauth_token(&stored))
     }
 
     #[tracing::instrument(name = "sc.signin", skip(server_id, signin_timeout), fields(browser = %browser))]
@@ -131,12 +156,7 @@ pub mod signin {
             "https://soundcloud.com/signin",
             "soundcloud.com",
             signin_timeout,
-            |cookies| {
-                cookies
-                    .iter()
-                    .find(|c| c.name == "oauth_token" && !c.value.is_empty())
-                    .map(|c| c.value.clone())
-            },
+            extract_oauth_token,
         )
         .await
     }
@@ -206,5 +226,31 @@ mod tests {
             assert_eq!(canonical_page(&player_page(other)), None, "{other}");
         }
         assert_eq!(canonical_page("<html></html>"), None);
+    }
+
+    #[test]
+    fn extract_oauth_token_reads_non_empty_cookie() {
+        let cookies = [
+            crate::cookies::Cookie {
+                domain: ".soundcloud.com".into(),
+                name: "other".into(),
+                value: "ignored".into(),
+            },
+            crate::cookies::Cookie {
+                domain: ".soundcloud.com".into(),
+                name: "oauth_token".into(),
+                value: String::new(),
+            },
+            crate::cookies::Cookie {
+                domain: ".soundcloud.com".into(),
+                name: "oauth_token".into(),
+                value: "2-123456-abc".into(),
+            },
+        ];
+        assert_eq!(
+            signin::extract_oauth_token(&cookies).as_deref(),
+            Some("2-123456-abc")
+        );
+        assert_eq!(signin::extract_oauth_token(&cookies[..2]), None);
     }
 }
