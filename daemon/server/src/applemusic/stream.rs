@@ -155,10 +155,10 @@ pub async fn get_web_playback(
 
     let song_list = json["songList"]
         .as_array()
-        .ok_or("no songList in response")?;
+        .ok_or_else(|| web_playback_error(&json, "no songList in response"))?;
 
     if song_list.is_empty() {
-        return Err("empty songList".to_string());
+        return Err(web_playback_error(&json, "empty songList"));
     }
 
     let song = &song_list[0];
@@ -194,6 +194,30 @@ pub async fn get_web_playback(
                 }
             }
         }
+    }
+}
+
+fn web_playback_error(json: &serde_json::Value, fallback: &str) -> String {
+    let non_empty = |val: &serde_json::Value| {
+        val.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let failure_type = match &json["failureType"] {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let message = non_empty(&json["customerMessage"])
+        .or_else(|| non_empty(&json["dialog"]["explanation"]))
+        .or_else(|| non_empty(&json["dialog"]["message"]));
+
+    match (message, failure_type) {
+        (Some(msg), Some(code)) => format!("{msg} (failureType {code})"),
+        (Some(msg), None) => msg,
+        (None, Some(code)) => format!("Apple Music playback refused (failureType {code})"),
+        (None, None) => fallback.to_string(),
     }
 }
 
@@ -1749,5 +1773,49 @@ seg.m4s\n\
         );
         assert!(newest.exists(), "newest protected track must remain");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn web_playback_error_surfaces_customer_message_dialog_and_failure_type() {
+        let with_customer = serde_json::json!({
+            "failureType": "3005",
+            "customerMessage": "This item is no longer available."
+        });
+        assert_eq!(
+            web_playback_error(&with_customer, "no songList in response"),
+            "This item is no longer available. (failureType 3005)"
+        );
+
+        let with_dialog = serde_json::json!({
+            "failureType": 9610,
+            "dialog": {
+                "message": "Item Not Available",
+                "explanation": "This song is not currently available in your country or region."
+            }
+        });
+        assert_eq!(
+            web_playback_error(&with_dialog, "no songList in response"),
+            "This song is not currently available in your country or region. (failureType 9610)"
+        );
+
+        let dialog_message_only = serde_json::json!({
+            "dialog": { "message": "Playback unavailable" }
+        });
+        assert_eq!(
+            web_playback_error(&dialog_message_only, "no songList in response"),
+            "Playback unavailable"
+        );
+
+        let code_only = serde_json::json!({ "failureType": "3005" });
+        assert_eq!(
+            web_playback_error(&code_only, "no songList in response"),
+            "Apple Music playback refused (failureType 3005)"
+        );
+
+        let empty = serde_json::json!({});
+        assert_eq!(
+            web_playback_error(&empty, "no songList in response"),
+            "no songList in response"
+        );
     }
 }
