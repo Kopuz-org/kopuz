@@ -2,7 +2,8 @@
 
 pub mod stats;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -28,6 +29,18 @@ fn shared_http() -> &'static reqwest::Client {
 fn extension_cache() -> &'static Mutex<HashMap<String, OpenSubsonicExtensions>> {
     static CACHE: OnceLock<Mutex<HashMap<String, OpenSubsonicExtensions>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn legacy_auth_cache() -> &'static Mutex<HashSet<String>> {
+    static CACHE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(crate) fn uses_legacy_auth(base_url: &str) -> bool {
+    let base_url = base_url.trim_end_matches('/');
+    legacy_auth_cache()
+        .lock()
+        .is_ok_and(|cache| cache.contains(base_url))
 }
 
 const SUBSONIC_API_VERSION: &str = "1.16.1";
@@ -102,6 +115,7 @@ pub struct SubsonicClient {
     pub(crate) bandcamp: bool,
     username: String,
     password: String,
+    legacy_auth: AtomicBool,
     /// Memoized OpenSubsonic extension probe.
     extensions: OnceCell<OpenSubsonicExtensions>,
 }
@@ -616,6 +630,7 @@ impl SubsonicClient {
             } else {
                 password.to_string()
             },
+            legacy_auth: AtomicBool::new(uses_legacy_auth(base_url)),
             extensions: OnceCell::new(),
         }
     }
@@ -1504,16 +1519,26 @@ impl SubsonicClient {
     }
 
     fn auth_params(&self) -> Vec<(String, String)> {
-        let salt = random_salt();
-        let token = format!("{:x}", md5::compute(format!("{}{}", self.password, salt)));
-        vec![
-            ("u".to_string(), self.username.clone()),
-            ("t".to_string(), token),
-            ("s".to_string(), salt),
-            ("v".to_string(), SUBSONIC_API_VERSION.to_string()),
-            ("c".to_string(), CLIENT_NAME.to_string()),
-            ("f".to_string(), "json".to_string()),
-        ]
+        self.auth_params_with(self.legacy_auth.load(Ordering::Relaxed))
+    }
+
+    fn auth_params_with(&self, legacy: bool) -> Vec<(String, String)> {
+        let mut params = vec![("u".to_string(), self.username.clone())];
+        if legacy {
+            params.push((
+                "p".to_string(),
+                format!("enc:{}", hex::encode(&self.password)),
+            ));
+        } else {
+            let salt = random_salt();
+            let token = format!("{:x}", md5::compute(format!("{}{}", self.password, salt)));
+            params.push(("t".to_string(), token));
+            params.push(("s".to_string(), salt));
+        }
+        params.push(("v".to_string(), SUBSONIC_API_VERSION.to_string()));
+        params.push(("c".to_string(), CLIENT_NAME.to_string()));
+        params.push(("f".to_string(), "json".to_string()));
+        params
     }
 
     async fn call<T: DeserializeOwned + Default>(
@@ -1551,38 +1576,62 @@ impl SubsonicClient {
     async fn call_envelope<T: DeserializeOwned + Default>(
         &self,
         endpoint: &str,
-        mut extra_params: Vec<(String, String)>,
+        extra_params: Vec<(String, String)>,
         timeout: Duration,
         use_post: bool,
     ) -> Result<SubsonicResponse<T>, SourceError> {
         if utils::http::offline() && !is_local_base_url(&self.base_url) {
             return Err(SourceError::Connectivity);
         }
-        let mut params = self.auth_params();
-        params.append(&mut extra_params);
-
         let url = format!("{}/rest/{endpoint}", self.base_url);
-        let request = if use_post {
-            self.http.post(url).form(&params)
-        } else {
-            self.http.get(url).query(&params)
-        };
-        let response = request
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(SourceError::from_request)?;
-        if !response.status().is_success() {
-            return Err(SourceError::from_status(
-                response.status(),
-                "Subsonic request",
-            ));
+        for attempt in 0..2 {
+            let used_legacy = self.legacy_auth.load(Ordering::Relaxed);
+            let mut params = self.auth_params_with(used_legacy);
+            params.extend(extra_params.iter().cloned());
+
+            let request = if use_post {
+                self.http.post(&url).form(&params)
+            } else {
+                self.http.get(&url).query(&params)
+            };
+            let response = request
+                .timeout(timeout)
+                .send()
+                .await
+                .map_err(SourceError::from_request)?;
+            if !response.status().is_success() {
+                return Err(SourceError::from_status(
+                    response.status(),
+                    "Subsonic request",
+                ));
+            }
+            let parsed: SubsonicEnvelope<T> = response
+                .json()
+                .await
+                .map_err(|error| SourceError::Backend(error.without_url().to_string()))?;
+            let token_auth_unsupported = !parsed.response.status.eq_ignore_ascii_case("ok")
+                && parsed
+                    .response
+                    .error
+                    .as_ref()
+                    .is_some_and(|err| err.code == 41);
+            if attempt == 0 && token_auth_unsupported && !used_legacy {
+                self.legacy_auth.store(true, Ordering::Relaxed);
+                if let Ok(mut cache) = legacy_auth_cache().lock() {
+                    cache.insert(self.base_url.clone());
+                }
+                tracing::debug!(
+                    base_url = %self.base_url,
+                    endpoint,
+                    "Subsonic server rejected token auth with code 41; retrying with legacy auth"
+                );
+                continue;
+            }
+            return unwrap_response(parsed);
         }
-        let parsed: SubsonicEnvelope<T> = response
-            .json()
-            .await
-            .map_err(|error| SourceError::Backend(error.without_url().to_string()))?;
-        unwrap_response(parsed)
+        Err(SourceError::Backend(
+            "Subsonic request failed after legacy auth retry".to_string(),
+        ))
     }
 }
 
@@ -2177,5 +2226,98 @@ mod tests {
         assert!(client.reorder_playlist("pl-1", &refs, 60).await.is_err());
         server.abort();
         assert_eq!(*playlist.lock().unwrap(), concurrent_61);
+    }
+
+    #[tokio::test]
+    async fn token_auth_error_41_falls_back_to_legacy_hex_password_and_persists_for_streams() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded_clone = recorded.clone();
+        let expected_p = format!("enc:{}", hex::encode("secret"));
+        let expected_p_server = expected_p.clone();
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or_default()
+                    .to_string();
+                recorded_clone.lock().unwrap().push(path.clone());
+
+                let parsed = reqwest::Url::parse(&format!("http://h{path}")).expect("url");
+                let params: HashMap<String, String> = parsed
+                    .query_pairs()
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect();
+
+                let body = if params.contains_key("t") || params.contains_key("s") {
+                    r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":41,"message":"Token authentication not supported"}}}"#
+                } else if params.get("p").map(String::as_str) == Some(expected_p_server.as_str()) {
+                    r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#
+                } else {
+                    r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let base_url = format!("http://{addr}");
+        let client = SubsonicClient::new(&base_url, "alice", "secret");
+        client.ping().await.expect("legacy auth fallback succeeds");
+        client
+            .ping()
+            .await
+            .expect("subsequent call uses legacy auth");
+        server.abort();
+
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        let first_url = reqwest::Url::parse(&format!("http://h{}", calls[0])).unwrap();
+        let first_params: HashMap<_, _> = first_url.query_pairs().collect();
+        assert!(first_params.contains_key("t") && first_params.contains_key("s"));
+        assert!(!first_params.contains_key("p"));
+
+        for call in &calls[1..] {
+            let url = reqwest::Url::parse(&format!("http://h{call}")).unwrap();
+            let params: HashMap<_, _> = url.query_pairs().collect();
+            assert_eq!(
+                params.get("p").map(|v| v.as_ref()),
+                Some(expected_p.as_str())
+            );
+            assert!(!params.contains_key("t") && !params.contains_key("s"));
+        }
+
+        let stream_url =
+            reqwest::Url::parse(&client.stream_url("song-1").expect("stream")).unwrap();
+        let stream_params: HashMap<_, _> = stream_url.query_pairs().collect();
+        assert_eq!(
+            stream_params.get("p").map(|v| v.as_ref()),
+            Some(expected_p.as_str())
+        );
+        assert!(!stream_params.contains_key("t") && !stream_params.contains_key("s"));
+
+        let fresh_client = SubsonicClient::new(&base_url, "alice", "secret");
+        let fresh_stream =
+            reqwest::Url::parse(&fresh_client.stream_url("song-2").expect("fresh stream")).unwrap();
+        let fresh_params: HashMap<_, _> = fresh_stream.query_pairs().collect();
+        assert_eq!(
+            fresh_params.get("p").map(|v| v.as_ref()),
+            Some(expected_p.as_str())
+        );
     }
 }

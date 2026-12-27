@@ -60,18 +60,21 @@ pub(crate) fn subsonic_cover_art_url(
     let base_url = base_url.trim_end_matches('/');
     let mut url = reqwest::Url::parse(&format!("{base_url}/rest/getCoverArt.view"))
         .map_err(|e| format!("Invalid Subsonic base URL '{base_url}': {e}"))?;
-    let salt: String = rand::rng()
-        .sample_iter(&Alphanumeric)
-        .take(16)
-        .map(char::from)
-        .collect();
-    let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
     {
         let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("u", username);
+        if crate::subsonic::uses_legacy_auth(base_url) {
+            pairs.append_pair("p", &format!("enc:{}", hex::encode(password)));
+        } else {
+            let salt: String = rand::rng()
+                .sample_iter(&Alphanumeric)
+                .take(16)
+                .map(char::from)
+                .collect();
+            let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
+            pairs.append_pair("t", &token).append_pair("s", &salt);
+        }
         pairs
-            .append_pair("u", username)
-            .append_pair("t", &token)
-            .append_pair("s", &salt)
             .append_pair("v", "1.16.1")
             .append_pair("c", "kopuz")
             .append_pair("f", "json")
