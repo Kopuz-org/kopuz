@@ -610,11 +610,7 @@ impl PlaylistService {
 }
 
 fn is_restricted_playlist_error(error: &ApiError) -> bool {
-    matches!(
-        error.code,
-        api::ErrorCode::SourceRefused | api::ErrorCode::ItemUnavailable
-    ) || (error.code == api::ErrorCode::Internal
-        && (error.message.contains("403") || error.message.contains("Forbidden")))
+    error.code == api::ErrorCode::SourceRefused
 }
 
 async fn sync_entries(
@@ -1044,5 +1040,135 @@ mod tests {
             crate::sources::source_error(single_err).code,
             api::ErrorCode::SourceRefused
         );
+    }
+
+    #[tokio::test]
+    async fn playlist_sync_propagates_backend_error_containing_403() {
+        use super::{PlaylistService, is_restricted_playlist_error};
+        use server::source::{PlaylistMeta, Refusal};
+        use std::sync::Arc;
+
+        let refused = crate::sources::source_error(SourceError::Refused(
+            Refusal::ServiceRefused,
+            "playlist restricted".into(),
+        ));
+        assert!(is_restricted_playlist_error(&refused));
+
+        let backend_403 = crate::sources::source_error(SourceError::Backend(
+            "Jellyfin HTTP 500 on playlist 403: Forbidden".into(),
+        ));
+        assert!(!is_restricted_playlist_error(&backend_403));
+
+        struct FailingBackendSource {
+            inner: Box<dyn MediaSource>,
+        }
+
+        #[async_trait::async_trait]
+        impl MediaSource for FailingBackendSource {
+            fn source(&self) -> &config::Source {
+                self.inner.source()
+            }
+            fn db(&self) -> &db::Db {
+                self.inner.db()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities {
+                    sync: true,
+                    ..self.inner.capabilities()
+                }
+            }
+            async fn add_to_playlist(
+                &self,
+                id: &str,
+                keys: &[String],
+            ) -> Result<Vec<String>, SourceError> {
+                self.inner.add_to_playlist(id, keys).await
+            }
+            async fn create_playlist(
+                &self,
+                name: &str,
+                keys: &[String],
+            ) -> Result<String, SourceError> {
+                self.inner.create_playlist(name, keys).await
+            }
+            async fn remove_from_playlist(
+                &self,
+                id: &str,
+                track: &reader::Track,
+                position: usize,
+            ) -> Result<(), SourceError> {
+                self.inner.remove_from_playlist(id, track, position).await
+            }
+            async fn resolve_stream(
+                &self,
+                key: &str,
+                quality: config::StreamQuality,
+            ) -> Result<StreamInfo, SourceError> {
+                self.inner.resolve_stream(key, quality).await
+            }
+            async fn validate(&self) -> AuthOutcome {
+                self.inner.validate().await
+            }
+            async fn fetch_favorites(&self) -> Result<Vec<String>, SourceError> {
+                self.inner.fetch_favorites().await
+            }
+            async fn push_favorite(&self, key: &str, on: bool) -> Result<(), SourceError> {
+                self.inner.push_favorite(key, on).await
+            }
+            async fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>, SourceError> {
+                Ok(vec![PlaylistMeta {
+                    id: "pl-403".into(),
+                    name: "Playlist 403".into(),
+                    image_tag: None,
+                }])
+            }
+            async fn fetch_playlist_entries(
+                &self,
+                playlist_id: &str,
+            ) -> Result<Vec<reader::Track>, SourceError> {
+                Err(SourceError::Backend(format!(
+                    "Jellyfin HTTP 500 fetching {playlist_id}"
+                )))
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("playlist-sync-err.db"))
+            .await
+            .expect("db");
+        let source_id = config::Source::default();
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player starts");
+        let session = crate::session::SessionHandle::spawn_with_player(
+            Arc::new(NoTracks),
+            player,
+            crate::PlaybackServices {
+                sources: on(&source_id),
+                ..Default::default()
+            },
+        );
+        let service = PlaylistService::new(database.clone(), session.clone());
+        let source: server::source::ActiveSource = Arc::new(FailingBackendSource {
+            inner: server::source::local(database.clone(), source_id),
+        });
+
+        let runner = crate::jobs::JobRunner::new(session.clone());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let svc = service.clone();
+        let src = source.clone();
+        runner
+            .start(api::JobKind::PlaylistSync, move |ctx| async move {
+                let res = svc.sync(&ctx, &src).await;
+                let _ = tx.send(res.clone());
+                res
+            })
+            .expect("job started");
+
+        let err = rx
+            .await
+            .expect("job finished")
+            .expect_err("backend error containing 403 must not be skipped");
+        assert_eq!(err.code, api::ErrorCode::Internal);
     }
 }

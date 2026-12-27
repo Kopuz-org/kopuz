@@ -60,10 +60,12 @@ pub(crate) fn subsonic_cover_art_url(
     let base_url = base_url.trim_end_matches('/');
     let mut url = reqwest::Url::parse(&format!("{base_url}/rest/getCoverArt.view"))
         .map_err(|e| format!("Invalid Subsonic base URL '{base_url}': {e}"))?;
+    let use_legacy =
+        url.scheme().eq_ignore_ascii_case("https") && crate::subsonic::uses_legacy_auth(base_url);
     {
         let mut pairs = url.query_pairs_mut();
         pairs.append_pair("u", username);
-        if crate::subsonic::uses_legacy_auth(base_url) {
+        if use_legacy {
             pairs.append_pair("p", &format!("enc:{}", hex::encode(password)));
         } else {
             let salt: String = rand::rng()

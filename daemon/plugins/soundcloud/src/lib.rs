@@ -167,6 +167,73 @@ where
     Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
 }
 
+const MAX_PLAYLIST_PAGES: usize = 100;
+
+fn parse_playlist_page(json: &Value) -> (Vec<PlaylistMeta>, Option<String>) {
+    let playlists = json
+        .get("collection")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|playlist| {
+            let id = playlist.get("id").and_then(Value::as_u64)?;
+            Some(PlaylistMeta {
+                id: id.to_string(),
+                name: playlist
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                image_tag: playlist
+                    .get("artwork_url")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(upscale_artwork),
+            })
+        })
+        .collect();
+    (playlists, next_href(json))
+}
+
+fn collect_playlist_pages<F>(max_pages: usize, mut fetch_page: F) -> Result<Vec<PlaylistMeta>>
+where
+    F: FnMut(Option<&str>) -> Result<Value>,
+{
+    let mut out = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut seen_cursors = HashSet::new();
+    for _ in 0..max_pages {
+        let json = fetch_page(cursor.as_deref())?;
+        let (playlists, next) = parse_playlist_page(&json);
+        out.extend(playlists);
+        match next {
+            None => return Ok(out),
+            Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
+            Some(_) => {
+                return Err(backend("SoundCloud playlists pagination repeated a cursor"));
+            }
+        }
+    }
+    Err(backend(
+        "SoundCloud playlists pagination exceeded page limit; refusing partial result",
+    ))
+}
+
+fn collect_playlist_groups<F>(
+    playlists: Vec<PlaylistMeta>,
+    mut fetch_entries: F,
+) -> Result<Vec<(PlaylistMeta, Vec<Track>)>>
+where
+    F: FnMut(&str) -> Result<Vec<Track>>,
+{
+    let mut playlist_groups = Vec::with_capacity(playlists.len());
+    for playlist in playlists {
+        let entries = fetch_entries(&playlist.id)?;
+        playlist_groups.push((playlist, entries));
+    }
+    Ok(playlist_groups)
+}
+
 fn build_library_snapshot(
     liked_tracks: Vec<Track>,
     playlist_groups: Vec<(PlaylistMeta, Vec<Track>)>,
@@ -184,8 +251,32 @@ fn build_library_snapshot(
     }
 
     for (meta, entries) in playlist_groups {
-        if !entries.is_empty() && seen_albums.insert(meta.id.clone()) {
-            let lead = &entries[0];
+        let mut lead_index: Option<usize> = None;
+        for mut track in entries {
+            let idx = if let Some(&idx) = track_index.get(&track.item_id) {
+                if tracks[idx].album_id.is_empty() {
+                    tracks[idx].album_id = meta.id.clone();
+                    tracks[idx].album = meta.name.clone();
+                }
+                idx
+            } else {
+                if track.album_id.is_empty() {
+                    track.album_id = meta.id.clone();
+                    track.album = meta.name.clone();
+                }
+                let idx = tracks.len();
+                track_index.insert(track.item_id.clone(), idx);
+                tracks.push(track);
+                idx
+            };
+            if lead_index.is_none() && tracks[idx].album_id == meta.id {
+                lead_index = Some(idx);
+            }
+        }
+        if let Some(idx) = lead_index
+            && seen_albums.insert(meta.id.clone())
+        {
+            let lead = &tracks[idx];
             let artist_id = lead.credits.first().and_then(|credit| credit.id.clone());
             let cover = meta.image_tag.clone().or_else(|| lead.cover.clone());
             albums.push(Album {
@@ -197,21 +288,6 @@ fn build_library_snapshot(
                 cover,
                 artist_id,
             });
-        }
-        for mut track in entries {
-            if let Some(&idx) = track_index.get(&track.item_id) {
-                if tracks[idx].album_id.is_empty() {
-                    tracks[idx].album_id = meta.id.clone();
-                    tracks[idx].album = meta.name.clone();
-                }
-            } else {
-                if track.album_id.is_empty() {
-                    track.album_id = meta.id.clone();
-                    track.album = meta.name.clone();
-                }
-                track_index.insert(track.item_id.clone(), tracks.len());
-                tracks.push(track);
-            }
         }
     }
 
@@ -428,6 +504,27 @@ impl SoundCloud {
             "SoundCloud likes pagination exceeded page limit; refusing partial result",
         ))
     }
+
+    fn collect_all_playlists(&self) -> Result<Vec<PlaylistMeta>> {
+        if self.token.is_none() {
+            return Ok(Vec::new());
+        }
+        let user_id = self.signed_in_user()?;
+        collect_playlist_pages(MAX_PLAYLIST_PAGES, |cursor| {
+            match cursor {
+            None => self.with_client_id(|cid| {
+                let url = format!(
+                    "{API_V2}/users/{user_id}/playlists?client_id={cid}&limit=50&linked_partitioning=1"
+                );
+                self.json(self.get(&url), "SoundCloud playlists")
+            }),
+            Some(url) => self.with_client_id(|cid| {
+                let next = attach_client_id(url, cid);
+                self.json(self.get(&next), "SoundCloud playlists")
+            }),
+        }
+        })
+    }
 }
 
 impl Source for SoundCloud {
@@ -503,20 +600,9 @@ impl Source for SoundCloud {
             });
         }
         let liked_tracks = self.collect_liked_tracks()?;
-        let playlists = self.fetch_playlists()?;
-        let mut playlist_groups = Vec::with_capacity(playlists.len());
-        for playlist in playlists {
-            match self.fetch_playlist_entries(&playlist.id) {
-                Ok(entries) => playlist_groups.push((playlist, entries)),
-                Err(error @ (SourceError::Auth | SourceError::Connectivity)) => return Err(error),
-                Err(error) => {
-                    kopuz_plugin_sdk::warn!(
-                        "SoundCloud library sync skipped playlist {}: {error}",
-                        playlist.id
-                    );
-                }
-            }
-        }
+        let playlists = self.collect_all_playlists()?;
+        let playlist_groups =
+            collect_playlist_groups(playlists, |id| self.fetch_playlist_entries(id))?;
         Ok(build_library_snapshot(liked_tracks, playlist_groups))
     }
 
@@ -631,60 +717,7 @@ impl Source for SoundCloud {
     /// `/me/playlists` 404s like `/me/likes/tracks`; the web player reads a
     /// user's playlists from `/users/{id}/playlists`.
     fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>> {
-        if self.token.is_none() {
-            return Ok(Vec::new());
-        }
-        let user_id = self.signed_in_user()?;
-        let mut json = self.with_client_id(|cid| {
-            let url = format!(
-                "{API_V2}/users/{user_id}/playlists?client_id={cid}&limit=50&linked_partitioning=1"
-            );
-            self.json(self.get(&url), "SoundCloud playlists")
-        })?;
-        let mut out = Vec::new();
-        let mut seen_cursors = HashSet::new();
-        let mut pages = 1;
-        loop {
-            for playlist in json
-                .get("collection")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(id) = playlist.get("id").and_then(Value::as_u64) else {
-                    continue;
-                };
-                out.push(PlaylistMeta {
-                    id: id.to_string(),
-                    name: playlist
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    image_tag: playlist
-                        .get("artwork_url")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .map(upscale_artwork),
-                });
-            }
-            let Some(url) = next_href(&json) else {
-                break;
-            };
-            if !seen_cursors.insert(url.clone()) {
-                break;
-            }
-            if pages >= 10 {
-                kopuz_plugin_sdk::warn!("SoundCloud playlists pagination cap hit; list is partial");
-                break;
-            }
-            pages += 1;
-            json = self.with_client_id(|cid| {
-                let next = attach_client_id(&url, cid);
-                self.json(self.get(&next), "SoundCloud playlists")
-            })?;
-        }
-        Ok(out)
+        self.collect_all_playlists()
     }
 
     /// SoundCloud returns most entries as bare `{id}` stubs, so the ids are
@@ -967,6 +1000,134 @@ mod tests {
         assert_eq!(
             snapshot.albums[0].cover.as_deref(),
             Some("https://img/pl.jpg")
+        );
+    }
+
+    #[test]
+    fn build_library_snapshot_skips_empty_albums_when_all_tracks_already_claimed() {
+        let make_track = |id: &str, title: &str, artist: &str| Track {
+            item_id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            artists: vec![artist.into()],
+            credits: vec![ArtistCredit::linked(artist, format!("u-{id}"))],
+            cover: Some(format!("https://img/{id}.jpg")),
+            ..Track::default()
+        };
+
+        let playlists = vec![
+            (
+                PlaylistMeta {
+                    id: "pl-1".into(),
+                    name: "First".into(),
+                    image_tag: Some("https://img/pl-1.jpg".into()),
+                },
+                vec![make_track("1", "One", "A"), make_track("2", "Two", "B")],
+            ),
+            (
+                PlaylistMeta {
+                    id: "pl-2".into(),
+                    name: "Duplicate Tracks".into(),
+                    image_tag: Some("https://img/pl-2.jpg".into()),
+                },
+                vec![make_track("1", "One", "A"), make_track("2", "Two", "B")],
+            ),
+            (
+                PlaylistMeta {
+                    id: "pl-3".into(),
+                    name: "Partial Overlap".into(),
+                    image_tag: None,
+                },
+                vec![make_track("1", "One", "A"), make_track("3", "Three", "C")],
+            ),
+        ];
+
+        let snapshot = build_library_snapshot(Vec::new(), playlists);
+        assert_eq!(
+            snapshot
+                .albums
+                .iter()
+                .map(|album| album.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["pl-1", "pl-3"]
+        );
+        assert_eq!(snapshot.albums[1].artist, "C");
+        assert_eq!(
+            snapshot.albums[1].cover.as_deref(),
+            Some("https://img/3.jpg")
+        );
+    }
+
+    #[test]
+    fn collect_playlist_pages_rejects_repeated_cursor_and_page_cap() {
+        let pages = [
+            serde_json::json!({
+                "collection": [{"id": 1, "title": "First"}],
+                "next_href": "https://api-v2.soundcloud.com/users/1/playlists?offset=2"
+            }),
+            serde_json::json!({
+                "collection": [{"id": 2, "title": "Second"}],
+                "next_href": null
+            }),
+        ];
+        let mut idx = 0;
+        let all = collect_playlist_pages(5, |_| {
+            let page = pages[idx].clone();
+            idx += 1;
+            Ok(page)
+        })
+        .expect("complete playlist listing succeeds");
+        assert_eq!(
+            all.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["1", "2"]
+        );
+
+        let repeated = collect_playlist_pages(5, |_| {
+            Ok(serde_json::json!({
+                "collection": [{"id": 1, "title": "Loop"}],
+                "next_href": "https://api-v2.soundcloud.com/users/1/playlists?offset=same"
+            }))
+        })
+        .expect_err("repeated cursor must fail");
+        assert!(matches!(repeated, SourceError::Backend(msg) if msg.contains("repeated a cursor")));
+
+        let mut page_num = 0usize;
+        let capped = collect_playlist_pages(2, |_| {
+            page_num += 1;
+            Ok(serde_json::json!({
+                "collection": [{"id": page_num as u64, "title": "Page"}],
+                "next_href": format!("https://api-v2.soundcloud.com/users/1/playlists?offset={page_num}")
+            }))
+        })
+        .expect_err("page cap must fail instead of truncating");
+        assert!(matches!(capped, SourceError::Backend(msg) if msg.contains("page limit")));
+    }
+
+    #[test]
+    fn collect_playlist_groups_propagates_backend_errors() {
+        let playlists = vec![
+            PlaylistMeta {
+                id: "pl-ok".into(),
+                name: "OK".into(),
+                image_tag: None,
+            },
+            PlaylistMeta {
+                id: "pl-500".into(),
+                name: "Transient Error".into(),
+                image_tag: None,
+            },
+        ];
+
+        let err = collect_playlist_groups(playlists, |id| match id {
+            "pl-ok" => Ok(Vec::new()),
+            _ => Err(SourceError::Backend(
+                "SoundCloud playlist failed: HTTP 500".into(),
+            )),
+        })
+        .expect_err("backend failure must propagate");
+        assert_eq!(
+            err,
+            SourceError::Backend("SoundCloud playlist failed: HTTP 500".into())
         );
     }
 }

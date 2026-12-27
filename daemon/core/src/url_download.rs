@@ -46,7 +46,7 @@ struct Request {
     output_dir: PathBuf,
     format: Format,
     options: config::DownloaderOptions,
-    downloader: YoutubeDownloader,
+    cookie_candidates: Vec<String>,
     ffmpeg: Option<String>,
 }
 
@@ -537,9 +537,8 @@ impl UrlDownloadService {
             output_dir,
             format,
             options: config.downloads.downloader_options.clone(),
-            downloader: YoutubeDownloader::new(
-                youtube_cookies(&*self.sources.snapshot().await, &self.db).await,
-            ),
+            cookie_candidates: youtube_cookie_candidates(&*self.sources.snapshot().await, &self.db)
+                .await,
             ffmpeg,
         };
         let service = self.clone();
@@ -555,15 +554,31 @@ impl UrlDownloadService {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let downloader = YoutubeDownloader::new(
-            youtube_cookies(&*self.sources.snapshot().await, &self.db).await,
-        );
+        let cookies = youtube_cookie_candidates(&*self.sources.snapshot().await, &self.db).await;
         let tracks = match youtube_download::parse_link(query) {
-            Some(link) => downloader.tracks(&link).await.map_err(ApiError::internal)?,
-            None => downloader
-                .search(query)
+            Some(link) => {
+                let (tracks, _) = try_with_cookie_fallback(
+                    &cookies,
+                    |error: &String| is_download_auth_error(error),
+                    |candidate| {
+                        let link = link.clone();
+                        async move { YoutubeDownloader::new(candidate).tracks(&link).await }
+                    },
+                )
                 .await
-                .map_err(crate::sources::source_error)?,
+                .map_err(ApiError::internal)?;
+                tracks
+            }
+            None => {
+                let (tracks, _) = try_with_cookie_fallback(
+                    &cookies,
+                    is_source_auth_error,
+                    |candidate| async move { YoutubeDownloader::new(candidate).search(query).await },
+                )
+                .await
+                .map_err(crate::sources::source_error)?;
+                tracks
+            }
         };
         Ok(tracks
             .iter()
@@ -681,11 +696,20 @@ impl UrlDownloadService {
     /// not stop the rest; the job fails at the end if any did.
     async fn run(&self, ctx: &JobCtx, request: Request) -> Result<(), ApiError> {
         ctx.progress("resolving", None, None, None);
-        let tracks = request
-            .downloader
-            .tracks(&request.link)
-            .await
-            .map_err(ApiError::internal)?;
+        let (tracks, winning_cookie) = try_with_cookie_fallback(
+            &request.cookie_candidates,
+            |error: &String| is_download_auth_error(error),
+            |candidate| {
+                let link = request.link.clone();
+                async move { YoutubeDownloader::new(candidate).tracks(&link).await }
+            },
+        )
+        .await
+        .map_err(ApiError::internal)?;
+        let stream_cookies = match winning_cookie {
+            Some(index) => &request.cookie_candidates[index..],
+            None => &[],
+        };
         let count = tracks.len() as u64;
         let mut failures = Vec::new();
 
@@ -704,7 +728,9 @@ impl UrlDownloadService {
                 done: index as u64,
                 count,
             };
-            let result = self.download_track(&request, track, &step).await;
+            let result = self
+                .download_track(&request, stream_cookies, track, &step)
+                .await;
             if ctx.cancelled() && result.is_err() {
                 break;
             }
@@ -738,11 +764,20 @@ impl UrlDownloadService {
     async fn download_track(
         &self,
         request: &Request,
+        stream_cookies: &[String],
         track: &reader::Track,
         step: &Step<'_>,
     ) -> Result<PathBuf, String> {
-        let video_id = track.id.key();
-        let stream = request.downloader.stream(&video_id).await?;
+        let video_id = track.id.key().into_owned();
+        let (stream, _) = try_with_cookie_fallback(
+            stream_cookies,
+            |error: &String| is_download_auth_error(error),
+            |candidate| {
+                let video_id = video_id.clone();
+                async move { YoutubeDownloader::new(candidate).stream(&video_id).await }
+            },
+        )
+        .await?;
         let source_format = match stream.format {
             server::ytmusic::player::AudioFormat::Webm => StreamFormat::Webm,
             server::ytmusic::player::AudioFormat::M4a => StreamFormat::M4a,
@@ -896,21 +931,22 @@ impl Step<'_> {
     }
 }
 
-/// The signed-in YouTube Music session's cookies, when that is the configured
-/// server, so Premium streams download at Premium quality.
-async fn youtube_cookies(sources: &server::sources::Sources, db: &db::Db) -> Option<String> {
+/// Signed-in YouTube Music cookie candidates to try before falling back to
+/// anonymous access for public URL downloads and search.
+async fn youtube_cookie_candidates(sources: &server::sources::Sources, db: &db::Db) -> Vec<String> {
     if let Some(cookies) = sources
         .server
         .as_ref()
         .and_then(|server| server.ytmusic_cookies())
         .filter(|cookies| !cookies.is_empty())
     {
-        return Some(cookies.to_string());
+        return vec![cookies.to_string()];
     }
     let active_id = sources
         .server
         .as_ref()
         .and_then(|server| server.id.as_deref());
+    let mut candidates = Vec::new();
     for saved in &sources.servers {
         if saved.service != config::MusicService::YtMusic
             || saved.yt_anonymous
@@ -922,11 +958,53 @@ async fn youtube_cookies(sources: &server::sources::Sources, db: &db::Db) -> Opt
             && let Some(cookies) = server
                 .ytmusic_cookies()
                 .filter(|cookies| !cookies.is_empty())
+            && !candidates.iter().any(|existing| existing == cookies)
         {
-            return Some(cookies.to_string());
+            candidates.push(cookies.to_string());
         }
     }
-    None
+    candidates
+}
+
+fn is_source_auth_error(error: &server::source::SourceError) -> bool {
+    matches!(
+        error,
+        server::source::SourceError::Auth
+            | server::source::SourceError::Refused(server::source::Refusal::SessionExpired, _)
+    )
+}
+
+fn is_download_auth_error(error: &str) -> bool {
+    !error.contains(server::ytmusic::innertube::GOOGLE_BLOCK)
+        && (error.contains(server::ytmusic::innertube::SIGNED_OUT)
+            || error == "SAPISID missing"
+            || error.contains("playability LOGIN_REQUIRED")
+            || error.contains("HTTP 401")
+            || error.contains("HTTP 403"))
+}
+
+async fn try_with_cookie_fallback<T, E, F, Fut>(
+    cookie_candidates: &[String],
+    is_auth_error: impl Fn(&E) -> bool,
+    mut run: F,
+) -> Result<(T, Option<usize>), E>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    for (index, cookies) in cookie_candidates.iter().enumerate() {
+        match run(Some(cookies.clone())).await {
+            Ok(value) => return Ok((value, Some(index))),
+            Err(error) if is_auth_error(&error) => {
+                tracing::debug!(
+                    candidate = index,
+                    "YouTube download request rejected saved session cookies; trying next candidate"
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    run(None).await.map(|value| (value, None))
 }
 
 fn toggle_field(key: &str, label: &str, on: bool) -> FieldSpec {
@@ -980,13 +1058,17 @@ mod tests {
             server: Some(server),
             ..Default::default()
         };
-        assert_eq!(youtube_cookies(&sources, &database).await, None);
+        assert!(
+            youtube_cookie_candidates(&sources, &database)
+                .await
+                .is_empty()
+        );
         if let Some(server) = sources.server.as_mut() {
             server.yt_anonymous = false;
         }
         assert_eq!(
-            youtube_cookies(&sources, &database).await.as_deref(),
-            Some("SAPISID=leftover")
+            youtube_cookie_candidates(&sources, &database).await,
+            vec!["SAPISID=leftover".to_string()]
         );
     }
 
@@ -1023,6 +1105,19 @@ mod tests {
             .await
             .expect("save signed");
 
+        let mut second_yt = config::MusicServer::new_with_service(
+            "YT Backup".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        second_yt.id = Some("yt-backup".into());
+        second_yt.access_token = Some("SAPISID=backup-session".into());
+        second_yt.yt_anonymous = false;
+        database
+            .save_active_server(&second_yt)
+            .await
+            .expect("save backup");
+
         let jellyfin = config::MusicServer::new_with_service(
             "Jellyfin".into(),
             "https://jf.example".into(),
@@ -1036,12 +1131,16 @@ mod tests {
                 config::SavedServer::from_music_server(&anon_yt),
                 config::SavedServer::from_music_server(&jellyfin),
                 config::SavedServer::from_music_server(&signed_yt),
+                config::SavedServer::from_music_server(&second_yt),
             ],
             ..Default::default()
         };
         assert_eq!(
-            youtube_cookies(&local_sources, &database).await.as_deref(),
-            Some("SAPISID=saved-session")
+            youtube_cookie_candidates(&local_sources, &database).await,
+            vec![
+                "SAPISID=saved-session".to_string(),
+                "SAPISID=backup-session".to_string(),
+            ]
         );
 
         let jellyfin_active = server::sources::Sources {
@@ -1049,10 +1148,11 @@ mod tests {
             ..local_sources.clone()
         };
         assert_eq!(
-            youtube_cookies(&jellyfin_active, &database)
-                .await
-                .as_deref(),
-            Some("SAPISID=saved-session")
+            youtube_cookie_candidates(&jellyfin_active, &database).await,
+            vec![
+                "SAPISID=saved-session".to_string(),
+                "SAPISID=backup-session".to_string(),
+            ]
         );
 
         let only_anon = server::sources::Sources {
@@ -1061,7 +1161,108 @@ mod tests {
             servers: vec![config::SavedServer::from_music_server(&anon_yt)],
             ..Default::default()
         };
-        assert_eq!(youtube_cookies(&only_anon, &database).await, None);
+        assert!(
+            youtube_cookie_candidates(&only_anon, &database)
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_saved_cookies_fall_back_to_next_session_and_anonymous_for_public_requests() {
+        let candidates = vec![
+            "SAPISID=expired-first".to_string(),
+            "SAPISID=valid-second".to_string(),
+        ];
+
+        let mut seen = Vec::new();
+        let (result, winner) =
+            try_with_cookie_fallback(&candidates, is_source_auth_error, |cookies| {
+                seen.push(cookies.clone());
+                async move {
+                    match cookies.as_deref() {
+                        Some("SAPISID=expired-first") => Err(server::source::SourceError::Auth),
+                        Some("SAPISID=valid-second") => Ok("second-session"),
+                        _ => Ok("anonymous"),
+                    }
+                }
+            })
+            .await
+            .expect("fallback to second saved session succeeds");
+        assert_eq!(result, "second-session");
+        assert_eq!(winner, Some(1));
+        assert_eq!(
+            seen,
+            vec![
+                Some("SAPISID=expired-first".to_string()),
+                Some("SAPISID=valid-second".to_string()),
+            ]
+        );
+
+        let mut anon_seen = Vec::new();
+        let (result, winner) = try_with_cookie_fallback(
+            &candidates,
+            |error: &String| is_download_auth_error(error),
+            |cookies| {
+                anon_seen.push(cookies.clone());
+                async move {
+                    match cookies.as_deref() {
+                        Some("SAPISID=expired-first") => {
+                            Err(server::ytmusic::innertube::SIGNED_OUT.to_string())
+                        }
+                        Some("SAPISID=valid-second") => Err("browse HTTP 401".to_string()),
+                        None => Ok("public-playlist"),
+                        _ => unreachable!(),
+                    }
+                }
+            },
+        )
+        .await
+        .expect("anonymous fallback succeeds when all saved sessions expire");
+        assert_eq!(result, "public-playlist");
+        assert_eq!(winner, None);
+        assert_eq!(
+            anon_seen,
+            vec![
+                Some("SAPISID=expired-first".to_string()),
+                Some("SAPISID=valid-second".to_string()),
+                None,
+            ]
+        );
+
+        let mut valid_seen = Vec::new();
+        let (result, winner) =
+            try_with_cookie_fallback(&candidates, is_source_auth_error, |cookies| {
+                valid_seen.push(cookies.clone());
+                async move { Ok::<_, server::source::SourceError>(cookies) }
+            })
+            .await
+            .expect("valid first session is preserved");
+        assert_eq!(result.as_deref(), Some("SAPISID=expired-first"));
+        assert_eq!(winner, Some(0));
+        assert_eq!(valid_seen, vec![Some("SAPISID=expired-first".to_string())]);
+
+        let mut non_auth_seen = Vec::new();
+        let err = try_with_cookie_fallback(
+            &candidates,
+            |error: &String| is_download_auth_error(error),
+            |cookies| {
+                non_auth_seen.push(cookies);
+                async move {
+                    Err::<(), String>(format!(
+                        "{}: HTTP 403",
+                        server::ytmusic::innertube::GOOGLE_BLOCK
+                    ))
+                }
+            },
+        )
+        .await
+        .expect_err("non-auth error must not be masked");
+        assert!(err.contains(server::ytmusic::innertube::GOOGLE_BLOCK));
+        assert_eq!(
+            non_auth_seen,
+            vec![Some("SAPISID=expired-first".to_string())]
+        );
     }
 
     /// History written before the rename stored the label, and the yt-dlp

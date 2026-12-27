@@ -140,6 +140,13 @@ impl Upstream for Network {
         }
         #[cfg(not(target_os = "android"))]
         {
+            let Some(expected) = verified_soundcloud_user_id(server.user_id.as_deref()) else {
+                tracing::warn!(
+                    source = %id,
+                    "cannot verify SoundCloud account identity without a stored user id; skipping automatic recovery"
+                );
+                return None;
+            };
             let browser = server::cookies::resolve_browser(server.yt_browser).await;
             let token = match server::soundcloud::signin::extract_from_profile(browser, id).await {
                 Ok(Some(token)) => token,
@@ -150,12 +157,7 @@ impl Upstream for Network {
                 }
             };
             let user_id = server::soundcloud::derive_user_id(&token).await?;
-            if let Some(expected) = server
-                .user_id
-                .as_deref()
-                .filter(|uid| !uid.is_empty() && *uid != "me")
-                && expected != user_id
-            {
+            if !soundcloud_account_matches(Some(expected), &user_id) {
                 tracing::warn!(
                     source = %id,
                     "the recovered SoundCloud session belongs to another account; not taking it"
@@ -165,6 +167,19 @@ impl Upstream for Network {
             Some(token)
         }
     }
+}
+
+fn verified_soundcloud_user_id(stored: Option<&str>) -> Option<&str> {
+    stored.map(str::trim).filter(|uid| {
+        !uid.is_empty()
+            && !uid.eq_ignore_ascii_case("me")
+            && uid.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+fn soundcloud_account_matches(stored: Option<&str>, recovered_user_id: &str) -> bool {
+    verified_soundcloud_user_id(stored).is_some_and(|expected| expected == recovered_user_id.trim())
 }
 
 pub(crate) type SessionRepair = std::sync::OnceLock<std::sync::Weak<SourceService>>;
@@ -2389,6 +2404,13 @@ impl SourceService {
     }
 
     async fn recover_soundcloud_session(&self, id: &str, server: config::MusicServer) -> bool {
+        if verified_soundcloud_user_id(server.user_id.as_deref()).is_none() {
+            tracing::warn!(
+                source = %id,
+                "cannot verify SoundCloud account identity without a stored user id; skipping automatic recovery"
+            );
+            return false;
+        }
         let Some(token) = self.upstream.recover_soundcloud(&server, id).await else {
             tracing::warn!(source = %id, "the SoundCloud session expired and could not be recovered");
             return false;
@@ -3725,6 +3747,85 @@ mod tests {
             .expect("server");
         assert_eq!(stored.access_token.as_deref(), Some("fresh-oauth-token"));
         assert_eq!(stored.user_id.as_deref(), Some("42"));
+    }
+
+    #[tokio::test]
+    async fn soundcloud_recovery_rejects_missing_empty_or_placeholder_user_id() {
+        assert!(!soundcloud_account_matches(None, "42"));
+        assert!(!soundcloud_account_matches(Some(""), "42"));
+        assert!(!soundcloud_account_matches(Some("me"), "42"));
+        assert!(!soundcloud_account_matches(Some("ME"), "42"));
+        assert!(!soundcloud_account_matches(Some("99"), "42"));
+        assert!(soundcloud_account_matches(Some("42"), "42"));
+
+        for stored_uid in [None, Some(""), Some("me")] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let db = db::init(&dir.path().join("sc-unverified.db"))
+                .await
+                .expect("db");
+            let mut server = config::MusicServer::new_with_service(
+                "SoundCloud".into(),
+                "https://soundcloud.com".into(),
+                config::MusicService::SoundCloud,
+            );
+            server.id = Some("sc".into());
+            server.access_token = Some("old-oauth-token".into());
+            server.user_id = stored_uid.map(str::to_string);
+            let mut seeded = server::sources::Sources {
+                active: config::Source::Server("sc".into()),
+                server: Some(server.clone()),
+                ..Default::default()
+            };
+            seeded
+                .servers
+                .push(config::SavedServer::from_music_server(&server));
+            persist(&db, &Sources::default(), &seeded)
+                .await
+                .expect("seed soundcloud");
+            let config = Arc::new(ConfigService::new(
+                db.clone(),
+                dir.path().join("settings.toml"),
+                config::Settings::default(),
+            ));
+            let player =
+                player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                    .expect("headless player starts");
+            let session = SessionHandle::spawn_with_factory(
+                Arc::new(NoLibrary),
+                player,
+                crate::PlaybackServices::default(),
+                Arc::new(|_| Some(crate::session::tests::wav_factory(6))),
+            );
+            config.attach_session(session.clone());
+            let upstream = Arc::new(FakeUpstream::recovering_to(Some("other-account-token")));
+            let sources = SourceService::with_upstream(
+                db.clone(),
+                session,
+                config,
+                Arc::new(seeded),
+                upstream.clone(),
+            );
+            let fixture = Fixture {
+                _dir: dir,
+                db,
+                sources,
+            };
+
+            let attempts = std::sync::atomic::AtomicUsize::new(0);
+            let err = request(&fixture, &attempts)
+                .await
+                .expect_err("unverified SoundCloud account must not auto-recover");
+            assert_eq!(err.code, ErrorCode::SourceAuthExpired);
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            assert_eq!(upstream.recoveries(), 0);
+            let stored = fixture
+                .db
+                .load_server("sc")
+                .await
+                .expect("load")
+                .expect("server");
+            assert_eq!(stored.access_token.as_deref(), Some("old-oauth-token"));
+        }
     }
 
     struct NoTracks;
