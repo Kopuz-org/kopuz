@@ -836,17 +836,25 @@ pub async fn artist_fallback_covers_for(
     }
     let keys_json = serde_json::to_string(keys)?;
     let albums: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, cover_path FROM ( \
+        "WITH album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM tracks t \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             WHERE t.source = ?1 AND t.source_album_id != '' \
+             GROUP BY t.source_album_id \
+        ) \
+        SELECT key, cover_path FROM ( \
             SELECT ar.key AS key, al.cover_path AS cover_path, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY EXISTS ( \
-                           SELECT 1 FROM tracks t2 \
-                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
-                          WHERE t2.source = al.source \
-                            AND t2.source_album_id = al.source_album_id \
-                            AND c2.artist_pk != ar.id \
-                       ), al.year = 0, al.year, al.title, al.rowid_pk) AS n \
-              FROM artists ar JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
+                       ORDER BY CASE WHEN aa.artist_count IS NULL \
+                                       OR (aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
+                                     THEN 0 ELSE 1 END, \
+                                al.year = 0, al.year, al.title, al.rowid_pk) AS n \
+              FROM artists ar \
+              JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
+              LEFT JOIN album_artists aa ON aa.album_id = al.source_album_id \
              WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
                AND al.cover_path IS NOT NULL AND al.cover_path != '') \
           WHERE n = 1",
@@ -870,31 +878,52 @@ pub async fn artist_fallback_covers_for(
     }
     let missing_json = serde_json::to_string(&missing_keys)?;
     let firsts: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, track_key FROM ( \
+        "WITH track_artists AS ( \
+            SELECT c.track_pk AS track_pk, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM track_credits c \
+              JOIN tracks t ON t.rowid_pk = c.track_pk \
+             WHERE t.source = ?1 \
+             GROUP BY c.track_pk \
+        ), \
+        album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM tracks t \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             WHERE t.source = ?1 AND t.source_album_id != '' \
+             GROUP BY t.source_album_id \
+        ), \
+        cover_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   t.cover_path AS cover_path, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM tracks t \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             WHERE t.source = ?1 AND t.cover_path IS NOT NULL AND t.cover_path != '' \
+             GROUP BY t.source_album_id, t.cover_path \
+        ) \
+        SELECT key, track_key FROM ( \
             SELECT ar.key AS key, t.track_key AS track_key, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
                        ORDER BY COALESCE(t.cover_path, al.cover_path) IS NULL, t.rowid_pk) AS n \
               FROM artists ar \
               JOIN track_credits c ON c.artist_pk = ar.id \
               JOIN tracks t ON t.rowid_pk = c.track_pk \
+              JOIN track_artists ta ON ta.track_pk = t.rowid_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
+              LEFT JOIN album_artists aa ON aa.album_id = t.source_album_id \
+              LEFT JOIN cover_artists ca ON ca.album_id = t.source_album_id AND ca.cover_path = t.cover_path \
              WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
-               AND NOT EXISTS ( \
-                   SELECT 1 FROM track_credits c2 \
-                    WHERE c2.track_pk = t.rowid_pk AND c2.artist_pk != ar.id \
-               ) \
+               AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
                AND ( \
                    ( \
                        t.cover_path IS NOT NULL AND t.cover_path != '' \
                        AND (al.cover_path IS NULL OR t.cover_path != al.cover_path) \
-                       AND NOT EXISTS ( \
-                           SELECT 1 FROM tracks t2 \
-                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
-                          WHERE t2.source = t.source \
-                            AND t2.source_album_id = t.source_album_id \
-                            AND t2.cover_path = t.cover_path \
-                            AND c2.artist_pk != ar.id \
-                       ) \
+                       AND ca.artist_count = 1 AND ca.sole_artist_pk = ar.id \
                    ) \
                    OR ( \
                        t.source_album_id = '' \
@@ -903,13 +932,7 @@ pub async fn artist_fallback_covers_for(
                    OR ( \
                        t.source_album_id != '' \
                        AND (al.artist_pk IS NULL OR al.artist_pk = ar.id) \
-                       AND NOT EXISTS ( \
-                           SELECT 1 FROM tracks t2 \
-                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
-                          WHERE t2.source = t.source \
-                            AND t2.source_album_id = t.source_album_id \
-                            AND c2.artist_pk != ar.id \
-                       ) \
+                       AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id \
                    ) \
                )) \
           WHERE n = 1",
@@ -993,17 +1016,25 @@ pub async fn artist_fallback_covers(
     one: Option<&str>,
 ) -> Result<std::collections::HashMap<String, CoverRef>, DbError> {
     let albums: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, cover_path FROM ( \
+        "WITH album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM tracks t \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             WHERE t.source = ?1 AND t.source_album_id != '' \
+             GROUP BY t.source_album_id \
+        ) \
+        SELECT key, cover_path FROM ( \
             SELECT ar.key AS key, al.cover_path AS cover_path, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY EXISTS ( \
-                           SELECT 1 FROM tracks t2 \
-                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
-                          WHERE t2.source = al.source \
-                            AND t2.source_album_id = al.source_album_id \
-                            AND c2.artist_pk != ar.id \
-                       ), al.year = 0, al.year, al.title, al.rowid_pk) AS n \
-              FROM artists ar JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
+                       ORDER BY CASE WHEN aa.artist_count IS NULL \
+                                       OR (aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
+                                     THEN 0 ELSE 1 END, \
+                                al.year = 0, al.year, al.title, al.rowid_pk) AS n \
+              FROM artists ar \
+              JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
+              LEFT JOIN album_artists aa ON aa.album_id = al.source_album_id \
              WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
                AND al.cover_path IS NOT NULL AND al.cover_path != '') \
           WHERE n = 1",
@@ -1019,31 +1050,52 @@ pub async fn artist_fallback_covers(
         .collect();
 
     let firsts: Vec<(String, String)> = sqlx::query_as(
-        "SELECT key, track_key FROM ( \
+        "WITH track_artists AS ( \
+            SELECT c.track_pk AS track_pk, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM track_credits c \
+              JOIN tracks t ON t.rowid_pk = c.track_pk \
+             WHERE t.source = ?1 \
+             GROUP BY c.track_pk \
+        ), \
+        album_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM tracks t \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             WHERE t.source = ?1 AND t.source_album_id != '' \
+             GROUP BY t.source_album_id \
+        ), \
+        cover_artists AS ( \
+            SELECT t.source_album_id AS album_id, \
+                   t.cover_path AS cover_path, \
+                   COUNT(DISTINCT c.artist_pk) AS artist_count, \
+                   MIN(c.artist_pk) AS sole_artist_pk \
+              FROM tracks t \
+              JOIN track_credits c ON c.track_pk = t.rowid_pk \
+             WHERE t.source = ?1 AND t.cover_path IS NOT NULL AND t.cover_path != '' \
+             GROUP BY t.source_album_id, t.cover_path \
+        ) \
+        SELECT key, track_key FROM ( \
             SELECT ar.key AS key, t.track_key AS track_key, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
                        ORDER BY COALESCE(t.cover_path, al.cover_path) IS NULL, t.rowid_pk) AS n \
               FROM artists ar \
               JOIN track_credits c ON c.artist_pk = ar.id \
               JOIN tracks t ON t.rowid_pk = c.track_pk \
+              JOIN track_artists ta ON ta.track_pk = t.rowid_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
+              LEFT JOIN album_artists aa ON aa.album_id = t.source_album_id \
+              LEFT JOIN cover_artists ca ON ca.album_id = t.source_album_id AND ca.cover_path = t.cover_path \
              WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
-               AND NOT EXISTS ( \
-                   SELECT 1 FROM track_credits c2 \
-                    WHERE c2.track_pk = t.rowid_pk AND c2.artist_pk != ar.id \
-               ) \
+               AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
                AND ( \
                    ( \
                        t.cover_path IS NOT NULL AND t.cover_path != '' \
                        AND (al.cover_path IS NULL OR t.cover_path != al.cover_path) \
-                       AND NOT EXISTS ( \
-                           SELECT 1 FROM tracks t2 \
-                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
-                          WHERE t2.source = t.source \
-                            AND t2.source_album_id = t.source_album_id \
-                            AND t2.cover_path = t.cover_path \
-                            AND c2.artist_pk != ar.id \
-                       ) \
+                       AND ca.artist_count = 1 AND ca.sole_artist_pk = ar.id \
                    ) \
                    OR ( \
                        t.source_album_id = '' \
@@ -1052,13 +1104,7 @@ pub async fn artist_fallback_covers(
                    OR ( \
                        t.source_album_id != '' \
                        AND (al.artist_pk IS NULL OR al.artist_pk = ar.id) \
-                       AND NOT EXISTS ( \
-                           SELECT 1 FROM tracks t2 \
-                           JOIN track_credits c2 ON c2.track_pk = t2.rowid_pk \
-                          WHERE t2.source = t.source \
-                            AND t2.source_album_id = t.source_album_id \
-                            AND c2.artist_pk != ar.id \
-                       ) \
+                       AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id \
                    ) \
                )) \
           WHERE n = 1",

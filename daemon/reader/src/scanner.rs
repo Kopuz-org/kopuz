@@ -3,7 +3,7 @@ use super::metadata::{
     read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
-use super::utils::{is_artist_folder_cover_file, is_artist_image_file};
+use super::utils::{disc_of, is_artist_folder_cover_file, is_artist_image_file};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -216,20 +216,42 @@ fn assign_local_artist_images(library: &mut Library, candidates: &[ArtistImageCa
             .and_then(|name| name.to_str())
             .and_then(normalize_artist_key);
         if let Some(folder_artist) = dir_artist.filter(|name| artists.contains(name)) {
-            library
-                .local_artist_images
-                .entry(folder_artist)
-                .or_insert_with(|| candidate.path.clone());
+            insert_local_artist_image(
+                &mut library.local_artist_images,
+                folder_artist,
+                &candidate.path,
+                candidate.explicit,
+            );
             continue;
         }
         if candidate.explicit
             && artists.len() == 1
             && let Some(artist) = artists.iter().next()
         {
-            library
-                .local_artist_images
-                .entry(artist.clone())
-                .or_insert_with(|| candidate.path.clone());
+            insert_local_artist_image(
+                &mut library.local_artist_images,
+                artist.clone(),
+                &candidate.path,
+                true,
+            );
+        }
+    }
+}
+
+fn insert_local_artist_image(
+    images: &mut HashMap<String, PathBuf>,
+    artist: String,
+    path: &Path,
+    explicit: bool,
+) {
+    match images.entry(artist) {
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(path.to_path_buf());
+        }
+        std::collections::hash_map::Entry::Occupied(mut slot) => {
+            if explicit && !is_artist_image_file(slot.get()) {
+                slot.insert(path.to_path_buf());
+            }
         }
     }
 }
@@ -594,12 +616,20 @@ async fn collect_audio_files(
     let mut dirs = Vec::new();
     let mut linked = Vec::new();
     let mut root_has_audio = false;
+    let mut root_has_disc_subdir = false;
     let mut root_folder_covers = Vec::new();
 
     while let Some(entry) = root_entries.next_entry().await? {
         let path = entry.path();
         let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
         if is_dir {
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| disc_of(name).is_some())
+            {
+                root_has_disc_subdir = true;
+            }
             if entry.file_type().await.is_ok_and(|t| t.is_symlink()) {
                 linked.push(path);
             } else {
@@ -618,7 +648,7 @@ async fn collect_audio_files(
             audio_files.push(path);
         }
     }
-    if !root_has_audio {
+    if !root_has_audio && !root_has_disc_subdir {
         for path in root_folder_covers {
             artist_image_dirs.push(ArtistImageCandidate {
                 dir: root.to_path_buf(),
@@ -640,12 +670,20 @@ async fn collect_audio_files(
             Err(_) => continue,
         };
         let mut dir_has_audio = false;
+        let mut dir_has_disc_subdir = false;
         let mut dir_folder_covers = Vec::new();
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
             let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
             if is_dir {
+                if path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| disc_of(name).is_some())
+                {
+                    dir_has_disc_subdir = true;
+                }
                 if entry.file_type().await.is_ok_and(|t| t.is_symlink()) {
                     linked.push(path);
                 } else {
@@ -664,7 +702,7 @@ async fn collect_audio_files(
                 audio_files.push(path);
             }
         }
-        if !dir_has_audio {
+        if !dir_has_audio && !dir_has_disc_subdir {
             for path in dir_folder_covers {
                 artist_image_dirs.push(ArtistImageCandidate {
                     dir: dir.clone(),
@@ -1331,5 +1369,81 @@ mod tests {
             Some(&PathBuf::from("/music/Kenshi Yonezu/artist.jpg"))
         );
         assert!(!library.local_artist_images.contains_key("daoko"));
+    }
+
+    #[test]
+    fn explicit_artist_image_overrides_earlier_folder_cover_across_roots() {
+        let mut t1 = track("/root-a/Ada/Album/01.flac", "al-1", "One");
+        t1.artist = "Ada".into();
+        t1.artists = vec!["Ada".into()];
+        let mut t2 = track("/root-b/Ada/Album/02.flac", "al-2", "Two");
+        t2.artist = "Ada".into();
+        t2.artists = vec!["Ada".into()];
+        let mut library = Library {
+            tracks: vec![t1, t2],
+            ..Default::default()
+        };
+
+        assign_local_artist_images(
+            &mut library,
+            &[ArtistImageCandidate {
+                dir: PathBuf::from("/root-a/Ada"),
+                path: PathBuf::from("/root-a/Ada/folder.jpg"),
+                explicit: false,
+            }],
+        );
+        assert_eq!(
+            library.local_artist_images.get("ada"),
+            Some(&PathBuf::from("/root-a/Ada/folder.jpg"))
+        );
+
+        assign_local_artist_images(
+            &mut library,
+            &[ArtistImageCandidate {
+                dir: PathBuf::from("/root-b/Ada"),
+                path: PathBuf::from("/root-b/Ada/artist.jpg"),
+                explicit: true,
+            }],
+        );
+        assert_eq!(
+            library.local_artist_images.get("ada"),
+            Some(&PathBuf::from("/root-b/Ada/artist.jpg"))
+        );
+
+        assign_local_artist_images(
+            &mut library,
+            &[ArtistImageCandidate {
+                dir: PathBuf::from("/root-a/Ada"),
+                path: PathBuf::from("/root-a/Ada/artist.png"),
+                explicit: true,
+            }],
+        );
+        assert_eq!(
+            library.local_artist_images.get("ada"),
+            Some(&PathBuf::from("/root-b/Ada/artist.jpg"))
+        );
+    }
+
+    #[tokio::test]
+    async fn multidisc_album_folder_cover_is_not_promoted_as_artist_portrait() {
+        let root = std::env::temp_dir().join(format!("kopuz-multidisc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let disc = root.join("Ada").join("Ada").join("CD1");
+        std::fs::create_dir_all(&disc).unwrap();
+        std::fs::write(disc.join("01.flac"), b"").unwrap();
+        std::fs::write(root.join("Ada").join("Ada").join("cover.jpg"), b"").unwrap();
+        std::fs::write(root.join("Ada").join("folder.jpg"), b"").unwrap();
+
+        let (_, candidates) = collect_audio_files(&root).await.unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(
+            candidates,
+            vec![ArtistImageCandidate {
+                dir: root.join("Ada"),
+                path: root.join("Ada").join("folder.jpg"),
+                explicit: false,
+            }]
+        );
     }
 }

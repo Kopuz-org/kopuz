@@ -210,12 +210,17 @@ impl LibraryService {
                     {
                         let titles = albums_of(&albums, &row);
                         let tracks: Vec<String> = if titles.is_empty() {
-                            db.artist_tracks(&scope, &row.key, Some(3))
-                                .await
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|track| track.title)
-                                .collect()
+                            match db.artist_tracks(&scope, &row.key, Some(3)).await {
+                                Ok(rows) => rows.into_iter().map(|track| track.title).collect(),
+                                Err(error) => {
+                                    tracing::debug!(
+                                        %error,
+                                        artist = %row.name,
+                                        "track lookup for web artist photo failed"
+                                    );
+                                    continue;
+                                }
+                            }
                         } else {
                             Vec::new()
                         };

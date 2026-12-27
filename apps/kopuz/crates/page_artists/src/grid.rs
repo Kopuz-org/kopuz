@@ -28,6 +28,8 @@ pub struct Artists {
     // Built on change, not per frame: render runs on every playhead tick.
     entries: Vec<ArtistInfo>,
     asked_artwork: HashSet<String>,
+    pending_artwork: Vec<String>,
+    flush_scheduled: bool,
     playing: Playing,
     _subscriptions: Vec<Subscription>,
 }
@@ -46,6 +48,7 @@ impl Artists {
             cx.observe(&artists, |this, _, cx| this.reread(cx)),
             cx.observe(&SourcesModel::global(cx), |this, _, cx| {
                 this.asked_artwork.clear();
+                this.pending_artwork.clear();
                 cx.notify();
             }),
             cx.observe(&LayoutModel::global(cx), |this, _, cx| this.reorder(cx)),
@@ -73,6 +76,8 @@ impl Artists {
                 .stretch(true),
             entries: Vec::new(),
             asked_artwork: HashSet::new(),
+            pending_artwork: Vec::new(),
+            flush_scheduled: false,
             playing,
             _subscriptions: subscriptions,
         }
@@ -85,18 +90,30 @@ impl Artists {
             .value()
             .map(|page| page.artists.clone())
             .unwrap_or_default();
-        let unasked: Vec<String> = self
-            .entries
-            .iter()
-            .map(|artist| artist.key.clone())
-            .filter(|key| self.asked_artwork.insert(key.clone()))
-            .collect();
-        if !unasked.is_empty() {
-            Link::global(cx).fire(cx, "refresh artist artwork", move |api| async move {
-                api.refresh_artist_artwork(unasked, false).await
-            });
-        }
         cx.notify();
+    }
+
+    fn request_visible_artwork(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.asked_artwork.insert(key.to_string()) {
+            return;
+        }
+        self.pending_artwork.push(key.to_string());
+        if self.flush_scheduled {
+            return;
+        }
+        self.flush_scheduled = true;
+        let entity = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = entity.update(cx, |this, cx| {
+                this.flush_scheduled = false;
+                let batch = std::mem::take(&mut this.pending_artwork);
+                if !batch.is_empty() {
+                    Link::global(cx).fire(cx, "refresh artist artwork", move |api| async move {
+                        api.refresh_artist_artwork(batch, false).await
+                    });
+                }
+            });
+        });
     }
 
     /// Ask the daemon again when the order changed; anything else only repaints.
@@ -163,6 +180,8 @@ impl Render for Artists {
                             tile,
                             mode,
                             move |this: &mut Artists, index, window, cx| {
+                                let key = this.entries[index].key.clone();
+                                this.request_visible_artwork(&key, cx);
                                 let artist = &this.entries[index];
                                 let here = this.playing.is_artist(&artist.key);
                                 let slot = slots.slot(index, window);
