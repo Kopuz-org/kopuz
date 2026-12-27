@@ -125,6 +125,8 @@ impl MutationService {
         let artist = patch.artist.unwrap_or_else(|| track.artist.clone());
         let artists = if artist_unchanged && track.artists.len() > 1 {
             track.artists.clone()
+        } else if !artist_unchanged && !artist.trim().is_empty() {
+            vec![artist.clone()]
         } else {
             Vec::new()
         };

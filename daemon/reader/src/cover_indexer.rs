@@ -124,7 +124,7 @@ pub async fn index_local_covers(
                     return None;
                 }
                 let resolved = resolve_track_cover(&path, &cover_cache);
-                if resolved.is_some() || existing.is_some() {
+                if resolved.is_some() || (existing.is_some() && path.is_file()) {
                     Some((index, resolved))
                 } else {
                     None
