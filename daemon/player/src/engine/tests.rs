@@ -4696,3 +4696,81 @@ fn seek_on_unknown_zero_duration_track_is_not_clamped_to_zero() {
     });
     engine.shutdown();
 }
+
+#[test]
+fn output_stream_opens_lazily_on_first_load() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetVolume(0.5));
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(sink.open_calls(), 0);
+    assert!(sink.0.lock().unwrap().opened.is_none());
+
+    let (factory, duration) = wav_factory(1.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    assert_eq!(sink.open_calls(), 1);
+    assert!(sink.0.lock().unwrap().opened.is_some());
+
+    engine.shutdown();
+}
+
+#[test]
+fn source_mode_rejects_mismatched_rate_gapless_and_reopens() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetSampleRateMode(config::SampleRateMode::Source));
+
+    let (factory_a, duration_a) = wav_factory(5.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let opens_before = sink.open_calls();
+    let frames = 5 * 22_050;
+    let bytes = wav_bytes(frames, 22_050, TEST_CONFIG.channels as u16);
+    let factory_b: SourceFactory =
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+    let outcome = load_with(
+        &engine,
+        2,
+        factory_b,
+        Duration::from_secs(5),
+        Transition::Gapless,
+    );
+    assert!(!outcome.gapless);
+    assert!(sink.open_calls() > opens_before);
+    assert_eq!(sink.last_open_request(), Some(Some(22_050)));
+
+    engine.shutdown();
+}
+
+#[test]
+fn source_mode_closes_stream_on_pause_and_reopens_on_resume() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetSampleRateMode(config::SampleRateMode::Source));
+
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("audio played", || {
+        sink.pull(4410);
+        engine.status().position() > Duration::from_millis(200)
+    });
+    let paused_at = engine.status().position();
+
+    engine.send(Command::Pause);
+    wait_until("phase Paused", || engine.status().phase == Phase::Paused);
+    assert!(sink.0.lock().unwrap().opened.is_none());
+    assert!(engine.status().position() >= paused_at);
+
+    let opens_before = sink.open_calls();
+    engine.send(Command::Resume);
+    wait_until("phase Playing after resume", || {
+        engine.status().phase == Phase::Playing
+    });
+    assert!(sink.open_calls() > opens_before);
+    assert!(sink.0.lock().unwrap().opened.is_some());
+    wait_until("audio after resume", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+
+    engine.shutdown();
+}
