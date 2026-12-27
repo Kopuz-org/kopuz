@@ -563,7 +563,7 @@ impl Actor {
                     && self.queued.is_none()
                     && self.deferred_gapless.is_none()
                 {
-                    self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
+                    self.rebase_current_to_audible();
                     self.close_output();
                 }
                 self.publish();
@@ -1631,6 +1631,38 @@ impl Actor {
         if let Some(fading) = self.fading.take() {
             self.retire_session(fading);
         }
+    }
+
+    fn rebase_current_to_audible(&mut self) {
+        let Some(config) = self.sink.config() else {
+            return;
+        };
+        let sink_latency =
+            Duration::from_micros(self.sink.output_latency_micros().load(Ordering::Relaxed));
+        let latency = self.outgoing_latency(Some(sink_latency));
+        let speed = self.speed.load(Ordering::Relaxed);
+        let Some(session) = self.current.as_mut() else {
+            return;
+        };
+        let buffered_frames =
+            (latency.as_micros() * u128::from(config.sample_rate)).div_ceil(1_000_000);
+        let buffered_samples =
+            u64::try_from(buffered_frames * config.channels as u128).unwrap_or(u64::MAX);
+        let played = session.played.load(Ordering::Acquire);
+        let audible = played.saturating_sub(buffered_samples);
+        let position = super::position_from(
+            session.base_micros,
+            session.base_samples,
+            audible,
+            &session.drift,
+            config.channels as u32,
+            config.sample_rate,
+            speed,
+            session.duration,
+        );
+        session.base_micros = position.as_micros() as u64;
+        session.base_samples = played;
+        session.drift = Arc::default();
     }
 
     fn rebase_sessions_for_speed(&mut self, old_speed: u32) {
