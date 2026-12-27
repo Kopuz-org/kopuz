@@ -291,10 +291,12 @@ impl LibraryService {
                 .unlinked_artist_keys(&source)
                 .await
                 .map_err(db_error)?;
+            let mut assigned_local: HashMap<String, PathBuf> = HashMap::new();
             for (name, image) in &library.local_artist_images {
                 let Some(key) = unlinked.get(name) else {
                     continue;
                 };
+                assigned_local.insert(key.clone(), image.clone());
                 let path = image.to_string_lossy().into_owned();
                 let _ = self
                     .db
@@ -314,10 +316,16 @@ impl LibraryService {
                         }
                     })
                     .collect();
+                let scanned_roots = succeeded_dirs.clone();
                 let gone_keys: Vec<String> = tokio::task::spawn_blocking(move || {
                     local_photos
                         .into_iter()
-                        .filter(|(_, path)| !path.exists())
+                        .filter(|(key, path)| {
+                            !path.exists()
+                                || (scanned_roots.iter().any(|dir| path.starts_with(dir))
+                                    && !reader::utils::is_artist_image_file(path)
+                                    && assigned_local.get(key) != Some(path))
+                        })
                         .map(|(key, _)| key)
                         .collect()
                 })

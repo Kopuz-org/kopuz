@@ -226,16 +226,26 @@ impl LibraryService {
                         };
                         let updated =
                             match server::artist_photo::lookup(&row.name, &titles, &tracks).await {
-                                Ok(Some(url)) => source
-                                    .set_artist_image(&row.key, "web", Some(&url))
-                                    .await
-                                    .is_ok(),
+                                Ok(Some(url)) => {
+                                    if had_placeholder {
+                                        let _ =
+                                            source.set_artist_image(&row.key, "server", None).await;
+                                    }
+                                    source
+                                        .set_artist_image(&row.key, "web", Some(&url))
+                                        .await
+                                        .is_ok()
+                                }
                                 Ok(None) => {
                                     let cleared = had_placeholder
-                                        && source
+                                        && (source
                                             .set_artist_image(&row.key, "web", None)
                                             .await
-                                            .is_ok();
+                                            .is_ok()
+                                            | source
+                                                .set_artist_image(&row.key, "server", None)
+                                                .await
+                                                .is_ok());
                                     let miss = db::artist_miss_name(&scope, &row.key);
                                     let _ = source.set_meta(&miss, MISS_KIND, "").await;
                                     cleared
@@ -508,7 +518,7 @@ fn changed_photos(
     listed
         .into_iter()
         .filter_map(|(artist, url)| {
-            let url = url?;
+            let url = url.filter(|url| !server::artist_photo::is_placeholder_url(url))?;
             let key = credit_key(&artist, linked)?;
             let stored = photos.get(&(scope.to_string(), key.clone()));
             (stored != Some(&reader::ArtistImageRef::Remote(url.clone()))).then_some((key, url))

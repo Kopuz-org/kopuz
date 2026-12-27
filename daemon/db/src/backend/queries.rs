@@ -836,13 +836,25 @@ pub async fn artist_fallback_covers_for(
     }
     let keys_json = serde_json::to_string(keys)?;
     let albums: Vec<(String, String)> = sqlx::query_as(
-        "WITH album_artists AS ( \
+        "WITH target_artists AS ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
+        ), \
+        candidate_albums AS ( \
+            SELECT DISTINCT al.source_album_id AS album_id \
+              FROM target_artists ar \
+              JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none') \
+               AND al.source_album_id != '' \
+        ), \
+        album_artists AS ( \
             SELECT t.source_album_id AS album_id, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM tracks t \
+              FROM candidate_albums ca \
+              JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
               JOIN track_credits c ON c.track_pk = t.rowid_pk \
-             WHERE t.source = ?1 AND t.source_album_id != '' \
              GROUP BY t.source_album_id \
         ) \
         SELECT key, cover_path FROM ( \
@@ -852,11 +864,10 @@ pub async fn artist_fallback_covers_for(
                                        OR (aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
                                      THEN 0 ELSE 1 END, \
                                 al.year = 0, al.year, al.title, al.rowid_pk) AS n \
-              FROM artists ar \
-              JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
+              FROM target_artists ar \
+              JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
               LEFT JOIN album_artists aa ON aa.album_id = al.source_album_id \
-             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
-               AND al.cover_path IS NOT NULL AND al.cover_path != '') \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none')) \
           WHERE n = 1",
     )
     .bind(source.as_str())
@@ -878,56 +889,75 @@ pub async fn artist_fallback_covers_for(
     }
     let missing_json = serde_json::to_string(&missing_keys)?;
     let firsts: Vec<(String, String)> = sqlx::query_as(
-        "WITH track_artists AS ( \
+        "WITH target_artists AS ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
+        ), \
+        candidate_tracks AS ( \
+            SELECT DISTINCT t.rowid_pk AS track_pk, t.source_album_id AS album_id, t.cover_path AS cover_path \
+              FROM target_artists ar \
+              JOIN track_credits c ON c.artist_pk = ar.id \
+              JOIN tracks t ON t.rowid_pk = c.track_pk \
+             WHERE t.source = ?1 \
+        ), \
+        track_artists AS ( \
             SELECT c.track_pk AS track_pk, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM track_credits c \
-              JOIN tracks t ON t.rowid_pk = c.track_pk \
-             WHERE t.source = ?1 \
+              FROM candidate_tracks ct \
+              JOIN track_credits c ON c.track_pk = ct.track_pk \
              GROUP BY c.track_pk \
+        ), \
+        candidate_albums AS ( \
+            SELECT DISTINCT album_id FROM candidate_tracks WHERE album_id != '' \
         ), \
         album_artists AS ( \
             SELECT t.source_album_id AS album_id, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM tracks t \
+              FROM candidate_albums ca \
+              JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
               JOIN track_credits c ON c.track_pk = t.rowid_pk \
-             WHERE t.source = ?1 AND t.source_album_id != '' \
              GROUP BY t.source_album_id \
+        ), \
+        candidate_covers AS ( \
+            SELECT DISTINCT album_id, cover_path \
+              FROM candidate_tracks \
+             WHERE cover_path IS NOT NULL AND cover_path NOT IN ('', 'none') \
         ), \
         cover_artists AS ( \
             SELECT t.source_album_id AS album_id, \
                    t.cover_path AS cover_path, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM tracks t \
+              FROM candidate_covers cc \
+              JOIN tracks t ON t.source = ?1 AND t.source_album_id = cc.album_id AND t.cover_path = cc.cover_path \
               JOIN track_credits c ON c.track_pk = t.rowid_pk \
-             WHERE t.source = ?1 AND t.cover_path IS NOT NULL AND t.cover_path != '' \
              GROUP BY t.source_album_id, t.cover_path \
         ) \
         SELECT key, track_key FROM ( \
             SELECT ar.key AS key, t.track_key AS track_key, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY COALESCE(t.cover_path, al.cover_path) IS NULL, t.rowid_pk) AS n \
-              FROM artists ar \
+                       ORDER BY COALESCE(NULLIF(NULLIF(t.cover_path, ''), 'none'), NULLIF(NULLIF(al.cover_path, ''), 'none')) IS NULL, t.rowid_pk) AS n \
+              FROM target_artists ar \
               JOIN track_credits c ON c.artist_pk = ar.id \
               JOIN tracks t ON t.rowid_pk = c.track_pk \
               JOIN track_artists ta ON ta.track_pk = t.rowid_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
               LEFT JOIN album_artists aa ON aa.album_id = t.source_album_id \
               LEFT JOIN cover_artists ca ON ca.album_id = t.source_album_id AND ca.cover_path = t.cover_path \
-             WHERE ar.source = ?1 AND ar.key IN (SELECT value FROM json_each(?2)) \
+             WHERE t.source = ?1 \
                AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
                AND ( \
                    ( \
-                       t.cover_path IS NOT NULL AND t.cover_path != '' \
-                       AND (al.cover_path IS NULL OR t.cover_path != al.cover_path) \
+                       t.cover_path IS NOT NULL AND t.cover_path NOT IN ('', 'none') \
+                       AND (al.cover_path IS NULL OR al.cover_path IN ('', 'none') OR t.cover_path != al.cover_path) \
                        AND ca.artist_count = 1 AND ca.sole_artist_pk = ar.id \
                    ) \
                    OR ( \
                        t.source_album_id = '' \
-                       AND (t.cover_path IS NULL OR t.cover_path = '') \
+                       AND (t.cover_path IS NULL OR t.cover_path IN ('', 'none')) \
                    ) \
                    OR ( \
                        t.source_album_id != '' \
@@ -1016,13 +1046,25 @@ pub async fn artist_fallback_covers(
     one: Option<&str>,
 ) -> Result<std::collections::HashMap<String, CoverRef>, DbError> {
     let albums: Vec<(String, String)> = sqlx::query_as(
-        "WITH album_artists AS ( \
+        "WITH target_artists AS ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
+        ), \
+        candidate_albums AS ( \
+            SELECT DISTINCT al.source_album_id AS album_id \
+              FROM target_artists ar \
+              JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none') \
+               AND al.source_album_id != '' \
+        ), \
+        album_artists AS ( \
             SELECT t.source_album_id AS album_id, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM tracks t \
+              FROM candidate_albums ca \
+              JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
               JOIN track_credits c ON c.track_pk = t.rowid_pk \
-             WHERE t.source = ?1 AND t.source_album_id != '' \
              GROUP BY t.source_album_id \
         ) \
         SELECT key, cover_path FROM ( \
@@ -1032,11 +1074,10 @@ pub async fn artist_fallback_covers(
                                        OR (aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
                                      THEN 0 ELSE 1 END, \
                                 al.year = 0, al.year, al.title, al.rowid_pk) AS n \
-              FROM artists ar \
-              JOIN albums al ON al.source = ar.source AND al.artist_pk = ar.id \
+              FROM target_artists ar \
+              JOIN albums al ON al.source = ?1 AND al.artist_pk = ar.id \
               LEFT JOIN album_artists aa ON aa.album_id = al.source_album_id \
-             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
-               AND al.cover_path IS NOT NULL AND al.cover_path != '') \
+             WHERE al.cover_path IS NOT NULL AND al.cover_path NOT IN ('', 'none')) \
           WHERE n = 1",
     )
     .bind(source.as_str())
@@ -1050,56 +1091,75 @@ pub async fn artist_fallback_covers(
         .collect();
 
     let firsts: Vec<(String, String)> = sqlx::query_as(
-        "WITH track_artists AS ( \
+        "WITH target_artists AS ( \
+            SELECT ar.id, ar.key \
+              FROM artists ar \
+             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
+        ), \
+        candidate_tracks AS ( \
+            SELECT DISTINCT t.rowid_pk AS track_pk, t.source_album_id AS album_id, t.cover_path AS cover_path \
+              FROM target_artists ar \
+              JOIN track_credits c ON c.artist_pk = ar.id \
+              JOIN tracks t ON t.rowid_pk = c.track_pk \
+             WHERE t.source = ?1 \
+        ), \
+        track_artists AS ( \
             SELECT c.track_pk AS track_pk, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM track_credits c \
-              JOIN tracks t ON t.rowid_pk = c.track_pk \
-             WHERE t.source = ?1 \
+              FROM candidate_tracks ct \
+              JOIN track_credits c ON c.track_pk = ct.track_pk \
              GROUP BY c.track_pk \
+        ), \
+        candidate_albums AS ( \
+            SELECT DISTINCT album_id FROM candidate_tracks WHERE album_id != '' \
         ), \
         album_artists AS ( \
             SELECT t.source_album_id AS album_id, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM tracks t \
+              FROM candidate_albums ca \
+              JOIN tracks t ON t.source = ?1 AND t.source_album_id = ca.album_id \
               JOIN track_credits c ON c.track_pk = t.rowid_pk \
-             WHERE t.source = ?1 AND t.source_album_id != '' \
              GROUP BY t.source_album_id \
+        ), \
+        candidate_covers AS ( \
+            SELECT DISTINCT album_id, cover_path \
+              FROM candidate_tracks \
+             WHERE cover_path IS NOT NULL AND cover_path NOT IN ('', 'none') \
         ), \
         cover_artists AS ( \
             SELECT t.source_album_id AS album_id, \
                    t.cover_path AS cover_path, \
                    COUNT(DISTINCT c.artist_pk) AS artist_count, \
                    MIN(c.artist_pk) AS sole_artist_pk \
-              FROM tracks t \
+              FROM candidate_covers cc \
+              JOIN tracks t ON t.source = ?1 AND t.source_album_id = cc.album_id AND t.cover_path = cc.cover_path \
               JOIN track_credits c ON c.track_pk = t.rowid_pk \
-             WHERE t.source = ?1 AND t.cover_path IS NOT NULL AND t.cover_path != '' \
              GROUP BY t.source_album_id, t.cover_path \
         ) \
         SELECT key, track_key FROM ( \
             SELECT ar.key AS key, t.track_key AS track_key, \
                    ROW_NUMBER() OVER (PARTITION BY ar.id \
-                       ORDER BY COALESCE(t.cover_path, al.cover_path) IS NULL, t.rowid_pk) AS n \
-              FROM artists ar \
+                       ORDER BY COALESCE(NULLIF(NULLIF(t.cover_path, ''), 'none'), NULLIF(NULLIF(al.cover_path, ''), 'none')) IS NULL, t.rowid_pk) AS n \
+              FROM target_artists ar \
               JOIN track_credits c ON c.artist_pk = ar.id \
               JOIN tracks t ON t.rowid_pk = c.track_pk \
               JOIN track_artists ta ON ta.track_pk = t.rowid_pk \
               LEFT JOIN albums al ON al.source = t.source AND al.source_album_id = t.source_album_id \
               LEFT JOIN album_artists aa ON aa.album_id = t.source_album_id \
               LEFT JOIN cover_artists ca ON ca.album_id = t.source_album_id AND ca.cover_path = t.cover_path \
-             WHERE ar.source = ?1 AND (?2 IS NULL OR ar.key = ?2) \
+             WHERE t.source = ?1 \
                AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
                AND ( \
                    ( \
-                       t.cover_path IS NOT NULL AND t.cover_path != '' \
-                       AND (al.cover_path IS NULL OR t.cover_path != al.cover_path) \
+                       t.cover_path IS NOT NULL AND t.cover_path NOT IN ('', 'none') \
+                       AND (al.cover_path IS NULL OR al.cover_path IN ('', 'none') OR t.cover_path != al.cover_path) \
                        AND ca.artist_count = 1 AND ca.sole_artist_pk = ar.id \
                    ) \
                    OR ( \
                        t.source_album_id = '' \
-                       AND (t.cover_path IS NULL OR t.cover_path = '') \
+                       AND (t.cover_path IS NULL OR t.cover_path IN ('', 'none')) \
                    ) \
                    OR ( \
                        t.source_album_id != '' \
