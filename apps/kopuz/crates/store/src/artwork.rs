@@ -191,6 +191,7 @@ fn shrink(image: &Image, edge: u32) -> Option<RenderImage> {
 
 /// The cover's drawable texture at `edge`, falling back to a whole decode if the shrink failed.
 fn rendered(
+    key: &ArtworkKey,
     image: &Arc<Image>,
     edge: Option<u32>,
     window: &mut Window,
@@ -199,6 +200,7 @@ fn rendered(
     let Some(edge) = edge else {
         return image.clone().use_render_image(window, cx);
     };
+    Residents::record_edge(key, edge, cx);
     let source = Shrink {
         image: image.clone(),
         edge,
@@ -221,7 +223,7 @@ pub fn artwork_source_at(artwork: &ArtworkRef, hq: bool, edge: Option<u32>) -> I
         let result = match window.use_asset::<ArtworkBytes>(&key, cx) {
             Some(Ok(image)) => {
                 cx.default_global::<Residents>().failed.remove(&key);
-                if let Some(rendered) = rendered(&image, edge, window, cx) {
+                if let Some(rendered) = rendered(&key, &image, edge, window, cx) {
                     if Residents::touch(&key, &image, edge, cx) {
                         // The cover fading this in learns it was drawn on the next frame, so ask for one.
                         window.request_animation_frame();
@@ -242,7 +244,7 @@ pub fn artwork_source_at(artwork: &ArtworkRef, hq: bool, edge: Option<u32>) -> I
         // Keep the last decoded cover until its replacement has both fetched and decoded.
         if let Some((previous, image)) = cx.default_global::<Residents>().previous(&key) {
             Residents::touch(&previous, &image, edge, cx);
-            if let Some(rendered) = rendered(&image, edge, window, cx) {
+            if let Some(rendered) = rendered(&previous, &image, edge, window, cx) {
                 return Some(Ok(rendered));
             }
         }
@@ -259,7 +261,7 @@ pub fn prefetch_artwork(
 ) {
     let key = ArtworkKey::new(artwork, false);
     if let Some(Ok(image)) = window.use_asset::<ArtworkBytes>(&key, cx)
-        && rendered(&image, edge, window, cx).is_some()
+        && rendered(&key, &image, edge, window, cx).is_some()
     {
         Residents::touch(&key, &image, edge, cx);
     }
@@ -429,6 +431,17 @@ impl Residents {
         }
         if !failed.is_empty() {
             cx.refresh_windows();
+        }
+    }
+
+    /// Records a requested decode edge before rendering finishes so eviction also drops pending shrunk covers.
+    fn record_edge(key: &ArtworkKey, edge: u32, cx: &mut App) {
+        let residents = cx.default_global::<Self>();
+        residents.drain_loaded();
+        if let Some(resident) = residents.live.get_mut(key)
+            && !resident.edges.contains(&edge)
+        {
+            resident.edges.push(edge);
         }
     }
 
