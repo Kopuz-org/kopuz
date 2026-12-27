@@ -332,6 +332,11 @@ impl LibraryService {
 
             ctx.progress("indexing covers", None, None, None);
             let missing_local = reader::missing_cover_ids_async(&library).await;
+            let previous_track_covers: HashMap<String, Option<String>> = library
+                .tracks
+                .iter()
+                .map(|track| (track.id.key().into_owned(), track.cover.clone()))
+                .collect();
             let _ = reader::index_local_covers(
                 &mut library,
                 self.cover_cache.clone(),
@@ -340,6 +345,29 @@ impl LibraryService {
             .await;
             self.persist_resolved_covers(ctx, &source, &library.albums, &missing_local)
                 .await;
+            let updated_tracks: Vec<Track> = library
+                .tracks
+                .iter()
+                .filter(|track| {
+                    track.cover.is_some()
+                        && previous_track_covers.get(track.id.key().as_ref()) != Some(&track.cover)
+                })
+                .cloned()
+                .collect();
+            if !updated_tracks.is_empty() && !ctx.cancelled() {
+                for chunk in updated_tracks.chunks(100) {
+                    if ctx.cancelled() {
+                        break;
+                    }
+                    if let Err(error) = self.db.upsert_tracks(&source, chunk).await {
+                        tracing::warn!(%error, "track cover persist failed");
+                    }
+                }
+                if let Some(session) = self.session.get() {
+                    session.update_track_metadata(&source, updated_tracks);
+                }
+                self.invalidate(Table::Tracks);
+            }
 
             if config.library.auto_fetch_covers && !ctx.cancelled() {
                 ctx.progress("fetching covers", None, None, None);
