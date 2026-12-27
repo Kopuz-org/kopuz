@@ -65,12 +65,32 @@ fn ref_for(target: ArtworkTarget, cover: CoverRef) -> Option<ArtworkRef> {
     }
 }
 
+/// Whether `images` already holds a usable portrait for `key` under `source`, so fallback album/track covers are unnecessary.
+pub fn has_stored_artist_image(source: &str, key: &str, images: &db::ArtistImages) -> bool {
+    artist_cover(source, key, images, None) != CoverRef::None
+}
+
 /// An artist's picture: a custom override, then the source's own photo, then the cover of its first album or else its first track.
 pub fn artist_cover(
     source: &str,
     key: &str,
     images: &db::ArtistImages,
     fallback: Option<&CoverRef>,
+) -> CoverRef {
+    artist_cover_inner(source, key, images, fallback, true)
+}
+
+/// An artist's picture restricted to custom overrides and source-provided images (excluding web lookups and album/track fallbacks).
+pub fn artist_cover_native(source: &str, key: &str, images: &db::ArtistImages) -> CoverRef {
+    artist_cover_inner(source, key, images, None, false)
+}
+
+fn artist_cover_inner(
+    source: &str,
+    key: &str,
+    images: &db::ArtistImages,
+    fallback: Option<&CoverRef>,
+    allow_web: bool,
 ) -> CoverRef {
     let (overrides, photos) = images;
     let identity = (source.to_string(), key.to_string());
@@ -88,7 +108,15 @@ pub fn artist_cover(
                     typed => typed,
                 };
             }
-            reader::ArtistImageRef::Remote(_) => {}
+            reader::ArtistImageRef::Web(url)
+                if allow_web && !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Remote(_) | reader::ArtistImageRef::Web(_) => {}
         }
     }
     fallback.cloned().unwrap_or(CoverRef::None)
@@ -159,6 +187,17 @@ pub fn artist_ref(
     ref_for(
         ArtworkTarget::Artist(artist.key.clone()),
         artist_cover(source.as_str(), &artist.key, images, fallback),
+    )
+}
+
+pub fn artist_ref_native(
+    artist: &db::ArtistRow,
+    source: &config::Source,
+    images: &db::ArtistImages,
+) -> Option<ArtworkRef> {
+    ref_for(
+        ArtworkTarget::Artist(artist.key.clone()),
+        artist_cover_native(source.as_str(), &artist.key, images),
     )
 }
 
@@ -413,12 +452,17 @@ impl ArtworkService {
             ArtworkTarget::Artist(key) => {
                 let artist = crate::artist_row::require(&self.db, active, key).await?;
                 let images = self.db.artist_images().await.map_err(db_error)?;
-                // The cover the listing advertised, so the bytes served are the picture its ref was versioned on.
-                let fallback = self
-                    .db
-                    .artist_fallback_cover(active, &artist.key)
-                    .await
-                    .map_err(db_error)?;
+                if sources.service_for(active) == Some(config::MusicService::Jellyfin) {
+                    return Ok(artist_cover_native(active.as_str(), &artist.key, &images));
+                }
+                let fallback = if !has_stored_artist_image(active.as_str(), &artist.key, &images) {
+                    self.db
+                        .artist_fallback_cover(active, &artist.key)
+                        .await
+                        .map_err(db_error)?
+                } else {
+                    None
+                };
                 Ok(artist_cover(
                     active.as_str(),
                     &artist.key,

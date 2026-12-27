@@ -46,18 +46,24 @@ struct ArtistArt {
     images: db::ArtistImages,
     covers: std::collections::HashMap<String, reader::CoverRef>,
     source: config::Source,
+    native_only: bool,
 }
 
 impl ArtistArt {
     fn info(&self, artist: db::ArtistRow) -> ArtistInfo {
-        ArtistInfo {
-            key: artist.key.clone(),
-            artwork: crate::artwork::artist_ref(
+        let artwork = if self.native_only {
+            crate::artwork::artist_ref_native(&artist, &self.source, &self.images)
+        } else {
+            crate::artwork::artist_ref(
                 &artist,
                 &self.source,
                 &self.images,
                 self.covers.get(&artist.key),
-            ),
+            )
+        };
+        ArtistInfo {
+            key: artist.key.clone(),
+            artwork,
             name: artist.name,
             track_count: artist.tracks,
             album_count: artist.albums,
@@ -247,6 +253,12 @@ impl LibraryService {
             .artists_page(&query, db_page(page))
             .await
             .map_err(db_error)?;
+        if listing.rows.is_empty() {
+            return Ok(ArtistPage {
+                artists: Vec::new(),
+                total: listing.total,
+            });
+        }
         let keys: Vec<String> = listing.rows.iter().map(|row| row.key.clone()).collect();
         let art = self.artist_art_for(&keys).await?;
         Ok(ArtistPage {
@@ -292,40 +304,70 @@ impl LibraryService {
     /// The photos and fallback covers an artist's artwork chain reads: for every artist, or just `one`.
     async fn artist_art(&self, one: Option<&str>) -> Result<ArtistArt, ApiError> {
         let source = self.query_source();
-        let covers = match one {
-            None => self
-                .db
-                .artist_fallback_covers(&source)
-                .await
-                .map_err(db_error)?,
-            Some(key) => self
-                .db
-                .artist_fallback_cover(&source, key)
-                .await
-                .map_err(db_error)?
-                .map(|cover| (key.to_string(), cover))
-                .into_iter()
-                .collect(),
+        let images = self.db.artist_images().await.map_err(db_error)?;
+        let native_only =
+            self.current_sources().service_for(&source) == Some(config::MusicService::Jellyfin);
+        let covers = if native_only {
+            std::collections::HashMap::new()
+        } else {
+            match one {
+                None => self
+                    .db
+                    .artist_fallback_covers(&source)
+                    .await
+                    .map_err(db_error)?,
+                Some(key) => {
+                    if crate::artwork::has_stored_artist_image(source.as_str(), key, &images) {
+                        std::collections::HashMap::new()
+                    } else {
+                        self.db
+                            .artist_fallback_cover(&source, key)
+                            .await
+                            .map_err(db_error)?
+                            .map(|cover| (key.to_string(), cover))
+                            .into_iter()
+                            .collect()
+                    }
+                }
+            }
         };
         Ok(ArtistArt {
-            images: self.db.artist_images().await.map_err(db_error)?,
+            images,
             covers,
             source,
+            native_only,
         })
     }
 
-    /// Fallback covers scoped strictly to the requested page of artist keys.
+    /// Fallback covers scoped strictly to the requested page of artist keys lacking a stored portrait.
     async fn artist_art_for(&self, keys: &[String]) -> Result<ArtistArt, ApiError> {
         let source = self.query_source();
-        let covers = self
-            .db
-            .artist_fallback_covers_for(&source, keys)
-            .await
-            .map_err(db_error)?;
+        let images = self.db.artist_images().await.map_err(db_error)?;
+        let native_only =
+            self.current_sources().service_for(&source) == Some(config::MusicService::Jellyfin);
+        let covers = if native_only {
+            std::collections::HashMap::new()
+        } else {
+            let scope = source.as_str();
+            let missing: Vec<String> = keys
+                .iter()
+                .filter(|key| !crate::artwork::has_stored_artist_image(scope, key, &images))
+                .cloned()
+                .collect();
+            if missing.is_empty() {
+                std::collections::HashMap::new()
+            } else {
+                self.db
+                    .artist_fallback_covers_for(&source, &missing)
+                    .await
+                    .map_err(db_error)?
+            }
+        };
         Ok(ArtistArt {
-            images: self.db.artist_images().await.map_err(db_error)?,
+            images,
             covers,
             source,
+            native_only,
         })
     }
 

@@ -28,7 +28,7 @@ pub async fn artist_images(pool: &SqlitePool) -> Result<ArtistImages, DbError> {
                 photos.insert(identity, ArtistImageRef::Remote(r.image_ref));
             }
             "web" => {
-                web.insert(identity, ArtistImageRef::Remote(r.image_ref));
+                web.insert(identity, ArtistImageRef::Web(r.image_ref));
             }
             _ => {
                 photos

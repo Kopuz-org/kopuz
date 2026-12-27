@@ -27,6 +27,8 @@ pub enum ArtistImageRef {
     Local(PathBuf),
     /// A remote URL (from a server sync).
     Remote(String),
+    /// A remote URL resolved from a web lookup rather than the source itself.
+    Web(String),
 }
 
 /// Typed in-memory form of the cover references persisted by older databases

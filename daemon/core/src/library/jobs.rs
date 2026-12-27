@@ -3,6 +3,50 @@
 
 use super::*;
 
+const CHUNK_INVALIDATE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+struct ThrottledInvalidation<'a> {
+    service: &'a LibraryService,
+    table: Table,
+    last: std::time::Instant,
+    dirty: bool,
+}
+
+impl<'a> ThrottledInvalidation<'a> {
+    fn new(service: &'a LibraryService, table: Table) -> Self {
+        Self {
+            service,
+            table,
+            last: std::time::Instant::now(),
+            dirty: false,
+        }
+    }
+
+    fn mark(&mut self) {
+        if self.last.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
+            self.service.invalidate(self.table);
+            self.last = std::time::Instant::now();
+            self.dirty = false;
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.dirty {
+            self.service.invalidate(self.table);
+            self.last = std::time::Instant::now();
+            self.dirty = false;
+        }
+    }
+}
+
+impl Drop for ThrottledInvalidation<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// When each scanned file landed on this machine, as unix seconds: its birth
 /// time, falling back to the mtime on filesystems that do not record one. Birth
 /// time is the closer match for what "recently added" means to someone looking
@@ -239,6 +283,7 @@ impl LibraryService {
 
             let total = library.tracks.len() as u64;
             let mut done = 0u64;
+            let mut tracks_dirty = ThrottledInvalidation::new(self, Table::Tracks);
             for chunk in library.tracks.chunks(100) {
                 if ctx.cancelled() {
                     return Ok(());
@@ -254,8 +299,9 @@ impl LibraryService {
                 }
                 done += chunk.len() as u64;
                 ctx.progress("persisting", Some(done), Some(total), None);
-                self.invalidate(Table::Tracks);
+                tracks_dirty.mark();
             }
+            drop(tracks_dirty);
             // Finalize album-artist links now that track credits exist, so composite album
             // bylines link to their first shared track credit on the very first scan.
             if !ctx.cancelled() {
@@ -558,6 +604,7 @@ impl LibraryService {
         let fetched_at = utils::unix_now();
         // The server's play counts hold the plays up to this read, and no later one.
         let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
+        let photo_epoch = self.artist_photo_epoch(&src);
         let mut snapshot = source
             .fetch_library_with_progress(Arc::new(move |file| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
@@ -569,6 +616,7 @@ impl LibraryService {
             snapshot.albums.into_iter().map(merge_cover).collect();
         let total = (merged_albums.len() + snapshot.tracks.len()) as u64;
         let mut done = 0u64;
+        let mut albums_dirty = ThrottledInvalidation::new(self, Table::Albums);
         for chunk in merged_albums.chunks(100) {
             if ctx.cancelled() {
                 return Ok(());
@@ -579,8 +627,10 @@ impl LibraryService {
                 .map_err(crate::sources::source_error)?;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            self.invalidate(Table::Albums);
+            albums_dirty.mark();
         }
+        drop(albums_dirty);
+        let mut tracks_dirty = ThrottledInvalidation::new(self, Table::Tracks);
         for chunk in snapshot.tracks.chunks(100) {
             if ctx.cancelled() {
                 return Ok(());
@@ -591,26 +641,58 @@ impl LibraryService {
                 .map_err(crate::sources::source_error)?;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            self.invalidate(Table::Tracks);
+            tracks_dirty.mark();
         }
+        drop(tracks_dirty);
         self.db
             .replace_server_track_stats(&src, &snapshot.track_stats, fetched_at, &local_plays)
             .await
             .map_err(db_error)?;
         self.invalidate(Table::Recents);
+        let is_jellyfin = sources.service_for(&src) == Some(config::MusicService::Jellyfin);
         let linked = self.db.linked_artist_keys(&src).await.map_err(db_error)?;
-        for (artist, url) in &snapshot.artists {
-            let (Some(key), Some(url)) = (super::artist_art::credit_key(artist, &linked), url)
-            else {
-                continue;
-            };
-            let _ = source.set_artist_image(&key, "server", Some(url)).await;
+        let mut artists_changed = false;
+        {
+            let _guard = self.artist_photo_sync.lock().await;
+            if self.artist_photo_epoch(&src) == photo_epoch {
+                for (artist, url) in &snapshot.artists {
+                    let Some(key) = super::artist_art::credit_key(artist, &linked) else {
+                        continue;
+                    };
+                    match url {
+                        Some(url) if !server::artist_photo::is_placeholder_url(url) => {
+                            artists_changed |= source
+                                .set_artist_image(&key, "server", Some(url))
+                                .await
+                                .is_ok();
+                        }
+                        _ if is_jellyfin => {
+                            artists_changed |=
+                                source.set_artist_image(&key, "server", None).await.is_ok();
+                            artists_changed |=
+                                source.set_artist_image(&key, "web", None).await.is_ok();
+                        }
+                        _ => {}
+                    }
+                }
+                if artists_changed {
+                    self.bump_artist_photo_epoch(&src);
+                }
+            }
         }
-        // After the tracks: a listing renames only the rows they filed, and outranks their credits.
         match source.name_listed_artists(&snapshot.artists).await {
-            Ok(0) => {}
+            Ok(0) => {
+                if artists_changed {
+                    self.invalidate(Table::Artists);
+                }
+            }
             Ok(_) => self.invalidate(Table::Artists),
-            Err(error) => tracing::warn!(%error, "could not name the listed artists"),
+            Err(error) => {
+                if artists_changed {
+                    self.invalidate(Table::Artists);
+                }
+                tracing::warn!(%error, "could not name the listed artists");
+            }
         }
         let keep_keys: Vec<String> = snapshot
             .tracks
