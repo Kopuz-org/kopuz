@@ -50,13 +50,9 @@ impl Asset for ArtworkBytes {
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let hq = source.hq;
-        let call = Link::global(cx).call(move |api| async move {
-            api.artwork(ArtworkRequest {
-                target: source.target,
-                hq: source.hq,
-            })
-            .await
-        });
+        let target = source.target.clone();
+        let call = Link::global(cx)
+            .call(move |api| async move { api.artwork(ArtworkRequest { target, hq }).await });
         async move {
             let span = tracing::debug_span!("artwork.load", hq);
             let _entered = span.enter();
