@@ -9,6 +9,7 @@ pub enum SourceError {
     Unsupported(&'static str),
     Connectivity,
     Auth,
+    NotFound(String),
     InvalidInput(String),
     Backend(String),
     /// The source answered, and the answer says why it will not serve this.
@@ -62,9 +63,10 @@ impl fmt::Display for SourceError {
             SourceError::Auth => {
                 f.write_str("this source isn't signed in - open Settings to re-sign in")
             }
-            SourceError::InvalidInput(m) | SourceError::Backend(m) | SourceError::Refused(_, m) => {
-                f.write_str(m)
-            }
+            SourceError::NotFound(m)
+            | SourceError::InvalidInput(m)
+            | SourceError::Backend(m)
+            | SourceError::Refused(_, m) => f.write_str(m),
         }
     }
 }

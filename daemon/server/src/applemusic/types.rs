@@ -130,7 +130,7 @@ pub struct TrackResp {
     #[serde(default)]
     pub href: String,
     #[serde(default)]
-    pub next: String,
+    pub next: Option<String>,
     #[serde(default)]
     pub data: Vec<TrackData>,
 }
@@ -157,6 +157,127 @@ pub struct AlbumData {
     pub relationships: AlbumRelationships,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct EditorialNotes {
+    #[serde(default)]
+    pub standard: Option<String>,
+    #[serde(default)]
+    pub short: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub tagline: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum EditorialBio {
+    Plain(String),
+    Structured(EditorialNotes),
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ArtistHero {
+    #[serde(default)]
+    pub content: Vec<ArtistHeroContent>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ArtistHeroContent {
+    #[serde(default)]
+    pub artwork: Option<Artwork>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ArtistViewAttributes {
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(bound(deserialize = "T: serde::Deserialize<'de>"))]
+pub struct ArtistViewSection<T> {
+    #[serde(default)]
+    pub href: String,
+    #[serde(default)]
+    pub next: Option<String>,
+    #[serde(default)]
+    pub attributes: ArtistViewAttributes,
+    #[serde(default)]
+    pub data: Vec<T>,
+}
+
+impl<T> Default for ArtistViewSection<T> {
+    fn default() -> Self {
+        Self {
+            href: String::new(),
+            next: None,
+            attributes: ArtistViewAttributes::default(),
+            data: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CatalogArtistResp {
+    #[serde(default)]
+    pub data: Vec<CatalogArtistData>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CatalogArtistData {
+    pub id: String,
+    #[serde(default, rename = "type")]
+    pub artist_type: String,
+    #[serde(default)]
+    pub attributes: CatalogArtistAttributes,
+    #[serde(default)]
+    pub views: CatalogArtistViews,
+}
+
+#[allow(non_snake_case)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CatalogArtistAttributes {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub genreNames: Vec<String>,
+    #[serde(default)]
+    pub artwork: Option<Artwork>,
+    #[serde(default, rename = "editorialNotes")]
+    pub editorial_notes: Option<EditorialNotes>,
+    #[serde(default, rename = "editorialBio")]
+    pub editorial_bio: Option<EditorialBio>,
+    #[serde(default)]
+    pub hero: Vec<ArtistHero>,
+    #[serde(default)]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CatalogArtistViews {
+    #[serde(default, rename = "latest-release")]
+    pub latest_release: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "top-songs")]
+    pub top_songs: Option<ArtistViewSection<TrackData>>,
+    #[serde(default, rename = "featured-albums")]
+    pub featured_albums: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "full-albums")]
+    pub full_albums: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "singles")]
+    pub singles: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "live-albums")]
+    pub live_albums: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "compilation-albums")]
+    pub compilation_albums: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "appears-on-albums")]
+    pub appears_on_albums: Option<ArtistViewSection<AlbumData>>,
+    #[serde(default, rename = "featured-playlists")]
+    pub featured_playlists: Option<ArtistViewSection<PlaylistData>>,
+    #[serde(default, rename = "similar-artists")]
+    pub similar_artists: Option<ArtistViewSection<ArtistSearchData>>,
+}
+
 #[allow(non_snake_case)]
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct AlbumAttributes {
@@ -180,6 +301,10 @@ pub struct AlbumAttributes {
     pub isSingle: bool,
     #[serde(default)]
     pub isCompilation: bool,
+    #[serde(default, rename = "contentRating")]
+    pub content_rating: String,
+    #[serde(default, rename = "editorialNotes")]
+    pub editorial_notes: Option<EditorialNotes>,
     #[serde(default)]
     pub playParams: Option<PlayParams>,
     #[serde(default)]
@@ -227,12 +352,18 @@ pub struct PlaylistAttributes {
     pub description: Option<PlaylistDescription>,
     #[serde(default)]
     pub trackCount: u32,
+    #[serde(default, rename = "curatorName")]
+    pub curator_name: String,
+    #[serde(default)]
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PlaylistDescription {
     #[serde(default)]
-    pub short: String,
+    pub short: Option<String>,
+    #[serde(default)]
+    pub standard: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -285,6 +416,10 @@ pub struct ArtistSearchAttributes {
     pub name: String,
     #[serde(default)]
     pub genreNames: Vec<String>,
+    #[serde(default)]
+    pub artwork: Option<Artwork>,
+    #[serde(default)]
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -328,11 +463,31 @@ pub struct LibrarySongAttributes {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct LibrarySongRelationships {
     #[serde(default)]
-    pub catalog: RelationshipData<Vec<LibraryCatalogRef>>,
+    pub catalog: RelationshipData<Vec<LibraryCatalogSongRef>>,
     /// The library album this song sits in. Needs `include=albums`; without it
     /// the field is simply absent rather than empty.
     #[serde(default)]
     pub albums: RelationshipData<Vec<LibraryCatalogRef>>,
+    #[serde(default)]
+    pub artists: RelationshipData<Vec<ArtistRef>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LibraryCatalogSongRef {
+    pub id: String,
+    #[serde(default, rename = "type")]
+    pub ref_type: String,
+    #[serde(default)]
+    pub relationships: TrackRelationships,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LibraryCatalogAlbumRef {
+    pub id: String,
+    #[serde(default, rename = "type")]
+    pub ref_type: String,
+    #[serde(default)]
+    pub relationships: AlbumRelationships,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -375,7 +530,15 @@ pub struct LibraryAlbumAttributes {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct LibraryAlbumRelationships {
     #[serde(default)]
-    pub artists: RelationshipData<Vec<LibraryCatalogRef>>,
+    pub artists: RelationshipData<Vec<ArtistRef>>,
+    #[serde(default)]
+    pub catalog: RelationshipData<Vec<LibraryCatalogAlbumRef>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LibraryArtistResp {
+    #[serde(default)]
+    pub data: Vec<LibraryArtistResource>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -403,6 +566,8 @@ pub struct LibraryArtistAttributes {
 pub struct LibraryArtistRelationships {
     #[serde(default)]
     pub albums: RelationshipData<Vec<LibraryCatalogRef>>,
+    #[serde(default)]
+    pub catalog: RelationshipData<Vec<ArtistSearchData>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

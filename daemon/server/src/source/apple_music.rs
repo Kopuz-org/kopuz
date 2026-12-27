@@ -1,13 +1,25 @@
 //! Apple Music implementation of the unified media-source facade.
 
+use std::collections::{HashMap, HashSet};
+
 use async_trait::async_trait;
 use config::Source;
 use db::Db;
 
+use crate::applemusic::{
+    album_from_library, album_to_discover_item, album_to_remote_album, apple_music_id,
+    artist_banner_url, artist_to_discover_item, artist_to_yt_artist, artist_view_to_browse_page,
+    artwork_url, best_artist_match, catalog_playlist_to_page, decode_artist_view, is_catalog_id,
+    is_catalog_playlist_id, is_library_album_id, is_library_artist_id, playlist_to_discover_item,
+    raw_album_id, resolve_library_artist_ids, track_from_library_song, track_from_playlist_entry,
+    track_from_song_data, types,
+};
+use crate::ytmusic::discover::{BrowsePage, DiscoverItem, ItemActions, YtArtist};
+
 use super::{
-    AlbumType, ArtistView, AuthOutcome, Capabilities, FavoritesSync, LibraryActions,
-    LibrarySnapshot, MediaSource, PlaylistMeta, PlaylistOps, RadioPage, RadioSeeds, SourceError,
-    StreamInfo,
+    AlbumType, ArtistLookup, ArtistView, AuthOutcome, Capabilities, FavoritesSync, LibraryActions,
+    LibrarySnapshot, MediaSource, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds,
+    RemoteAlbum, SourceError, StreamInfo,
 };
 
 pub(super) struct AppleMusicSource {
@@ -65,13 +77,91 @@ impl AppleMusicSource {
             .await
             .map_err(SourceError::Backend)?;
         Ok(RadioPage {
-            tracks: songs
-                .iter()
-                .map(crate::applemusic::track_from_song_data)
-                .collect(),
+            tracks: songs.iter().map(track_from_song_data).collect(),
             more: Some(format!("{station}{STATION_PAGE_SEPARATOR}{page}")),
             basis: None,
         })
+    }
+
+    async fn resolve_artist_catalog_id(&self, id: &str) -> Result<Option<String>, SourceError> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        if is_catalog_id(trimmed) {
+            return Ok(Some(trimmed.to_string()));
+        }
+        if is_library_artist_id(trimmed) {
+            let resolved = self
+                .client
+                .resolve_library_artist_catalog(trimmed)
+                .await
+                .map_err(map_artist_fetch_error)?;
+            if resolved.catalog_id.is_some() {
+                return Ok(resolved.catalog_id);
+            }
+            if let Some(name) = resolved.name.as_deref() {
+                return self.resolve_artist_id(name).await;
+            }
+            return Ok(None);
+        }
+        self.resolve_artist_id(trimmed).await
+    }
+}
+
+fn map_artist_fetch_error(error: crate::applemusic::api::ArtistFetchError) -> SourceError {
+    match error {
+        crate::applemusic::api::ArtistFetchError::NotFound(msg) => SourceError::NotFound(msg),
+        crate::applemusic::api::ArtistFetchError::Auth(_) => SourceError::Auth,
+        crate::applemusic::api::ArtistFetchError::Backend(msg) => SourceError::Backend(msg),
+    }
+}
+
+fn link_search_results(
+    tracks: &mut [reader::Track],
+    albums: &mut [reader::Album],
+    artists: &[types::ArtistSearchData],
+) {
+    if artists.is_empty() {
+        return;
+    }
+    let mut by_name: HashMap<String, Option<&str>> = HashMap::new();
+    for artist in artists
+        .iter()
+        .filter(|a| is_catalog_id(&a.id) && !a.attributes.name.trim().is_empty())
+    {
+        let key = artist.attributes.name.trim().to_lowercase();
+        match by_name.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Some(artist.id.as_str()));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                if *slot.get() != Some(artist.id.as_str()) {
+                    slot.insert(None);
+                }
+            }
+        }
+    }
+    if by_name.is_empty() {
+        return;
+    }
+    for track in tracks {
+        for credit in &mut track.credits {
+            if credit.id.is_none()
+                && let Some(&Some(cid)) = by_name.get(&credit.name.trim().to_lowercase())
+            {
+                credit.id = Some(cid.to_string());
+                credit.key = Some(cid.to_string());
+            }
+        }
+    }
+    for album in albums {
+        if album.artist_id.is_none()
+            && let Some(&Some(cid)) = by_name.get(&album.artist.trim().to_lowercase())
+        {
+            album.artist_id = Some(cid.to_string());
+            album.artist_key = Some(cid.to_string());
+        }
     }
 }
 
@@ -104,12 +194,12 @@ impl MediaSource for AppleMusicSource {
             radio: RadioSeeds::ALL,
             play_queue: false,
             playlists: PlaylistOps::AddRemove,
-            artist_view: ArtistView::Library,
+            artist_view: ArtistView::Remote,
             albums: AlbumType::Standard,
             favorites_sync: FavoritesSync::Instant,
             account_avatar: false,
             stream_quality: false,
-            explicit_flags: false,
+            explicit_flags: true,
             watch_history: false,
             complete_play_history: false,
             ratings: false,
@@ -251,6 +341,264 @@ impl MediaSource for AppleMusicSource {
         }
     }
 
+    fn web_url(&self, track: &reader::Track) -> Option<String> {
+        let key = track.id.key();
+        is_catalog_id(&key).then(|| {
+            format!(
+                "https://music.apple.com/{}/song/{key}",
+                self.client.storefront()
+            )
+        })
+    }
+
+    fn album_web_url(&self, browse_id: &str) -> Option<String> {
+        let id = raw_album_id(browse_id);
+        is_catalog_id(id).then(|| {
+            format!(
+                "https://music.apple.com/{}/album/{id}",
+                self.client.storefront()
+            )
+        })
+    }
+
+    fn artist_web_url(&self, artist_id: &str) -> Option<String> {
+        is_catalog_id(artist_id).then(|| {
+            format!(
+                "https://music.apple.com/{}/artist/{artist_id}",
+                self.client.storefront()
+            )
+        })
+    }
+
+    fn playlist_web_url(&self, playlist_id: &str) -> Option<String> {
+        is_catalog_playlist_id(playlist_id).then(|| {
+            format!(
+                "https://music.apple.com/{}/playlist/{playlist_id}",
+                self.client.storefront()
+            )
+        })
+    }
+
+    async fn resolve_artist_id(&self, name: &str) -> Result<Option<String>, SourceError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let resp = self
+            .client
+            .search(trimmed, "artists", 10, 0)
+            .await
+            .map_err(SourceError::Backend)?;
+        let candidates = resp
+            .results
+            .artists
+            .map(|list| list.data)
+            .unwrap_or_default();
+        Ok(best_artist_match(trimmed, &candidates))
+    }
+
+    async fn fetch_artist(&self, channel_id: &str) -> Result<YtArtist, SourceError> {
+        let catalog_id = self
+            .resolve_artist_catalog_id(channel_id)
+            .await?
+            .ok_or_else(|| {
+                SourceError::NotFound(format!(
+                    "artist '{channel_id}' not found in Apple Music catalog"
+                ))
+            })?;
+        let artist = self
+            .client
+            .get_artist(&catalog_id)
+            .await
+            .map_err(map_artist_fetch_error)?;
+        Ok(artist_to_yt_artist(&artist))
+    }
+
+    async fn fetch_artist_image(
+        &self,
+        artist: &reader::ArtistCredit,
+    ) -> Result<ArtistLookup, SourceError> {
+        let Some(id) = artist
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(ArtistLookup::default());
+        };
+        let catalog_id = if is_catalog_id(id) {
+            id.to_string()
+        } else if is_library_artist_id(id) {
+            let resolved = self
+                .client
+                .resolve_library_artist_catalog(id)
+                .await
+                .map_err(map_artist_fetch_error)?;
+            if let Some(artwork) = resolved.artwork.as_ref().filter(|a| !a.url.is_empty()) {
+                return Ok(ArtistLookup {
+                    image: Some(artwork_url(&artwork.url, 600)),
+                    name: resolved.name,
+                });
+            }
+            match resolved.catalog_id {
+                Some(cid) => cid,
+                None => return Ok(ArtistLookup::default()),
+            }
+        } else {
+            return Ok(ArtistLookup::default());
+        };
+
+        let summary = self
+            .client
+            .get_artist_summary(&catalog_id)
+            .await
+            .map_err(SourceError::Backend)?;
+        Ok(ArtistLookup {
+            image: artist_banner_url(&summary.attributes),
+            name: (!summary.attributes.name.is_empty()).then_some(summary.attributes.name),
+        })
+    }
+
+    async fn browse_page(
+        &self,
+        id: &str,
+        continuation: Option<&str>,
+    ) -> Result<BrowsePage, SourceError> {
+        let Some((artist_id, view)) = decode_artist_view(id) else {
+            return Err(SourceError::InvalidInput(format!(
+                "unknown Apple Music catalog page: {id}"
+            )));
+        };
+        let is_cont = continuation.is_some();
+        match view {
+            "top-songs" => {
+                let page = self
+                    .client
+                    .get_artist_view_page::<types::TrackData>(artist_id, view, continuation)
+                    .await
+                    .map_err(SourceError::Backend)?;
+                let items = page
+                    .data
+                    .iter()
+                    .map(|song| {
+                        DiscoverItem::Song(
+                            Box::new(track_from_song_data(song)),
+                            ItemActions::default(),
+                        )
+                    })
+                    .collect();
+                Ok(artist_view_to_browse_page(
+                    view,
+                    &page.attributes.title,
+                    items,
+                    page.next,
+                    is_cont,
+                ))
+            }
+            "featured-playlists" => {
+                let page = self
+                    .client
+                    .get_artist_view_page::<types::PlaylistData>(artist_id, view, continuation)
+                    .await
+                    .map_err(SourceError::Backend)?;
+                let items = page.data.iter().map(playlist_to_discover_item).collect();
+                Ok(artist_view_to_browse_page(
+                    view,
+                    &page.attributes.title,
+                    items,
+                    page.next,
+                    is_cont,
+                ))
+            }
+            "similar-artists" => {
+                let page = self
+                    .client
+                    .get_artist_view_page::<types::ArtistSearchData>(artist_id, view, continuation)
+                    .await
+                    .map_err(SourceError::Backend)?;
+                let items = page.data.iter().map(artist_to_discover_item).collect();
+                Ok(artist_view_to_browse_page(
+                    view,
+                    &page.attributes.title,
+                    items,
+                    page.next,
+                    is_cont,
+                ))
+            }
+            "latest-release" | "featured-albums" | "full-albums" | "singles" | "live-albums"
+            | "compilation-albums" | "appears-on-albums" => {
+                let page = self
+                    .client
+                    .get_artist_view_page::<types::AlbumData>(artist_id, view, continuation)
+                    .await
+                    .map_err(SourceError::Backend)?;
+                let items = page.data.iter().map(album_to_discover_item).collect();
+                Ok(artist_view_to_browse_page(
+                    view,
+                    &page.attributes.title,
+                    items,
+                    page.next,
+                    is_cont,
+                ))
+            }
+            _ => Err(SourceError::InvalidInput(format!(
+                "unsupported Apple Music artist view: {view}"
+            ))),
+        }
+    }
+
+    async fn fetch_album(&self, browse_id: &str) -> Result<RemoteAlbum, SourceError> {
+        let raw = raw_album_id(browse_id);
+        let catalog_id = if is_catalog_id(raw) {
+            raw.to_string()
+        } else if is_library_album_id(raw) {
+            self.client
+                .resolve_library_album_catalog_id(raw)
+                .await
+                .map_err(SourceError::Backend)?
+                .ok_or_else(|| {
+                    SourceError::InvalidInput(format!(
+                        "album '{browse_id}' has no Apple Music catalog entry"
+                    ))
+                })?
+        } else {
+            return Err(SourceError::InvalidInput(format!(
+                "not an Apple Music album id: {browse_id}"
+            )));
+        };
+        let album = self
+            .client
+            .get_album(&catalog_id)
+            .await
+            .map_err(SourceError::Backend)?;
+        Ok(album_to_remote_album(&album))
+    }
+
+    async fn fetch_album_by_ref(&self, id: &str) -> Result<Option<RemoteAlbum>, SourceError> {
+        let raw = raw_album_id(id);
+        if is_catalog_id(raw) {
+            let album = self.fetch_album(raw).await?;
+            return Ok((!album.tracks.is_empty()).then_some(album));
+        }
+        if is_library_album_id(raw) {
+            let Some(catalog_id) = self
+                .client
+                .resolve_library_album_catalog_id(raw)
+                .await
+                .map_err(SourceError::Backend)?
+            else {
+                return Ok(None);
+            };
+            let album = self.fetch_album(&catalog_id).await?;
+            return Ok((!album.tracks.is_empty()).then_some(album));
+        }
+        Ok(None)
+    }
+
+    async fn fetch_album_tracks(&self, browse_id: &str) -> Result<Vec<reader::Track>, SourceError> {
+        self.fetch_album(browse_id).await.map(|album| album.tracks)
+    }
+
     async fn search(
         &self,
         query: &str,
@@ -260,22 +608,17 @@ impl MediaSource for AppleMusicSource {
         }
         let resp = self
             .client
-            .search(query, "songs,albums", 25, 0)
+            .search(query, "songs,albums,artists", 25, 0)
             .await
             .map_err(SourceError::Backend)?;
 
-        let tracks: Vec<reader::Track> = resp
+        let mut tracks: Vec<reader::Track> = resp
             .results
             .songs
-            .map(|s| {
-                s.data
-                    .iter()
-                    .map(crate::applemusic::track_from_song_data)
-                    .collect()
-            })
+            .map(|s| s.data.iter().map(track_from_song_data).collect())
             .unwrap_or_default();
 
-        let albums: Vec<reader::Album> = resp
+        let mut albums: Vec<reader::Album> = resp
             .results
             .albums
             .map(|a| {
@@ -293,11 +636,13 @@ impl MediaSource for AppleMusicSource {
                             .next()
                             .and_then(|y| y.parse().ok())
                             .unwrap_or(0),
-                        cover_path: Some(std::path::PathBuf::from(format!(
-                            "applemusic:{}:{}",
-                            a.id,
-                            crate::applemusic::artwork_url(&a.attributes.artwork.url, 600)
-                        ))),
+                        cover_path: (!a.attributes.artwork.url.is_empty()).then(|| {
+                            std::path::PathBuf::from(format!(
+                                "applemusic:{}:{}",
+                                a.id,
+                                artwork_url(&a.attributes.artwork.url, 600)
+                            ))
+                        }),
                         manual_cover: false,
                         artist_id: a.relationships.artists.data.first().map(|r| r.id.clone()),
                         artist_key: a.relationships.artists.data.first().map(|r| r.id.clone()),
@@ -305,6 +650,10 @@ impl MediaSource for AppleMusicSource {
                     .collect()
             })
             .unwrap_or_default();
+
+        if let Some(artists) = resp.results.artists {
+            link_search_results(&mut tracks, &mut albums, &artists.data);
+        }
 
         Ok((tracks, albums))
     }
@@ -319,7 +668,7 @@ impl MediaSource for AppleMusicSource {
             .await
             .map_err(SourceError::Backend)?;
         for la in &library_albums {
-            albums.push(crate::applemusic::album_from_library(la));
+            albums.push(album_from_library(la));
         }
 
         let library_songs = self
@@ -328,13 +677,22 @@ impl MediaSource for AppleMusicSource {
             .await
             .map_err(SourceError::Backend)?;
         for ls in &library_songs {
-            tracks.push(crate::applemusic::track_from_library_song(ls));
+            tracks.push(track_from_library_song(ls));
         }
+
+        let library_artists = match self.client.get_library_artists().await {
+            Ok(list) => list,
+            Err(error) => {
+                tracing::warn!(%error, "apple music: library artists fetch failed; continuing without catalog artist map");
+                Vec::new()
+            }
+        };
+        let artists = resolve_library_artist_ids(&mut albums, &mut tracks, &library_artists);
 
         Ok(LibrarySnapshot {
             albums,
             tracks,
-            artists: Vec::new(),
+            artists,
             track_stats: Vec::new(),
             play_history: Vec::new(),
         })
@@ -348,7 +706,7 @@ impl MediaSource for AppleMusicSource {
             .map_err(SourceError::Backend)?;
         Ok(ids
             .into_iter()
-            .map(|id| crate::applemusic::apple_music_id(&id).key().into_owned())
+            .map(|id| apple_music_id(&id).key().into_owned())
             .collect())
     }
 
@@ -370,9 +728,10 @@ impl MediaSource for AppleMusicSource {
             .map(|p| PlaylistMeta {
                 id: p.id,
                 name: p.attributes.name,
-                image_tag: p.attributes.artwork.map(|a| {
-                    reader::CoverRef::encode_url(&crate::applemusic::artwork_url(&a.url, 300))
-                }),
+                image_tag: p
+                    .attributes
+                    .artwork
+                    .map(|a| reader::CoverRef::encode_url(&artwork_url(&a.url, 300))),
             })
             .collect())
     }
@@ -381,15 +740,50 @@ impl MediaSource for AppleMusicSource {
         &self,
         playlist_id: &str,
     ) -> Result<Vec<reader::Track>, SourceError> {
+        if is_catalog_playlist_id(playlist_id) {
+            let mut tracks = Vec::new();
+            let mut cursor = None;
+            let mut seen = HashSet::new();
+            loop {
+                let page = self
+                    .client
+                    .get_catalog_playlist_page(playlist_id, cursor.as_deref())
+                    .await
+                    .map_err(SourceError::Backend)?;
+                tracks.extend(page.tracks.iter().map(track_from_song_data));
+                match page.next {
+                    Some(next) if seen.insert(next.clone()) => cursor = Some(next),
+                    _ => break,
+                }
+            }
+            return Ok(tracks);
+        }
         let songs = self
             .client
             .get_library_playlist_tracks(playlist_id)
             .await
             .map_err(SourceError::Backend)?;
-        Ok(songs
-            .iter()
-            .map(crate::applemusic::track_from_playlist_entry)
-            .collect())
+        Ok(songs.iter().map(track_from_playlist_entry).collect())
+    }
+
+    async fn fetch_playlist_entries_page(
+        &self,
+        playlist_id: &str,
+        cursor: Option<String>,
+    ) -> Result<PlaylistPage, SourceError> {
+        if is_catalog_playlist_id(playlist_id) {
+            let page = self
+                .client
+                .get_catalog_playlist_page(playlist_id, cursor.as_deref())
+                .await
+                .map_err(SourceError::Backend)?;
+            return Ok(catalog_playlist_to_page(page));
+        }
+        Ok(PlaylistPage {
+            tracks: self.fetch_playlist_entries(playlist_id).await?,
+            next: None,
+            header: None,
+        })
     }
 
     async fn add_to_playlist(
@@ -441,3 +835,204 @@ impl MediaSource for AppleMusicSource {
 /// keeps each cursor distinct from the one before it, since the daemon ends a
 /// radio whose source hands back a cursor it already used.
 const STATION_PAGE_SEPARATOR: char = '#';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::applemusic::AppleMusicApi;
+
+    async fn test_source() -> (AppleMusicSource, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("kopuz.db")).await.expect("db");
+        let client = AppleMusicApi::new(None, "us", "en-US");
+        (
+            AppleMusicSource::new(db, Source::Server("am".to_string()), client),
+            dir,
+        )
+    }
+
+    #[tokio::test]
+    async fn capabilities_enable_remote_artist_view_and_explicit_flags() {
+        let (src, _dir) = test_source().await;
+        let caps = src.capabilities();
+        assert_eq!(caps.artist_view, ArtistView::Remote);
+        assert_eq!(caps.albums, AlbumType::Standard);
+        assert!(caps.explicit_flags);
+    }
+
+    #[tokio::test]
+    async fn web_urls_format_catalog_ids_and_skip_library_ids() {
+        let (src, _dir) = test_source().await;
+        assert_eq!(
+            src.artist_web_url("657515").as_deref(),
+            Some("https://music.apple.com/us/artist/657515")
+        );
+        assert_eq!(src.artist_web_url("r.LIB123"), None);
+
+        assert_eq!(
+            src.album_web_url("applemusic:1097861387").as_deref(),
+            Some("https://music.apple.com/us/album/1097861387")
+        );
+        assert_eq!(
+            src.album_web_url("1097861387").as_deref(),
+            Some("https://music.apple.com/us/album/1097861387")
+        );
+        assert_eq!(src.album_web_url("applemusic:l.LIB999"), None);
+
+        assert_eq!(
+            src.playlist_web_url("pl.f4d106fed2bd41149aaacabb233eb5eb")
+                .as_deref(),
+            Some("https://music.apple.com/us/playlist/pl.f4d106fed2bd41149aaacabb233eb5eb")
+        );
+        assert_eq!(src.playlist_web_url("p.LIBPL"), None);
+
+        let catalog_song = track_from_song_data(
+            &serde_json::from_value(serde_json::json!({
+                "id": "1097862062",
+                "type": "songs",
+                "attributes": { "name": "Creep", "artistName": "Radiohead" }
+            }))
+            .expect("song"),
+        );
+        assert_eq!(
+            src.web_url(&catalog_song).as_deref(),
+            Some("https://music.apple.com/us/song/1097862062")
+        );
+    }
+
+    #[tokio::test]
+    async fn browse_page_and_album_by_ref_validate_ids_before_network() {
+        let (src, _dir) = test_source().await;
+        assert!(matches!(
+            src.browse_page("unknown:page", None).await,
+            Err(SourceError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            src.browse_page("am:artist-view:657515:not-a-view", None)
+                .await,
+            Err(SourceError::InvalidInput(_))
+        ));
+        assert_eq!(src.fetch_album_by_ref("invalid-ref").await.unwrap(), None);
+        assert_eq!(
+            src.fetch_artist_image(&reader::ArtistCredit::unlinked("Radiohead"))
+                .await
+                .unwrap(),
+            ArtistLookup::default()
+        );
+    }
+
+    #[test]
+    fn search_results_link_unlinked_artist_credits_and_albums_from_artist_hits() {
+        let song: types::TrackData = serde_json::from_value(serde_json::json!({
+            "id": "1097862062",
+            "type": "songs",
+            "attributes": { "name": "Creep", "artistName": "Radiohead" }
+        }))
+        .expect("song");
+        let artists: Vec<types::ArtistSearchData> = serde_json::from_value(serde_json::json!([
+            { "id": "657515", "attributes": { "name": "Radiohead" } }
+        ]))
+        .expect("artists");
+
+        let mut tracks = vec![track_from_song_data(&song)];
+        let mut albums = vec![reader::Album {
+            id: "applemusic:1097861387".to_string(),
+            title: "OK Computer".to_string(),
+            artist: "Radiohead".to_string(),
+            genre: String::new(),
+            year: 1997,
+            cover_path: None,
+            manual_cover: false,
+            artist_id: None,
+            artist_key: None,
+        }];
+
+        link_search_results(&mut tracks, &mut albums, &artists);
+        assert_eq!(tracks[0].credits[0].id.as_deref(), Some("657515"));
+        assert_eq!(tracks[0].credits[0].key.as_deref(), Some("657515"));
+        assert_eq!(albums[0].artist_id.as_deref(), Some("657515"));
+        assert_eq!(albums[0].artist_key.as_deref(), Some("657515"));
+    }
+
+    #[test]
+    fn search_results_reject_ambiguous_namesake_artists_but_keep_duplicate_same_id() {
+        let ambiguous_song: types::TrackData = serde_json::from_value(serde_json::json!({
+            "id": "1",
+            "type": "songs",
+            "attributes": { "name": "Track A", "artistName": "Foo" }
+        }))
+        .expect("song");
+        let unique_song: types::TrackData = serde_json::from_value(serde_json::json!({
+            "id": "2",
+            "type": "songs",
+            "attributes": { "name": "Track B", "artistName": "Bar" }
+        }))
+        .expect("song");
+        let artists: Vec<types::ArtistSearchData> = serde_json::from_value(serde_json::json!([
+            { "id": "500", "attributes": { "name": "Foo" } },
+            { "id": "501", "attributes": { "name": "foo" } },
+            { "id": "600", "attributes": { "name": "Bar" } },
+            { "id": "600", "attributes": { "name": "bar" } }
+        ]))
+        .expect("artists");
+
+        let mut tracks = vec![
+            track_from_song_data(&ambiguous_song),
+            track_from_song_data(&unique_song),
+        ];
+        let mut albums = vec![
+            reader::Album {
+                id: "applemusic:a1".to_string(),
+                title: "Album A".to_string(),
+                artist: "Foo".to_string(),
+                genre: String::new(),
+                year: 2020,
+                cover_path: None,
+                manual_cover: false,
+                artist_id: None,
+                artist_key: None,
+            },
+            reader::Album {
+                id: "applemusic:a2".to_string(),
+                title: "Album B".to_string(),
+                artist: "Bar".to_string(),
+                genre: String::new(),
+                year: 2020,
+                cover_path: None,
+                manual_cover: false,
+                artist_id: None,
+                artist_key: None,
+            },
+        ];
+
+        link_search_results(&mut tracks, &mut albums, &artists);
+        assert_eq!(tracks[0].credits[0].id, None);
+        assert_eq!(albums[0].artist_id, None);
+        assert_eq!(tracks[1].credits[0].id.as_deref(), Some("600"));
+        assert_eq!(albums[1].artist_id.as_deref(), Some("600"));
+    }
+
+    #[test]
+    fn artist_fetch_errors_map_404_auth_and_5xx_distinctly() {
+        use crate::applemusic::api::ArtistFetchError;
+
+        assert_eq!(
+            map_artist_fetch_error(ArtistFetchError::NotFound(
+                "get_artist 657515: HTTP 404".to_string()
+            )),
+            SourceError::NotFound("get_artist 657515: HTTP 404".to_string())
+        );
+        assert_eq!(
+            map_artist_fetch_error(ArtistFetchError::Auth(
+                "get_artist 657515: HTTP 401".to_string()
+            )),
+            SourceError::Auth
+        );
+        assert_eq!(
+            map_artist_fetch_error(ArtistFetchError::Backend(
+                "get_artist 657515: HTTP 500".to_string()
+            )),
+            SourceError::Backend("get_artist 657515: HTTP 500".to_string())
+        );
+    }
+}
