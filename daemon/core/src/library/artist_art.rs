@@ -159,7 +159,7 @@ impl LibraryService {
             in_flight: self.artwork_in_flight.clone(),
             keys: Vec::new(),
         };
-        let pending: Vec<(db::ArtistRow, Option<String>)> = {
+        let pending: Vec<(db::ArtistRow, bool)> = {
             let Ok(mut in_flight) = claim.in_flight.lock() else {
                 return Ok(());
             };
@@ -172,14 +172,7 @@ impl LibraryService {
                     let miss = db::artist_miss_name(&scope, &row.key);
                     let identity = (scope.as_str().to_string(), row.key.clone());
                     let stored = photos.get(&identity);
-                    let placeholder_ref = stored.and_then(|photo| match photo {
-                        reader::ArtistImageRef::Remote(url)
-                            if server::artist_photo::is_placeholder_url(url) =>
-                        {
-                            Some(url.clone())
-                        }
-                        _ => None,
-                    });
+                    let has_placeholder = stored.is_some_and(is_placeholder_ref);
                     let wanted_now = if let Wanted::Keys { force: true, .. } = wanted {
                         true
                     } else {
@@ -189,7 +182,7 @@ impl LibraryService {
                     };
                     (wanted_now && in_flight.insert(miss.clone())).then(|| {
                         claim.keys.push(miss);
-                        (row, placeholder_ref)
+                        (row, has_placeholder)
                     })
                 })
                 .collect()
@@ -212,7 +205,7 @@ impl LibraryService {
                 let last_announced = last_announced.clone();
                 let session = self.session.get().cloned();
                 async move {
-                    while let Some((row, placeholder_ref)) =
+                    while let Some((row, had_placeholder)) =
                         queue.lock().ok().and_then(|mut queue| queue.next())
                     {
                         let titles = albums_of(&albums, &row);
@@ -234,13 +227,11 @@ impl LibraryService {
                         let updated =
                             match server::artist_photo::lookup(&row.name, &titles, &tracks).await {
                                 Ok(Some(url)) => {
-                                    let cleared = match placeholder_ref.as_deref() {
-                                        Some(stale) => source
-                                            .clear_artist_image_if(&row.key, "server", stale)
+                                    let cleared = had_placeholder
+                                        && source
+                                            .clear_placeholder_artist_image(&row.key, "server")
                                             .await
-                                            .unwrap_or(false),
-                                        None => false,
-                                    };
+                                            .unwrap_or(false);
                                     source
                                         .set_artist_image(&row.key, "web", Some(&url))
                                         .await
@@ -248,19 +239,18 @@ impl LibraryService {
                                         || cleared
                                 }
                                 Ok(None) => {
-                                    let cleared = match placeholder_ref.as_deref() {
-                                        Some(stale) => {
-                                            let cleared_web = source
-                                                .clear_artist_image_if(&row.key, "web", stale)
-                                                .await
-                                                .unwrap_or(false);
-                                            let cleared_server = source
-                                                .clear_artist_image_if(&row.key, "server", stale)
-                                                .await
-                                                .unwrap_or(false);
-                                            cleared_web || cleared_server
-                                        }
-                                        None => false,
+                                    let cleared = if had_placeholder {
+                                        let cleared_web = source
+                                            .clear_placeholder_artist_image(&row.key, "web")
+                                            .await
+                                            .unwrap_or(false);
+                                        let cleared_server = source
+                                            .clear_placeholder_artist_image(&row.key, "server")
+                                            .await
+                                            .unwrap_or(false);
+                                        cleared_web || cleared_server
+                                    } else {
+                                        false
                                     };
                                     let miss = db::artist_miss_name(&scope, &row.key);
                                     let _ = source.set_meta(&miss, MISS_KIND, "").await;

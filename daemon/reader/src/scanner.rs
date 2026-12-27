@@ -749,8 +749,7 @@ async fn collect_audio_files(root: &Path) -> std::io::Result<CollectedMedia> {
         }
         if !dir_complete {
             incomplete_dirs.push(dir.clone());
-        }
-        if !dir_has_audio && !dir_has_disc_subdir {
+        } else if !dir_has_audio && !dir_has_disc_subdir {
             for path in dir_folder_covers {
                 artist_image_dirs.push(ArtistImageCandidate {
                     dir: dir.clone(),

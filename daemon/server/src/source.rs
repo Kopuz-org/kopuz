@@ -845,15 +845,14 @@ pub trait MediaSource: Send + Sync {
             .map_err(SourceError::from)
     }
 
-    /// Atomically clear one artist's cached image only when it still matches `expected_ref`.
-    async fn clear_artist_image_if(
+    /// Atomically clear one artist's cached image only when it is a placeholder URL.
+    async fn clear_placeholder_artist_image(
         &self,
         artist_key: &str,
         kind: &str,
-        expected_ref: &str,
     ) -> Result<bool, SourceError> {
         self.db()
-            .clear_artist_image_if(self.source(), artist_key, kind, expected_ref)
+            .clear_placeholder_artist_image(self.source(), artist_key, kind)
             .await
             .map_err(SourceError::from)
     }

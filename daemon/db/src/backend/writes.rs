@@ -864,20 +864,22 @@ pub async fn set_artist_image(
     Ok(())
 }
 
-pub async fn clear_artist_image_if(
+pub async fn clear_placeholder_artist_image(
     pool: &SqlitePool,
     source: &Source,
     artist_key: &str,
     kind: &str,
-    expected_ref: &str,
 ) -> Result<bool, DbError> {
     let result = sqlx::query(
-        "DELETE FROM artist_images WHERE source = ?1 AND artist_key = ?2 AND kind = ?3 AND image_ref = ?4",
+        "DELETE FROM artist_images \
+         WHERE source = ?1 AND artist_key = ?2 AND kind = ?3 \
+           AND (trim(image_ref, char(9, 10, 13, 32)) = '' \
+             OR instr(image_ref, '/artist//') > 0 \
+             OR instr(lower(image_ref), 'd41d8cd98f00b204e9800998ecf8427e') > 0)",
     )
     .bind(source.as_str())
     .bind(artist_key)
     .bind(kind)
-    .bind(expected_ref)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
