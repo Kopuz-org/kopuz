@@ -497,12 +497,19 @@ pub trait MediaSource: Send + Sync {
     }
 
     /// A remote artist profile (banner, top songs, albums, related) by channel
-    /// id. Default unsupported; only catalog remotes (YT) override.
+    /// id. Default unsupported; only catalog remotes (YT, Apple Music) override.
     async fn fetch_artist(
         &self,
         _channel_id: &str,
     ) -> Result<crate::ytmusic::discover::YtArtist, SourceError> {
         Err(SourceError::unsupported("artist profile"))
+    }
+
+    /// Resolve an unlinked artist name to the id this source browses it by,
+    /// when the source supports catalog lookup by name. Default returns
+    /// `Ok(None)`, leaving unlinked rows on their library page.
+    async fn resolve_artist_id(&self, _name: &str) -> Result<Option<String>, SourceError> {
+        Ok(None)
     }
 
     /// Pull the source's entire remote library (albums, tracks, artist images),

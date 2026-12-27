@@ -399,18 +399,22 @@ impl CatalogService {
             CatalogItemKind::Artist => {
                 let key = request.id;
                 let filed = crate::artist_row::find(&self.db, source.source(), &key).await?;
-                // An artist the library hasn't filed is one the source just listed, by the id it issued.
-                let channel_id = match filed {
-                    Some(row) => match row.source_id {
-                        Some(id) => id,
-                        None => return self.library_artist(&key).await,
-                    },
-                    None => key,
+                let is_filed = filed.is_some();
+                let Some(channel_id) = resolve_artist_channel(filed, &key, |name| {
+                    let source = &source;
+                    async move { source.resolve_artist_id(&name).await }
+                })
+                .await
+                else {
+                    return self.library_artist(&key).await;
                 };
-                let artist = source
-                    .fetch_artist(&channel_id)
-                    .await
-                    .map_err(source_error)?;
+                let artist = match source.fetch_artist(&channel_id).await {
+                    Ok(artist) => artist,
+                    Err(server::source::SourceError::InvalidInput(_)) if is_filed => {
+                        return self.library_artist(&key).await;
+                    }
+                    Err(error) => return Err(source_error(error)),
+                };
                 if source
                     .name_artist(&channel_id, &artist.name)
                     .await
@@ -937,6 +941,34 @@ fn offline_refusal() -> ApiError {
         "offline mode is on, and this needs the source across the internet",
     )
     .because(api::ErrorReason::OfflineMode)
+}
+
+async fn resolve_artist_channel<F, Fut>(
+    filed: Option<db::ArtistRow>,
+    key: &str,
+    resolve: F,
+) -> Option<String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<Option<String>, server::source::SourceError>>,
+{
+    match filed {
+        Some(row) => match row.source_id {
+            Some(id) => Some(id),
+            None => match resolve(row.name.clone()).await {
+                Ok(id) => id,
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        artist = %row.name,
+                        "artist id resolution failed; falling back to library"
+                    );
+                    None
+                }
+            },
+        },
+        None => Some(key.to_string()),
+    }
 }
 
 fn for_you_unavailable(track_radio: bool, likes: &[String]) -> Option<ForYouUnavailable> {
@@ -1761,6 +1793,71 @@ mod tests {
             assert_eq!(built.load(std::sync::atomic::Ordering::SeqCst), 1);
             assert!(build(true).await && build(false).await);
             assert_eq!(built.load(std::sync::atomic::Ordering::SeqCst), 2);
+        }
+    }
+
+    mod artist_resolution {
+        use super::super::resolve_artist_channel;
+
+        fn row(key: &str, source_id: Option<&str>, name: &str) -> db::ArtistRow {
+            db::ArtistRow {
+                key: key.to_string(),
+                source_id: source_id.map(str::to_string),
+                name: name.to_string(),
+                tracks: 3,
+                albums: 1,
+            }
+        }
+
+        #[tokio::test]
+        async fn linked_filed_artist_uses_its_source_id_directly() {
+            let got = resolve_artist_channel(
+                Some(row("k1", Some("657515"), "Radiohead")),
+                "k1",
+                |_| async { panic!("linked row must not trigger name lookup") },
+            )
+            .await;
+            assert_eq!(got.as_deref(), Some("657515"));
+        }
+
+        #[tokio::test]
+        async fn unlinked_filed_artist_resolves_by_name_when_source_finds_it() {
+            let got = resolve_artist_channel(
+                Some(row("k1", None, "Radiohead")),
+                "k1",
+                |name| async move {
+                    assert_eq!(name, "Radiohead");
+                    Ok(Some("657515".to_string()))
+                },
+            )
+            .await;
+            assert_eq!(got.as_deref(), Some("657515"));
+        }
+
+        #[tokio::test]
+        async fn unlinked_filed_artist_falls_back_to_library_on_miss_or_error() {
+            let miss =
+                resolve_artist_channel(Some(row("k1", None, "Garage Band")), "k1", |_| async {
+                    Ok(None)
+                })
+                .await;
+            assert_eq!(miss, None);
+
+            let err =
+                resolve_artist_channel(Some(row("k1", None, "Garage Band")), "k1", |_| async {
+                    Err(server::source::SourceError::Backend("offline".into()))
+                })
+                .await;
+            assert_eq!(err, None);
+        }
+
+        #[tokio::test]
+        async fn unfiled_catalog_artist_uses_requested_id() {
+            let got = resolve_artist_channel(None, "657515", |_| async {
+                panic!("unfiled id must not trigger name lookup")
+            })
+            .await;
+            assert_eq!(got.as_deref(), Some("657515"));
         }
     }
 }
