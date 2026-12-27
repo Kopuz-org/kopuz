@@ -118,7 +118,16 @@ impl MutationService {
         let path = Self::editable_path(&config, &active, &track)?;
 
         let title = patch.title.unwrap_or_else(|| track.title.clone());
+        let artist_unchanged = match &patch.artist {
+            None => true,
+            Some(next) => next.trim() == track.artist.trim(),
+        };
         let artist = patch.artist.unwrap_or_else(|| track.artist.clone());
+        let artists = if artist_unchanged && track.artists.len() > 1 {
+            track.artists.clone()
+        } else {
+            Vec::new()
+        };
         let album = patch.album.unwrap_or_else(|| track.album.clone());
         let track_number = if patch.clear_track_number {
             None
@@ -144,7 +153,7 @@ impl MutationService {
         let edits = reader::TrackEdits {
             title: title.clone(),
             artist: artist.clone(),
-            artists: Vec::new(),
+            artists,
             album: album.clone(),
             track_number,
             disc_number,
@@ -619,6 +628,137 @@ mod tests {
         assert!(
             validate_image(b"\x89PNG\r\n\x1a\nnot an image").is_err(),
             "png magic alone is not a picture"
+        );
+    }
+
+    fn silent_wav() -> Vec<u8> {
+        let samples = [0u8; 1600];
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8_000u32.to_le_bytes());
+        wav.extend_from_slice(&16_000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&samples);
+        wav
+    }
+
+    #[tokio::test]
+    async fn title_only_metadata_patch_preserves_individual_artists() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("library");
+        std::fs::create_dir(&root).expect("create library root");
+        let audio_path = root.join("duet.wav");
+        std::fs::write(&audio_path, silent_wav()).expect("write wav");
+
+        reader::write_tags(
+            &audio_path,
+            &reader::TrackEdits {
+                title: "Initial".to_string(),
+                artist: "Ada".to_string(),
+                artists: vec!["Ada".to_string(), "Boris".to_string()],
+                album: "Duet Album".to_string(),
+                track_number: Some(1),
+                disc_number: None,
+                cover: reader::CoverChange::Keep,
+            },
+        )
+        .expect("write initial multi-artist tags");
+
+        let scanned = reader::read_metadata(&audio_path).expect("read initial metadata");
+        let source = config::Source::default();
+        let database = db::init(&dir.path().join("mutations.db"))
+            .await
+            .expect("db");
+        database
+            .upsert_albums(&source, std::slice::from_ref(&scanned.album))
+            .await
+            .expect("seed album");
+        database
+            .upsert_tracks(&source, std::slice::from_ref(&scanned.track))
+            .await
+            .expect("seed track");
+
+        let library = Arc::new(crate::library::LibraryService::new(
+            database.clone(),
+            source.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library,
+            player,
+            crate::PlaybackServices {
+                settings: config_with_root(&root),
+                sources: Arc::new(server::sources::Sources {
+                    active: source,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let mutations = MutationService::new(database, session, dir.path().join("uploads"));
+        let key = scanned.track.id.key().into_owned();
+
+        mutations
+            .update_track_metadata(TrackMetadataPatch {
+                key: key.clone(),
+                title: Some("Renamed Once".to_string()),
+                ..Default::default()
+            })
+            .await
+            .expect("title-only patch");
+
+        let after_none_artist = reader::read_metadata(&audio_path).expect("read back");
+        assert_eq!(after_none_artist.track.title, "Renamed Once");
+        assert_eq!(after_none_artist.track.artist, "Ada");
+        assert_eq!(
+            after_none_artist.track.artists,
+            vec!["Ada".to_string(), "Boris".to_string()]
+        );
+
+        mutations
+            .update_track_metadata(TrackMetadataPatch {
+                key: key.clone(),
+                title: Some("Renamed Twice".to_string()),
+                artist: Some("Ada".to_string()),
+                ..Default::default()
+            })
+            .await
+            .expect("title patch with unchanged display artist");
+
+        let after_same_artist = reader::read_metadata(&audio_path).expect("read back");
+        assert_eq!(after_same_artist.track.title, "Renamed Twice");
+        assert_eq!(after_same_artist.track.artist, "Ada");
+        assert_eq!(
+            after_same_artist.track.artists,
+            vec!["Ada".to_string(), "Boris".to_string()]
+        );
+
+        mutations
+            .update_track_metadata(TrackMetadataPatch {
+                key,
+                artist: Some("Charlie".to_string()),
+                ..Default::default()
+            })
+            .await
+            .expect("artist change patch");
+
+        let after_artist_change = reader::read_metadata(&audio_path).expect("read back");
+        assert_eq!(after_artist_change.track.artist, "Charlie");
+        assert_eq!(
+            after_artist_change.track.artists,
+            vec!["Charlie".to_string()]
         );
     }
 }

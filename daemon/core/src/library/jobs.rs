@@ -343,19 +343,24 @@ impl LibraryService {
                 progress.clone(),
             )
             .await;
-            self.persist_resolved_covers(ctx, &source, &library.albums, &missing_local)
-                .await;
-            let updated_tracks: Vec<Track> = library
+            self.persist_resolved_covers(
+                ctx,
+                &source,
+                &library.albums,
+                &library.tracks,
+                &missing_local,
+            )
+            .await;
+            let db_updated_tracks: Vec<Track> = library
                 .tracks
                 .iter()
                 .filter(|track| {
-                    track.cover.is_some()
-                        && previous_track_covers.get(track.id.key().as_ref()) != Some(&track.cover)
+                    previous_track_covers.get(track.id.key().as_ref()) != Some(&track.cover)
                 })
                 .cloned()
                 .collect();
-            if !updated_tracks.is_empty() && !ctx.cancelled() {
-                for chunk in updated_tracks.chunks(100) {
+            if !db_updated_tracks.is_empty() && !ctx.cancelled() {
+                for chunk in db_updated_tracks.chunks(100) {
                     if ctx.cancelled() {
                         break;
                     }
@@ -363,10 +368,40 @@ impl LibraryService {
                         tracing::warn!(%error, "track cover persist failed");
                     }
                 }
-                if let Some(session) = self.session.get() {
-                    session.update_track_metadata(&source, updated_tracks);
-                }
                 self.invalidate(Table::Tracks);
+            }
+            if !ctx.cancelled()
+                && let Some(session) = self.session.get()
+            {
+                let album_covers: HashMap<&str, String> = library
+                    .albums
+                    .iter()
+                    .filter_map(|album| {
+                        album
+                            .cover_path
+                            .as_ref()
+                            .map(|path| (album.id.as_str(), path.to_string_lossy().into_owned()))
+                    })
+                    .collect();
+                let session_tracks: Vec<Track> = library
+                    .tracks
+                    .iter()
+                    .filter(|track| {
+                        let key = track.id.key();
+                        previous_track_covers.get(key.as_ref()) != Some(&track.cover)
+                            || track_cover_overrides.get(key.as_ref()) != track.cover.as_ref()
+                    })
+                    .cloned()
+                    .map(|mut track| {
+                        if track.cover.is_none() {
+                            track.cover = album_covers.get(track.album_id.as_str()).cloned();
+                        }
+                        track
+                    })
+                    .collect();
+                if !session_tracks.is_empty() {
+                    session.update_track_metadata(&source, session_tracks);
+                }
             }
 
             if config.library.auto_fetch_covers && !ctx.cancelled() {
@@ -377,8 +412,14 @@ impl LibraryService {
                 );
                 let missing_before = reader::missing_cover_ids_async(&library).await;
                 let _ = fetcher.fetch_missing_covers(&mut library).await;
-                self.persist_resolved_covers(ctx, &source, &library.albums, &missing_before)
-                    .await;
+                self.persist_resolved_covers(
+                    ctx,
+                    &source,
+                    &library.albums,
+                    &library.tracks,
+                    &missing_before,
+                )
+                .await;
             }
             if !scan_errors.is_empty() {
                 all_scan_errors.extend(scan_errors);
@@ -398,6 +439,7 @@ impl LibraryService {
         ctx: &JobCtx,
         source: &config::Source,
         albums: &[reader::Album],
+        tracks: &[Track],
         missing_ids: &HashSet<String>,
     ) {
         let mut changed = Vec::new();
@@ -426,7 +468,12 @@ impl LibraryService {
         }
         if !changed.is_empty() {
             if let Some(session) = self.session.get() {
-                session.update_album_covers(source, &changed);
+                let preserved_tracks: HashSet<String> = tracks
+                    .iter()
+                    .filter(|track| track.cover.is_some())
+                    .map(|track| track.id.key().into_owned())
+                    .collect();
+                session.update_album_covers_preserving(source, &changed, preserved_tracks);
             }
             self.invalidate(Table::Albums);
 

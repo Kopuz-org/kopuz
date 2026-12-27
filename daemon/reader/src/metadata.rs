@@ -401,24 +401,24 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         } else {
             tag.set_artist(explicit_artists.join("; "));
         }
-    } else {
-        let existing_track_artists: Vec<String> = tag
-            .get_strings(ItemKey::TrackArtists)
-            .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
-            .filter(|s| !s.is_empty())
-            .collect();
-        let existing_artist_repr = if existing_track_artists.is_empty() {
-            tag.artist().map(|a| a.to_string()).unwrap_or_default()
+    } else if explicit_artists.len() == 1 {
+        let display = if artist.is_empty() {
+            explicit_artists[0].as_str()
         } else {
-            existing_track_artists.join(", ")
+            artist
         };
-        if artist != existing_artist_repr {
-            if artist.is_empty() {
-                tag.remove_artist();
-            } else {
-                tag.set_artist(artist.to_string());
-            }
-
+        tag.set_artist(display.to_string());
+        tag.remove_key(ItemKey::TrackArtists);
+    } else {
+        let existing_display = tag
+            .artist()
+            .map(|a| a.trim().to_string())
+            .unwrap_or_default();
+        if artist.is_empty() {
+            tag.remove_artist();
+            tag.remove_key(ItemKey::TrackArtists);
+        } else if artist != existing_display {
+            tag.set_artist(artist.to_string());
             tag.remove_key(ItemKey::TrackArtists);
         }
     }
@@ -940,6 +940,74 @@ mod tests {
                 "Douglas Lobban".to_string(),
                 "Sarah Perry".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn write_tags_preserves_track_artists_on_title_only_edit_with_primary_display_artist() {
+        let dir = std::env::temp_dir().join(format!(
+            "kopuz-primary-display-artist-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("duet.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+
+        let initial = TrackEdits {
+            title: "Original Title".to_string(),
+            artist: "Ada".to_string(),
+            artists: vec!["Ada".to_string(), "Boris".to_string()],
+            album: "Duet Album".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+        };
+        write_tags(&path, &initial).expect("write initial tags");
+
+        let first = read_metadata(&path).expect("read initial metadata");
+        assert_eq!(first.track.artist, "Ada");
+        assert_eq!(
+            first.track.artists,
+            vec!["Ada".to_string(), "Boris".to_string()]
+        );
+
+        let title_only = TrackEdits {
+            title: "Renamed Title".to_string(),
+            artist: "Ada".to_string(),
+            artists: Vec::new(),
+            album: "Duet Album".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+        };
+        write_tags(&path, &title_only).expect("write title-only edit");
+
+        let after_title_edit = read_metadata(&path).expect("read metadata after title edit");
+        assert_eq!(after_title_edit.track.title, "Renamed Title");
+        assert_eq!(after_title_edit.track.artist, "Ada");
+        assert_eq!(
+            after_title_edit.track.artists,
+            vec!["Ada".to_string(), "Boris".to_string()]
+        );
+
+        let artist_change = TrackEdits {
+            title: "Renamed Title".to_string(),
+            artist: "Charlie".to_string(),
+            artists: Vec::new(),
+            album: "Duet Album".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+        };
+        write_tags(&path, &artist_change).expect("write artist change");
+
+        let after_artist_change = read_metadata(&path).expect("read metadata after artist change");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(after_artist_change.track.artist, "Charlie");
+        assert_eq!(
+            after_artist_change.track.artists,
+            vec!["Charlie".to_string()]
         );
     }
 }

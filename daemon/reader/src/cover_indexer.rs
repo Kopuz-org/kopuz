@@ -123,7 +123,12 @@ pub async fn index_local_covers(
                 if existing.as_deref().is_some_and(|p| Path::new(p).is_file()) {
                     return None;
                 }
-                resolve_track_cover(&path, &cover_cache).map(|cover| (index, cover))
+                let resolved = resolve_track_cover(&path, &cover_cache);
+                if resolved.is_some() || existing.is_some() {
+                    Some((index, resolved))
+                } else {
+                    None
+                }
             })
             .collect::<Vec<_>>();
         (album_results, track_results)
@@ -152,7 +157,7 @@ pub async fn index_local_covers(
         }
     }
     for (index, cover) in track_results {
-        library.tracks[index].cover = Some(cover.to_string_lossy().into_owned());
+        library.tracks[index].cover = cover.map(|path| path.to_string_lossy().into_owned());
     }
     report
 }
@@ -454,6 +459,64 @@ mod tests {
         assert_eq!(std::fs::read(cover_a).unwrap(), png_a);
         assert_eq!(std::fs::read(cover_b).unwrap(), png_b);
         assert!(library.tracks[2].cover.is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn untagged_track_preserves_valid_override_and_clears_deleted_same_stem_cover() {
+        let dir = unique_test_dir("untagged_override_and_clear");
+        let folder = dir.join("Loose");
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let track_override = folder.join("override.wav");
+        let track_deleted = folder.join("deleted.wav");
+        let track_reread = folder.join("reread.wav");
+        std::fs::write(&track_override, silent_wav()).unwrap();
+        std::fs::write(&track_deleted, silent_wav()).unwrap();
+        std::fs::write(&track_reread, silent_wav()).unwrap();
+
+        let manual_override = dir.join("manual_override.png");
+        let override_same_stem = folder.join("override.jpg");
+        let deleted_same_stem = folder.join("deleted.jpg");
+        let reread_same_stem = folder.join("reread.jpg");
+        let folder_cover = folder.join("cover.jpg");
+        File::create(&manual_override).unwrap();
+        File::create(&override_same_stem).unwrap();
+        File::create(&deleted_same_stem).unwrap();
+        File::create(&reread_same_stem).unwrap();
+        File::create(&folder_cover).unwrap();
+
+        let album_id = crate::metadata::make_album_id("", None, &track_override);
+        assert!(is_untitled_album(&album_id));
+
+        let mut t_override = track(track_override, &album_id);
+        t_override.cover = Some(manual_override.to_string_lossy().into_owned());
+        let mut t_deleted = track(track_deleted, &album_id);
+        t_deleted.cover = Some(deleted_same_stem.to_string_lossy().into_owned());
+        let t_reread = track(track_reread, &album_id);
+
+        std::fs::remove_file(&deleted_same_stem).unwrap();
+
+        let mut library = Library {
+            tracks: vec![t_override, t_deleted, t_reread],
+            albums: vec![album(&album_id, Some(folder_cover.clone()), false)],
+            ..Default::default()
+        };
+
+        let _ = index_local_covers(&mut library, cache, Arc::new(|_| {})).await;
+
+        assert_eq!(
+            library.tracks[0].cover.as_deref(),
+            Some(manual_override.to_string_lossy().as_ref())
+        );
+        assert_eq!(library.tracks[1].cover, None);
+        assert_eq!(
+            library.tracks[2].cover.as_deref(),
+            Some(reread_same_stem.to_string_lossy().as_ref())
+        );
+        assert_eq!(library.albums[0].cover_path, Some(folder_cover));
 
         let _ = std::fs::remove_dir_all(dir);
     }

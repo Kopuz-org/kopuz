@@ -430,6 +430,7 @@ enum SessionCmd {
     AlbumCovers {
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
+        preserved_tracks: std::collections::HashSet<String>,
     },
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ArtworkFetched {
@@ -1080,6 +1081,15 @@ impl SessionHandle {
     }
 
     pub fn update_album_covers(&self, source: &config::Source, albums: &[reader::Album]) {
+        self.update_album_covers_preserving(source, albums, std::collections::HashSet::new());
+    }
+
+    pub(crate) fn update_album_covers_preserving(
+        &self,
+        source: &config::Source,
+        albums: &[reader::Album],
+        preserved_tracks: std::collections::HashSet<String>,
+    ) {
         let covers = albums
             .iter()
             .filter_map(|album| {
@@ -1092,6 +1102,7 @@ impl SessionHandle {
         let _ = self.cmd_tx.send(SessionCmd::AlbumCovers {
             source: source.clone(),
             covers,
+            preserved_tracks,
         });
     }
 
@@ -1809,9 +1820,11 @@ impl Session {
                     self.publish(state_tx, true);
                 }
             }
-            SessionCmd::AlbumCovers { source, covers } => {
-                self.apply_album_covers(source, covers, state_tx)
-            }
+            SessionCmd::AlbumCovers {
+                source,
+                covers,
+                preserved_tracks,
+            } => self.apply_album_covers(source, covers, preserved_tracks, state_tx),
             SessionCmd::ArtworkFetched { token, meta } => {
                 if self.intent.token() == token || self.is_outgoing(token) {
                     self.player.update_metadata(token, *meta);
