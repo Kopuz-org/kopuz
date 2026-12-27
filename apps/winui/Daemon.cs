@@ -37,6 +37,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     private readonly V1.Kopuz.KopuzClient _client;
     private CancellationTokenSource? _retryDelay;
     private Process? _spawnedProcess;
+    private volatile bool _launchedOwnDaemon;
 
     private bool _connected;
     private DaemonConnectionPhase _phase = DaemonConnectionPhase.Connecting;
@@ -123,7 +124,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         ? NormalizePipeName(socket)
         : $"{App.Channel}-{User?.Value}";
 
-    internal bool StartsOwn { get; } = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KOPUZ_SOCKET"));
+    internal bool LaunchedOwn => _launchedOwnDaemon;
 
     private static string NormalizePipeName(string socket)
     {
@@ -195,7 +196,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     internal void PauseOnQuit()
     {
-        if (!StartsOwn || !Connected || !Playing) return;
+        if (!LaunchedOwn || !Connected) return;
         try
         {
             Task.Run(() => _client.PauseAsync(
@@ -357,6 +358,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         catch (ObjectDisposedException) { }
         _stop.Cancel();
         _channel.Dispose();
+        _launchedOwnDaemon = false;
         _spawnedProcess?.Dispose();
         _spawnedProcess = null;
     }
@@ -404,6 +406,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         {
             try
             {
+                if (_spawnedProcess is { HasExited: true })
+                    _launchedOwnDaemon = false;
                 var status = await _client.GetStatusAsync(
                     new GetStatusRequest(),
                     deadline: DateTime.UtcNow.AddSeconds(5),
@@ -721,11 +725,17 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         try
         {
             _spawnedProcess?.Dispose();
-            _spawnedProcess = Process.Start(start);
-            return null;
+            var process = Process.Start(start);
+            _spawnedProcess = process;
+            _launchedOwnDaemon = process is not null;
+            return process is not null
+                ? null
+                : "Couldn't start kopuzd. Make sure kopuzd.exe is installed beside Kopuz.exe or on PATH.";
         }
         catch (Exception error) when (error is Win32Exception or FileNotFoundException)
         {
+            _spawnedProcess = null;
+            _launchedOwnDaemon = false;
             Debug.WriteLine($"could not start kopuzd: {error.Message}");
             return $"Couldn't start kopuzd ({error.Message}). Make sure kopuzd.exe is installed beside Kopuz.exe or on PATH.";
         }

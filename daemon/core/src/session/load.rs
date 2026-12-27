@@ -237,7 +237,7 @@ impl Session {
             return false;
         }
         if !auto_advance {
-            self.consecutive_auto_skips = 0;
+            self.clear_auto_skip_state();
         }
         self.engine_released = false;
         if self.external.is_some() {
@@ -509,7 +509,7 @@ impl Session {
         self.load_task = None;
         match finished.result {
             Some(Ok(outcome)) => {
-                self.consecutive_auto_skips = 0;
+                self.clear_auto_skip_state();
                 self.mixes.settle(finished.token);
                 self.set_intent(PlaybackIntent::Committed {
                     token: finished.token,
@@ -650,6 +650,8 @@ impl Session {
         track: Track,
         sink: crate::external::SharedExternalPlayer,
     ) -> bool {
+        self.error = None;
+        self.clear_auto_skip_state();
         self.cancel_load_task();
         self.pending_transition = None;
         self.model.clear_transition_round();

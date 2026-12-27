@@ -328,9 +328,11 @@ fn api_basis(basis: server::source::MixBasis) -> api::MixBasis {
 pub type FactoryOverride = Arc<dyn Fn(&Track) -> Option<SourceFactory> + Send + Sync>;
 
 type AdoptReply = Option<(CommandAck, Option<oneshot::Receiver<()>>)>;
+type ExternalPauseReply = (CommandAck, Option<oneshot::Receiver<Result<(), ApiError>>>);
 
 enum SessionCmd {
     Player(PlayerCommand, oneshot::Sender<Result<CommandAck, ApiError>>),
+    PauseForShutdown(oneshot::Sender<Result<ExternalPauseReply, ApiError>>),
     Edit {
         edit: QueueEdit,
         materialized: Option<Vec<Track>>,
@@ -644,6 +646,7 @@ impl SessionHandle {
             mix_ahead_playing_tried: None,
             rounds_seen: 0,
             consecutive_auto_skips: 0,
+            auto_skip_failed: std::collections::HashSet::new(),
             source_state: Arc::clone(&source_state),
             adopted_source_tx,
             queue_coord: Arc::clone(&queue_coord),
@@ -745,6 +748,23 @@ impl SessionHandle {
 
     pub async fn player_command(&self, command: PlayerCommand) -> Result<CommandAck, ApiError> {
         self.request(|tx| SessionCmd::Player(command, tx)).await
+    }
+
+    pub async fn pause_and_wait(&self, external_timeout: Duration) -> Result<CommandAck, ApiError> {
+        let (ack, external_done) = self.request(SessionCmd::PauseForShutdown).await?;
+        if let Some(done) = external_done {
+            match tokio::time::timeout(external_timeout, done).await {
+                Ok(Ok(Ok(()))) | Ok(Err(_)) => {}
+                Ok(Ok(Err(error))) => return Err(error),
+                Err(_) => {
+                    tracing::warn!(
+                        timeout_ms = external_timeout.as_millis() as u64,
+                        "timed out waiting for external playback pause"
+                    );
+                }
+            }
+        }
+        Ok(ack)
     }
 
     fn current_source_epoch(&self) -> u64 {
@@ -1389,6 +1409,7 @@ struct Session {
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
     consecutive_auto_skips: usize,
+    auto_skip_failed: std::collections::HashSet<String>,
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
     adopted_source_tx: watch::Sender<(config::Source, u64)>,
     queue_coord: Arc<QueueCoordinator>,
@@ -1462,6 +1483,16 @@ impl Session {
         match command {
             SessionCmd::Player(command, reply) => {
                 let result = self.handle_player_command(command, state_tx);
+                let _ = reply.send(result);
+            }
+            SessionCmd::PauseForShutdown(reply) => {
+                let result = if self.external.is_some() {
+                    let done = self.dispatch_external_with_completion(PlayerCommand::Pause);
+                    Ok((self.publish(state_tx, false), done))
+                } else {
+                    self.handle_player_command(PlayerCommand::Pause, state_tx)
+                        .map(|ack| (ack, None))
+                };
                 let _ = reply.send(result);
             }
             SessionCmd::SetQueue {
@@ -2316,6 +2347,7 @@ impl Session {
                     let idx = candidate.replace_at(tracks, start.min(len - 1));
                     if self.radio_keeps_playing(&request.context, &candidate, idx) {
                         self.model = candidate;
+                        self.clear_auto_skip_state();
                         self.prefetch_next();
                     } else {
                         self.start_immediate_load(candidate, idx, false)?;
@@ -2382,10 +2414,18 @@ impl Session {
         auto_advance: bool,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<(), ApiError> {
+        let skip_explicit = self.settings.playback.skip_explicit;
         let gate = self.offline_gate();
-        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
         if allow_crossfade {
-            if let NextOutcome::Play(idx) = self.model.peek_next_where(playable)
+            let outcome = {
+                let base_playable = playable(skip_explicit, gate.as_ref());
+                let failed = auto_advance.then_some(&self.auto_skip_failed);
+                self.model.peek_next_where(|track| {
+                    base_playable(track)
+                        && failed.is_none_or(|failed| !failed.contains(&track.id.uid()))
+                })
+            };
+            if let NextOutcome::Play(idx) = outcome
                 && !self.start_load(idx, true, auto_advance)
             {
                 return Err(Self::unavailable_track_error());
@@ -2401,7 +2441,15 @@ impl Session {
             let _ = self.revert_transition();
         }
         let mut candidate = self.model.clone();
-        match candidate.advance_next_where(playable) {
+        let outcome = {
+            let base_playable = playable(skip_explicit, gate.as_ref());
+            let failed = auto_advance.then_some(&self.auto_skip_failed);
+            candidate.advance_next_where(|track| {
+                base_playable(track)
+                    && failed.is_none_or(|failed| !failed.contains(&track.id.uid()))
+            })
+        };
+        match outcome {
             NextOutcome::Play(idx) => {
                 self.start_immediate_load(candidate, idx, auto_advance)?;
             }
@@ -2751,7 +2799,7 @@ impl Session {
             return;
         }
 
-        self.consecutive_auto_skips = 0;
+        self.clear_auto_skip_state();
         let engine_token = self.player.session_token();
         if engine_token != 0 {
             self.set_intent(PlaybackIntent::Committed {
@@ -2820,7 +2868,7 @@ impl Session {
         self.pending_resume = None;
         self.pending_seek = None;
         self.pending_seek_notify = None;
-        self.consecutive_auto_skips = 0;
+        self.clear_auto_skip_state();
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
@@ -3022,6 +3070,9 @@ impl Session {
         }
 
         let playing_track = self.external.as_ref().and_then(|it| it.track.clone());
+        if report.playing && !report.completed {
+            self.clear_auto_skip_state();
+        }
         self.phase = match (&playing_track, report.playing) {
             (None, _) => ApiPhase::Idle,
             (Some(_), true) => ApiPhase::Playing,
@@ -3126,9 +3177,15 @@ impl Session {
     /// call is a network round-trip, so it runs off the actor loop; the answer
     /// comes back as the integration's next report.
     fn dispatch_external(&self, command: PlayerCommand) {
-        let Some(player) = self.external.as_ref().map(|it| it.player.clone()) else {
-            return;
-        };
+        let _ = self.dispatch_external_with_completion(command);
+    }
+
+    fn dispatch_external_with_completion(
+        &self,
+        command: PlayerCommand,
+    ) -> Option<oneshot::Receiver<Result<(), ApiError>>> {
+        let player = self.external.as_ref().map(|it| it.player.clone())?;
+        let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
             let result = match command {
                 PlayerCommand::Play => player.resume().await,
@@ -3145,10 +3202,12 @@ impl Session {
                 | PlayerCommand::SetMode { .. }
                 | PlayerCommand::SetVersion { .. } => Ok(()),
             };
-            if let Err(error) = result {
+            if let Err(ref error) = result {
                 tracing::warn!(%error, "external playback command failed");
             }
+            let _ = tx.send(result);
         });
+        Some(rx)
     }
 
     /// Record an externally played track as recently played.
@@ -3558,6 +3617,11 @@ impl Session {
         self.intent = next;
     }
 
+    pub(super) fn clear_auto_skip_state(&mut self) {
+        self.consecutive_auto_skips = 0;
+        self.auto_skip_failed.clear();
+    }
+
     fn fail_load(
         &mut self,
         token: u64,
@@ -3600,29 +3664,34 @@ impl Session {
                 deferred: false,
                 auto_advance: true,
                 ..
-            } if self.consecutive_auto_skips < self.model.len().max(1)
-                && self
-                    .peek_next_index()
-                    .is_some_and(|next| next != self.model.current_position()) =>
-            {
+            } => {
+                if let Some(track) = self.model.current_track() {
+                    self.auto_skip_failed.insert(track.id.uid());
+                }
                 self.consecutive_auto_skips += 1;
+                let limit = self.model.len().max(1);
+                let has_retry_candidate = self.consecutive_auto_skips < limit
+                    && self
+                        .peek_next_auto_skip_index()
+                        .is_some_and(|next| next != self.model.current_position());
                 self.pending_transition = None;
                 self.model.clear_transition_round();
                 self.armed_transition = None;
-                if self.play_next(false, true, state_tx).is_err() {
-                    self.set_intent(PlaybackIntent::Stopped);
-                    self.player.stop_for_transition();
-                    self.engine_released = true;
-                    if self.phase != ApiPhase::Ended {
-                        self.phase = ApiPhase::Idle;
-                    }
-                    let ms = self.position.map(|anchor| anchor.ms).unwrap_or(0);
-                    self.position = Some(PositionAnchor {
-                        ms,
-                        at_ms: self.now_ms(),
-                        playing: false,
-                    });
+                if has_retry_candidate && self.play_next(false, true, state_tx).is_ok() {
+                    return true;
                 }
+                self.set_intent(PlaybackIntent::Stopped);
+                self.player.stop_for_transition();
+                self.engine_released = true;
+                if self.phase != ApiPhase::Ended {
+                    self.phase = ApiPhase::Idle;
+                }
+                let ms = self.position.map(|anchor| anchor.ms).unwrap_or(0);
+                self.position = Some(PositionAnchor {
+                    ms,
+                    at_ms: self.now_ms(),
+                    playing: false,
+                });
             }
             _ => {
                 self.pending_transition = None;

@@ -4715,29 +4715,156 @@ fn output_stream_opens_lazily_on_first_load() {
 }
 
 #[test]
-fn source_mode_rejects_mismatched_rate_gapless_and_reopens() {
+fn source_mode_defers_mismatched_rate_gapless_until_eof_then_reopens() {
     let (sink, engine) = spawn_engine();
     engine.send(Command::SetSampleRateMode(config::SampleRateMode::Source));
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.send(Command::Subscribe(event_tx));
 
-    let (factory_a, duration_a) = wav_factory(5.0);
+    let (factory_a, duration_a) = wav_factory(0.25);
     load(&engine, 1, factory_a, duration_a);
     wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    assert_eq!(engine.status().token, 1);
 
     let opens_before = sink.open_calls();
-    let frames = 5 * 22_050;
-    let bytes = wav_bytes(frames, 22_050, TEST_CONFIG.channels as u16);
+    let frames_b = 48_000 / 2;
+    let bytes_b = wav_bytes(frames_b, 48_000, TEST_CONFIG.channels as u16);
     let factory_b: SourceFactory =
-        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes_b))));
     let outcome = load_with(
         &engine,
         2,
         factory_b,
-        Duration::from_secs(5),
+        Duration::from_millis(500),
         Transition::Gapless,
     );
-    assert!(!outcome.gapless);
-    assert!(sink.open_calls() > opens_before);
-    assert_eq!(sink.last_open_request(), Some(Some(22_050)));
+    assert!(outcome.gapless);
+    assert_eq!(sink.open_calls(), opens_before);
+    assert_eq!(engine.status().token, 1);
+    assert_eq!(engine.status().phase, Phase::Playing);
+
+    let mut total_a_samples = 0usize;
+    let mut switched = false;
+    wait_until("track A drains and switches to 48kHz track B", || {
+        if engine.status().token == 1 {
+            let chunk = sink.pull(4096);
+            total_a_samples += chunk.iter().filter(|s| **s != 0.0).count();
+        }
+        while let Ok(ev) = event_rx.try_recv() {
+            if ev
+                == (Event::TrackSwitched {
+                    token: 2,
+                    from_token: 1,
+                })
+            {
+                switched = true;
+            }
+        }
+        switched && engine.status().token == 2
+    });
+    assert!(total_a_samples >= (44_100 / 4) * TEST_CONFIG.channels - 256);
+    assert_eq!(sink.open_calls(), opens_before + 1);
+    assert_eq!(sink.last_open_request(), Some(Some(48_000)));
+    assert_eq!(engine.status().phase, Phase::Playing);
+    wait_until("track B audio flows", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+
+    engine.shutdown();
+}
+
+#[test]
+fn source_mode_deferred_gapless_cleared_by_cancel_seek_stop_and_load() {
+    let make_48k = || -> SourceFactory {
+        let bytes = wav_bytes(48_000 / 2, 48_000, TEST_CONFIG.channels as u16);
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))))
+    };
+
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetSampleRateMode(config::SampleRateMode::Source));
+    let (factory_a, duration_a) = wav_factory(0.2);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let outcome = load_with(
+        &engine,
+        2,
+        make_48k(),
+        Duration::from_millis(500),
+        Transition::Gapless,
+    );
+    assert!(outcome.gapless);
+    engine.send(Command::CancelPending);
+    wait_until("track A ends without switching to cancelled B", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+    assert_eq!(engine.status().token, 1);
+
+    let (factory_a2, duration_a2) = wav_factory(0.5);
+    load(&engine, 3, factory_a2, duration_a2);
+    wait_until("token 3 playing", || {
+        engine.status().token == 3 && engine.status().phase == Phase::Playing
+    });
+    let outcome = load_with(
+        &engine,
+        4,
+        make_48k(),
+        Duration::from_millis(500),
+        Transition::Gapless,
+    );
+    assert!(outcome.gapless);
+    engine.send(Command::Seek {
+        position: Duration::from_millis(100),
+        token: Some(3),
+    });
+    wait_until("token 3 ends after seek cleared deferred B", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+    assert_eq!(engine.status().token, 3);
+
+    let (factory_a3, duration_a3) = wav_factory(0.5);
+    load(&engine, 5, factory_a3, duration_a3);
+    wait_until("token 5 playing", || {
+        engine.status().token == 5 && engine.status().phase == Phase::Playing
+    });
+    let outcome = load_with(
+        &engine,
+        6,
+        make_48k(),
+        Duration::from_millis(500),
+        Transition::Gapless,
+    );
+    assert!(outcome.gapless);
+    let (factory_c, duration_c) = wav_factory(0.2);
+    load(&engine, 7, factory_c, duration_c);
+    wait_until(
+        "token 7 ends after immediate load cleared deferred B",
+        || {
+            sink.pull(4096);
+            engine.status().token == 7 && engine.status().phase == Phase::Ended
+        },
+    );
+    assert_eq!(engine.status().token, 7);
+
+    let (factory_a4, duration_a4) = wav_factory(0.5);
+    load(&engine, 8, factory_a4, duration_a4);
+    wait_until("token 8 playing", || {
+        engine.status().token == 8 && engine.status().phase == Phase::Playing
+    });
+    let outcome = load_with(
+        &engine,
+        9,
+        make_48k(),
+        Duration::from_millis(500),
+        Transition::Gapless,
+    );
+    assert!(outcome.gapless);
+    engine.send(Command::Stop {
+        pause_device: false,
+    });
+    wait_until("idle after stop", || engine.status().phase == Phase::Idle);
+    assert_eq!(engine.status().token, 8);
 
     engine.shutdown();
 }
@@ -4771,6 +4898,125 @@ fn source_mode_closes_stream_on_pause_and_reopens_on_resume() {
     wait_until("audio after resume", || {
         sink.pull(4096).iter().any(|s| *s != 0.0)
     });
+
+    engine.shutdown();
+}
+
+#[test]
+fn source_mode_resume_reopen_failure_emits_paused_and_allows_retry() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetSampleRateMode(config::SampleRateMode::Source));
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.send(Command::Subscribe(event_tx));
+
+    let (factory, duration) = wav_factory(5.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    engine.send(Command::Pause);
+    wait_until("phase Paused with closed stream", || {
+        engine.status().phase == Phase::Paused && sink.0.lock().unwrap().opened.is_none()
+    });
+    while event_rx.try_recv().is_ok() {}
+
+    sink.0.lock().unwrap().fail_reopen = true;
+    engine.send(Command::Resume);
+
+    let mut paused_reemitted = false;
+    wait_until("corrective PhaseChanged(Paused) emitted", || {
+        while let Ok(ev) = event_rx.try_recv() {
+            if ev
+                == (Event::PhaseChanged {
+                    token: 1,
+                    phase: Phase::Paused,
+                })
+            {
+                paused_reemitted = true;
+            }
+        }
+        paused_reemitted
+    });
+    assert_eq!(engine.status().phase, Phase::Paused);
+    assert_eq!(engine.status().token, 1);
+
+    sink.0.lock().unwrap().fail_reopen = false;
+    engine.send(Command::Resume);
+    wait_until("resume succeeds after device recovers", || {
+        engine.status().phase == Phase::Playing
+    });
+    wait_until("audio flows after retry", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+
+    engine.shutdown();
+}
+
+#[test]
+fn paused_seek_with_closed_output_clears_drift_and_rejects_stale_seeked() {
+    let (sink, engine, actor_tx) = spawn_engine_with_tx();
+    engine.send(Command::SetSampleRateMode(config::SampleRateMode::Source));
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    engine.send(Command::Subscribe(event_tx));
+
+    let (factory, duration) = wav_factory(10.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("audio played", || {
+        sink.pull(4410);
+        engine.status().position() > Duration::from_millis(100)
+    });
+
+    engine.status().drift_micros.publish(0, 2_000_000);
+    assert!(engine.status().position() >= Duration::from_secs(2));
+
+    engine.send(Command::Pause);
+    wait_until("phase Paused with closed output", || {
+        engine.status().phase == Phase::Paused && sink.0.lock().unwrap().opened.is_none()
+    });
+    while event_rx.try_recv().is_ok() {}
+
+    engine.send(Command::Seek {
+        position: Duration::from_secs(3),
+        token: Some(1),
+    });
+    wait_until("seek lands at exact 3s without stale drift", || {
+        engine.status().position() == Duration::from_secs(3)
+    });
+
+    actor_tx
+        .send(super::actor::ActorMsg::Worker(
+            super::worker::WorkerMsg::Seeked {
+                token: 1,
+                epoch: 0,
+                position: Duration::from_secs(1),
+            },
+        ))
+        .expect("send stale seeked");
+    engine.drain_barrier();
+    assert_eq!(engine.status().position(), Duration::from_secs(3));
+
+    let mut saw_stale_seeked = false;
+    while let Ok(ev) = event_rx.try_recv() {
+        if ev
+            == (Event::Seeked {
+                token: 1,
+                position: Duration::from_secs(1),
+            })
+        {
+            saw_stale_seeked = true;
+        }
+    }
+    assert!(!saw_stale_seeked);
+
+    engine.send(Command::Resume);
+    wait_until("resumes playing", || {
+        engine.status().phase == Phase::Playing
+    });
+    let resumed_pos = engine.status().position();
+    assert!(
+        resumed_pos >= Duration::from_millis(2900) && resumed_pos <= Duration::from_millis(3200),
+        "expected resume near 3s, got {resumed_pos:?}"
+    );
 
     engine.shutdown();
 }

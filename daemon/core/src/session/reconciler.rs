@@ -47,7 +47,7 @@ impl Session {
             } => {
                 if token == self.intent.token() {
                     if phase == EnginePhase::Playing {
-                        self.consecutive_auto_skips = 0;
+                        self.clear_auto_skip_state();
                     }
                     let next_phase = engine_phase(phase);
                     if self.phase != next_phase {
@@ -140,7 +140,7 @@ impl Session {
                     .is_some_and(|pending| pending.gapless);
                 let committed = self.commit_transition(token);
                 debug_assert!(committed);
-                self.consecutive_auto_skips = 0;
+                self.clear_auto_skip_state();
                 if gapless && let Some(track) = self.model.current_track().cloned() {
                     self.track_committed(track, token);
                 }
@@ -482,6 +482,19 @@ impl Session {
         let gate = self.offline_gate();
         let playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
         match self.model.peek_next_where(playable) {
+            NextOutcome::Play(idx) => Some(idx),
+            _ => None,
+        }
+    }
+
+    pub(super) fn peek_next_auto_skip_index(&mut self) -> Option<usize> {
+        let gate = self.offline_gate();
+        let base_playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let failed = &self.auto_skip_failed;
+        match self
+            .model
+            .peek_next_where(|track| base_playable(track) && !failed.contains(&track.id.uid()))
+        {
             NextOutcome::Play(idx) => Some(idx),
             _ => None,
         }

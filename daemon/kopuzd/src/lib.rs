@@ -141,6 +141,7 @@ async fn serve_tcp_if(
 
 const APP_START_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 const APP_GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+const EXTERNAL_PAUSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
 struct AppGoneGrace {
@@ -202,6 +203,11 @@ async fn wait_apps_gone<R, RFut, P, PFut>(
                 if count == 0 {
                     if playing {
                         on_orphaned_playback().await;
+                        let (count, _) = *clients_rx.borrow_and_update();
+                        if count != 0 {
+                            gone_at = None;
+                            continue;
+                        }
                     }
                     return;
                 }
@@ -239,7 +245,7 @@ async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients)
         },
         || async {
             tracing::info!("every app is gone with music still playing; pausing it");
-            if let Err(error) = core.api.player_command(api::PlayerCommand::Pause).await {
+            if let Err(error) = core.session.pause_and_wait(EXTERNAL_PAUSE_TIMEOUT).await {
                 tracing::warn!(%error, "could not pause the orphaned playback");
             }
         },
@@ -649,6 +655,64 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(500), task)
             .await
             .expect("should exit once all clients leave")
+            .expect("task join");
+    }
+
+    #[tokio::test]
+    async fn apps_gone_stays_alive_when_client_reconnects_during_pause() {
+        let clients = service::Clients::default();
+        let (_events_tx, events_rx) = tokio::sync::broadcast::channel(8);
+        let (pause_started_tx, pause_started_rx) = tokio::sync::oneshot::channel();
+        let (release_pause_tx, release_pause_rx) = tokio::sync::oneshot::channel();
+        let pause_started = Arc::new(tokio::sync::Mutex::new(Some(pause_started_tx)));
+        let release_pause = Arc::new(tokio::sync::Mutex::new(Some(release_pause_rx)));
+        let guard1 = clients.join();
+        let wait_clients = clients.clone();
+        let task = tokio::spawn(async move {
+            wait_apps_gone(
+                &wait_clients,
+                events_rx,
+                true,
+                AppGoneGrace {
+                    start: Duration::from_secs(10),
+                    disconnect: Duration::from_millis(40),
+                },
+                || async { true },
+                move || {
+                    let pause_started = Arc::clone(&pause_started);
+                    let release_pause = Arc::clone(&release_pause);
+                    async move {
+                        if let Some(tx) = pause_started.lock().await.take() {
+                            let _ = tx.send(());
+                        }
+                        if let Some(rx) = release_pause.lock().await.take() {
+                            let _ = rx.await;
+                        }
+                    }
+                },
+            )
+            .await;
+        });
+
+        drop(guard1);
+        tokio::time::timeout(Duration::from_millis(500), pause_started_rx)
+            .await
+            .expect("pause callback started")
+            .expect("pause started signal");
+
+        let guard2 = clients.join();
+        let _ = release_pause_tx.send(());
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(
+            !task.is_finished(),
+            "daemon must stay alive when a client reconnects while pausing"
+        );
+
+        drop(guard2);
+        tokio::time::timeout(Duration::from_millis(500), task)
+            .await
+            .expect("should exit after reconnected client disconnects")
             .expect("task join");
     }
 }
