@@ -232,7 +232,10 @@ fn needs_anonymous_fallback(response: &Value) -> bool {
 
 fn track_from_player_response(video_id: &str, response: &Value) -> Result<Track, String> {
     if is_login_required(response) {
-        return Err(playability_reason(response));
+        return Err(format!(
+            "playability LOGIN_REQUIRED: {}",
+            playability_reason(response)
+        ));
     }
     let details = response
         .get("videoDetails")

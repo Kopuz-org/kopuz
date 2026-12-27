@@ -201,6 +201,7 @@ fn configured(
         .tcp_nodelay(true)
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
+        .redirect(crate::subsonic::legacy_safe_redirect_policy())
         .user_agent(ua)
         .build()
 }

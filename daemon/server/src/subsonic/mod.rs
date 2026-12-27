@@ -21,9 +21,78 @@ fn shared_http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         utils::http::builder()
             .connect_timeout(Duration::from_secs(10))
+            .redirect(legacy_safe_redirect_policy())
             .build()
             .unwrap_or_else(|_| utils::http::client())
     })
+}
+
+pub fn legacy_https_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(https_only_redirect_policy())
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
+
+pub fn url_has_legacy_password(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|parsed| {
+        parsed
+            .query_pairs()
+            .any(|(key, value)| key == "p" && !value.is_empty())
+    })
+}
+
+fn https_only_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if !attempt.url().scheme().eq_ignore_ascii_case("https") {
+            return attempt.error("refusing non-https redirect for legacy Subsonic auth");
+        }
+        attempt.follow()
+    })
+}
+
+pub fn legacy_safe_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        let carries_legacy = url_has_legacy_password(attempt.url().as_str())
+            || attempt
+                .previous()
+                .iter()
+                .any(|prev| url_has_legacy_password(prev.as_str()));
+        if carries_legacy && !attempt.url().scheme().eq_ignore_ascii_case("https") {
+            return attempt.error("refusing non-https redirect for legacy Subsonic auth");
+        }
+        attempt.follow()
+    })
+}
+
+pub fn is_token_auth_error_41_body(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
+        && value
+            .pointer("/subsonic-response/error/code")
+            .and_then(serde_json::Value::as_i64)
+            == Some(41)
+    {
+        return true;
+    }
+    text.contains("<subsonic-response")
+        && (text.contains("code=\"41\"") || text.contains("code='41'"))
+}
+
+pub fn mark_legacy_auth(base_url: &str) -> bool {
+    remember_legacy_auth(base_url)
 }
 
 fn extension_cache() -> &'static Mutex<HashMap<String, OpenSubsonicExtensions>> {
@@ -40,7 +109,7 @@ fn allows_legacy_auth(base_url: &str) -> bool {
     reqwest::Url::parse(base_url.trim()).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("https"))
 }
 
-pub(crate) fn uses_legacy_auth(base_url: &str) -> bool {
+pub fn uses_legacy_auth(base_url: &str) -> bool {
     let base_url = base_url.trim_end_matches('/');
     allows_legacy_auth(base_url)
         && legacy_auth_cache()
@@ -1639,10 +1708,15 @@ impl SubsonicClient {
             let mut params = self.auth_params_with(used_legacy);
             params.extend(extra_params.iter().cloned());
 
-            let request = if use_post {
-                self.http.post(&url).form(&params)
+            let client = if used_legacy {
+                legacy_https_client()
             } else {
-                self.http.get(&url).query(&params)
+                &self.http
+            };
+            let request = if use_post {
+                client.post(&url).form(&params)
+            } else {
+                client.get(&url).query(&params)
             };
             let response = request
                 .timeout(timeout)
