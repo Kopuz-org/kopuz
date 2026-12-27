@@ -86,6 +86,58 @@ async fn next_state(
     }
 }
 
+enum DiscordEvent {
+    State(Box<PlayerState>),
+    Position {
+        token: u64,
+        anchor: api::PositionAnchor,
+    },
+    Ignore,
+}
+
+async fn next_discord_event(
+    events: &mut broadcast::Receiver<ApiEvent>,
+    session: &SessionHandle,
+) -> Option<DiscordEvent> {
+    match events.recv().await {
+        Ok(ApiEvent::PlayerState(state)) => Some(DiscordEvent::State(state)),
+        Ok(ApiEvent::PlayerPosition {
+            token,
+            position_ms,
+            at_ms,
+            playing,
+        }) => Some(DiscordEvent::Position {
+            token,
+            anchor: api::PositionAnchor {
+                ms: position_ms,
+                at_ms,
+                playing,
+            },
+        }),
+        Ok(_) => Some(DiscordEvent::Ignore),
+        Err(broadcast::error::RecvError::Lagged(_)) => {
+            Some(DiscordEvent::State(Box::new(session.state())))
+        }
+        Err(broadcast::error::RecvError::Closed) => None,
+    }
+}
+
+fn apply_position_anchor(state: &mut PlayerState, token: u64, anchor: api::PositionAnchor) -> bool {
+    let matches = match state.intent {
+        Intent::Committed { token: current } => current == token,
+        Intent::Loading {
+            token: current,
+            from_token,
+        } => current == token || from_token == Some(token),
+        Intent::Stopped => false,
+    };
+    if !matches {
+        return false;
+    }
+    state.position = Some(anchor);
+    true
+}
+
 fn jellyfin_client(sources: &server::sources::Sources) -> Option<server::jellyfin::JellyfinClient> {
     let server = sources.server.as_ref()?;
     if server.service != config::MusicService::Jellyfin {
@@ -1103,16 +1155,32 @@ pub fn spawn_discord_presence(
 
         loop {
             tokio::select! {
-                state = next_state(&mut events, &session) => {
-                    let Some(state) = state else { break };
-                    let Some(state) = state else { continue };
-                    let received = Instant::now();
-                    let service = sources.borrow().active_service();
-                    let options = PresenceOptions::of(&config.borrow(), &paused);
-                    if !present(&mut presence, options, service, &state, received, &mut discord, &session, &cover_tx) {
-                        break;
+                event = next_discord_event(&mut events, &session) => {
+                    let Some(event) = event else { break };
+                    match event {
+                        DiscordEvent::State(state) => {
+                            let received = Instant::now();
+                            let service = sources.borrow().active_service();
+                            let options = PresenceOptions::of(&config.borrow(), &paused);
+                            if !present(&mut presence, options, service, &state, received, &mut discord, &session, &cover_tx) {
+                                break;
+                            }
+                            last_state = Some((state, received));
+                        }
+                        DiscordEvent::Position { token, anchor } => {
+                            if let Some((state, received)) = &mut last_state
+                                && apply_position_anchor(state, token, anchor)
+                            {
+                                *received = Instant::now();
+                                let service = sources.borrow().active_service();
+                                let options = PresenceOptions::of(&config.borrow(), &paused);
+                                if !present(&mut presence, options, service, state, *received, &mut discord, &session, &cover_tx) {
+                                    break;
+                                }
+                            }
+                        }
+                        DiscordEvent::Ignore => continue,
                     }
-                    last_state = Some((state, received));
                 }
                 resolved = cover_rx.recv() => {
                     let Some((song_key, found)) = resolved else { break };
@@ -2894,7 +2962,6 @@ mod tests {
             }]
         );
 
-        // 9. Stopping playback (track = None) clears activity instead of set_paused("", "", "").
         let stopped = player_state(Phase::Idle, Intent::Stopped, None, "", "", 0, None);
         project(
             &sink,
@@ -2907,6 +2974,184 @@ mod tests {
             &cover_tx,
         );
         assert_eq!(sink.take(), vec![PresenceCall::Clear]);
+    }
+
+    #[tokio::test]
+    async fn discord_position_event_updates_repeat_one_loop_and_gapless_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::init(&dir.path().join("discord-pos.db")).await.unwrap();
+        let (_src_tx, src_rx) = watch::channel(Arc::new(server::sources::Sources::default()));
+        let library = Arc::new(crate::LibraryService::new(
+            db.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let session = crate::session::SessionHandle::try_spawn(
+            library,
+            crate::session::PlaybackServices {
+                settings: config::Settings::default(),
+                volume: 1.0,
+                muted: false,
+                sources: Arc::new(server::sources::Sources::default()),
+                active_source: None,
+                station_registry: Arc::new(radio::registry::StationRegistry::default()),
+                queue_store: None,
+                recorder: None,
+                scrobbler: None,
+                offline: crate::offline::OfflineIndex::default(),
+            },
+        )
+        .unwrap();
+        let artwork = crate::ArtworkService::new(db.clone(), session, dir.path().join("art"));
+        let (cover_tx, _cover_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut discord = DiscordState {
+            last_song_key: String::new(),
+            last_phase: Phase::Idle,
+            last_enabled: false,
+            last_paused_enabled: true,
+            last_upload_cover: false,
+            activity_shown: false,
+            last_sent_pos: None,
+            last_source: None,
+            cover: None,
+            cover_sent: false,
+            cover_song_key: String::new(),
+            cover_lookup_attempted: false,
+            cover_task: None,
+            listen: None,
+            listen_shown: false,
+            db,
+            sources: src_rx,
+            artwork,
+        };
+        let sink = RecordingPresence::default();
+        let opts = PresenceOptions {
+            enabled: true,
+            paused: true,
+            source: true,
+            upload_cover: false,
+            listen_button: false,
+        };
+        let t0 = Instant::now();
+
+        let mut state = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 1 },
+            Some("local:1"),
+            "Loop Song",
+            "Artist A",
+            0,
+            Some(120_000),
+        );
+        project(&sink, opts, None, &state, t0, &mut discord, None, &cover_tx);
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Loop Song".into(),
+                artist: "Artist A".into(),
+                elapsed: 0,
+                source: Some("Local".into()),
+            }]
+        );
+
+        let loop_at = t0 + Duration::from_secs(119);
+        assert!(!apply_position_anchor(
+            &mut state,
+            999,
+            api::PositionAnchor {
+                ms: 0,
+                at_ms: 119_000,
+                playing: true,
+            },
+        ));
+        assert!(apply_position_anchor(
+            &mut state,
+            1,
+            api::PositionAnchor {
+                ms: 0,
+                at_ms: 119_000,
+                playing: true,
+            },
+        ));
+        project(
+            &sink,
+            opts,
+            None,
+            &state,
+            loop_at,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Loop Song".into(),
+                artist: "Artist A".into(),
+                elapsed: 0,
+                source: Some("Local".into()),
+            }]
+        );
+
+        let switch_at = loop_at + Duration::from_secs(118);
+        let mut next = player_state(
+            Phase::Playing,
+            Intent::Committed { token: 2 },
+            Some("local:2"),
+            "Next Song",
+            "Artist B",
+            118_000,
+            Some(200_000),
+        );
+        project(
+            &sink,
+            opts,
+            None,
+            &next,
+            switch_at,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Next Song".into(),
+                artist: "Artist B".into(),
+                elapsed: 118,
+                source: Some("Local".into()),
+            }]
+        );
+
+        assert!(apply_position_anchor(
+            &mut next,
+            2,
+            api::PositionAnchor {
+                ms: 0,
+                at_ms: 237_000,
+                playing: true,
+            },
+        ));
+        project(
+            &sink,
+            opts,
+            None,
+            &next,
+            switch_at,
+            &mut discord,
+            None,
+            &cover_tx,
+        );
+        assert_eq!(
+            sink.take(),
+            vec![PresenceCall::Playing {
+                title: "Next Song".into(),
+                artist: "Artist B".into(),
+                elapsed: 0,
+                source: Some("Local".into()),
+            }]
+        );
     }
 
     #[test]
