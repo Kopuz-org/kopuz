@@ -635,8 +635,8 @@ impl LibraryService {
         }
 
         let cache_key = request.cache_key();
-        // `stored`: the answer was looked up before, so it may predate a provider that now has word timing.
-        let (lyrics, stored) = match server::lyrics::cached_lyrics_for_request(&request) {
+        let is_local = track.id.local_path().is_some();
+        let (mut lyrics, mut stored) = match server::lyrics::cached_lyrics_for_request(&request) {
             Some(cached) => (cached, true),
             None => match self.persisted_lyrics(&cache_key).await {
                 Some(persisted) => {
@@ -656,6 +656,16 @@ impl LibraryService {
                 }
             },
         };
+        if lyrics.is_none()
+            && stored
+            && is_local
+            && let Some(local) = server::lyrics::local_lyrics_for_request(&request).await
+        {
+            server::lyrics::prime(&cache_key, Some(local.clone()));
+            self.persist_lyrics(&cache_key, &Some(local.clone())).await;
+            lyrics = Some(local);
+            stored = false;
+        }
         if stored && config.lyrics.prefer_word_synced_lyrics && !self.offline().offline_mode() {
             self.upgrade_to_word_sync(&cache_key, request.clone(), lyrics.as_ref());
         }
@@ -2096,5 +2106,88 @@ mod tests {
             .await
             .expect_err("jazz refused");
         assert_eq!(err.reason, Some(api::ErrorReason::OfflineMode));
+    }
+
+    #[tokio::test]
+    async fn local_track_with_cached_miss_picks_up_newly_added_local_lyrics() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("local_lyrics_cache.db"))
+            .await
+            .expect("db");
+        let source = config::Source::default();
+        let audio_path = dir.path().join("fresh_song.wav");
+        std::fs::write(&audio_path, b"RIFF").expect("audio");
+        let key = audio_path.to_string_lossy().into_owned();
+
+        let track = Track {
+            id: reader::TrackId::Local(audio_path.clone()),
+            cover: None,
+            album_id: "alb-local-1".into(),
+            title: "Fresh Song".into(),
+            artist: "Local Artist".into(),
+            album: "Local Album".into(),
+            duration: 120,
+            khz: 44_100,
+            bitrate: 1_411,
+            bit_depth: 16,
+            bpm: None,
+            track_number: Some(1),
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec!["Local Artist".into()],
+            credits: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        };
+        database
+            .upsert_tracks(&source, std::slice::from_ref(&track))
+            .await
+            .expect("track");
+
+        let library = Arc::new(LibraryService::new(
+            database.clone(),
+            source,
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+
+        let config = library.current_config();
+        let request = server::lyrics::LyricsRequest::new(
+            &track.artist,
+            &track.title,
+            &track.album,
+            track.duration,
+            track.id.uid(),
+        )
+        .prefer_local(config.lyrics.prefer_local_lyrics)
+        .prefer_word_sync(config.lyrics.prefer_word_synced_lyrics);
+        let cache_key = request.cache_key();
+        database
+            .cache_lyrics(&cache_key, None)
+            .await
+            .expect("cache miss");
+        server::lyrics::prime(&cache_key, None);
+
+        let before = library.lyrics(&key, None).await;
+        assert!(before.is_err());
+
+        std::fs::write(
+            audio_path.with_extension("lrc"),
+            "[00:01.00]First local line\n[00:04.00]Second local line\n",
+        )
+        .expect("lrc");
+
+        let after = library
+            .lyrics(&key, None)
+            .await
+            .expect("newly added local lyrics should bypass cached miss");
+        assert_eq!(after.synced.len(), 2);
+        assert_eq!(after.synced[0].text, "First local line");
+        assert_eq!(after.synced[1].text, "Second local line");
     }
 }
