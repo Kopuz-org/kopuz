@@ -334,7 +334,7 @@ pub fn from_tagged_file(
 pub fn read(track_path: &Path, cover_cache: &Path, library: &mut Library) -> Option<Track> {
     let mut scanned = read_metadata(track_path)?;
     if is_untitled_album(&scanned.track.album_id)
-        && let Some(cover) = crate::cover_indexer::resolve_track_cover(track_path, cover_cache)
+        && let Ok(Some(cover)) = crate::cover_indexer::resolve_track_cover(track_path, cover_cache)
     {
         scanned.track.cover = Some(cover.to_string_lossy().into_owned());
     }
@@ -371,55 +371,57 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
         tag.set_title(title.to_string());
     }
 
-    let artist = edits.artist.trim();
-    let explicit_artists: Vec<String> = edits
-        .artists
-        .iter()
-        .map(|a| a.trim())
-        .filter(|a| !a.is_empty())
-        .map(str::to_string)
-        .collect();
+    if !edits.preserve_artist {
+        let artist = edits.artist.trim();
+        let explicit_artists: Vec<String> = edits
+            .artists
+            .iter()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .collect();
 
-    if explicit_artists.len() > 1 {
-        tag.remove_key(ItemKey::TrackArtists);
-        let mut wrote_track_artists = false;
-        for name in &explicit_artists {
-            if tag.push(TagItem::new(
-                ItemKey::TrackArtists,
-                ItemValue::Text(name.clone()),
-            )) {
-                wrote_track_artists = true;
+        if explicit_artists.len() > 1 {
+            tag.remove_key(ItemKey::TrackArtists);
+            let mut wrote_track_artists = false;
+            for name in &explicit_artists {
+                if tag.push(TagItem::new(
+                    ItemKey::TrackArtists,
+                    ItemValue::Text(name.clone()),
+                )) {
+                    wrote_track_artists = true;
+                }
             }
-        }
-        if wrote_track_artists {
-            let display = if artist.is_empty() {
-                explicit_artists.join(", ")
+            if wrote_track_artists {
+                let display = if artist.is_empty() {
+                    explicit_artists.join(", ")
+                } else {
+                    artist.to_string()
+                };
+                tag.set_artist(display);
             } else {
-                artist.to_string()
+                tag.set_artist(explicit_artists.join("; "));
+            }
+        } else if explicit_artists.len() == 1 {
+            let display = if artist.is_empty() {
+                explicit_artists[0].as_str()
+            } else {
+                artist
             };
-            tag.set_artist(display);
-        } else {
-            tag.set_artist(explicit_artists.join("; "));
-        }
-    } else if explicit_artists.len() == 1 {
-        let display = if artist.is_empty() {
-            explicit_artists[0].as_str()
-        } else {
-            artist
-        };
-        tag.set_artist(display.to_string());
-        tag.remove_key(ItemKey::TrackArtists);
-    } else {
-        let existing_display = tag
-            .artist()
-            .map(|a| a.trim().to_string())
-            .unwrap_or_default();
-        if artist.is_empty() {
-            tag.remove_artist();
+            tag.set_artist(display.to_string());
             tag.remove_key(ItemKey::TrackArtists);
-        } else if artist != existing_display {
-            tag.set_artist(artist.to_string());
-            tag.remove_key(ItemKey::TrackArtists);
+        } else {
+            let existing_display = tag
+                .artist()
+                .map(|a| a.trim().to_string())
+                .unwrap_or_default();
+            if artist.is_empty() {
+                tag.remove_artist();
+                tag.remove_key(ItemKey::TrackArtists);
+            } else if artist != existing_display {
+                tag.set_artist(artist.to_string());
+                tag.remove_key(ItemKey::TrackArtists);
+            }
         }
     }
 
@@ -926,6 +928,7 @@ mod tests {
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
+            ..Default::default()
         };
         write_tags(&path, &edits).expect("write tags");
 
@@ -961,6 +964,7 @@ mod tests {
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
+            ..Default::default()
         };
         write_tags(&path, &initial).expect("write initial tags");
 
@@ -979,6 +983,7 @@ mod tests {
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
+            ..Default::default()
         };
         write_tags(&path, &title_only).expect("write title-only edit");
 
@@ -998,6 +1003,7 @@ mod tests {
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
+            ..Default::default()
         };
         write_tags(&path, &artist_change).expect("write artist change");
 

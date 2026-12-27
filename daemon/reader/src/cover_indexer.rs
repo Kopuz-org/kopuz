@@ -64,6 +64,15 @@ pub async fn index_local_covers(
     cover_cache: PathBuf,
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
 ) -> LocalCoverIndexReport {
+    index_local_covers_in_roots(library, cover_cache, None, on_progress).await
+}
+
+pub async fn index_local_covers_in_roots(
+    library: &mut Library,
+    cover_cache: PathBuf,
+    scanned_roots: Option<Vec<PathBuf>>,
+    on_progress: Arc<dyn Fn(String) + Send + Sync>,
+) -> LocalCoverIndexReport {
     let missing_ids = missing_cover_ids_async(library).await;
     let mut album_tracks: HashMap<&str, Vec<PathBuf>> = HashMap::new();
     for track in &library.tracks {
@@ -123,11 +132,15 @@ pub async fn index_local_covers(
                 if existing.as_deref().is_some_and(|p| Path::new(p).is_file()) {
                     return None;
                 }
-                let resolved = resolve_track_cover(&path, &cover_cache);
-                if resolved.is_some() || (existing.is_some() && path.is_file()) {
-                    Some((index, resolved))
-                } else {
-                    None
+                let can_clear = existing.is_some()
+                    && path.is_file()
+                    && scanned_roots
+                        .as_ref()
+                        .is_none_or(|roots| roots.iter().any(|root| path.starts_with(root)));
+                match resolve_track_cover(&path, &cover_cache) {
+                    Ok(Some(found)) => Some((index, Some(found))),
+                    Ok(None) if can_clear => Some((index, None)),
+                    Ok(None) | Err(_) => None,
                 }
             })
             .collect::<Vec<_>>();
@@ -162,37 +175,57 @@ pub async fn index_local_covers(
     report
 }
 
-pub(crate) fn resolve_track_cover(track_path: &Path, cover_cache: &Path) -> Option<PathBuf> {
-    if let Ok(tagged) = Probe::open(track_path).and_then(Probe::read) {
-        let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-        if let Some(picture) = extract_embedded_cover(&tagged, tag) {
-            let data = picture.data();
-            let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
-            let stem = format!("trk_{}", fnv(data));
-            let ext = extension
-                .map(|ext| ext.trim_start_matches('.'))
-                .filter(|ext| {
-                    !ext.is_empty()
-                        && ext.len() <= 8
-                        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-                })
-                .unwrap_or_else(|| detect_image_extension(data));
-            let existing = cover_cache.join(format!("{stem}.{ext}"));
-            if existing.is_file() {
-                return Some(existing);
+pub(crate) fn resolve_track_cover(
+    track_path: &Path,
+    cover_cache: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let mut probe_io_err = None;
+    match Probe::open(track_path) {
+        Ok(probe) => match probe.read() {
+            Ok(tagged) => {
+                let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+                if let Some(picture) = extract_embedded_cover(&tagged, tag) {
+                    let data = picture.data();
+                    let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
+                    let stem = format!("trk_{}", fnv(data));
+                    let ext = extension
+                        .map(|ext| ext.trim_start_matches('.'))
+                        .filter(|ext| {
+                            !ext.is_empty()
+                                && ext.len() <= 8
+                                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                        })
+                        .unwrap_or_else(|| detect_image_extension(data));
+                    let existing = cover_cache.join(format!("{stem}.{ext}"));
+                    if existing.is_file() {
+                        return Ok(Some(existing));
+                    }
+                    return save_cover(&stem, data, extension, cover_cache)
+                        .map(Some)
+                        .map_err(|error| error.to_string());
+                }
             }
-            return save_cover(&stem, data, extension, cover_cache).ok();
+            Err(error) => {
+                probe_io_err = Some(error.to_string());
+            }
+        },
+        Err(error) => {
+            probe_io_err = Some(error.to_string());
         }
     }
 
     for extension in ["jpg", "jpeg", "png", "webp"] {
         let candidate = track_path.with_extension(extension);
         if candidate.is_file() {
-            return Some(candidate);
+            return Ok(Some(candidate));
         }
     }
 
-    None
+    if let Some(error) = probe_io_err {
+        return Err(error);
+    }
+
+    Ok(None)
 }
 
 fn resolve_local_cover(

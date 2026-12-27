@@ -2513,6 +2513,7 @@ mod tests {
                 track_number: None,
                 disc_number: None,
                 cover: reader::CoverChange::Set(tiny_png([255, 0, 0])),
+                ..Default::default()
             },
         )
         .expect("embed art on a.wav");

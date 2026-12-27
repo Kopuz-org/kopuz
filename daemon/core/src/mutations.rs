@@ -120,12 +120,14 @@ impl MutationService {
         let title = patch.title.unwrap_or_else(|| track.title.clone());
         let artist_unchanged = match &patch.artist {
             None => true,
-            Some(next) => next.trim() == track.artist.trim(),
+            Some(next) => {
+                let trimmed = next.trim();
+                trimmed == track.artist.trim()
+                    || (!track.artists.is_empty() && trimmed == track.artists.join(", ").trim())
+            }
         };
         let artist = patch.artist.unwrap_or_else(|| track.artist.clone());
-        let artists = if artist_unchanged && track.artists.len() > 1 {
-            track.artists.clone()
-        } else if !artist_unchanged && !artist.trim().is_empty() {
+        let artists = if !artist_unchanged && !artist.trim().is_empty() {
             vec![artist.clone()]
         } else {
             Vec::new()
@@ -156,6 +158,7 @@ impl MutationService {
             title: title.clone(),
             artist: artist.clone(),
             artists,
+            preserve_artist: artist_unchanged,
             album: album.clone(),
             track_number,
             disc_number,
@@ -670,6 +673,7 @@ mod tests {
                 track_number: Some(1),
                 disc_number: None,
                 cover: reader::CoverChange::Keep,
+                ..Default::default()
             },
         )
         .expect("write initial multi-artist tags");

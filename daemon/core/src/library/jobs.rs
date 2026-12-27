@@ -337,9 +337,10 @@ impl LibraryService {
                 .iter()
                 .map(|track| (track.id.key().into_owned(), track.cover.clone()))
                 .collect();
-            let _ = reader::index_local_covers(
+            let _ = reader::index_local_covers_in_roots(
                 &mut library,
                 self.cover_cache.clone(),
+                Some(succeeded_dirs.clone()),
                 progress.clone(),
             )
             .await;
