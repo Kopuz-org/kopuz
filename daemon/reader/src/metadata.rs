@@ -3,8 +3,8 @@ use lofty::config::ParseOptions;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
-use lofty::tag::ItemKey;
-use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties, tag::Tag};
+use lofty::tag::{ItemKey, ItemValue, Tag, TagItem};
+use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties};
 use std::path::Path;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
@@ -71,7 +71,7 @@ pub(crate) fn title_key(title: &str) -> String {
     }
 }
 
-fn fnv(bytes: &[u8]) -> String {
+pub(crate) fn fnv(bytes: &[u8]) -> String {
     let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     });
@@ -331,8 +331,13 @@ pub fn from_tagged_file(
     ScannedTrack { track, album }
 }
 
-pub fn read(track_path: &Path, _cover_cache: &Path, library: &mut Library) -> Option<Track> {
-    let scanned = read_metadata(track_path)?;
+pub fn read(track_path: &Path, cover_cache: &Path, library: &mut Library) -> Option<Track> {
+    let mut scanned = read_metadata(track_path)?;
+    if is_untitled_album(&scanned.track.album_id)
+        && let Some(cover) = crate::cover_indexer::resolve_track_cover(track_path, cover_cache)
+    {
+        scanned.track.cover = Some(cover.to_string_lossy().into_owned());
+    }
     library.add_album(scanned.album);
     library.add_track(scanned.track.clone());
     Some(scanned.track)
@@ -367,25 +372,55 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
     }
 
     let artist = edits.artist.trim();
-
-    let existing_track_artists: Vec<String> = tag
-        .get_strings(ItemKey::TrackArtists)
-        .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
-        .filter(|s| !s.is_empty())
+    let explicit_artists: Vec<String> = edits
+        .artists
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
         .collect();
-    let existing_artist_repr = if existing_track_artists.is_empty() {
-        tag.artist().map(|a| a.to_string()).unwrap_or_default()
-    } else {
-        existing_track_artists.join(", ")
-    };
-    if artist != existing_artist_repr {
-        if artist.is_empty() {
-            tag.remove_artist();
-        } else {
-            tag.set_artist(artist.to_string());
-        }
 
+    if explicit_artists.len() > 1 {
         tag.remove_key(ItemKey::TrackArtists);
+        let mut wrote_track_artists = false;
+        for name in &explicit_artists {
+            if tag.push(TagItem::new(
+                ItemKey::TrackArtists,
+                ItemValue::Text(name.clone()),
+            )) {
+                wrote_track_artists = true;
+            }
+        }
+        if wrote_track_artists {
+            let display = if artist.is_empty() {
+                explicit_artists.join(", ")
+            } else {
+                artist.to_string()
+            };
+            tag.set_artist(display);
+        } else {
+            tag.set_artist(explicit_artists.join("; "));
+        }
+    } else {
+        let existing_track_artists: Vec<String> = tag
+            .get_strings(ItemKey::TrackArtists)
+            .flat_map(|s| s.split(';').map(|a| a.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let existing_artist_repr = if existing_track_artists.is_empty() {
+            tag.artist().map(|a| a.to_string()).unwrap_or_default()
+        } else {
+            existing_track_artists.join(", ")
+        };
+        if artist != existing_artist_repr {
+            if artist.is_empty() {
+                tag.remove_artist();
+            } else {
+                tag.set_artist(artist.to_string());
+            }
+
+            tag.remove_key(ItemKey::TrackArtists);
+        }
     }
 
     let album = edits.album.trim();
@@ -870,5 +905,41 @@ mod tests {
             Some(3)
         );
         assert_eq!(disc("/music/Live Set/01.flac", None), None);
+    }
+
+    #[test]
+    fn write_tags_preserves_multiple_artists_on_round_trip() {
+        let dir = std::env::temp_dir().join(format!("kopuz-multi-artist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("collab.wav");
+        std::fs::write(&path, silent_wav()).expect("wav");
+
+        let edits = TrackEdits {
+            title: "Bonito Jingle".to_string(),
+            artist: "Kero Kero Bonito, Douglas Lobban, Sarah Perry".to_string(),
+            artists: vec![
+                "Kero Kero Bonito".to_string(),
+                "Douglas Lobban".to_string(),
+                "Sarah Perry".to_string(),
+            ],
+            album: "Intro Bonito".to_string(),
+            track_number: Some(1),
+            disc_number: None,
+            cover: CoverChange::Keep,
+        };
+        write_tags(&path, &edits).expect("write tags");
+
+        let scanned = read_metadata(&path).expect("read metadata");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(scanned.track.title, "Bonito Jingle");
+        assert_eq!(
+            scanned.track.artists,
+            vec![
+                "Kero Kero Bonito".to_string(),
+                "Douglas Lobban".to_string(),
+                "Sarah Perry".to_string(),
+            ]
+        );
     }
 }

@@ -451,6 +451,11 @@ async fn write_tags(
         } else {
             String::new()
         },
+        artists: if metadata {
+            track.artists.clone()
+        } else {
+            Vec::new()
+        },
         album: if metadata {
             track.album.clone()
         } else {

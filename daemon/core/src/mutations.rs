@@ -144,6 +144,7 @@ impl MutationService {
         let edits = reader::TrackEdits {
             title: title.clone(),
             artist: artist.clone(),
+            artists: Vec::new(),
             album: album.clone(),
             track_number,
             disc_number,
