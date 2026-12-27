@@ -13,6 +13,8 @@ const MISS_KIND: &str = db::ARTIST_PHOTO_MISS_KIND;
 const MISS_TTL_SECS: i64 = 86_400;
 /// Enough to fill a grid page quickly without hammering the catalog.
 const WORKERS: usize = 6;
+/// Concurrent web artist-photo lookups; keeps Deezer well within rate limits while filling grids promptly.
+const WEB_WORKERS: usize = 4;
 /// Photos found mid-batch show up this often at most.
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(2);
 /// A boot or a source switch sweeps a source no more often than this.
@@ -139,10 +141,10 @@ impl LibraryService {
         Ok(true)
     }
 
-    /// Web photos for the artists of a library that lists none, one at a time and paced, matched
-    /// through their albums; a definite miss is remembered like any other.
+    /// Web photos for the artists of a library that lists none, paced with bounded concurrency,
+    /// matched through their albums or tracks; a definite miss is remembered like any other.
     async fn refresh_web(&self, source: &ActiveSource, wanted: &Wanted) -> Result<(), ApiError> {
-        let scope = source.source();
+        let scope = source.source().clone();
         let (overrides, photos) = self.db.artist_images().await.map_err(db_error)?;
         let fresh_misses: HashSet<String> = self
             .db
@@ -151,13 +153,13 @@ impl LibraryService {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let albums = self.db.albums(scope).await.map_err(db_error)?;
-        let rows = self.db.artists(scope).await.map_err(db_error)?;
+        let albums = Arc::new(self.db.albums(&scope).await.map_err(db_error)?);
+        let rows = self.db.artists(&scope).await.map_err(db_error)?;
         let mut claim = Claim {
             in_flight: self.artwork_in_flight.clone(),
             keys: Vec::new(),
         };
-        let pending: Vec<db::ArtistRow> = {
+        let pending: Vec<(db::ArtistRow, bool)> = {
             let Ok(mut in_flight) = claim.in_flight.lock() else {
                 return Ok(());
             };
@@ -166,56 +168,120 @@ impl LibraryService {
                     Wanted::Missing => true,
                     Wanted::Keys { keys, .. } => keys.contains(&row.key),
                 })
-                .filter(|row| {
-                    let miss = db::artist_miss_name(scope, &row.key);
+                .filter_map(|row| {
+                    let miss = db::artist_miss_name(&scope, &row.key);
+                    let identity = (scope.as_str().to_string(), row.key.clone());
+                    let stored = photos.get(&identity);
+                    let has_placeholder = stored.is_some_and(is_placeholder_ref);
                     let wanted_now = if let Wanted::Keys { force: true, .. } = wanted {
                         true
                     } else {
-                        let identity = (scope.as_str().to_string(), row.key.clone());
                         !overrides.contains_key(&identity)
-                            && !photos.contains_key(&identity)
+                            && !has_real_photo(stored)
                             && !fresh_misses.contains(&miss)
                     };
-                    wanted_now && in_flight.insert(miss.clone()) && {
+                    (wanted_now && in_flight.insert(miss.clone())).then(|| {
                         claim.keys.push(miss);
-                        true
-                    }
+                        (row, has_placeholder)
+                    })
                 })
                 .collect()
         };
         if pending.is_empty() {
             return Ok(());
         }
-        let mut found = 0;
-        for row in pending {
-            let titles = albums_of(&albums, &row);
-            match server::artist_photo::lookup(&row.name, &titles).await {
-                Ok(Some(url)) => {
-                    if source
-                        .set_artist_image(&row.key, "web", Some(&url))
-                        .await
-                        .is_ok()
+        let gap = matches!(wanted, Wanted::Missing).then_some(SWEEP_LOOKUP_GAP);
+        let queue = Arc::new(Mutex::new(pending.into_iter()));
+        let found = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let last_announced = Arc::new(Mutex::new(Instant::now()));
+        let workers: Vec<_> = (0..WEB_WORKERS)
+            .map(|_| {
+                let db = self.db.clone();
+                let source = source.clone();
+                let scope = scope.clone();
+                let albums = albums.clone();
+                let queue = queue.clone();
+                let found = found.clone();
+                let last_announced = last_announced.clone();
+                let session = self.session.get().cloned();
+                async move {
+                    while let Some((row, had_placeholder)) =
+                        queue.lock().ok().and_then(|mut queue| queue.next())
                     {
-                        found += 1;
-                        if found % 20 == 0 {
-                            self.invalidate(Table::Artists);
+                        let titles = albums_of(&albums, &row);
+                        let tracks: Vec<String> = if titles.is_empty() {
+                            match db.artist_tracks(&scope, &row.key, Some(3)).await {
+                                Ok(rows) => rows.into_iter().map(|track| track.title).collect(),
+                                Err(error) => {
+                                    tracing::debug!(
+                                        %error,
+                                        artist = %row.name,
+                                        "track lookup for web artist photo failed"
+                                    );
+                                    continue;
+                                }
+                            }
+                        } else {
+                            Vec::new()
+                        };
+                        let updated =
+                            match server::artist_photo::lookup(&row.name, &titles, &tracks).await {
+                                Ok(Some(url)) => {
+                                    let cleared = had_placeholder
+                                        && source
+                                            .clear_placeholder_artist_image(&row.key, "server")
+                                            .await
+                                            .unwrap_or(false);
+                                    source
+                                        .set_artist_image(&row.key, "web", Some(&url))
+                                        .await
+                                        .is_ok()
+                                        || cleared
+                                }
+                                Ok(None) => {
+                                    let cleared = if had_placeholder {
+                                        let cleared_web = source
+                                            .clear_placeholder_artist_image(&row.key, "web")
+                                            .await
+                                            .unwrap_or(false);
+                                        let cleared_server = source
+                                            .clear_placeholder_artist_image(&row.key, "server")
+                                            .await
+                                            .unwrap_or(false);
+                                        cleared_web || cleared_server
+                                    } else {
+                                        false
+                                    };
+                                    let miss = db::artist_miss_name(&scope, &row.key);
+                                    let _ = source.set_meta(&miss, MISS_KIND, "").await;
+                                    cleared
+                                }
+                                Err(error) => {
+                                    tracing::debug!(
+                                        %error,
+                                        artist = %row.name,
+                                        "web artist photo lookup failed"
+                                    );
+                                    false
+                                }
+                            };
+                        if updated {
+                            found.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if let Some(session) = &session
+                                && announce_due(&last_announced)
+                            {
+                                session.invalidate(Table::Artists);
+                            }
+                        }
+                        if let Some(gap) = gap {
+                            tokio::time::sleep(gap).await;
                         }
                     }
                 }
-                Ok(None) => {
-                    let miss = db::artist_miss_name(scope, &row.key);
-                    let _ = source.set_meta(&miss, MISS_KIND, "").await;
-                }
-                // No answer is not a miss; the next sweep asks again.
-                Err(error) => {
-                    tracing::debug!(%error, artist = %row.name, "web artist photo lookup failed")
-                }
-            }
-            if matches!(wanted, Wanted::Missing) {
-                tokio::time::sleep(SWEEP_LOOKUP_GAP).await;
-            }
-        }
-        if found > 0 {
+            })
+            .collect();
+        futures_util::future::join_all(workers).await;
+        if found.load(std::sync::atomic::Ordering::Relaxed) > 0 {
             self.invalidate(Table::Artists);
         }
         Ok(())
@@ -309,6 +375,17 @@ impl LibraryService {
         }
         Ok(())
     }
+}
+
+fn is_placeholder_ref(photo: &reader::ArtistImageRef) -> bool {
+    matches!(
+        photo,
+        reader::ArtistImageRef::Remote(url) if server::artist_photo::is_placeholder_url(url)
+    )
+}
+
+fn has_real_photo(photo: Option<&reader::ArtistImageRef>) -> bool {
+    photo.is_some_and(|photo| !is_placeholder_ref(photo))
 }
 
 /// The artists one batch is looking up, released when it finishes or is dropped part way.
@@ -447,7 +524,7 @@ fn changed_photos(
     listed
         .into_iter()
         .filter_map(|(artist, url)| {
-            let url = url?;
+            let url = url.filter(|url| !server::artist_photo::is_placeholder_url(url))?;
             let key = credit_key(&artist, linked)?;
             let stored = photos.get(&(scope.to_string(), key.clone()));
             (stored != Some(&reader::ArtistImageRef::Remote(url.clone()))).then_some((key, url))
@@ -619,5 +696,20 @@ mod tests {
             artist_key: Some("key-boris".into()),
         };
         assert_eq!(albums_of(&[matching, other], &artist), vec!["First"]);
+    }
+
+    #[test]
+    fn placeholder_photos_count_as_missing() {
+        let blank = reader::ArtistImageRef::Remote(
+            "https://cdn-images.dzcdn.net/images/artist/d41d8cd98f00b204e9800998ecf8427e/1000x1000-000000-80-0-0.jpg"
+                .into(),
+        );
+        let real = reader::ArtistImageRef::Remote(
+            "https://cdn-images.dzcdn.net/images/artist/abc123/1000x1000.jpg".into(),
+        );
+        assert!(is_placeholder_ref(&blank));
+        assert!(!has_real_photo(Some(&blank)));
+        assert!(has_real_photo(Some(&real)));
+        assert!(!has_real_photo(None));
     }
 }

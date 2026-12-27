@@ -653,6 +653,15 @@ impl Storage for Native {
         writes::set_artist_image(&self.pool(), source, artist_key, kind, image_ref).await
     }
 
+    async fn clear_placeholder_artist_image(
+        &self,
+        source: &crate::Source,
+        artist_key: &str,
+        kind: &str,
+    ) -> Result<bool, DbError> {
+        writes::clear_placeholder_artist_image(&self.pool(), source, artist_key, kind).await
+    }
+
     async fn update_album_cover(
         &self,
         source: &crate::Source,

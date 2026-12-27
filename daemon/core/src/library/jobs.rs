@@ -145,6 +145,7 @@ impl LibraryService {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
             });
             let mut succeeded_dirs: Vec<PathBuf> = Vec::new();
+            let mut incomplete_dirs: Vec<PathBuf> = Vec::new();
             let mut all_fresh_stamps: Vec<(String, i64, i64)> = Vec::new();
             let mut scan_errors: Vec<String> = Vec::new();
             for dir in &scannable_dirs {
@@ -160,9 +161,10 @@ impl LibraryService {
                 )
                 .await
                 {
-                    Ok(stamps) => {
+                    Ok(report) => {
                         succeeded_dirs.push(dir.clone());
-                        all_fresh_stamps.extend(stamps);
+                        incomplete_dirs.extend(report.incomplete_dirs);
+                        all_fresh_stamps.extend(report.stamps);
                     }
                     Err(error) => {
                         tracing::warn!(dir = %dir.display(), %error, "library directory scan failed; preserving existing rows for this root");
@@ -291,33 +293,66 @@ impl LibraryService {
                 .unlinked_artist_keys(&source)
                 .await
                 .map_err(db_error)?;
+            let existing_local: HashMap<String, PathBuf> = self
+                .db
+                .artist_images()
+                .await
+                .map(|(_, photos)| {
+                    photos
+                        .into_iter()
+                        .filter_map(|((photo_source, key), photo)| {
+                            if let reader::ArtistImageRef::Local(path) = photo
+                                && photo_source == source.as_str()
+                            {
+                                Some((key, path))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut assigned_local: HashMap<String, PathBuf> = HashMap::new();
             for (name, image) in &library.local_artist_images {
                 let Some(key) = unlinked.get(name) else {
                     continue;
                 };
+                if !reader::utils::is_artist_image_file(image)
+                    && existing_local.get(key).is_some_and(|stored| {
+                        reader::utils::is_artist_image_file(stored)
+                            && (!succeeded_dirs.iter().any(|dir| stored.starts_with(dir))
+                                || incomplete_dirs.iter().any(|dir| stored.starts_with(dir)))
+                    })
+                {
+                    continue;
+                }
+                assigned_local.insert(key.clone(), image.clone());
                 let path = image.to_string_lossy().into_owned();
                 let _ = self
                     .db
                     .set_artist_image(&source, key, "local", Some(&path))
                     .await;
             }
-            if let Ok((_, photos)) = self.db.artist_images().await {
-                let local_photos: Vec<(String, PathBuf)> = photos
-                    .into_iter()
-                    .filter_map(|((photo_source, key), photo)| {
-                        if let reader::ArtistImageRef::Local(path) = photo
-                            && photo_source == source.as_str()
-                        {
-                            Some((key, path))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
+            if !existing_local.is_empty() {
+                let configured_roots = configured_dirs.clone();
+                let scanned_roots = succeeded_dirs.clone();
+                let skipped_dirs = incomplete_dirs.clone();
                 let gone_keys: Vec<String> = tokio::task::spawn_blocking(move || {
-                    local_photos
+                    existing_local
                         .into_iter()
-                        .filter(|(_, path)| !path.exists())
+                        .filter(|(key, path)| {
+                            if assigned_local.contains_key(key) {
+                                return false;
+                            }
+                            let in_scanned = scanned_roots.iter().any(|dir| path.starts_with(dir));
+                            let in_configured =
+                                configured_roots.iter().any(|dir| path.starts_with(dir));
+                            (!in_configured && !path.exists())
+                                || (in_scanned
+                                    && !skipped_dirs.iter().any(|dir| path.starts_with(dir))
+                                    && (!path.exists()
+                                        || !reader::utils::is_artist_image_file(path)))
+                        })
                         .map(|(key, _)| key)
                         .collect()
                 })

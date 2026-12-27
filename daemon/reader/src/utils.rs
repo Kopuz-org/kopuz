@@ -154,6 +154,26 @@ pub fn is_artist_image_file(path: &Path) -> bool {
         })
 }
 
+/// Whether `path` is a folder-level portrait candidate (`folder.*` or `cover.*`) usable on an
+/// artist directory that holds no audio files directly.
+pub fn is_artist_folder_cover_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            matches!(
+                name.to_ascii_lowercase().as_str(),
+                "folder.jpg"
+                    | "folder.jpeg"
+                    | "folder.png"
+                    | "folder.webp"
+                    | "cover.jpg"
+                    | "cover.jpeg"
+                    | "cover.png"
+                    | "cover.webp"
+            )
+        })
+}
+
 /// Disc number from a "Disc 2", "CD2 - Live", "Disc 1 of 2" or "[CD1]" directory name; past 99 it is a year, not a disc.
 pub fn disc_of(dir_name: &str) -> Option<u32> {
     let lower = dir_name

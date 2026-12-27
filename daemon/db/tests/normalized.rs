@@ -950,6 +950,11 @@ async fn the_single_and_bulk_artist_covers_agree_for_every_artist() {
 
     let bulk = db.artist_fallback_covers(&source).await.unwrap();
     let artists = db.artists(&source).await.unwrap();
+    let all_keys: Vec<String> = artists.iter().map(|artist| artist.key.clone()).collect();
+    let scoped = db
+        .artist_fallback_covers_for(&source, &all_keys)
+        .await
+        .unwrap();
     assert_eq!(artists.len(), 3);
     for artist in &artists {
         let single = db
@@ -957,6 +962,17 @@ async fn the_single_and_bulk_artist_covers_agree_for_every_artist() {
             .await
             .unwrap();
         assert_eq!(single, bulk.get(&artist.key).cloned(), "{}", artist.name);
+        assert_eq!(
+            scoped.get(&artist.key),
+            bulk.get(&artist.key),
+            "{}",
+            artist.name
+        );
     }
-    assert_eq!(bulk.len(), 3, "each has a track to fall back on");
+    assert_eq!(
+        bulk.len(),
+        2,
+        "solo artists fall back, guest on collab does not"
+    );
+    assert!(!bulk.contains_key("UC-boris"));
 }
