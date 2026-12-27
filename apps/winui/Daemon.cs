@@ -145,11 +145,6 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 _launchedOwnDaemon = false;
                 return false;
             }
-            catch (ObjectDisposedException)
-            {
-                _launchedOwnDaemon = false;
-                return false;
-            }
         }
     }
 
