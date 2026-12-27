@@ -96,7 +96,7 @@ impl AppleMusicSource {
                 .client
                 .resolve_library_artist_catalog(trimmed)
                 .await
-                .map_err(SourceError::Backend)?;
+                .map_err(map_artist_fetch_error)?;
             if resolved.catalog_id.is_some() {
                 return Ok(resolved.catalog_id);
             }
@@ -125,18 +125,30 @@ fn link_search_results(
     if artists.is_empty() {
         return;
     }
-    let by_name: HashMap<String, &str> = artists
+    let mut by_name: HashMap<String, Option<&str>> = HashMap::new();
+    for artist in artists
         .iter()
         .filter(|a| is_catalog_id(&a.id) && !a.attributes.name.trim().is_empty())
-        .map(|a| (a.attributes.name.trim().to_lowercase(), a.id.as_str()))
-        .collect();
+    {
+        let key = artist.attributes.name.trim().to_lowercase();
+        match by_name.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Some(artist.id.as_str()));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                if *slot.get() != Some(artist.id.as_str()) {
+                    slot.insert(None);
+                }
+            }
+        }
+    }
     if by_name.is_empty() {
         return;
     }
     for track in tracks {
         for credit in &mut track.credits {
             if credit.id.is_none()
-                && let Some(&cid) = by_name.get(&credit.name.trim().to_lowercase())
+                && let Some(&Some(cid)) = by_name.get(&credit.name.trim().to_lowercase())
             {
                 credit.id = Some(cid.to_string());
                 credit.key = Some(cid.to_string());
@@ -145,7 +157,7 @@ fn link_search_results(
     }
     for album in albums {
         if album.artist_id.is_none()
-            && let Some(&cid) = by_name.get(&album.artist.trim().to_lowercase())
+            && let Some(&Some(cid)) = by_name.get(&album.artist.trim().to_lowercase())
         {
             album.artist_id = Some(cid.to_string());
             album.artist_key = Some(cid.to_string());
@@ -421,7 +433,7 @@ impl MediaSource for AppleMusicSource {
                 .client
                 .resolve_library_artist_catalog(id)
                 .await
-                .map_err(SourceError::Backend)?;
+                .map_err(map_artist_fetch_error)?;
             if let Some(artwork) = resolved.artwork.as_ref().filter(|a| !a.url.is_empty()) {
                 return Ok(ArtistLookup {
                     image: Some(artwork_url(&artwork.url, 600)),
@@ -940,6 +952,64 @@ mod tests {
         assert_eq!(tracks[0].credits[0].key.as_deref(), Some("657515"));
         assert_eq!(albums[0].artist_id.as_deref(), Some("657515"));
         assert_eq!(albums[0].artist_key.as_deref(), Some("657515"));
+    }
+
+    #[test]
+    fn search_results_reject_ambiguous_namesake_artists_but_keep_duplicate_same_id() {
+        let ambiguous_song: types::TrackData = serde_json::from_value(serde_json::json!({
+            "id": "1",
+            "type": "songs",
+            "attributes": { "name": "Track A", "artistName": "Foo" }
+        }))
+        .expect("song");
+        let unique_song: types::TrackData = serde_json::from_value(serde_json::json!({
+            "id": "2",
+            "type": "songs",
+            "attributes": { "name": "Track B", "artistName": "Bar" }
+        }))
+        .expect("song");
+        let artists: Vec<types::ArtistSearchData> = serde_json::from_value(serde_json::json!([
+            { "id": "500", "attributes": { "name": "Foo" } },
+            { "id": "501", "attributes": { "name": "foo" } },
+            { "id": "600", "attributes": { "name": "Bar" } },
+            { "id": "600", "attributes": { "name": "bar" } }
+        ]))
+        .expect("artists");
+
+        let mut tracks = vec![
+            track_from_song_data(&ambiguous_song),
+            track_from_song_data(&unique_song),
+        ];
+        let mut albums = vec![
+            reader::Album {
+                id: "applemusic:a1".to_string(),
+                title: "Album A".to_string(),
+                artist: "Foo".to_string(),
+                genre: String::new(),
+                year: 2020,
+                cover_path: None,
+                manual_cover: false,
+                artist_id: None,
+                artist_key: None,
+            },
+            reader::Album {
+                id: "applemusic:a2".to_string(),
+                title: "Album B".to_string(),
+                artist: "Bar".to_string(),
+                genre: String::new(),
+                year: 2020,
+                cover_path: None,
+                manual_cover: false,
+                artist_id: None,
+                artist_key: None,
+            },
+        ];
+
+        link_search_results(&mut tracks, &mut albums, &artists);
+        assert_eq!(tracks[0].credits[0].id, None);
+        assert_eq!(albums[0].artist_id, None);
+        assert_eq!(tracks[1].credits[0].id.as_deref(), Some("600"));
+        assert_eq!(albums[1].artist_id.as_deref(), Some("600"));
     }
 
     #[test]

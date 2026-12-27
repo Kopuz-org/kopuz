@@ -31,6 +31,7 @@ struct PlaylistPager {
     seen_cursors: HashSet<String>,
     pages_loaded: usize,
     next: Option<String>,
+    incomplete: bool,
 }
 
 impl PlaylistPager {
@@ -38,6 +39,7 @@ impl PlaylistPager {
         self.tracks = tracks;
         self.seen_cursors.clear();
         self.pages_loaded = 1;
+        self.incomplete = false;
         self.next = next.filter(|cursor| !cursor.is_empty());
         self.take_next()
     }
@@ -51,24 +53,40 @@ impl PlaylistPager {
         let fresh = page_tracks.len().saturating_sub(overlap);
         self.tracks.extend(page_tracks.into_iter().skip(overlap));
         self.pages_loaded += 1;
-        self.next = if fresh > 0 && self.pages_loaded < MAX_PLAYLIST_PAGES {
-            next.filter(|cursor| !cursor.is_empty())
+        let pending = next.filter(|cursor| !cursor.is_empty());
+        if fresh > 0 && self.pages_loaded >= MAX_PLAYLIST_PAGES && pending.is_some() {
+            self.incomplete = true;
+            self.next = None;
+        } else if fresh > 0 {
+            self.next = pending;
         } else {
-            None
-        };
+            self.next = None;
+        }
         (fresh > 0, self.take_next())
+    }
+
+    fn is_incomplete(&self) -> bool {
+        self.incomplete
     }
 
     fn take_next(&mut self) -> Option<String> {
         let cursor = self.next.take()?;
-        if self.pages_loaded >= MAX_PLAYLIST_PAGES || !self.seen_cursors.insert(cursor.clone()) {
+        if self.pages_loaded >= MAX_PLAYLIST_PAGES {
+            self.incomplete = true;
+            return None;
+        }
+        if !self.seen_cursors.insert(cursor.clone()) {
             return None;
         }
         Some(cursor)
     }
 
     fn retry(&mut self, cursor: String) -> Option<String> {
-        if self.pages_loaded >= MAX_PLAYLIST_PAGES || cursor.is_empty() {
+        if cursor.is_empty() {
+            return None;
+        }
+        if self.pages_loaded >= MAX_PLAYLIST_PAGES {
+            self.incomplete = true;
             return None;
         }
         self.seen_cursors.insert(cursor.clone());
@@ -166,6 +184,7 @@ impl CatalogPlaylist {
     fn has_more(&self) -> bool {
         self.loading_more
             || self.stalled.is_some()
+            || self.pager.is_incomplete()
             || self
                 .detail
                 .as_ref()
@@ -359,7 +378,11 @@ impl CatalogPlaylist {
 impl Render for CatalogPlaylist {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timing = profile::render("catalog-playlist");
-        let empty = !self.loading && self.error.is_none() && self.keys.is_empty();
+        let empty = !self.loading
+            && self.error.is_none()
+            && self.keys.is_empty()
+            && !self.loading_more
+            && self.stalled.is_none();
         let header = self.header(cx);
         components::page()
             .pb_8()
@@ -741,6 +764,7 @@ mod tests {
             cursor = next;
         }
         assert_eq!(capped.pages_loaded, MAX_PLAYLIST_PAGES);
+        assert!(capped.is_incomplete());
         assert_eq!(capped.retry("c-extra".to_string()), None);
     }
 }

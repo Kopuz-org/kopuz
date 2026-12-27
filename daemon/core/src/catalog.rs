@@ -404,7 +404,7 @@ impl CatalogService {
                     let source = &source;
                     async move { source.resolve_artist_id(&name).await }
                 })
-                .await
+                .await?
                 else {
                     return self.library_artist(&key).await;
                 };
@@ -1002,27 +1002,19 @@ async fn resolve_artist_channel<F, Fut>(
     filed: Option<db::ArtistRow>,
     key: &str,
     resolve: F,
-) -> Option<String>
+) -> Result<Option<String>, ApiError>
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<Option<String>, server::source::SourceError>>,
 {
     match filed {
         Some(row) => match row.source_id {
-            Some(id) => Some(id),
-            None => match resolve(row.name.clone()).await {
-                Ok(id) => id,
-                Err(error) => {
-                    tracing::debug!(
-                        %error,
-                        artist = %row.name,
-                        "artist id resolution failed; falling back to library"
-                    );
-                    None
-                }
-            },
+            Some(id) => Ok(Some(id)),
+            None => resolve(row.name)
+                .await
+                .map_err(crate::sources::source_error),
         },
-        None => Some(key.to_string()),
+        None => Ok(Some(key.to_string())),
     }
 }
 
@@ -1935,7 +1927,8 @@ mod tests {
                 "k1",
                 |_| async { panic!("linked row must not trigger name lookup") },
             )
-            .await;
+            .await
+            .expect("linked");
             assert_eq!(got.as_deref(), Some("657515"));
         }
 
@@ -1949,25 +1942,28 @@ mod tests {
                     Ok(Some("657515".to_string()))
                 },
             )
-            .await;
+            .await
+            .expect("resolved");
             assert_eq!(got.as_deref(), Some("657515"));
         }
 
         #[tokio::test]
-        async fn unlinked_filed_artist_falls_back_to_library_on_miss_or_error() {
+        async fn unlinked_filed_artist_falls_back_to_library_on_miss_and_propagates_errors() {
             let miss =
                 resolve_artist_channel(Some(row("k1", None, "Garage Band")), "k1", |_| async {
                     Ok(None)
                 })
-                .await;
+                .await
+                .expect("miss");
             assert_eq!(miss, None);
 
             let err =
                 resolve_artist_channel(Some(row("k1", None, "Garage Band")), "k1", |_| async {
                     Err(server::source::SourceError::Backend("offline".into()))
                 })
-                .await;
-            assert_eq!(err, None);
+                .await
+                .expect_err("lookup failure must propagate");
+            assert_eq!(err.code, api::ErrorCode::Internal);
         }
 
         #[tokio::test]
@@ -1975,7 +1971,8 @@ mod tests {
             let got = resolve_artist_channel(None, "657515", |_| async {
                 panic!("unfiled id must not trigger name lookup")
             })
-            .await;
+            .await
+            .expect("unfiled");
             assert_eq!(got.as_deref(), Some("657515"));
         }
 

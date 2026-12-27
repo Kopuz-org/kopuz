@@ -669,23 +669,28 @@ impl AppleMusicApi {
     pub async fn resolve_library_artist_catalog(
         &self,
         library_artist_id: &str,
-    ) -> Result<LibraryArtistResolution, String> {
+    ) -> Result<LibraryArtistResolution, ArtistFetchError> {
         let path = library_artist_catalog_path(library_artist_id, &self.language);
         tracing::debug!("am.resolve_library_artist_catalog: id={library_artist_id}");
-        let resp = self.get(&path).await?;
+        let resp = self.get(&path).await.map_err(ArtistFetchError::Backend)?;
         let status = resp.status();
         if status.as_u16() == 404 {
             return Ok(LibraryArtistResolution::default());
         }
-        if !status.is_success() {
-            return Err(format!(
+        if matches!(status.as_u16(), 401 | 403) {
+            return Err(ArtistFetchError::Auth(format!(
                 "resolve_library_artist_catalog {library_artist_id}: HTTP {status}"
-            ));
+            )));
+        }
+        if !status.is_success() {
+            return Err(ArtistFetchError::Backend(format!(
+                "resolve_library_artist_catalog {library_artist_id}: HTTP {status}"
+            )));
         }
         let parsed: LibraryArtistResp = resp
             .json()
             .await
-            .map_err(|e| format!("parse library artist: {e}"))?;
+            .map_err(|e| ArtistFetchError::Backend(format!("parse library artist: {e}")))?;
         let Some(artist) = parsed.data.into_iter().next() else {
             return Ok(LibraryArtistResolution::default());
         };
