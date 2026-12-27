@@ -34,10 +34,11 @@ fn yes(_: &Target, _: &App) -> bool {
 }
 
 fn active_source(cx: &App) -> Option<String> {
-    SourcesModel::global(cx)
-        .read(cx)
-        .active()
-        .map(|source| source.id.clone())
+    let sources = SourcesModel::global(cx).read(cx);
+    sources
+        .is_loaded()
+        .then(|| sources.active().map(|source| source.id.clone()))
+        .flatten()
 }
 
 fn pinned(target: &Target, cx: &App) -> bool {
@@ -773,10 +774,12 @@ static COMMANDS: &[Command] = &[
         keys: NO_KEYS,
         danger: false,
         applies: PINNABLE,
-        available: |target, _| Pin::of(target).is_some(),
+        available: |target, cx| Pin::of(target).is_some() && active_source(cx).is_some(),
         run: |target, _, cx| {
-            let source = active_source(cx);
-            if let Some(pin) = Pin::of(&target).map(|pin| pin.with_source(source)) {
+            let Some(source) = active_source(cx) else {
+                return;
+            };
+            if let Some(pin) = Pin::of(&target).map(|pin| pin.with_source(Some(source))) {
                 LayoutModel::edit(cx, move |layout| layout.panel.toggle_pin(pin));
             }
         },

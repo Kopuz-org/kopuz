@@ -141,6 +141,7 @@ pub struct PlaylistsPanel {
     roving: Roving,
     merged: bool,
     active_source: Option<String>,
+    art_generation: u64,
     pins: Vec<Pin>,
     /// How many pinned rows lead the keyboard walk, before the playlists.
     pinned_rows: usize,
@@ -178,6 +179,7 @@ impl PlaylistsPanel {
             roving: Roving::new(Axis::Column, cx),
             merged: false,
             active_source: None,
+            art_generation: 0,
             pins: Vec::new(),
             pinned_rows: 0,
             art: HashMap::new(),
@@ -277,6 +279,7 @@ impl PlaylistsPanel {
             .map(|source| source.id.clone());
         if self.active_source != active_source {
             self.active_source = active_source;
+            self.art_generation = self.art_generation.wrapping_add(1);
             self.art.clear();
             self.asked.clear();
         }
@@ -310,9 +313,12 @@ impl PlaylistsPanel {
             .filter(|pin| !self.asked.contains(&(pin.kind, pin.id.clone())))
             .cloned()
             .collect();
+        let expected_source = self.active_source.clone();
+        let generation = self.art_generation;
         for pin in wanted {
             self.asked.insert((pin.kind, pin.id.clone()));
             let id = pin.id.clone();
+            let expected_source = expected_source.clone();
             let call = match pin.kind {
                 PinKind::Album => Link::global(cx).call(move |api| async move {
                     Ok(api.album(id).await?.and_then(|album| album.artwork))
@@ -328,13 +334,20 @@ impl PlaylistsPanel {
                     Err(error) => {
                         tracing::debug!(%error, "no artwork for a pinned item");
                         this.update(cx, |this, _| {
-                            this.asked.remove(&(pin.kind, pin.id.clone()));
+                            if this.art_generation == generation
+                                && this.active_source == expected_source
+                            {
+                                this.asked.remove(&(pin.kind, pin.id.clone()));
+                            }
                         })
                         .ok();
                         return;
                     }
                 };
                 this.update(cx, |this, cx| {
+                    if this.art_generation != generation || this.active_source != expected_source {
+                        return;
+                    }
                     this.art.insert((pin.kind, pin.id.clone()), artwork);
                     cx.notify();
                 })
@@ -713,14 +726,14 @@ mod tests {
         panel.toggle_pin(Pin {
             kind: PinKind::Artist,
             id: "a1".into(),
-            name: "Local Artist".into(),
-            source: Some("local".into()),
+            name: "First Artist".into(),
+            source: Some("source-a".into()),
         });
         panel.toggle_pin(Pin {
             kind: PinKind::Artist,
             id: "a2".into(),
-            name: "Remote Artist".into(),
-            source: Some("remote".into()),
+            name: "Second Artist".into(),
+            source: Some("source-b".into()),
         });
         panel.toggle_pin(Pin {
             kind: PinKind::Album,
@@ -729,17 +742,17 @@ mod tests {
             source: None,
         });
 
-        let local: Vec<String> = panel
-            .pins_for(Some("local"))
+        let first: Vec<String> = panel
+            .pins_for(Some("source-a"))
             .into_iter()
             .map(|pin| pin.id)
             .collect();
-        let remote: Vec<String> = panel
-            .pins_for(Some("remote"))
+        let second: Vec<String> = panel
+            .pins_for(Some("source-b"))
             .into_iter()
             .map(|pin| pin.id)
             .collect();
-        assert_eq!(local, ["a1", "legacy"]);
-        assert_eq!(remote, ["a2", "legacy"]);
+        assert_eq!(first, ["a1", "legacy"]);
+        assert_eq!(second, ["a2", "legacy"]);
     }
 }

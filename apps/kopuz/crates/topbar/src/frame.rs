@@ -137,11 +137,14 @@ fn double_click(window: &Window) {
     window.zoom_window();
 }
 
-fn shows_titlebar(mode: TitlebarMode, decorations: Decorations) -> bool {
+fn shows_titlebar(mode: TitlebarMode, decorations: Decorations, fullscreen: bool) -> bool {
     if draws_titlebar(mode) {
         return true;
     }
-    cfg!(target_os = "linux") && mode == TitlebarMode::System && client_side(decorations)
+    !fullscreen
+        && cfg!(target_os = "linux")
+        && mode == TitlebarMode::System
+        && client_side(decorations)
 }
 
 fn control_allowed(button: WindowButton, controls: WindowControls) -> bool {
@@ -168,7 +171,11 @@ fn titlebar_buttons(
 
 /// The app-drawn titlebar: a drag strip with the app's name over it and the window buttons at the end.
 pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
-    if !shows_titlebar(mode(cx), window.window_decorations()) {
+    if !shows_titlebar(
+        mode(cx),
+        window.window_decorations(),
+        window.is_fullscreen(),
+    ) {
         return None;
     }
     let (left, right) = titlebar_buttons(cx.button_layout(), window.window_controls());
@@ -363,13 +370,18 @@ mod tests {
             tiling: Default::default(),
         };
         assert_eq!(
-            shows_titlebar(TitlebarMode::System, client),
+            shows_titlebar(TitlebarMode::System, client, false),
             cfg!(target_os = "linux")
         );
-        assert!(!shows_titlebar(TitlebarMode::System, Decorations::Server));
-        assert!(!shows_titlebar(TitlebarMode::Off, client));
+        assert!(!shows_titlebar(TitlebarMode::System, client, true));
+        assert!(!shows_titlebar(
+            TitlebarMode::System,
+            Decorations::Server,
+            false
+        ));
+        assert!(!shows_titlebar(TitlebarMode::Off, client, false));
         assert_eq!(
-            shows_titlebar(TitlebarMode::Custom, Decorations::Server),
+            shows_titlebar(TitlebarMode::Custom, Decorations::Server, false),
             cfg!(any(target_os = "linux", target_os = "windows"))
         );
     }
