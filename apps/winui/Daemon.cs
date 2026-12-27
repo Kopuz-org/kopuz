@@ -123,6 +123,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         ? NormalizePipeName(socket)
         : $"{App.Channel}-{User?.Value}";
 
+    internal bool StartsOwn { get; } = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KOPUZ_SOCKET"));
+
     private static string NormalizePipeName(string socket)
     {
         const string prefix = @"\\.\pipe\";
@@ -190,6 +192,21 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     public void Next() => Send(token => _client.NextAsync(new NextRequest(), cancellationToken: token).ResponseAsync);
     public void Previous() => Send(token => _client.PreviousAsync(new PreviousRequest(), cancellationToken: token).ResponseAsync);
     public void Pause() => Send(token => _client.PauseAsync(new PauseRequest(), cancellationToken: token).ResponseAsync);
+
+    internal void PauseOnQuit()
+    {
+        if (!StartsOwn || !Connected || !Playing) return;
+        try
+        {
+            Task.Run(() => _client.PauseAsync(
+                new PauseRequest(),
+                deadline: DateTime.UtcNow.AddSeconds(2)).ResponseAsync)
+                .Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception error) when (error is AggregateException or RpcException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
 
     internal void SetSpeed(float speed)
     {
