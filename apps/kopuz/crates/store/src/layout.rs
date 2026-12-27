@@ -383,12 +383,37 @@ impl Panel {
         self.pins.iter().any(|pin| pin.kind == kind && pin.id == id)
     }
 
+    pub fn is_pinned_in(&self, kind: PinKind, id: &str, source: Option<&str>) -> bool {
+        self.pins
+            .iter()
+            .any(|pin| pin.kind == kind && pin.id == id && pin.matches_source(source))
+    }
+
+    pub fn pins_for(&self, source: Option<&str>) -> Vec<Pin> {
+        self.pins
+            .iter()
+            .filter(|pin| pin.matches_source(source))
+            .cloned()
+            .collect()
+    }
+
     pub fn toggle_pin(&mut self, pin: Pin) {
-        match self.is_pinned(pin.kind, &pin.id) {
-            true => self
-                .pins
-                .retain(|held| !(held.kind == pin.kind && held.id == pin.id)),
-            false => self.pins.push(pin),
+        let exists = match pin.source.as_deref() {
+            Some(source) => self.is_pinned_in(pin.kind, &pin.id, Some(source)),
+            None => self.is_pinned(pin.kind, &pin.id),
+        };
+        if exists {
+            let source = pin.source.as_deref();
+            self.pins.retain(|held| {
+                !(held.kind == pin.kind
+                    && held.id == pin.id
+                    && match source {
+                        Some(_) => held.matches_source(source),
+                        None => true,
+                    })
+            });
+        } else {
+            self.pins.push(pin);
         }
     }
 
@@ -403,6 +428,32 @@ impl Panel {
         let pin = self.pins.remove(from);
         let to = if to > from { to - 1 } else { to };
         self.pins.insert(to.min(self.pins.len()), pin);
+    }
+
+    pub fn move_pin_in(&mut self, kind: PinKind, id: &str, source: Option<&str>, to: usize) {
+        let Some(from) = self
+            .pins
+            .iter()
+            .position(|pin| pin.kind == kind && pin.id == id && pin.matches_source(source))
+        else {
+            return;
+        };
+        let visible: Vec<usize> = self
+            .pins
+            .iter()
+            .enumerate()
+            .filter(|(_, pin)| pin.matches_source(source))
+            .map(|(index, _)| index)
+            .collect();
+        let target = visible.get(to).copied().unwrap_or(self.pins.len());
+        let pin = self.pins.remove(from);
+        let target = if target > from { target - 1 } else { target };
+        self.pins.insert(target.min(self.pins.len()), pin);
+    }
+
+    pub fn remove_pin_in(&mut self, kind: PinKind, id: &str, source: Option<&str>) {
+        self.pins
+            .retain(|held| !(held.kind == kind && held.id == id && held.matches_source(source)));
     }
 }
 
@@ -420,6 +471,8 @@ pub struct Pin {
     pub kind: PinKind,
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl Pin {
@@ -432,7 +485,25 @@ impl Pin {
             Target::Folder { id, name } => (PinKind::Folder, id.to_string(), name.to_string()),
             _ => return None,
         };
-        Some(Self { kind, id, name })
+        Some(Self {
+            kind,
+            id,
+            name,
+            source: None,
+        })
+    }
+
+    pub fn with_source(mut self, source: Option<String>) -> Self {
+        self.source = source;
+        self
+    }
+
+    pub fn matches_source(&self, active: Option<&str>) -> bool {
+        match (&self.source, active) {
+            (None, _) => true,
+            (Some(source), Some(active)) => source == active,
+            (Some(_), None) => false,
+        }
     }
 
     pub fn route(&self) -> crate::Route {
@@ -1414,7 +1485,81 @@ mod tests {
             kind,
             id: id.into(),
             name: id.into(),
+            source: None,
         }
+    }
+
+    fn sourced_pin(kind: PinKind, id: &str, source: &str) -> Pin {
+        Pin {
+            kind,
+            id: id.into(),
+            name: id.into(),
+            source: Some(source.into()),
+        }
+    }
+
+    #[test]
+    fn legacy_pin_without_source_deserializes_and_matches_any_source() {
+        let legacy: Pin = toml::from_str("kind = 'artist'\nid = 'a1'\nname = 'Artist'")
+            .expect("deserialise legacy pin");
+        assert_eq!(legacy.source, None);
+        assert!(legacy.matches_source(Some("local")));
+        assert!(legacy.matches_source(Some("navidrome")));
+        assert!(legacy.matches_source(None));
+    }
+
+    #[test]
+    fn pins_filter_and_toggle_independently_per_source() {
+        let mut panel = Panel::default();
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "1", "local"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "1", "navidrome"));
+        panel.toggle_pin(pin(PinKind::Album, "legacy"));
+
+        assert!(panel.is_pinned_in(PinKind::Artist, "1", Some("local")));
+        assert!(panel.is_pinned_in(PinKind::Artist, "1", Some("navidrome")));
+        assert!(!panel.is_pinned_in(PinKind::Artist, "1", Some("yt")));
+
+        let local_ids: Vec<String> = panel
+            .pins_for(Some("local"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(local_ids, ["1", "legacy"]);
+
+        let yt_ids: Vec<String> = panel
+            .pins_for(Some("yt"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(yt_ids, ["legacy"]);
+
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "1", "local"));
+        assert!(!panel.is_pinned_in(PinKind::Artist, "1", Some("local")));
+        assert!(panel.is_pinned_in(PinKind::Artist, "1", Some("navidrome")));
+    }
+
+    #[test]
+    fn move_pin_in_reorders_only_within_active_source() {
+        let mut panel = Panel::default();
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "a1", "a"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "b1", "b"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "a2", "a"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "b2", "b"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "b3", "b"));
+
+        panel.move_pin_in(PinKind::Artist, "b1", Some("b"), 3);
+        let b_ids: Vec<String> = panel
+            .pins_for(Some("b"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let a_ids: Vec<String> = panel
+            .pins_for(Some("a"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(b_ids, ["b2", "b3", "b1"]);
+        assert_eq!(a_ids, ["a1", "a2"]);
     }
 
     #[test]
