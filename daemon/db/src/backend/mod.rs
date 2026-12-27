@@ -130,6 +130,8 @@ async fn open_pool(path: &Path) -> Result<SqlitePool, DbError> {
         .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(std::time::Duration::from_secs(5))
         .foreign_keys(true)
+        .pragma("cache_size", "-16384")
+        .pragma("temp_store", "MEMORY")
         .collation(collation::NAME, collation::compare);
     SqlitePoolOptions::new()
         .max_connections(5)

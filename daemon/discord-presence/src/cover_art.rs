@@ -1,5 +1,5 @@
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -11,6 +11,29 @@ const COVER_ART_ARCHIVE: &str = "https://coverartarchive.org";
 const ITUNES: &str = "https://itunes.apple.com/search";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const MUSICBRAINZ_BACKOFF: Duration = Duration::from_secs(300);
+
+static MUSICBRAINZ_BACKOFF_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn musicbrainz_backed_off(api_base: &str) -> bool {
+    if api_base != MUSICBRAINZ_API {
+        return false;
+    }
+    MUSICBRAINZ_BACKOFF_UNTIL
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some_and(|until| Instant::now() < until)
+}
+
+fn note_musicbrainz_overload(api_base: &str) {
+    if api_base != MUSICBRAINZ_API {
+        return;
+    }
+    if let Ok(mut guard) = MUSICBRAINZ_BACKOFF_UNTIL.lock() {
+        *guard = Some(Instant::now() + MUSICBRAINZ_BACKOFF);
+    }
+}
 
 pub const USER_AGENT: &str = concat!(
     "Kopuz/",
@@ -123,6 +146,12 @@ async fn search_release_mbid_at(
         return Ok(None);
     }
     if !status.is_success() {
+        if matches!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE | StatusCode::TOO_MANY_REQUESTS
+        ) {
+            note_musicbrainz_overload(api_base);
+        }
         tracing::warn!("MusicBrainz search returned HTTP {status}");
         return Err(format!("MusicBrainz search returned HTTP {status}").into());
     }
@@ -313,27 +342,32 @@ async fn resolve_cover_art_lookup_at(
         }
     }
 
-    match search_release_mbid_at(mb_api, artist, album).await {
-        Ok(Some(release_id)) => match verify_cover_exists_at(caa_base, &release_id).await {
-            Ok(true) => {
-                let url = cover_art_url_at(caa_base, &release_id);
-                tracing::info!("Resolved via MusicBrainz search -> {}", url);
-                return CoverLookup::Found(url);
-            }
-            Ok(false) => tracing::warn!("Release {} has no front cover", release_id),
+    if musicbrainz_backed_off(mb_api) {
+        saw_error = true;
+        tracing::debug!("Skipping MusicBrainz search during overload backoff");
+    } else {
+        match search_release_mbid_at(mb_api, artist, album).await {
+            Ok(Some(release_id)) => match verify_cover_exists_at(caa_base, &release_id).await {
+                Ok(true) => {
+                    let url = cover_art_url_at(caa_base, &release_id);
+                    tracing::info!("Resolved via MusicBrainz search -> {}", url);
+                    return CoverLookup::Found(url);
+                }
+                Ok(false) => tracing::warn!("Release {} has no front cover", release_id),
+                Err(e) => {
+                    saw_error = true;
+                    tracing::warn!("Error verifying release {}: {}", release_id, e);
+                }
+            },
+            Ok(None) => tracing::info!(
+                "No MusicBrainz match for artist=\"{}\" album=\"{}\"",
+                artist,
+                album
+            ),
             Err(e) => {
                 saw_error = true;
-                tracing::warn!("Error verifying release {}: {}", release_id, e);
+                tracing::warn!("MusicBrainz search failed: {}", e);
             }
-        },
-        Ok(None) => tracing::info!(
-            "No MusicBrainz match for artist=\"{}\" album=\"{}\"",
-            artist,
-            album
-        ),
-        Err(e) => {
-            saw_error = true;
-            tracing::warn!("MusicBrainz search failed: {}", e);
         }
     }
 
