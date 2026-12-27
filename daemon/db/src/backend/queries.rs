@@ -935,10 +935,8 @@ pub async fn artist_fallback_covers_for(
                AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
                AND ( \
                    t.source_album_id = '' \
-                   OR ( \
-                       (al.artist_pk IS NULL OR al.artist_pk = ar.id) \
-                       AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id \
-                   ) \
+                   OR al.artist_pk = ar.id \
+                   OR (al.artist_pk IS NULL AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
                )) \
           WHERE n = 1",
     )
@@ -1114,10 +1112,8 @@ pub async fn artist_fallback_covers(
                AND ta.artist_count = 1 AND ta.sole_artist_pk = ar.id \
                AND ( \
                    t.source_album_id = '' \
-                   OR ( \
-                       (al.artist_pk IS NULL OR al.artist_pk = ar.id) \
-                       AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id \
-                   ) \
+                   OR al.artist_pk = ar.id \
+                   OR (al.artist_pk IS NULL AND aa.artist_count = 1 AND aa.sole_artist_pk = ar.id) \
                )) \
           WHERE n = 1",
     )

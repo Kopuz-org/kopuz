@@ -5,6 +5,48 @@ use super::*;
 
 const CHUNK_INVALIDATE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
+struct ThrottledInvalidation<'a> {
+    service: &'a LibraryService,
+    table: Table,
+    last: std::time::Instant,
+    dirty: bool,
+}
+
+impl<'a> ThrottledInvalidation<'a> {
+    fn new(service: &'a LibraryService, table: Table) -> Self {
+        Self {
+            service,
+            table,
+            last: std::time::Instant::now(),
+            dirty: false,
+        }
+    }
+
+    fn mark(&mut self) {
+        if self.last.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
+            self.service.invalidate(self.table);
+            self.last = std::time::Instant::now();
+            self.dirty = false;
+        } else {
+            self.dirty = true;
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.dirty {
+            self.service.invalidate(self.table);
+            self.last = std::time::Instant::now();
+            self.dirty = false;
+        }
+    }
+}
+
+impl Drop for ThrottledInvalidation<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// When each scanned file landed on this machine, as unix seconds: its birth
 /// time, falling back to the mtime on filesystems that do not record one. Birth
 /// time is the closer match for what "recently added" means to someone looking
@@ -241,12 +283,9 @@ impl LibraryService {
 
             let total = library.tracks.len() as u64;
             let mut done = 0u64;
-            let mut last_invalidated = std::time::Instant::now();
+            let mut tracks_dirty = ThrottledInvalidation::new(self, Table::Tracks);
             for chunk in library.tracks.chunks(100) {
                 if ctx.cancelled() {
-                    if done > 0 {
-                        self.invalidate(Table::Tracks);
-                    }
                     return Ok(());
                 }
                 self.db
@@ -260,11 +299,9 @@ impl LibraryService {
                 }
                 done += chunk.len() as u64;
                 ctx.progress("persisting", Some(done), Some(total), None);
-                if last_invalidated.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
-                    self.invalidate(Table::Tracks);
-                    last_invalidated = std::time::Instant::now();
-                }
+                tracks_dirty.mark();
             }
+            drop(tracks_dirty);
             // Finalize album-artist links now that track credits exist, so composite album
             // bylines link to their first shared track credit on the very first scan.
             if !ctx.cancelled() {
@@ -578,12 +615,9 @@ impl LibraryService {
             snapshot.albums.into_iter().map(merge_cover).collect();
         let total = (merged_albums.len() + snapshot.tracks.len()) as u64;
         let mut done = 0u64;
-        let mut last_invalidated = std::time::Instant::now();
+        let mut albums_dirty = ThrottledInvalidation::new(self, Table::Albums);
         for chunk in merged_albums.chunks(100) {
             if ctx.cancelled() {
-                if done > 0 {
-                    self.invalidate(Table::Albums);
-                }
                 return Ok(());
             }
             source
@@ -592,35 +626,23 @@ impl LibraryService {
                 .map_err(crate::sources::source_error)?;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            if last_invalidated.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
-                self.invalidate(Table::Albums);
-                last_invalidated = std::time::Instant::now();
-            }
+            albums_dirty.mark();
         }
-        if !merged_albums.is_empty() {
-            self.invalidate(Table::Albums);
-            last_invalidated = std::time::Instant::now();
-        }
-        let mut tracks_done = 0u64;
+        drop(albums_dirty);
+        let mut tracks_dirty = ThrottledInvalidation::new(self, Table::Tracks);
         for chunk in snapshot.tracks.chunks(100) {
             if ctx.cancelled() {
-                if tracks_done > 0 {
-                    self.invalidate(Table::Tracks);
-                }
                 return Ok(());
             }
             source
                 .upsert_tracks(chunk)
                 .await
                 .map_err(crate::sources::source_error)?;
-            tracks_done += chunk.len() as u64;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            if last_invalidated.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
-                self.invalidate(Table::Tracks);
-                last_invalidated = std::time::Instant::now();
-            }
+            tracks_dirty.mark();
         }
+        drop(tracks_dirty);
         self.db
             .replace_server_track_stats(&src, &snapshot.track_stats, fetched_at, &local_plays)
             .await
