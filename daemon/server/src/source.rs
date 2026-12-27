@@ -845,6 +845,19 @@ pub trait MediaSource: Send + Sync {
             .map_err(SourceError::from)
     }
 
+    /// Atomically clear one artist's cached image only when it still matches `expected_ref`.
+    async fn clear_artist_image_if(
+        &self,
+        artist_key: &str,
+        kind: &str,
+        expected_ref: &str,
+    ) -> Result<bool, SourceError> {
+        self.db()
+            .clear_artist_image_if(self.source(), artist_key, kind, expected_ref)
+            .await
+            .map_err(SourceError::from)
+    }
+
     /// Mark a track downloaded at `path` (or clear it with `None`). DB-cache op.
     async fn set_offline_track(&self, id: &str, path: Option<&str>) -> Result<(), SourceError> {
         self.db()

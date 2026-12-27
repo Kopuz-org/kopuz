@@ -48,9 +48,16 @@ pub async fn scan_directory(
     Ok(())
 }
 
+/// Result of scanning one local library root.
+#[derive(Debug, Default)]
+pub struct ScanReport {
+    pub stamps: Vec<(String, i64, i64)>,
+    pub incomplete_dirs: Vec<PathBuf>,
+}
+
 /// Scan `dir`, skipping tag reads for files whose `(mtime, size)` matches `known_stamps`
 /// and whose track is already present in `library`. Returns fresh `(track_key, mtime, size)`
-/// stamps for all audio files found under `dir`.
+/// stamps for all audio files found under `dir` along with any subdirectories whose listing failed.
 #[tracing::instrument(name = "library.scan", skip(_cover_cache, library, known_stamps, on_progress), fields(dir = %dir.display()))]
 pub async fn scan_directory_with_stamps(
     dir: PathBuf,
@@ -58,12 +65,16 @@ pub async fn scan_directory_with_stamps(
     library: &mut Library,
     known_stamps: &HashMap<String, (i64, i64)>,
     on_progress: Arc<dyn Fn(String) + Send + Sync>,
-) -> std::io::Result<Vec<(String, i64, i64)>> {
+) -> std::io::Result<ScanReport> {
     library
         .local_artist_images
         .retain(|_, image_path| !image_path.starts_with(&dir));
 
-    let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await?;
+    let CollectedMedia {
+        audio_files: mut all_audio,
+        artist_image_dirs,
+        incomplete_dirs,
+    } = collect_audio_files(&dir).await?;
     all_audio.sort_unstable();
     tracing::info!(
         audio_files = all_audio.len(),
@@ -169,7 +180,10 @@ pub async fn scan_directory_with_stamps(
     assign_local_artist_images(library, &artist_image_dirs);
 
     tracing::info!(total_tracks = library.tracks.len(), "library scan complete");
-    Ok(fresh_stamps)
+    Ok(ScanReport {
+        stamps: fresh_stamps,
+        incomplete_dirs,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -601,14 +615,19 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
     releases
 }
 
+struct CollectedMedia {
+    audio_files: Vec<PathBuf>,
+    artist_image_dirs: Vec<ArtistImageCandidate>,
+    incomplete_dirs: Vec<PathBuf>,
+}
+
 /// Each directory is read once, by its real path where one is reachable: real
 /// directories are all walked before any symlinked one, which only adds what
 /// the walk has not reached, and a link back up the tree is not followed.
-async fn collect_audio_files(
-    root: &Path,
-) -> std::io::Result<(Vec<PathBuf>, Vec<ArtistImageCandidate>)> {
+async fn collect_audio_files(root: &Path) -> std::io::Result<CollectedMedia> {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
+    let mut incomplete_dirs = Vec::new();
     let mut visited = HashSet::new();
     let root_canon = tokio::fs::canonicalize(root).await?;
     let mut root_entries = tokio::fs::read_dir(root).await?;
@@ -621,7 +640,13 @@ async fn collect_audio_files(
 
     while let Some(entry) = root_entries.next_entry().await? {
         let path = entry.path();
-        let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
+        let is_dir = match tokio::fs::metadata(&path).await {
+            Ok(meta) => meta.is_dir(),
+            Err(_) => {
+                incomplete_dirs.push(path);
+                continue;
+            }
+        };
         if is_dir {
             if path
                 .file_name()
@@ -660,22 +685,42 @@ async fn collect_audio_files(
 
     while let Some(dir) = dirs.pop().or_else(|| linked.pop()) {
         let Ok(canon) = tokio::fs::canonicalize(&dir).await else {
+            incomplete_dirs.push(dir);
             continue;
         };
-        if !visited.insert(canon) {
+        if visited.contains(&canon) {
             continue;
         }
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
-            Err(_) => continue,
+            Err(_) => {
+                incomplete_dirs.push(dir);
+                continue;
+            }
         };
+        visited.insert(canon);
         let mut dir_has_audio = false;
         let mut dir_has_disc_subdir = false;
         let mut dir_folder_covers = Vec::new();
+        let mut dir_complete = true;
 
-        while let Ok(Some(entry)) = entries.next_entry().await {
+        loop {
+            let entry = match entries.next_entry().await {
+                Ok(Some(entry)) => entry,
+                Ok(None) => break,
+                Err(_) => {
+                    dir_complete = false;
+                    break;
+                }
+            };
             let path = entry.path();
-            let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
+            let is_dir = match tokio::fs::metadata(&path).await {
+                Ok(meta) => meta.is_dir(),
+                Err(_) => {
+                    incomplete_dirs.push(path);
+                    continue;
+                }
+            };
             if is_dir {
                 if path
                     .file_name()
@@ -702,6 +747,9 @@ async fn collect_audio_files(
                 audio_files.push(path);
             }
         }
+        if !dir_complete {
+            incomplete_dirs.push(dir.clone());
+        }
         if !dir_has_audio && !dir_has_disc_subdir {
             for path in dir_folder_covers {
                 artist_image_dirs.push(ArtistImageCandidate {
@@ -713,7 +761,11 @@ async fn collect_audio_files(
         }
     }
 
-    Ok((audio_files, artist_image_dirs))
+    Ok(CollectedMedia {
+        audio_files,
+        artist_image_dirs,
+        incomplete_dirs,
+    })
 }
 
 pub fn is_audio_file(path: &Path) -> bool {
@@ -739,11 +791,11 @@ mod tests {
         std::os::unix::fs::symlink(&album, root.join("Alias")).unwrap();
         std::os::unix::fs::symlink(&root, album.join("loop")).unwrap();
 
-        let (audio, images) = collect_audio_files(&root).await.unwrap();
+        let collected = collect_audio_files(&root).await.unwrap();
         let _ = std::fs::remove_dir_all(&root);
 
-        assert_eq!(audio, vec![album.join("song.flac")]);
-        assert_eq!(images.len(), 1);
+        assert_eq!(collected.audio_files, vec![album.join("song.flac")]);
+        assert_eq!(collected.artist_image_dirs.len(), 1);
     }
     use crate::models::{Album, Track, TrackId};
     use lofty::file::{AudioFile, TaggedFileExt};
@@ -1434,11 +1486,11 @@ mod tests {
         std::fs::write(root.join("Ada").join("Ada").join("cover.jpg"), b"").unwrap();
         std::fs::write(root.join("Ada").join("folder.jpg"), b"").unwrap();
 
-        let (_, candidates) = collect_audio_files(&root).await.unwrap();
+        let collected = collect_audio_files(&root).await.unwrap();
         let _ = std::fs::remove_dir_all(&root);
 
         assert_eq!(
-            candidates,
+            collected.artist_image_dirs,
             vec![ArtistImageCandidate {
                 dir: root.join("Ada"),
                 path: root.join("Ada").join("folder.jpg"),

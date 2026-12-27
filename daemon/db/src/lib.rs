@@ -743,6 +743,15 @@ pub trait Storage: ReadStore {
         image_ref: Option<&str>,
     ) -> Result<(), DbError>;
 
+    /// Atomically remove one artist's image only when its stored value still equals `expected_ref`.
+    async fn clear_artist_image_if(
+        &self,
+        source: &Source,
+        artist_key: &str,
+        kind: &str,
+        expected_ref: &str,
+    ) -> Result<bool, DbError>;
+
     /// Explicitly set/clear an album's cover and its manual state.
     async fn update_album_cover(
         &self,

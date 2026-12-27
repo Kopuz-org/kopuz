@@ -145,6 +145,7 @@ impl LibraryService {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
             });
             let mut succeeded_dirs: Vec<PathBuf> = Vec::new();
+            let mut incomplete_dirs: Vec<PathBuf> = Vec::new();
             let mut all_fresh_stamps: Vec<(String, i64, i64)> = Vec::new();
             let mut scan_errors: Vec<String> = Vec::new();
             for dir in &scannable_dirs {
@@ -160,9 +161,10 @@ impl LibraryService {
                 )
                 .await
                 {
-                    Ok(stamps) => {
+                    Ok(report) => {
                         succeeded_dirs.push(dir.clone());
-                        all_fresh_stamps.extend(stamps);
+                        incomplete_dirs.extend(report.incomplete_dirs);
+                        all_fresh_stamps.extend(report.stamps);
                     }
                     Err(error) => {
                         tracing::warn!(dir = %dir.display(), %error, "library directory scan failed; preserving existing rows for this root");
@@ -317,12 +319,14 @@ impl LibraryService {
                     })
                     .collect();
                 let scanned_roots = succeeded_dirs.clone();
+                let skipped_dirs = incomplete_dirs.clone();
                 let gone_keys: Vec<String> = tokio::task::spawn_blocking(move || {
                     local_photos
                         .into_iter()
                         .filter(|(key, path)| {
                             !path.exists()
                                 || (scanned_roots.iter().any(|dir| path.starts_with(dir))
+                                    && !skipped_dirs.iter().any(|dir| path.starts_with(dir))
                                     && !reader::utils::is_artist_image_file(path)
                                     && assigned_local.get(key) != Some(path))
                         })

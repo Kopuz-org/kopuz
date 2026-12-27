@@ -864,6 +864,25 @@ pub async fn set_artist_image(
     Ok(())
 }
 
+pub async fn clear_artist_image_if(
+    pool: &SqlitePool,
+    source: &Source,
+    artist_key: &str,
+    kind: &str,
+    expected_ref: &str,
+) -> Result<bool, DbError> {
+    let result = sqlx::query(
+        "DELETE FROM artist_images WHERE source = ?1 AND artist_key = ?2 AND kind = ?3 AND image_ref = ?4",
+    )
+    .bind(source.as_str())
+    .bind(artist_key)
+    .bind(kind)
+    .bind(expected_ref)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 #[tracing::instrument(skip_all, fields(album_id = %album_id, source = %source.as_str()))]
 pub async fn update_album_cover(
     pool: &SqlitePool,

@@ -17,4 +17,4 @@ pub use models::{
     Album, ArtistCredit, ArtistImageRef, Counterpart, CoverChange, CoverRef, Library,
     PlaylistEntry, PlaylistFolder, PlaylistStore, SharedSegment, Track, TrackEdits, TrackId,
 };
-pub use scanner::{scan_directory, scan_directory_with_stamps};
+pub use scanner::{ScanReport, scan_directory, scan_directory_with_stamps};
