@@ -2,7 +2,8 @@
 
 pub mod stats;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -20,14 +21,129 @@ fn shared_http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         utils::http::builder()
             .connect_timeout(Duration::from_secs(10))
+            .redirect(legacy_safe_redirect_policy())
             .build()
             .unwrap_or_else(|_| utils::http::client())
     })
 }
 
+pub fn legacy_https_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        utils::http::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(https_only_redirect_policy())
+            .build()
+            .unwrap_or_else(|_| utils::http::client())
+    })
+}
+
+pub fn url_has_legacy_password(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.path().contains("/rest/") {
+        return false;
+    }
+    let mut has_user = false;
+    let mut has_password = false;
+    let mut has_version = false;
+    let mut has_client = false;
+    for (key, value) in parsed.query_pairs() {
+        if value.is_empty() {
+            continue;
+        }
+        match key.as_ref() {
+            "u" => has_user = true,
+            "p" => has_password = true,
+            "v" => has_version = true,
+            "c" => has_client = true,
+            _ => {}
+        }
+    }
+    has_user && has_password && has_version && has_client
+}
+
+fn https_only_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if !attempt.url().scheme().eq_ignore_ascii_case("https") {
+            return attempt.error("refusing non-https redirect for legacy Subsonic auth");
+        }
+        attempt.follow()
+    })
+}
+
+pub fn legacy_safe_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        let carries_legacy = url_has_legacy_password(attempt.url().as_str())
+            || attempt
+                .previous()
+                .iter()
+                .any(|prev| url_has_legacy_password(prev.as_str()));
+        if carries_legacy && !attempt.url().scheme().eq_ignore_ascii_case("https") {
+            return attempt.error("refusing non-https redirect for legacy Subsonic auth");
+        }
+        attempt.follow()
+    })
+}
+
+pub fn is_token_auth_error_41_body(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text)
+        && value
+            .pointer("/subsonic-response/error/code")
+            .and_then(serde_json::Value::as_i64)
+            == Some(41)
+    {
+        return true;
+    }
+    text.contains("<subsonic-response")
+        && (text.contains("code=\"41\"") || text.contains("code='41'"))
+}
+
+pub fn mark_legacy_auth(base_url: &str) -> bool {
+    remember_legacy_auth(base_url)
+}
+
 fn extension_cache() -> &'static Mutex<HashMap<String, OpenSubsonicExtensions>> {
     static CACHE: OnceLock<Mutex<HashMap<String, OpenSubsonicExtensions>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn legacy_auth_cache() -> &'static Mutex<HashSet<String>> {
+    static CACHE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn allows_legacy_auth(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url.trim()).is_ok_and(|url| url.scheme().eq_ignore_ascii_case("https"))
+}
+
+pub fn uses_legacy_auth(base_url: &str) -> bool {
+    let base_url = base_url.trim_end_matches('/');
+    allows_legacy_auth(base_url)
+        && legacy_auth_cache()
+            .lock()
+            .is_ok_and(|cache| cache.contains(base_url))
+}
+
+fn remember_legacy_auth(base_url: &str) -> bool {
+    let base_url = base_url.trim_end_matches('/');
+    if !allows_legacy_auth(base_url) {
+        return false;
+    }
+    if let Ok(mut cache) = legacy_auth_cache().lock() {
+        cache.insert(base_url.to_string());
+    }
+    true
 }
 
 const SUBSONIC_API_VERSION: &str = "1.16.1";
@@ -102,6 +218,7 @@ pub struct SubsonicClient {
     pub(crate) bandcamp: bool,
     username: String,
     password: String,
+    legacy_auth: AtomicBool,
     /// Memoized OpenSubsonic extension probe.
     extensions: OnceCell<OpenSubsonicExtensions>,
 }
@@ -616,6 +733,7 @@ impl SubsonicClient {
             } else {
                 password.to_string()
             },
+            legacy_auth: AtomicBool::new(uses_legacy_auth(base_url)),
             extensions: OnceCell::new(),
         }
     }
@@ -1503,17 +1621,61 @@ impl SubsonicClient {
         Ok(data.jukebox_status)
     }
 
+    fn is_legacy_auth(&self) -> bool {
+        if !allows_legacy_auth(&self.base_url) {
+            return false;
+        }
+        if self.legacy_auth.load(Ordering::Relaxed) {
+            return true;
+        }
+        if uses_legacy_auth(&self.base_url) {
+            self.legacy_auth.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+
+    fn should_retry_with_legacy_auth(
+        &self,
+        attempt: usize,
+        used_legacy: bool,
+        status: &str,
+        error_code: Option<i32>,
+    ) -> bool {
+        let token_auth_unsupported = !status.eq_ignore_ascii_case("ok") && error_code == Some(41);
+        if attempt != 0 || !token_auth_unsupported || used_legacy {
+            return false;
+        }
+        if remember_legacy_auth(&self.base_url) {
+            self.legacy_auth.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
     fn auth_params(&self) -> Vec<(String, String)> {
-        let salt = random_salt();
-        let token = format!("{:x}", md5::compute(format!("{}{}", self.password, salt)));
-        vec![
-            ("u".to_string(), self.username.clone()),
-            ("t".to_string(), token),
-            ("s".to_string(), salt),
-            ("v".to_string(), SUBSONIC_API_VERSION.to_string()),
-            ("c".to_string(), CLIENT_NAME.to_string()),
-            ("f".to_string(), "json".to_string()),
-        ]
+        self.auth_params_with(self.is_legacy_auth())
+    }
+
+    fn auth_params_with(&self, legacy: bool) -> Vec<(String, String)> {
+        let legacy = legacy && allows_legacy_auth(&self.base_url);
+        let mut params = vec![("u".to_string(), self.username.clone())];
+        if legacy {
+            params.push((
+                "p".to_string(),
+                format!("enc:{}", hex::encode(&self.password)),
+            ));
+        } else {
+            let salt = random_salt();
+            let token = format!("{:x}", md5::compute(format!("{}{}", self.password, salt)));
+            params.push(("t".to_string(), token));
+            params.push(("s".to_string(), salt));
+        }
+        params.push(("v".to_string(), SUBSONIC_API_VERSION.to_string()));
+        params.push(("c".to_string(), CLIENT_NAME.to_string()));
+        params.push(("f".to_string(), "json".to_string()));
+        params
     }
 
     async fn call<T: DeserializeOwned + Default>(
@@ -1551,38 +1713,74 @@ impl SubsonicClient {
     async fn call_envelope<T: DeserializeOwned + Default>(
         &self,
         endpoint: &str,
-        mut extra_params: Vec<(String, String)>,
+        extra_params: Vec<(String, String)>,
         timeout: Duration,
         use_post: bool,
     ) -> Result<SubsonicResponse<T>, SourceError> {
         if utils::http::offline() && !is_local_base_url(&self.base_url) {
             return Err(SourceError::Connectivity);
         }
-        let mut params = self.auth_params();
-        params.append(&mut extra_params);
-
         let url = format!("{}/rest/{endpoint}", self.base_url);
-        let request = if use_post {
-            self.http.post(url).form(&params)
-        } else {
-            self.http.get(url).query(&params)
-        };
-        let response = request
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(SourceError::from_request)?;
-        if !response.status().is_success() {
-            return Err(SourceError::from_status(
-                response.status(),
-                "Subsonic request",
-            ));
+        for attempt in 0..2 {
+            let used_legacy = self.is_legacy_auth();
+            let mut params = self.auth_params_with(used_legacy);
+            params.extend(extra_params.iter().cloned());
+
+            let client = if used_legacy {
+                legacy_https_client()
+            } else {
+                &self.http
+            };
+            let request = if use_post {
+                client.post(&url).form(&params)
+            } else {
+                client.get(&url).query(&params)
+            };
+            let response = request
+                .timeout(timeout)
+                .send()
+                .await
+                .map_err(SourceError::from_request)?;
+            if !response.status().is_success() {
+                return Err(SourceError::from_status(
+                    response.status(),
+                    "Subsonic request",
+                ));
+            }
+            let parsed: SubsonicEnvelope<T> = response
+                .json()
+                .await
+                .map_err(|error| SourceError::Backend(error.without_url().to_string()))?;
+            let error_code = parsed.response.error.as_ref().map(|err| err.code);
+            if self.should_retry_with_legacy_auth(
+                attempt,
+                used_legacy,
+                &parsed.response.status,
+                error_code,
+            ) {
+                tracing::debug!(
+                    base_url = %self.base_url,
+                    endpoint,
+                    "Subsonic server rejected token auth with code 41; retrying with legacy auth"
+                );
+                continue;
+            }
+            if attempt == 0
+                && !used_legacy
+                && !parsed.response.status.eq_ignore_ascii_case("ok")
+                && error_code == Some(41)
+            {
+                tracing::warn!(
+                    base_url = %self.base_url,
+                    endpoint,
+                    "refusing Subsonic legacy password fallback over unencrypted HTTP"
+                );
+            }
+            return unwrap_response(parsed);
         }
-        let parsed: SubsonicEnvelope<T> = response
-            .json()
-            .await
-            .map_err(|error| SourceError::Backend(error.without_url().to_string()))?;
-        unwrap_response(parsed)
+        Err(SourceError::Backend(
+            "Subsonic request failed after legacy auth retry".to_string(),
+        ))
     }
 }
 
@@ -2177,5 +2375,138 @@ mod tests {
         assert!(client.reorder_playlist("pl-1", &refs, 60).await.is_err());
         server.abort();
         assert_eq!(*playlist.lock().unwrap(), concurrent_61);
+    }
+
+    #[tokio::test]
+    async fn token_auth_error_41_refuses_legacy_fallback_over_plaintext_http() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded_clone = recorded.clone();
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or_default()
+                    .to_string();
+                recorded_clone.lock().unwrap().push(path);
+
+                let body = r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":41,"message":"Token authentication not supported"}}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let base_url = format!("http://{addr}");
+        let client = SubsonicClient::new(&base_url, "alice", "secret");
+        let err = client
+            .ping()
+            .await
+            .expect_err("plaintext http must refuse legacy password fallback");
+        server.abort();
+        assert!(matches!(err, SourceError::Backend(msg) if msg.contains("(41)")));
+
+        let calls = recorded.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        let first_url = reqwest::Url::parse(&format!("http://h{}", calls[0])).unwrap();
+        let first_params: HashMap<_, _> = first_url.query_pairs().collect();
+        assert!(first_params.contains_key("t") && first_params.contains_key("s"));
+        assert!(!first_params.contains_key("p"));
+
+        assert!(!uses_legacy_auth(&base_url));
+        let stream_url =
+            reqwest::Url::parse(&client.stream_url("song-1").expect("stream")).unwrap();
+        let stream_params: HashMap<_, _> = stream_url.query_pairs().collect();
+        assert!(stream_params.contains_key("t") && stream_params.contains_key("s"));
+        assert!(!stream_params.contains_key("p"));
+
+        let cover_url = reqwest::Url::parse(
+            &crate::cover::subsonic_cover_art_url(&base_url, "alice", "secret", "art-1", None)
+                .expect("cover"),
+        )
+        .unwrap();
+        let cover_params: HashMap<_, _> = cover_url.query_pairs().collect();
+        assert!(cover_params.contains_key("t") && cover_params.contains_key("s"));
+        assert!(!cover_params.contains_key("p"));
+    }
+
+    #[test]
+    fn token_auth_error_41_enables_legacy_auth_over_https_for_existing_and_fresh_clients() {
+        assert!(allows_legacy_auth("https://subsonic.example"));
+        assert!(allows_legacy_auth("HTTPS://subsonic.example:8443/music"));
+        assert!(!allows_legacy_auth("http://subsonic.example"));
+        assert!(!allows_legacy_auth("http://127.0.0.1:4533"));
+        assert!(!allows_legacy_auth("http://localhost:4533"));
+
+        let http_client = SubsonicClient::new("http://plain.subsonic.test", "alice", "secret");
+        assert!(!http_client.should_retry_with_legacy_auth(0, false, "failed", Some(41)));
+        assert!(!uses_legacy_auth("http://plain.subsonic.test"));
+
+        let base_url = "https://legacy-https-subsonic.test";
+        let expected_p = format!("enc:{}", hex::encode("secret"));
+
+        let preexisting = SubsonicClient::new(base_url, "alice", "secret");
+        let before_stream =
+            reqwest::Url::parse(&preexisting.stream_url("song-0").expect("stream")).unwrap();
+        let before_params: HashMap<_, _> = before_stream.query_pairs().collect();
+        assert!(before_params.contains_key("t") && before_params.contains_key("s"));
+        assert!(!before_params.contains_key("p"));
+
+        let learner = SubsonicClient::new(base_url, "alice", "secret");
+        assert!(learner.should_retry_with_legacy_auth(0, false, "failed", Some(41)));
+        assert!(!learner.should_retry_with_legacy_auth(1, true, "failed", Some(41)));
+        assert!(uses_legacy_auth(base_url));
+
+        let learner_params: HashMap<_, _> = learner.auth_params().into_iter().collect();
+        assert_eq!(learner_params.get("p"), Some(&expected_p));
+        assert!(!learner_params.contains_key("t") && !learner_params.contains_key("s"));
+
+        let preexisting_stream = reqwest::Url::parse(
+            &preexisting
+                .stream_url_for_quality("song-1", StreamQuality::High)
+                .expect("preexisting stream"),
+        )
+        .unwrap();
+        let preexisting_params: HashMap<_, _> = preexisting_stream.query_pairs().collect();
+        assert_eq!(
+            preexisting_params.get("p").map(|v| v.as_ref()),
+            Some(expected_p.as_str())
+        );
+        assert!(!preexisting_params.contains_key("t") && !preexisting_params.contains_key("s"));
+
+        let fresh_client = SubsonicClient::new(base_url, "alice", "secret");
+        let fresh_stream =
+            reqwest::Url::parse(&fresh_client.stream_url("song-2").expect("fresh stream")).unwrap();
+        let fresh_params: HashMap<_, _> = fresh_stream.query_pairs().collect();
+        assert_eq!(
+            fresh_params.get("p").map(|v| v.as_ref()),
+            Some(expected_p.as_str())
+        );
+
+        let cover_url = reqwest::Url::parse(
+            &crate::cover::subsonic_cover_art_url(base_url, "alice", "secret", "art-1", None)
+                .expect("cover"),
+        )
+        .unwrap();
+        let cover_params: HashMap<_, _> = cover_url.query_pairs().collect();
+        assert_eq!(
+            cover_params.get("p").map(|v| v.as_ref()),
+            Some(expected_p.as_str())
+        );
+        assert!(!cover_params.contains_key("t") && !cover_params.contains_key("s"));
     }
 }

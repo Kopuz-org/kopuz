@@ -348,8 +348,40 @@ impl ArtworkService {
             Located::Url(url) => {
                 let cache_name = remote_cache_name(server, &cover, &url);
                 let reach = server.and_then(server::plugins::Reach::of_installed);
-                self.proxied_payload(&url, &cache_name, hq, reach.as_ref())
+                match self
+                    .proxied_payload(&url, &cache_name, hq, reach.as_ref())
                     .await
+                {
+                    Ok(payload) => Ok(payload),
+                    Err(error)
+                        if error.code == api::ErrorCode::SourceAuthExpired
+                            && matches!(cover, CoverRef::SubsonicItem { .. }) =>
+                    {
+                        let Some(subsonic) = server.filter(|s| {
+                            matches!(
+                                s.service,
+                                config::MusicService::Subsonic | config::MusicService::Custom
+                            )
+                        }) else {
+                            return Err(error);
+                        };
+                        if server::subsonic::url_has_legacy_password(&url)
+                            || !server::subsonic::mark_legacy_auth(&subsonic.url)
+                        {
+                            return Err(error);
+                        }
+                        let Located::Url(retry_url) =
+                            server::cover::locate(Some(subsonic), cover.clone(), width)
+                                .ok_or_else(missing)?
+                        else {
+                            return Err(error);
+                        };
+                        let retry_cache = remote_cache_name(Some(subsonic), &cover, &retry_url);
+                        self.proxied_payload(&retry_url, &retry_cache, hq, reach.as_ref())
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
         }
     }
@@ -691,6 +723,12 @@ impl ArtworkService {
 
         // Kept out of the cache, or the error would be served as a cover for a week.
         if !is_picture(&bytes) {
+            if server::subsonic::is_token_auth_error_41_body(&bytes) {
+                return Err(ApiError::new(
+                    api::ErrorCode::SourceAuthExpired,
+                    "Subsonic server requires legacy authentication",
+                ));
+            }
             return Err(ApiError::not_found(
                 "the server answered with an error, not artwork",
             ));
@@ -770,7 +808,12 @@ pub(crate) async fn get(
     reach: Option<&server::plugins::Reach>,
 ) -> Result<reqwest::Response, ApiError> {
     let Some(reach) = reach else {
-        return http
+        let client = if server::subsonic::url_has_legacy_password(url) {
+            server::subsonic::legacy_https_client()
+        } else {
+            http
+        };
+        return client
             .get(url)
             .timeout(REMOTE_ARTWORK_TIMEOUT)
             .send()
@@ -805,6 +848,14 @@ pub(crate) async fn get(
             .ok_or_else(|| ApiError::internal("artwork redirect names no location"))?;
         if !reach.allows(next.as_str()) {
             return Err(outside());
+        }
+        if (server::subsonic::url_has_legacy_password(url.as_str())
+            || server::subsonic::url_has_legacy_password(next.as_str()))
+            && !next.scheme().eq_ignore_ascii_case("https")
+        {
+            return Err(ApiError::internal(
+                "refusing non-https redirect for legacy Subsonic auth",
+            ));
         }
         url = next;
     }

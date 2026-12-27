@@ -275,36 +275,33 @@ pub async fn list_playlists(access: &str) -> Result<Vec<PlaylistSummary>, String
 /// each entry wrapping its track under `item`), while older apps may only
 /// expose `/playlists/{id}/tracks` (wrapping under `track`). Calls `/items`
 /// first, falls back to `/tracks` on HTTP 404, and accepts either wrapper key.
-pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Track>, String> {
+pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Track>, SourceError> {
     let mut out = Vec::new();
     let mut offset: u32 = 0;
     let mut segment = "items";
     loop {
-        let mut res = get_json(
+        let mut resp = get_retrying(
             access,
             &format!("{API}/playlists/{playlist_id}/{segment}"),
             &[("limit", "50".to_string()), ("offset", offset.to_string())],
             "playlist entries",
         )
-        .await;
-        if offset == 0 && segment == "items" && res.as_ref().is_err_and(|e| e.contains("404")) {
+        .await
+        .map_err(SourceError::from_request)?;
+        if offset == 0 && segment == "items" && resp.status().as_u16() == 404 {
             segment = "tracks";
-            res = get_json(
+            resp = get_retrying(
                 access,
                 &format!("{API}/playlists/{playlist_id}/{segment}"),
                 &[("limit", "50".to_string()), ("offset", offset.to_string())],
                 "playlist entries",
             )
-            .await;
+            .await
+            .map_err(SourceError::from_request)?;
         }
-        let body = res.map_err(|e| {
-            if e.contains("403") {
-                "Spotify only exposes playlist tracks for playlists you own or collaborate on"
-                    .to_string()
-            } else {
-                e
-            }
-        })?;
+        let body = read_json(resp, "playlist entries")
+            .await
+            .map_err(|(status, text)| playlist_entries_error(status, text))?;
         let items = body["items"].as_array().cloned().unwrap_or_default();
         if items.is_empty() {
             break;
@@ -325,6 +322,18 @@ pub async fn playlist_entries(access: &str, playlist_id: &str) -> Result<Vec<Tra
         }
     }
     Ok(out)
+}
+
+fn playlist_entries_error(status: Option<reqwest::StatusCode>, text: String) -> SourceError {
+    match status.map(|s| s.as_u16()) {
+        Some(401) => SourceError::Auth,
+        Some(403) => SourceError::Refused(
+            crate::source::Refusal::ServiceRefused,
+            "Spotify only exposes playlist tracks for playlists you own or collaborate on"
+                .to_string(),
+        ),
+        _ => SourceError::Backend(text),
+    }
 }
 
 /// Every track of one album, in album order.
@@ -1019,5 +1028,25 @@ mod tests {
         assert_eq!(next_offset(&body, 0, 50), None);
         let body = serde_json::json!({ "total": 120 });
         assert_eq!(next_offset(&body, 0, 50).as_deref(), Some("50"));
+    }
+
+    #[test]
+    fn playlist_entries_error_classifies_401_and_403() {
+        assert_eq!(
+            playlist_entries_error(Some(reqwest::StatusCode::UNAUTHORIZED), "401".into()),
+            SourceError::Auth
+        );
+        assert_eq!(
+            playlist_entries_error(Some(reqwest::StatusCode::FORBIDDEN), "403".into()),
+            SourceError::Refused(
+                crate::source::Refusal::ServiceRefused,
+                "Spotify only exposes playlist tracks for playlists you own or collaborate on"
+                    .to_string(),
+            )
+        );
+        assert_eq!(
+            playlist_entries_error(Some(reqwest::StatusCode::BAD_GATEWAY), "502".into()),
+            SourceError::Backend("502".into())
+        );
     }
 }

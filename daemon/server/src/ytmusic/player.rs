@@ -116,7 +116,7 @@ async fn load_or_fetch_visitor(key: &str, cookies: Option<&str>) -> Result<Strin
     Ok(fresh)
 }
 
-async fn visitor_data(cookies: Option<&str>) -> Result<String, String> {
+pub(crate) async fn visitor_data(cookies: Option<&str>) -> Result<String, String> {
     if let Some(user) = cookies.and_then(super::derive_user_id) {
         let cell = signed_in_visitor_cache()
             .lock()

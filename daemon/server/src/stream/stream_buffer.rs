@@ -205,9 +205,33 @@ fn configured(
         .build()
 }
 
+fn guarded_redirect_policy(guard: utils::http::Guard) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if !utils::http::within(guard.as_ref(), attempt.url()) {
+            return attempt.error("redirected to a host its plugin may not reach");
+        }
+        let carries_legacy = crate::subsonic::url_has_legacy_password(attempt.url().as_str())
+            || attempt
+                .previous()
+                .iter()
+                .any(|prev| crate::subsonic::url_has_legacy_password(prev.as_str()));
+        if carries_legacy && !attempt.url().scheme().eq_ignore_ascii_case("https") {
+            return attempt.error("refusing non-https redirect for legacy Subsonic auth");
+        }
+        attempt.follow()
+    })
+}
+
 /// The client a progressive stream of a track is fetched with.
 pub fn stream_client(user_agent: Option<String>) -> reqwest::Client {
-    configured(utils::http::builder(), user_agent).unwrap_or_else(|_| utils::http::client())
+    configured(
+        utils::http::builder().redirect(crate::subsonic::legacy_safe_redirect_policy()),
+        user_agent,
+    )
+    .unwrap_or_else(|_| utils::http::client())
 }
 
 /// [`stream_client`], held to a plugin's hosts where it names the stream. A
@@ -218,8 +242,12 @@ pub fn guarded_stream_client(
 ) -> std::io::Result<reqwest::Client> {
     match guard {
         None => Ok(stream_client(user_agent)),
-        Some(guard) => configured(utils::http::guarded_builder(Some(guard)), user_agent)
-            .map_err(std::io::Error::other),
+        Some(guard) => configured(
+            utils::http::guarded_builder(Some(guard.clone()))
+                .redirect(guarded_redirect_policy(guard)),
+            user_agent,
+        )
+        .map_err(std::io::Error::other),
     }
 }
 
@@ -1084,5 +1112,131 @@ mod tests {
             !track.contains(&ENCRYPT_THEN_MAC),
             "track offered {track:x?}"
         );
+    }
+
+    async fn spawn_redirect_server(location: String) -> u16 {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        port
+    }
+
+    async fn spawn_ok_server() -> u16 {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let response =
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+        });
+        port
+    }
+
+    struct AllowOnly {
+        host: &'static str,
+        local: bool,
+    }
+
+    impl utils::http::Reach for AllowOnly {
+        fn allows_host(&self, host: &str) -> bool {
+            host.eq_ignore_ascii_case(self.host)
+        }
+        fn may_be_local(&self, host: &str) -> bool {
+            self.local && host.eq_ignore_ascii_case(self.host)
+        }
+    }
+
+    #[tokio::test]
+    async fn guarded_stream_refuses_undeclared_host_and_literal_loopback_redirects() {
+        let port_undeclared =
+            spawn_redirect_server("https://undeclared.example/audio.mp3".into()).await;
+        let guard: utils::http::Guard = Arc::new(AllowOnly {
+            host: "127.0.0.1",
+            local: true,
+        });
+        let client = guarded_stream_client(None, Some(guard)).expect("guarded client");
+        let err = client
+            .get(format!("http://127.0.0.1:{port_undeclared}/start"))
+            .send()
+            .await
+            .expect_err("undeclared host redirect must be refused");
+        assert!(
+            err.to_string().contains("plugin may not reach") || err.is_redirect(),
+            "unexpected error: {err}"
+        );
+
+        let target_port = spawn_ok_server().await;
+        let port_loopback =
+            spawn_redirect_server(format!("http://127.0.0.1:{target_port}/secret")).await;
+        struct BlockLoopbackTarget;
+        impl utils::http::Reach for BlockLoopbackTarget {
+            fn allows_host(&self, host: &str) -> bool {
+                host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1"
+            }
+            fn may_be_local(&self, host: &str) -> bool {
+                host.eq_ignore_ascii_case("localhost")
+            }
+        }
+        let client = guarded_stream_client(None, Some(Arc::new(BlockLoopbackTarget)))
+            .expect("guarded client");
+        let err = client
+            .get(format!("http://localhost:{port_loopback}/start"))
+            .send()
+            .await
+            .expect_err("literal loopback redirect must be refused");
+        assert!(
+            err.to_string().contains("plugin may not reach") || err.is_redirect(),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_client_blocks_subsonic_legacy_http_redirects_but_allows_unrelated_p_param() {
+        let ok_port = spawn_ok_server().await;
+        let subsonic_port = spawn_redirect_server(format!(
+            "http://127.0.0.1:{ok_port}/rest/stream?u=a&p=enc:12&v=1.16.1&c=kopuz"
+        ))
+        .await;
+        let client = stream_client(None);
+        let err = client
+            .get(format!(
+                "http://127.0.0.1:{subsonic_port}/rest/stream?u=a&p=enc:12&v=1.16.1&c=kopuz"
+            ))
+            .send()
+            .await
+            .expect_err("Subsonic legacy password redirect to HTTP must be refused");
+        assert!(
+            err.to_string().contains("legacy Subsonic auth") || err.is_redirect(),
+            "unexpected error: {err}"
+        );
+
+        let ok_port2 = spawn_ok_server().await;
+        let other_port =
+            spawn_redirect_server(format!("http://127.0.0.1:{ok_port2}/stream.mp3?p=1")).await;
+        let resp = client
+            .get(format!("http://127.0.0.1:{other_port}/media?p=1"))
+            .send()
+            .await
+            .expect("non-Subsonic URL with unrelated p query param must follow redirect");
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
     }
 }
