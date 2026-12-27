@@ -65,6 +65,11 @@ fn ref_for(target: ArtworkTarget, cover: CoverRef) -> Option<ArtworkRef> {
     }
 }
 
+/// Whether `images` already holds a usable portrait for `key` under `source`, so fallback album/track covers are unnecessary.
+pub fn has_stored_artist_image(source: &str, key: &str, images: &db::ArtistImages) -> bool {
+    artist_cover(source, key, images, None) != CoverRef::None
+}
+
 /// An artist's picture: a custom override, then the source's own photo, then the cover of its first album or else its first track.
 pub fn artist_cover(
     source: &str,
@@ -413,12 +418,17 @@ impl ArtworkService {
             ArtworkTarget::Artist(key) => {
                 let artist = crate::artist_row::require(&self.db, active, key).await?;
                 let images = self.db.artist_images().await.map_err(db_error)?;
-                // The cover the listing advertised, so the bytes served are the picture its ref was versioned on.
-                let fallback = self
-                    .db
-                    .artist_fallback_cover(active, &artist.key)
-                    .await
-                    .map_err(db_error)?;
+                let uses_fallback = sources.service_for(active)
+                    != Some(config::MusicService::Jellyfin)
+                    && !has_stored_artist_image(active.as_str(), &artist.key, &images);
+                let fallback = if uses_fallback {
+                    self.db
+                        .artist_fallback_cover(active, &artist.key)
+                        .await
+                        .map_err(db_error)?
+                } else {
+                    None
+                };
                 Ok(artist_cover(
                     active.as_str(),
                     &artist.key,

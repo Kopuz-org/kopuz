@@ -3,6 +3,8 @@
 
 use super::*;
 
+const CHUNK_INVALIDATE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// When each scanned file landed on this machine, as unix seconds: its birth
 /// time, falling back to the mtime on filesystems that do not record one. Birth
 /// time is the closer match for what "recently added" means to someone looking
@@ -239,8 +241,12 @@ impl LibraryService {
 
             let total = library.tracks.len() as u64;
             let mut done = 0u64;
+            let mut last_invalidated = std::time::Instant::now();
             for chunk in library.tracks.chunks(100) {
                 if ctx.cancelled() {
+                    if done > 0 {
+                        self.invalidate(Table::Tracks);
+                    }
                     return Ok(());
                 }
                 self.db
@@ -254,7 +260,10 @@ impl LibraryService {
                 }
                 done += chunk.len() as u64;
                 ctx.progress("persisting", Some(done), Some(total), None);
-                self.invalidate(Table::Tracks);
+                if last_invalidated.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
+                    self.invalidate(Table::Tracks);
+                    last_invalidated = std::time::Instant::now();
+                }
             }
             // Finalize album-artist links now that track credits exist, so composite album
             // bylines link to their first shared track credit on the very first scan.
@@ -569,8 +578,12 @@ impl LibraryService {
             snapshot.albums.into_iter().map(merge_cover).collect();
         let total = (merged_albums.len() + snapshot.tracks.len()) as u64;
         let mut done = 0u64;
+        let mut last_invalidated = std::time::Instant::now();
         for chunk in merged_albums.chunks(100) {
             if ctx.cancelled() {
+                if done > 0 {
+                    self.invalidate(Table::Albums);
+                }
                 return Ok(());
             }
             source
@@ -579,32 +592,56 @@ impl LibraryService {
                 .map_err(crate::sources::source_error)?;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            self.invalidate(Table::Albums);
+            if last_invalidated.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
+                self.invalidate(Table::Albums);
+                last_invalidated = std::time::Instant::now();
+            }
         }
+        if !merged_albums.is_empty() {
+            self.invalidate(Table::Albums);
+            last_invalidated = std::time::Instant::now();
+        }
+        let mut tracks_done = 0u64;
         for chunk in snapshot.tracks.chunks(100) {
             if ctx.cancelled() {
+                if tracks_done > 0 {
+                    self.invalidate(Table::Tracks);
+                }
                 return Ok(());
             }
             source
                 .upsert_tracks(chunk)
                 .await
                 .map_err(crate::sources::source_error)?;
+            tracks_done += chunk.len() as u64;
             done += chunk.len() as u64;
             ctx.progress("persisting", Some(done), Some(total), None);
-            self.invalidate(Table::Tracks);
+            if last_invalidated.elapsed() >= CHUNK_INVALIDATE_INTERVAL {
+                self.invalidate(Table::Tracks);
+                last_invalidated = std::time::Instant::now();
+            }
         }
         self.db
             .replace_server_track_stats(&src, &snapshot.track_stats, fetched_at, &local_plays)
             .await
             .map_err(db_error)?;
         self.invalidate(Table::Recents);
+        let is_jellyfin = sources.service_for(&src) == Some(config::MusicService::Jellyfin);
         let linked = self.db.linked_artist_keys(&src).await.map_err(db_error)?;
         for (artist, url) in &snapshot.artists {
-            let (Some(key), Some(url)) = (super::artist_art::credit_key(artist, &linked), url)
-            else {
+            let Some(key) = super::artist_art::credit_key(artist, &linked) else {
                 continue;
             };
-            let _ = source.set_artist_image(&key, "server", Some(url)).await;
+            match url {
+                Some(url) if !server::artist_photo::is_placeholder_url(url) => {
+                    let _ = source.set_artist_image(&key, "server", Some(url)).await;
+                }
+                _ if is_jellyfin => {
+                    let _ = source.set_artist_image(&key, "server", None).await;
+                    let _ = source.set_artist_image(&key, "web", None).await;
+                }
+                _ => {}
+            }
         }
         // After the tracks: a listing renames only the rows they filed, and outranks their credits.
         match source.name_listed_artists(&snapshot.artists).await {

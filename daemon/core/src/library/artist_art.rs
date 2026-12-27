@@ -91,10 +91,12 @@ impl LibraryService {
     async fn refresh_photos(&self, wanted: Wanted) -> Result<(), ApiError> {
         let sources = self.current_sources();
         let source: ActiveSource = Arc::from(server::source::active(self.db.clone(), &sources));
+        let is_jellyfin =
+            sources.service_for(source.source()) == Some(config::MusicService::Jellyfin);
         match source.capabilities().artist_view {
-            // A library of files lists no artists; its photos come from the web instead.
-            ArtistView::Library => match self.refresh_bulk(&source).await? {
+            ArtistView::Library => match self.refresh_bulk(&source, is_jellyfin).await? {
                 true => Ok(()),
+                false if is_jellyfin => Ok(()),
                 false => self.refresh_web(&source, &wanted).await,
             },
             ArtistView::Remote => {
@@ -110,7 +112,11 @@ impl LibraryService {
 
     /// One listing for the whole server; only a photo or name that differs from the stored one is written and announced.
     /// Answers whether the source listed any artists at all.
-    async fn refresh_bulk(&self, source: &ActiveSource) -> Result<bool, ApiError> {
+    async fn refresh_bulk(
+        &self,
+        source: &ActiveSource,
+        clear_missing: bool,
+    ) -> Result<bool, ApiError> {
         let listed = source.fetch_artists().await.unwrap_or_default();
         if listed.is_empty() {
             return Ok(false);
@@ -129,6 +135,26 @@ impl LibraryService {
             .linked_artist_keys(source.source())
             .await
             .map_err(db_error)?;
+        if clear_missing {
+            for (artist, url) in &listed {
+                if url
+                    .as_deref()
+                    .is_some_and(|url| !server::artist_photo::is_placeholder_url(url))
+                {
+                    continue;
+                }
+                let Some(key) = credit_key(artist, &linked) else {
+                    continue;
+                };
+                if matches!(
+                    photos.get(&(scope.clone(), key.clone())),
+                    Some(reader::ArtistImageRef::Remote(_))
+                ) {
+                    changed |= source.set_artist_image(&key, "server", None).await.is_ok();
+                    changed |= source.set_artist_image(&key, "web", None).await.is_ok();
+                }
+            }
+        }
         for (key, url) in changed_photos(listed, &scope, &photos, &linked) {
             changed |= source
                 .set_artist_image(&key, "server", Some(&url))
