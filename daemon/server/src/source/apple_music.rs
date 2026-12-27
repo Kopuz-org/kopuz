@@ -109,6 +109,14 @@ impl AppleMusicSource {
     }
 }
 
+fn map_artist_fetch_error(error: crate::applemusic::api::ArtistFetchError) -> SourceError {
+    match error {
+        crate::applemusic::api::ArtistFetchError::NotFound(msg) => SourceError::NotFound(msg),
+        crate::applemusic::api::ArtistFetchError::Auth(_) => SourceError::Auth,
+        crate::applemusic::api::ArtistFetchError::Backend(msg) => SourceError::Backend(msg),
+    }
+}
+
 fn link_search_results(
     tracks: &mut [reader::Track],
     albums: &mut [reader::Album],
@@ -382,7 +390,7 @@ impl MediaSource for AppleMusicSource {
             .resolve_artist_catalog_id(channel_id)
             .await?
             .ok_or_else(|| {
-                SourceError::InvalidInput(format!(
+                SourceError::NotFound(format!(
                     "artist '{channel_id}' not found in Apple Music catalog"
                 ))
             })?;
@@ -390,7 +398,7 @@ impl MediaSource for AppleMusicSource {
             .client
             .get_artist(&catalog_id)
             .await
-            .map_err(SourceError::Backend)?;
+            .map_err(map_artist_fetch_error)?;
         Ok(artist_to_yt_artist(&artist))
     }
 
@@ -932,5 +940,29 @@ mod tests {
         assert_eq!(tracks[0].credits[0].key.as_deref(), Some("657515"));
         assert_eq!(albums[0].artist_id.as_deref(), Some("657515"));
         assert_eq!(albums[0].artist_key.as_deref(), Some("657515"));
+    }
+
+    #[test]
+    fn artist_fetch_errors_map_404_auth_and_5xx_distinctly() {
+        use crate::applemusic::api::ArtistFetchError;
+
+        assert_eq!(
+            map_artist_fetch_error(ArtistFetchError::NotFound(
+                "get_artist 657515: HTTP 404".to_string()
+            )),
+            SourceError::NotFound("get_artist 657515: HTTP 404".to_string())
+        );
+        assert_eq!(
+            map_artist_fetch_error(ArtistFetchError::Auth(
+                "get_artist 657515: HTTP 401".to_string()
+            )),
+            SourceError::Auth
+        );
+        assert_eq!(
+            map_artist_fetch_error(ArtistFetchError::Backend(
+                "get_artist 657515: HTTP 500".to_string()
+            )),
+            SourceError::Backend("get_artist 657515: HTTP 500".to_string())
+        );
     }
 }

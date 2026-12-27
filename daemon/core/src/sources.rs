@@ -303,6 +303,7 @@ pub(crate) fn source_error(error: server::source::SourceError) -> ApiError {
     use server::source::SourceError;
     match error {
         SourceError::Unsupported(what) => ApiError::unsupported(what),
+        SourceError::NotFound(message) => ApiError::not_found(message),
         SourceError::InvalidInput(message) => ApiError::invalid_input(message),
         SourceError::Backend(message) => ApiError::internal(message),
         SourceError::Auth | SourceError::Connectivity => {
@@ -320,6 +321,7 @@ pub(crate) fn source_error_code(error: &server::source::SourceError) -> ErrorCod
     use server::source::{Refusal, SourceError};
     match error {
         SourceError::Unsupported(_) => ErrorCode::Unsupported,
+        SourceError::NotFound(_) => ErrorCode::NotFound,
         SourceError::InvalidInput(_) => ErrorCode::InvalidInput,
         SourceError::Backend(_) => ErrorCode::Internal,
         SourceError::Auth | SourceError::Refused(Refusal::SessionExpired, _) => {

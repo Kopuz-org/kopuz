@@ -204,6 +204,70 @@ fn normalize_catalog_next_path(next: &str, language: &str) -> Result<String, Str
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtistFetchError {
+    NotFound(String),
+    Auth(String),
+    Backend(String),
+}
+
+impl std::fmt::Display for ArtistFetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(msg) | Self::Auth(msg) | Self::Backend(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for ArtistFetchError {}
+
+fn classify_artist_status(id: &str, status: reqwest::StatusCode) -> ArtistFetchError {
+    let msg = format!("get_artist {id}: HTTP {status}");
+    match status.as_u16() {
+        404 => ArtistFetchError::NotFound(msg),
+        401 | 403 => ArtistFetchError::Auth(msg),
+        _ => ArtistFetchError::Backend(msg),
+    }
+}
+
+async fn paginate_album_tracks<F, Fut>(
+    album: &mut AlbumData,
+    language: &str,
+    max_pages: usize,
+    mut fetch_page: F,
+) -> Result<(), String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<TrackResp, String>>,
+{
+    let mut next = normalize_next_opt(album.relationships.tracks.next.as_deref());
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..max_pages {
+        let Some(cursor) = next.take() else {
+            album.relationships.tracks.next = None;
+            return Ok(());
+        };
+        let next_path = normalize_catalog_next_path(&cursor, language)?;
+        if !seen.insert(next_path.clone()) {
+            return Err(format!(
+                "get_album {}: repeated tracks pagination cursor {next_path}",
+                album.id
+            ));
+        }
+        let page = fetch_page(next_path).await?;
+        album.relationships.tracks.data.extend(page.data);
+        next = normalize_next_opt(page.next.as_deref());
+    }
+    if let Some(pending) = next {
+        return Err(format!(
+            "get_album {}: tracks pagination exceeded {max_pages} pages (next: {pending})",
+            album.id
+        ));
+    }
+    album.relationships.tracks.next = None;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LibraryArtistResolution {
     pub catalog_id: Option<String>,
@@ -410,37 +474,36 @@ impl AppleMusicApi {
             msg
         })?;
 
-        let mut next = normalize_next_opt(album.relationships.tracks.next.as_deref());
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..MAX_ALBUM_TRACK_PAGES {
-            let Some(cursor) = next.take() else {
-                break;
-            };
-            if !seen.insert(cursor.clone()) {
-                break;
-            }
-            let next_path = normalize_catalog_next_path(&cursor, &self.language)?;
-            let page_resp = self.get(&next_path).await?;
-            if !page_resp.status().is_success() {
-                tracing::warn!(
-                    "am.get_album: tracks page failed for {id} (HTTP {})",
-                    page_resp.status()
-                );
-                break;
-            }
-            let page: TrackResp = page_resp
-                .json()
-                .await
-                .map_err(|e| format!("parse album tracks page: {e}"))?;
-            album.relationships.tracks.data.extend(page.data);
-            next = normalize_next_opt(page.next.as_deref());
-        }
-        album.relationships.tracks.next = None;
+        paginate_album_tracks(
+            &mut album,
+            &self.language,
+            MAX_ALBUM_TRACK_PAGES,
+            |next_path| {
+                let client = self;
+                let album_id = id;
+                async move {
+                    let page_resp = client.get(&next_path).await?;
+                    if !page_resp.status().is_success() {
+                        let err = format!(
+                            "get_album {album_id}: tracks page HTTP {}",
+                            page_resp.status()
+                        );
+                        tracing::warn!("am.get_album: {err}");
+                        return Err(err);
+                    }
+                    page_resp
+                        .json()
+                        .await
+                        .map_err(|e| format!("parse album tracks page: {e}"))
+                }
+            },
+        )
+        .await?;
 
         Ok(album)
     }
 
-    pub async fn get_artist(&self, id: &str) -> Result<CatalogArtistData, String> {
+    pub async fn get_artist(&self, id: &str) -> Result<CatalogArtistData, ArtistFetchError> {
         let attempts = [
             artist_path(
                 &self.storefront,
@@ -468,7 +531,7 @@ impl AppleMusicApi {
         let mut last_status = None;
         for (idx, path) in attempts.iter().enumerate() {
             tracing::debug!("am.get_artist: id={id}, attempt={}", idx + 1);
-            let resp = self.get(path).await?;
+            let resp = self.get(path).await.map_err(ArtistFetchError::Backend)?;
             let status = resp.status();
             if status.as_u16() == 400 && idx + 1 < attempts.len() {
                 tracing::debug!(
@@ -479,25 +542,25 @@ impl AppleMusicApi {
                 continue;
             }
             if !status.is_success() {
-                let err = format!("get_artist {id}: HTTP {status}");
+                let err = classify_artist_status(id, status);
                 tracing::warn!("am.get_artist: {err}");
                 return Err(err);
             }
             let parsed: CatalogArtistResp = resp.json().await.map_err(|e| {
                 tracing::warn!("am.get_artist: parse failed: {e}");
-                format!("parse artist: {e}")
+                ArtistFetchError::Backend(format!("parse artist: {e}"))
             })?;
             return parsed.data.into_iter().next().ok_or_else(|| {
                 let msg = format!("artist {id} not found in response");
                 tracing::warn!("am.get_artist: {msg}");
-                msg
+                ArtistFetchError::NotFound(msg)
             });
         }
 
-        Err(format!(
+        Err(ArtistFetchError::Backend(format!(
             "get_artist {id}: HTTP {}",
             last_status.map_or(400, |s| s.as_u16())
-        ))
+        )))
     }
 
     pub async fn get_artist_summary(&self, id: &str) -> Result<CatalogArtistData, String> {
@@ -1795,5 +1858,136 @@ mod tests {
 
         assert!(normalize_catalog_next_path("/v1/me/library/songs?offset=10", "en-US").is_err());
         assert!(normalize_catalog_next_path("https://evil.example/foo", "en-US").is_err());
+    }
+
+    fn stub_track(id: &str) -> TrackData {
+        TrackData {
+            id: id.to_string(),
+            ..TrackData::default()
+        }
+    }
+
+    fn stub_album(next: Option<&str>) -> AlbumData {
+        let mut album = AlbumData {
+            id: "1097861387".to_string(),
+            ..AlbumData::default()
+        };
+        album.relationships.tracks.data = vec![stub_track("1")];
+        album.relationships.tracks.next = next.map(str::to_string);
+        album
+    }
+
+    #[tokio::test]
+    async fn album_track_pagination_completes_exhaustively_and_clears_next() {
+        let mut album = stub_album(Some("/v1/catalog/us/albums/1097861387/tracks?offset=1"));
+        let mut calls = 0usize;
+        paginate_album_tracks(&mut album, "en-US", 2, |path| {
+            calls += 1;
+            let page = match calls {
+                1 => {
+                    assert_eq!(
+                        path,
+                        "/v1/catalog/us/albums/1097861387/tracks?offset=1&l=en-US"
+                    );
+                    Ok(TrackResp {
+                        data: vec![stub_track("2")],
+                        next: Some("/v1/catalog/us/albums/1097861387/tracks?offset=2".to_string()),
+                        ..TrackResp::default()
+                    })
+                }
+                2 => {
+                    assert_eq!(
+                        path,
+                        "/v1/catalog/us/albums/1097861387/tracks?offset=2&l=en-US"
+                    );
+                    Ok(TrackResp {
+                        data: vec![stub_track("3")],
+                        next: None,
+                        ..TrackResp::default()
+                    })
+                }
+                _ => unreachable!(),
+            };
+            std::future::ready(page)
+        })
+        .await
+        .expect("exhaustive pagination succeeds");
+
+        let ids: Vec<&str> = album
+            .relationships
+            .tracks
+            .data
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(ids, ["1", "2", "3"]);
+        assert_eq!(album.relationships.tracks.next, None);
+    }
+
+    #[tokio::test]
+    async fn album_track_pagination_errors_on_failure_repeat_and_page_cap() {
+        let cursor1 = "/v1/catalog/us/albums/1097861387/tracks?offset=1";
+        let mut failing = stub_album(Some(cursor1));
+        let err = paginate_album_tracks(&mut failing, "en-US", 5, |_| {
+            std::future::ready(Err("tracks page HTTP 500".to_string()))
+        })
+        .await
+        .expect_err("failed continuation page must return Err");
+        assert!(err.contains("500"), "{err}");
+        assert_eq!(failing.relationships.tracks.next.as_deref(), Some(cursor1));
+
+        let mut repeating = stub_album(Some(cursor1));
+        let err = paginate_album_tracks(&mut repeating, "en-US", 5, |_| {
+            std::future::ready(Ok(TrackResp {
+                data: vec![stub_track("2")],
+                next: Some(format!("{BASE}{cursor1}")),
+                ..TrackResp::default()
+            }))
+        })
+        .await
+        .expect_err("repeated cursor must return Err");
+        assert!(err.contains("repeated"), "{err}");
+        assert_eq!(
+            repeating.relationships.tracks.next.as_deref(),
+            Some(cursor1)
+        );
+
+        let mut capped = stub_album(Some(cursor1));
+        let mut page_num = 0usize;
+        let err = paginate_album_tracks(&mut capped, "en-US", 2, |_| {
+            page_num += 1;
+            std::future::ready(Ok(TrackResp {
+                data: vec![stub_track(&format!("{}", page_num + 1))],
+                next: Some(format!(
+                    "/v1/catalog/us/albums/1097861387/tracks?offset={}",
+                    page_num + 1
+                )),
+                ..TrackResp::default()
+            }))
+        })
+        .await
+        .expect_err("reaching page cap with pending next must return Err");
+        assert!(err.contains("exceeded 2 pages"), "{err}");
+        assert_eq!(capped.relationships.tracks.next.as_deref(), Some(cursor1));
+    }
+
+    #[test]
+    fn classify_artist_status_distinguishes_not_found_auth_and_backend() {
+        assert!(matches!(
+            classify_artist_status("657515", reqwest::StatusCode::NOT_FOUND),
+            ArtistFetchError::NotFound(msg) if msg.contains("404")
+        ));
+        assert!(matches!(
+            classify_artist_status("657515", reqwest::StatusCode::UNAUTHORIZED),
+            ArtistFetchError::Auth(_)
+        ));
+        assert!(matches!(
+            classify_artist_status("657515", reqwest::StatusCode::FORBIDDEN),
+            ArtistFetchError::Auth(_)
+        ));
+        assert!(matches!(
+            classify_artist_status("657515", reqwest::StatusCode::INTERNAL_SERVER_ERROR),
+            ArtistFetchError::Backend(msg) if msg.contains("500")
+        ));
     }
 }

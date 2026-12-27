@@ -217,45 +217,69 @@ fn primary_artist_name(name: &str) -> Option<&str> {
     None
 }
 
-/// Choose the best Apple Music catalog artist id matching `query`, avoiding
-/// unrelated fuzzy matches so uploaded artists fall back to the library view.
-pub fn best_artist_match(query: &str, candidates: &[types::ArtistSearchData]) -> Option<String> {
-    let target_norm = normalize_name(query);
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ArtistTierMatch {
+    None,
+    Unique(String),
+    Ambiguous,
+}
+
+fn match_artist_tier(
+    candidates: &[types::ArtistSearchData],
+    matches: impl Fn(&types::ArtistSearchData) -> bool,
+) -> ArtistTierMatch {
+    let mut matched: Option<&str> = None;
+    for candidate in candidates {
+        if !is_catalog_id(&candidate.id) || !matches(candidate) {
+            continue;
+        }
+        match matched {
+            None => matched = Some(candidate.id.as_str()),
+            Some(existing) if existing == candidate.id => {}
+            Some(_) => return ArtistTierMatch::Ambiguous,
+        }
+    }
+    match matched {
+        Some(id) => ArtistTierMatch::Unique(id.to_string()),
+        None => ArtistTierMatch::None,
+    }
+}
+
+fn match_artist_name(name: &str, candidates: &[types::ArtistSearchData]) -> ArtistTierMatch {
+    let target_norm = normalize_name(name);
     if target_norm.is_empty() {
-        return None;
+        return ArtistTierMatch::None;
     }
-    if let Some(found) = candidates
-        .iter()
-        .find(|c| !c.id.is_empty() && normalize_name(&c.attributes.name) == target_norm)
-    {
-        return Some(found.id.clone());
-    }
-
-    let target_canon = canonical_name(query);
-    if !target_canon.is_empty()
-        && let Some(found) = candidates
-            .iter()
-            .find(|c| !c.id.is_empty() && canonical_name(&c.attributes.name) == target_canon)
-    {
-        return Some(found.id.clone());
+    match match_artist_tier(candidates, |c| {
+        normalize_name(&c.attributes.name) == target_norm
+    }) {
+        ArtistTierMatch::None => {}
+        resolved => return resolved,
     }
 
-    if let Some(primary) = primary_artist_name(query) {
-        let primary_norm = normalize_name(primary);
-        if let Some(found) = candidates
-            .iter()
-            .find(|c| !c.id.is_empty() && normalize_name(&c.attributes.name) == primary_norm)
-        {
-            return Some(found.id.clone());
-        }
-        let primary_canon = canonical_name(primary);
-        if !primary_canon.is_empty()
-            && let Some(found) = candidates
-                .iter()
-                .find(|c| !c.id.is_empty() && canonical_name(&c.attributes.name) == primary_canon)
-        {
-            return Some(found.id.clone());
-        }
+    let target_canon = canonical_name(name);
+    if target_canon.is_empty() {
+        return ArtistTierMatch::None;
+    }
+    match_artist_tier(candidates, |c| {
+        canonical_name(&c.attributes.name) == target_canon
+    })
+}
+
+/// Choose the best Apple Music catalog artist id matching `query`, avoiding
+/// unrelated fuzzy matches and ambiguous namesakes so uploaded artists fall
+/// back to the library view.
+pub fn best_artist_match(query: &str, candidates: &[types::ArtistSearchData]) -> Option<String> {
+    match match_artist_name(query, candidates) {
+        ArtistTierMatch::Unique(id) => return Some(id),
+        ArtistTierMatch::Ambiguous => return None,
+        ArtistTierMatch::None => {}
+    }
+
+    if let Some(primary) = primary_artist_name(query)
+        && let ArtistTierMatch::Unique(id) = match_artist_name(primary, candidates)
+    {
+        return Some(id);
     }
 
     None
@@ -542,6 +566,30 @@ pub fn album_from_library(album: &types::LibraryAlbumResource) -> reader::Album 
     }
 }
 
+fn record_unique_artist_name<'a>(
+    by_name: &mut HashMap<String, Option<&'a str>>,
+    raw: &str,
+    target: Option<&'a str>,
+) {
+    let key = normalize_name(raw);
+    if key.is_empty() {
+        return;
+    }
+    match (by_name.entry(key), target) {
+        (std::collections::hash_map::Entry::Vacant(slot), value) => {
+            slot.insert(value);
+        }
+        (std::collections::hash_map::Entry::Occupied(mut slot), Some(cid)) => {
+            if *slot.get() != Some(cid) {
+                slot.insert(None);
+            }
+        }
+        (std::collections::hash_map::Entry::Occupied(mut slot), None) => {
+            slot.insert(None);
+        }
+    }
+}
+
 /// Upgrade library artist ids (`r.…`) and unlinked names on synced albums and
 /// tracks to their catalog artist ids, returning artist listings with photos.
 pub fn resolve_library_artist_ids(
@@ -550,7 +598,7 @@ pub fn resolve_library_artist_ids(
     library_artists: &[types::LibraryArtistResource],
 ) -> Vec<(ArtistCredit, Option<String>)> {
     let mut by_lib_id: HashMap<&str, &str> = HashMap::new();
-    let mut by_name: HashMap<String, &str> = HashMap::new();
+    let mut by_name: HashMap<String, Option<&str>> = HashMap::new();
     let mut listed = Vec::new();
 
     for artist in library_artists {
@@ -564,14 +612,8 @@ pub fn resolve_library_artist_ids(
                 .map(|c| c.attributes.name.as_str())
                 .filter(|n| !n.is_empty())
                 .unwrap_or(artist.attributes.name.as_str());
-            if !name.is_empty() {
-                by_name.entry(normalize_name(name)).or_insert(cid);
-            }
-            if !artist.attributes.name.is_empty() {
-                by_name
-                    .entry(normalize_name(&artist.attributes.name))
-                    .or_insert(cid);
-            }
+            record_unique_artist_name(&mut by_name, name, Some(cid));
+            record_unique_artist_name(&mut by_name, &artist.attributes.name, Some(cid));
             let photo = catalog
                 .and_then(|c| c.attributes.artwork.as_ref())
                 .filter(|a| !a.url.is_empty())
@@ -586,23 +628,24 @@ pub fn resolve_library_artist_ids(
             if !name.is_empty() {
                 listed.push((ArtistCredit::linked(name, cid), photo));
             }
+        } else {
+            record_unique_artist_name(&mut by_name, &artist.attributes.name, None);
         }
     }
 
+    let upgrade = |existing_id: Option<&str>, name: &str| -> Option<String> {
+        match existing_id.filter(|id| !id.is_empty()) {
+            Some(id) => by_lib_id.get(id).copied().map(str::to_string),
+            None => by_name
+                .get(&normalize_name(name))
+                .copied()
+                .flatten()
+                .map(str::to_string),
+        }
+    };
+
     for album in albums {
-        let upgraded = album
-            .artist_id
-            .as_deref()
-            .and_then(|id| by_lib_id.get(id).copied())
-            .or_else(|| {
-                if album.artist_id.as_deref().is_some_and(is_catalog_id) {
-                    None
-                } else {
-                    by_name.get(&normalize_name(&album.artist)).copied()
-                }
-            })
-            .map(str::to_string);
-        if let Some(cid) = upgraded {
+        if let Some(cid) = upgrade(album.artist_id.as_deref(), &album.artist) {
             album.artist_key = Some(cid.clone());
             album.artist_id = Some(cid);
         }
@@ -610,19 +653,7 @@ pub fn resolve_library_artist_ids(
 
     for track in tracks {
         for credit in &mut track.credits {
-            let upgraded = credit
-                .id
-                .as_deref()
-                .and_then(|id| by_lib_id.get(id).copied())
-                .or_else(|| {
-                    if credit.id.as_deref().is_some_and(is_catalog_id) {
-                        None
-                    } else {
-                        by_name.get(&normalize_name(&credit.name)).copied()
-                    }
-                })
-                .map(str::to_string);
-            if let Some(cid) = upgraded {
+            if let Some(cid) = upgrade(credit.id.as_deref(), &credit.name) {
                 credit.key = Some(cid.clone());
                 credit.id = Some(cid);
             }
@@ -1595,5 +1626,161 @@ mod tests {
             Some("200")
         );
         assert_eq!(best_artist_match("My Garage Band 2024", &candidates), None);
+    }
+
+    #[test]
+    fn best_artist_match_rejects_ambiguous_namesakes_at_exact_and_canonical_tiers() {
+        let exact_ambiguous: Vec<types::ArtistSearchData> =
+            serde_json::from_value(serde_json::json!([
+                { "id": "500", "attributes": { "name": "Foo" } },
+                { "id": "501", "attributes": { "name": "foo" } }
+            ]))
+            .expect("candidates");
+        assert_eq!(best_artist_match("Foo", &exact_ambiguous), None);
+        assert_eq!(best_artist_match("Foo feat. Guest", &exact_ambiguous), None);
+
+        let canonical_ambiguous: Vec<types::ArtistSearchData> =
+            serde_json::from_value(serde_json::json!([
+                { "id": "600", "attributes": { "name": "A & B" } },
+                { "id": "601", "attributes": { "name": "A-and-B" } }
+            ]))
+            .expect("candidates");
+        assert_eq!(best_artist_match("A and B", &canonical_ambiguous), None);
+
+        let duplicate_same_id: Vec<types::ArtistSearchData> =
+            serde_json::from_value(serde_json::json!([
+                { "id": "500", "attributes": { "name": "Foo" } },
+                { "id": "500", "attributes": { "name": "FOO" } }
+            ]))
+            .expect("candidates");
+        assert_eq!(
+            best_artist_match("Foo", &duplicate_same_id).as_deref(),
+            Some("500")
+        );
+    }
+
+    #[test]
+    fn resolve_library_artist_ids_preserves_unlinked_library_id_with_same_name() {
+        let linked_artist: types::LibraryArtistResource =
+            serde_json::from_value(serde_json::json!({
+                "id": "r.A",
+                "type": "library-artists",
+                "attributes": { "name": "Foo" },
+                "relationships": {
+                    "catalog": {
+                        "data": [{ "id": "100", "attributes": { "name": "Foo" } }]
+                    }
+                }
+            }))
+            .expect("linked artist");
+        let linked_album: types::LibraryAlbumResource = serde_json::from_value(serde_json::json!({
+            "id": "l.A",
+            "type": "library-albums",
+            "attributes": { "name": "Catalog Album", "artistName": "Foo" },
+            "relationships": { "artists": { "data": [{ "id": "r.A" }] } }
+        }))
+        .expect("linked album");
+        let unlinked_album: types::LibraryAlbumResource =
+            serde_json::from_value(serde_json::json!({
+                "id": "l.B",
+                "type": "library-albums",
+                "attributes": { "name": "Uploaded Album", "artistName": "Foo" },
+                "relationships": { "artists": { "data": [{ "id": "r.B" }] } }
+            }))
+            .expect("unlinked album");
+        let unlinked_song: types::LibrarySongResource = serde_json::from_value(serde_json::json!({
+            "id": "i.B",
+            "type": "library-songs",
+            "attributes": {
+                "name": "Uploaded Track",
+                "artistName": "Foo",
+                "albumName": "Uploaded Album"
+            },
+            "relationships": { "artists": { "data": [{ "id": "r.B" }] } }
+        }))
+        .expect("unlinked song");
+        let nameless_id_album: types::LibraryAlbumResource =
+            serde_json::from_value(serde_json::json!({
+                "id": "l.C",
+                "type": "library-albums",
+                "attributes": { "name": "No Id Album", "artistName": "Foo" }
+            }))
+            .expect("no-id album");
+        let nameless_id_song: types::LibrarySongResource =
+            serde_json::from_value(serde_json::json!({
+                "id": "i.C",
+                "type": "library-songs",
+                "attributes": {
+                    "name": "No Id Track",
+                    "artistName": "Foo",
+                    "albumName": "No Id Album"
+                }
+            }))
+            .expect("no-id song");
+
+        let mut albums = vec![
+            album_from_library(&linked_album),
+            album_from_library(&unlinked_album),
+            album_from_library(&nameless_id_album),
+        ];
+        let mut tracks = vec![
+            track_from_library_song(&unlinked_song),
+            track_from_library_song(&nameless_id_song),
+        ];
+
+        resolve_library_artist_ids(&mut albums, &mut tracks, &[linked_artist]);
+
+        assert_eq!(albums[0].artist_id.as_deref(), Some("100"));
+        assert_eq!(albums[0].artist_key.as_deref(), Some("100"));
+        assert_eq!(albums[1].artist_id.as_deref(), Some("r.B"));
+        assert_eq!(albums[1].artist_key.as_deref(), Some("r.B"));
+        assert_eq!(tracks[0].credits[0].id.as_deref(), Some("r.B"));
+        assert_eq!(tracks[0].credits[0].key.as_deref(), Some("r.B"));
+        assert_eq!(albums[2].artist_id.as_deref(), Some("100"));
+        assert_eq!(tracks[1].credits[0].id.as_deref(), Some("100"));
+    }
+
+    #[test]
+    fn resolve_library_artist_ids_skips_ambiguous_name_upgrade_for_idless_entries() {
+        let artist_a: types::LibraryArtistResource = serde_json::from_value(serde_json::json!({
+            "id": "r.A",
+            "type": "library-artists",
+            "attributes": { "name": "Foo" },
+            "relationships": {
+                "catalog": { "data": [{ "id": "100", "attributes": { "name": "Foo" } }] }
+            }
+        }))
+        .expect("artist a");
+        let artist_b: types::LibraryArtistResource = serde_json::from_value(serde_json::json!({
+            "id": "r.C",
+            "type": "library-artists",
+            "attributes": { "name": "Foo" },
+            "relationships": {
+                "catalog": { "data": [{ "id": "200", "attributes": { "name": "Foo" } }] }
+            }
+        }))
+        .expect("artist b");
+        let no_id_album: types::LibraryAlbumResource = serde_json::from_value(serde_json::json!({
+            "id": "l.1",
+            "type": "library-albums",
+            "attributes": { "name": "Ambiguous", "artistName": "Foo" }
+        }))
+        .expect("album");
+        let no_id_song: types::LibrarySongResource = serde_json::from_value(serde_json::json!({
+            "id": "i.1",
+            "type": "library-songs",
+            "attributes": { "name": "Ambiguous Track", "artistName": "Foo", "albumName": "Ambiguous" }
+        }))
+        .expect("song");
+
+        let mut albums = vec![album_from_library(&no_id_album)];
+        let mut tracks = vec![track_from_library_song(&no_id_song)];
+
+        resolve_library_artist_ids(&mut albums, &mut tracks, &[artist_a, artist_b]);
+
+        assert_eq!(albums[0].artist_id, None);
+        assert_eq!(albums[0].artist_key, None);
+        assert_eq!(tracks[0].credits[0].id, None);
+        assert_eq!(tracks[0].credits[0].key, None);
     }
 }
