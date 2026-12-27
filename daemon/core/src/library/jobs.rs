@@ -604,9 +604,7 @@ impl LibraryService {
         let fetched_at = utils::unix_now();
         // The server's play counts hold the plays up to this read, and no later one.
         let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
-        let photo_epoch = self
-            .artist_photo_epoch
-            .load(std::sync::atomic::Ordering::Acquire);
+        let photo_epoch = self.artist_photo_epoch(&src);
         let mut snapshot = source
             .fetch_library_with_progress(Arc::new(move |file| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
@@ -656,11 +654,7 @@ impl LibraryService {
         let mut artists_changed = false;
         {
             let _guard = self.artist_photo_sync.lock().await;
-            let clear_missing = is_jellyfin
-                && self
-                    .artist_photo_epoch
-                    .load(std::sync::atomic::Ordering::Acquire)
-                    == photo_epoch;
+            let clear_missing = is_jellyfin && self.artist_photo_epoch(&src) == photo_epoch;
             for (artist, url) in &snapshot.artists {
                 let Some(key) = super::artist_art::credit_key(artist, &linked) else {
                     continue;
@@ -681,8 +675,7 @@ impl LibraryService {
                 }
             }
             if artists_changed {
-                self.artist_photo_epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+                self.bump_artist_photo_epoch(&src);
             }
         }
         match source.name_listed_artists(&snapshot.artists).await {

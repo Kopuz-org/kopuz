@@ -162,8 +162,7 @@ impl LibraryService {
                 .await
                 .is_ok();
         }
-        self.artist_photo_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.bump_artist_photo_epoch(source.source());
         if changed {
             self.invalidate(Table::Artists);
         }
