@@ -188,7 +188,7 @@ impl Session {
         self.model.add(fresh);
         if resume
             && self.intent == PlaybackIntent::Stopped
-            && let Err(error) = self.play_next(false, state_tx)
+            && let Err(error) = self.play_next(false, true, state_tx)
         {
             tracing::warn!(%error, "radio could not play on after topping up");
         }

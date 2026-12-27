@@ -495,6 +495,15 @@ impl AudioSink for CpalSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
+        let gen_id = self
+            .stream_gen
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        let stream_gen = self.stream_gen.clone();
+        self.stream = None;
+        self.running = false;
+        self.config = None;
+
         let (caps, pick) = self.reacquire()?;
         let supported = choose_config(&caps, desired_sample_rate)?;
         let sample_format = supported.sample_format();
@@ -508,18 +517,6 @@ impl AudioSink for CpalSink {
         let mut scratch = vec![0.0f32; SCRATCH_SAMPLES];
         let on_event = self.on_event.clone();
         let latency_micros = self.latency_micros.clone();
-
-        // Advance generation and drop the prior stream before opening the new
-        // one so same-card ALSA switches don't hit EBUSY and dying callbacks
-        // cannot emit spurious DeviceLost/StreamStalled events.
-        let gen_id = self
-            .stream_gen
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-            + 1;
-        let stream_gen = self.stream_gen.clone();
-        self.stream = None;
-        self.running = false;
-        self.config = None;
 
         self.latency_micros
             .store(0, std::sync::atomic::Ordering::Relaxed);

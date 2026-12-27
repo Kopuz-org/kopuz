@@ -20,27 +20,41 @@ use tonic::{Request, Response, Status};
 
 use daemon::SessionHandle;
 
-/// How many apps hold an event subscription right now; `kopuzctl` calls never subscribe, so they never count.
-#[derive(Clone, Default)]
-pub struct Clients(Arc<std::sync::atomic::AtomicUsize>);
+#[derive(Clone)]
+pub struct Clients(Arc<tokio::sync::watch::Sender<(usize, bool)>>);
+
+impl Default for Clients {
+    fn default() -> Self {
+        let (tx, _) = tokio::sync::watch::channel((0, false));
+        Self(Arc::new(tx))
+    }
+}
 
 impl Clients {
     pub fn count(&self) -> usize {
-        self.0.load(std::sync::atomic::Ordering::SeqCst)
+        self.0.borrow().0
     }
 
-    fn join(&self) -> ClientGuard {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<(usize, bool)> {
+        self.0.subscribe()
+    }
+
+    pub(crate) fn join(&self) -> ClientGuard {
+        self.0.send_modify(|(count, ever)| {
+            *count += 1;
+            *ever = true;
+        });
         ClientGuard(self.clone())
     }
 }
 
-/// One subscriber, counted for as long as its stream is alive.
-struct ClientGuard(Clients);
+pub(crate) struct ClientGuard(Clients);
 
 impl Drop for ClientGuard {
     fn drop(&mut self) {
-        self.0.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.0.send_modify(|(count, _)| {
+            *count = count.saturating_sub(1);
+        });
     }
 }
 

@@ -328,9 +328,11 @@ fn api_basis(basis: server::source::MixBasis) -> api::MixBasis {
 pub type FactoryOverride = Arc<dyn Fn(&Track) -> Option<SourceFactory> + Send + Sync>;
 
 type AdoptReply = Option<(CommandAck, Option<oneshot::Receiver<()>>)>;
+type ExternalPauseReply = (CommandAck, Option<oneshot::Receiver<Result<(), ApiError>>>);
 
 enum SessionCmd {
     Player(PlayerCommand, oneshot::Sender<Result<CommandAck, ApiError>>),
+    PauseForShutdown(oneshot::Sender<Result<ExternalPauseReply, ApiError>>),
     Edit {
         edit: QueueEdit,
         materialized: Option<Vec<Track>>,
@@ -643,6 +645,8 @@ impl SessionHandle {
             mixes: mix_plan::MixPlans::default(),
             mix_ahead_playing_tried: None,
             rounds_seen: 0,
+            consecutive_auto_skips: 0,
+            auto_skip_failed: std::collections::HashSet::new(),
             source_state: Arc::clone(&source_state),
             adopted_source_tx,
             queue_coord: Arc::clone(&queue_coord),
@@ -744,6 +748,23 @@ impl SessionHandle {
 
     pub async fn player_command(&self, command: PlayerCommand) -> Result<CommandAck, ApiError> {
         self.request(|tx| SessionCmd::Player(command, tx)).await
+    }
+
+    pub async fn pause_and_wait(&self, external_timeout: Duration) -> Result<CommandAck, ApiError> {
+        let (ack, external_done) = self.request(SessionCmd::PauseForShutdown).await?;
+        if let Some(done) = external_done {
+            match tokio::time::timeout(external_timeout, done).await {
+                Ok(Ok(Ok(()))) | Ok(Err(_)) => {}
+                Ok(Ok(Err(error))) => return Err(error),
+                Err(_) => {
+                    tracing::warn!(
+                        timeout_ms = external_timeout.as_millis() as u64,
+                        "timed out waiting for external playback pause"
+                    );
+                }
+            }
+        }
+        Ok(ack)
     }
 
     fn current_source_epoch(&self) -> u64 {
@@ -1230,6 +1251,7 @@ enum PlaybackIntent {
         /// A crossfade or gapless candidate; the outgoing track keeps playing.
         deferred: bool,
         from_token: u64,
+        auto_advance: bool,
     },
     Committed {
         token: u64,
@@ -1386,6 +1408,8 @@ struct Session {
     /// The model's shuffle round last published; a peek that deals a new round
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
+    consecutive_auto_skips: usize,
+    auto_skip_failed: std::collections::HashSet<String>,
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
     adopted_source_tx: watch::Sender<(config::Source, u64)>,
     queue_coord: Arc<QueueCoordinator>,
@@ -1459,6 +1483,16 @@ impl Session {
         match command {
             SessionCmd::Player(command, reply) => {
                 let result = self.handle_player_command(command, state_tx);
+                let _ = reply.send(result);
+            }
+            SessionCmd::PauseForShutdown(reply) => {
+                let result = if self.external.is_some() {
+                    let done = self.dispatch_external_with_completion(PlayerCommand::Pause);
+                    Ok((self.publish(state_tx, false), done))
+                } else {
+                    self.handle_player_command(PlayerCommand::Pause, state_tx)
+                        .map(|ack| (ack, None))
+                };
                 let _ = reply.send(result);
             }
             SessionCmd::SetQueue {
@@ -1923,7 +1957,7 @@ impl Session {
                 .is_some_and(|external| external.completed_key.is_some());
             if matches!(command, PlayerCommand::Play)
                 && ended
-                && self.start_load(self.model.current_position(), false)
+                && self.start_load(self.model.current_position(), false, false)
             {
                 return Ok(self.publish(state_tx, false));
             }
@@ -1964,7 +1998,7 @@ impl Session {
                     self.resume(state_tx);
                 }
             }
-            PlayerCommand::Next => self.play_next(false, state_tx)?,
+            PlayerCommand::Next => self.play_next(false, false, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => {
                 self.queue_coord.bump_replace();
@@ -2085,7 +2119,7 @@ impl Session {
                 }
                 let mut candidate = self.model.clone();
                 let position = candidate.jump_to(index);
-                self.start_immediate_load(candidate, position)?;
+                self.start_immediate_load(candidate, position, false)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Insert { index, .. } => {
@@ -2152,7 +2186,7 @@ impl Session {
                 let position = candidate
                     .jump_to_position(index as usize)
                     .ok_or_else(|| ApiError::invalid_input("no track at that queue position"))?;
-                self.start_immediate_load(candidate, position)?;
+                self.start_immediate_load(candidate, position, false)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Move { from, to } => {
@@ -2313,9 +2347,10 @@ impl Session {
                     let idx = candidate.replace_at(tracks, start.min(len - 1));
                     if self.radio_keeps_playing(&request.context, &candidate, idx) {
                         self.model = candidate;
+                        self.clear_auto_skip_state();
                         self.prefetch_next();
                     } else {
-                        self.start_immediate_load(candidate, idx)?;
+                        self.start_immediate_load(candidate, idx, false)?;
                     }
                     self.set_radio_feed(more);
                     self.origin = origin.clone();
@@ -2376,13 +2411,22 @@ impl Session {
     fn play_next(
         &mut self,
         allow_crossfade: bool,
+        auto_advance: bool,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<(), ApiError> {
+        let skip_explicit = self.settings.playback.skip_explicit;
         let gate = self.offline_gate();
-        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
         if allow_crossfade {
-            if let NextOutcome::Play(idx) = self.model.peek_next_where(playable)
-                && !self.start_load(idx, true)
+            let outcome = {
+                let base_playable = playable(skip_explicit, gate.as_ref());
+                let failed = auto_advance.then_some(&self.auto_skip_failed);
+                self.model.peek_next_where(|track| {
+                    base_playable(track)
+                        && failed.is_none_or(|failed| !failed.contains(&track.id.uid()))
+                })
+            };
+            if let NextOutcome::Play(idx) = outcome
+                && !self.start_load(idx, true, auto_advance)
             {
                 return Err(Self::unavailable_track_error());
             }
@@ -2397,9 +2441,17 @@ impl Session {
             let _ = self.revert_transition();
         }
         let mut candidate = self.model.clone();
-        match candidate.advance_next_where(playable) {
+        let outcome = {
+            let base_playable = playable(skip_explicit, gate.as_ref());
+            let failed = auto_advance.then_some(&self.auto_skip_failed);
+            candidate.advance_next_where(|track| {
+                base_playable(track)
+                    && failed.is_none_or(|failed| !failed.contains(&track.id.uid()))
+            })
+        };
+        match outcome {
             NextOutcome::Play(idx) => {
-                self.start_immediate_load(candidate, idx)?;
+                self.start_immediate_load(candidate, idx, auto_advance)?;
             }
             NextOutcome::EndOfQueue => {
                 self.model = candidate;
@@ -2636,7 +2688,7 @@ impl Session {
         self.set_radio_feed(page.more);
         let mut candidate = self.model.clone();
         if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
-            && let Err(error) = self.start_immediate_load(candidate, idx)
+            && let Err(error) = self.start_immediate_load(candidate, idx, true)
         {
             tracing::warn!(%error, "autoplay radio would not start");
         }
@@ -2651,7 +2703,7 @@ impl Session {
             .is_some_and(|pending| pending.gapless);
         if self.revert_transition().is_some() && !gapless {
             let candidate = self.model.clone();
-            self.start_immediate_load(candidate, idx)?;
+            self.start_immediate_load(candidate, idx, false)?;
             return Ok(());
         }
 
@@ -2671,7 +2723,7 @@ impl Session {
 
         let mut candidate = self.model.clone();
         if let Some(idx) = candidate.previous_position() {
-            self.start_immediate_load(candidate, idx)?;
+            self.start_immediate_load(candidate, idx, false)?;
         }
         Ok(())
     }
@@ -2740,15 +2792,14 @@ impl Session {
                 if !is_radio && !self.engine_released {
                     self.store_pending_resume();
                 }
-                if !self.start_load(idx, false) {
+                if !self.start_load(idx, false, false) {
                     self.fail_unresolvable(idx);
                 }
             }
             return;
         }
 
-        // Re-adopt a live engine session after a flow that quiesced playback
-        // but kept it resumable, or the stale-session rule would stop it.
+        self.clear_auto_skip_state();
         let engine_token = self.player.session_token();
         if engine_token != 0 {
             self.set_intent(PlaybackIntent::Committed {
@@ -2817,6 +2868,7 @@ impl Session {
         self.pending_resume = None;
         self.pending_seek = None;
         self.pending_seek_notify = None;
+        self.clear_auto_skip_state();
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
@@ -3018,6 +3070,9 @@ impl Session {
         }
 
         let playing_track = self.external.as_ref().and_then(|it| it.track.clone());
+        if report.playing && !report.completed {
+            self.clear_auto_skip_state();
+        }
         self.phase = match (&playing_track, report.playing) {
             (None, _) => ApiPhase::Idle,
             (Some(_), true) => ApiPhase::Playing,
@@ -3046,7 +3101,7 @@ impl Session {
             if matches!(self.sleep, Some(Sleep::EndOfTrack(_))) {
                 self.sleep = None;
                 self.dispatch_external(PlayerCommand::Pause);
-            } else if let Err(error) = self.play_next(false, state_tx) {
+            } else if let Err(error) = self.play_next(false, true, state_tx) {
                 tracing::warn!(%error, "advancing after an external track failed");
             }
         }
@@ -3122,9 +3177,15 @@ impl Session {
     /// call is a network round-trip, so it runs off the actor loop; the answer
     /// comes back as the integration's next report.
     fn dispatch_external(&self, command: PlayerCommand) {
-        let Some(player) = self.external.as_ref().map(|it| it.player.clone()) else {
-            return;
-        };
+        let _ = self.dispatch_external_with_completion(command);
+    }
+
+    fn dispatch_external_with_completion(
+        &self,
+        command: PlayerCommand,
+    ) -> Option<oneshot::Receiver<Result<(), ApiError>>> {
+        let player = self.external.as_ref().map(|it| it.player.clone())?;
+        let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
             let result = match command {
                 PlayerCommand::Play => player.resume().await,
@@ -3141,10 +3202,12 @@ impl Session {
                 | PlayerCommand::SetMode { .. }
                 | PlayerCommand::SetVersion { .. } => Ok(()),
             };
-            if let Err(error) = result {
+            if let Err(ref error) = result {
                 tracing::warn!(%error, "external playback command failed");
             }
+            let _ = tx.send(result);
         });
+        Some(rx)
     }
 
     /// Record an externally played track as recently played.
@@ -3495,10 +3558,15 @@ impl Session {
         }
     }
 
-    fn start_immediate_load(&mut self, model: QueueModel, idx: usize) -> Result<(), ApiError> {
+    fn start_immediate_load(
+        &mut self,
+        model: QueueModel,
+        idx: usize,
+        auto_advance: bool,
+    ) -> Result<(), ApiError> {
         self.admit_offline(model.track_at(idx))?;
         let previous = std::mem::replace(&mut self.model, model);
-        if !self.start_load(idx, false) {
+        if !self.start_load(idx, false, auto_advance) {
             self.model = previous;
             return Err(Self::unavailable_track_error());
         }
@@ -3549,11 +3617,17 @@ impl Session {
         self.intent = next;
     }
 
+    pub(super) fn clear_auto_skip_state(&mut self) {
+        self.consecutive_auto_skips = 0;
+        self.auto_skip_failed.clear();
+    }
+
     fn fail_load(
         &mut self,
         token: u64,
         code: api::ErrorCode,
         error: impl std::fmt::Display,
+        state_tx: &watch::Sender<PlayerState>,
     ) -> bool {
         self.drop_mix_plan(token);
         let intent = self.intent;
@@ -3585,6 +3659,49 @@ impl Session {
                     .map(|_| from_token);
                 self.model.clear_transition_round();
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
+            }
+            PlaybackIntent::Loading {
+                deferred: false,
+                auto_advance: true,
+                ..
+            } => {
+                if let Some(track) = self.model.current_track() {
+                    self.auto_skip_failed.insert(track.id.uid());
+                }
+                self.consecutive_auto_skips += 1;
+                let limit = self.model.len().max(1);
+                self.pending_transition = None;
+                self.model.clear_transition_round();
+                self.armed_transition = None;
+                while self.consecutive_auto_skips < limit {
+                    let Some(next_idx) = self
+                        .peek_next_auto_skip_index()
+                        .filter(|next| *next != self.model.current_position())
+                    else {
+                        break;
+                    };
+                    if self.play_next(false, true, state_tx).is_ok() {
+                        return true;
+                    }
+                    if let Some(rejected) = self.model.track_at(next_idx) {
+                        self.auto_skip_failed.insert(rejected.id.uid());
+                    } else {
+                        break;
+                    }
+                    self.consecutive_auto_skips += 1;
+                }
+                self.set_intent(PlaybackIntent::Stopped);
+                self.player.stop_for_transition();
+                self.engine_released = true;
+                if self.phase != ApiPhase::Ended {
+                    self.phase = ApiPhase::Idle;
+                }
+                let ms = self.position.map(|anchor| anchor.ms).unwrap_or(0);
+                self.position = Some(PositionAnchor {
+                    ms,
+                    at_ms: self.now_ms(),
+                    playing: false,
+                });
             }
             _ => {
                 self.pending_transition = None;

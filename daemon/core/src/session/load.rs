@@ -120,7 +120,12 @@ impl Session {
     /// `idx` is a logical position in the live queue; `allow_crossfade` marks it
     /// as a transition candidate, which means the pointer stays on the outgoing
     /// track until the engine reports the switch.
-    pub(super) fn start_load(&mut self, idx: usize, allow_crossfade: bool) -> bool {
+    pub(super) fn start_load(
+        &mut self,
+        idx: usize,
+        allow_crossfade: bool,
+        auto_advance: bool,
+    ) -> bool {
         let Some(track) = self.model.track_at(idx).cloned() else {
             return false;
         };
@@ -231,7 +236,9 @@ impl Session {
             // live playback or desync published state.
             return false;
         }
-        // Only now that resolution is guaranteed do we mutate session/engine state.
+        if !auto_advance {
+            self.clear_auto_skip_state();
+        }
         self.engine_released = false;
         if self.external.is_some() {
             self.release_external();
@@ -283,6 +290,7 @@ impl Session {
             idx,
             deferred,
             from_token,
+            auto_advance,
         });
 
         if is_radio
@@ -385,7 +393,7 @@ impl Session {
         let mut prepared = match result {
             Ok(prepared) => prepared,
             Err(failure) => {
-                if self.fail_load(failure.token, failure.code, failure.message) {
+                if self.fail_load(failure.token, failure.code, failure.message, state_tx) {
                     self.publish(state_tx, false);
                 }
                 return;
@@ -501,6 +509,7 @@ impl Session {
         self.load_task = None;
         match finished.result {
             Some(Ok(outcome)) => {
+                self.clear_auto_skip_state();
                 self.mixes.settle(finished.token);
                 self.set_intent(PlaybackIntent::Committed {
                     token: finished.token,
@@ -595,7 +604,12 @@ impl Session {
             }
             Some(Err(error)) => {
                 tracing::error!(error = %error, "playback failed");
-                if self.fail_load(finished.token, engine_failure_code(error.kind), error) {
+                if self.fail_load(
+                    finished.token,
+                    engine_failure_code(error.kind),
+                    error,
+                    state_tx,
+                ) {
                     self.publish(state_tx, false);
                 }
             }
@@ -636,6 +650,8 @@ impl Session {
         track: Track,
         sink: crate::external::SharedExternalPlayer,
     ) -> bool {
+        self.error = None;
+        self.clear_auto_skip_state();
         self.cancel_load_task();
         self.pending_transition = None;
         self.model.clear_transition_round();

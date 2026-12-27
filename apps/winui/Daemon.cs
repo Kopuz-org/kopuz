@@ -36,7 +36,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     private readonly GrpcChannel _channel;
     private readonly V1.Kopuz.KopuzClient _client;
     private CancellationTokenSource? _retryDelay;
-    private Process? _spawnedProcess;
+    private volatile Process? _spawnedProcess;
+    private volatile bool _launchedOwnDaemon;
 
     private bool _connected;
     private DaemonConnectionPhase _phase = DaemonConnectionPhase.Connecting;
@@ -123,6 +124,30 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         ? NormalizePipeName(socket)
         : $"{App.Channel}-{User?.Value}";
 
+    internal bool LaunchedOwn
+    {
+        get
+        {
+            if (!_launchedOwnDaemon) return false;
+            var process = _spawnedProcess;
+            if (process is null) return false;
+            try
+            {
+                if (process.HasExited)
+                {
+                    _launchedOwnDaemon = false;
+                    return false;
+                }
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                _launchedOwnDaemon = false;
+                return false;
+            }
+        }
+    }
+
     private static string NormalizePipeName(string socket)
     {
         const string prefix = @"\\.\pipe\";
@@ -190,6 +215,21 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     public void Next() => Send(token => _client.NextAsync(new NextRequest(), cancellationToken: token).ResponseAsync);
     public void Previous() => Send(token => _client.PreviousAsync(new PreviousRequest(), cancellationToken: token).ResponseAsync);
     public void Pause() => Send(token => _client.PauseAsync(new PauseRequest(), cancellationToken: token).ResponseAsync);
+
+    internal void PauseOnQuit()
+    {
+        if (!LaunchedOwn || !Connected) return;
+        try
+        {
+            Task.Run(() => _client.PauseAsync(
+                new PauseRequest(),
+                deadline: DateTime.UtcNow.AddSeconds(2)).ResponseAsync)
+                .Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception error) when (error is AggregateException or RpcException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
 
     internal void SetSpeed(float speed)
     {
@@ -340,6 +380,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         catch (ObjectDisposedException) { }
         _stop.Cancel();
         _channel.Dispose();
+        _launchedOwnDaemon = false;
         _spawnedProcess?.Dispose();
         _spawnedProcess = null;
     }
@@ -387,6 +428,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         {
             try
             {
+                if (_spawnedProcess is { HasExited: true })
+                    _launchedOwnDaemon = false;
                 var status = await _client.GetStatusAsync(
                     new GetStatusRequest(),
                     deadline: DateTime.UtcNow.AddSeconds(5),
@@ -704,11 +747,30 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         try
         {
             _spawnedProcess?.Dispose();
-            _spawnedProcess = Process.Start(start);
-            return null;
+            var process = Process.Start(start);
+            _spawnedProcess = process;
+            if (process is not null)
+            {
+                process.EnableRaisingEvents = true;
+                process.Exited += (_, _) =>
+                {
+                    if (ReferenceEquals(_spawnedProcess, process))
+                        _launchedOwnDaemon = false;
+                };
+                _launchedOwnDaemon = !process.HasExited;
+            }
+            else
+            {
+                _launchedOwnDaemon = false;
+            }
+            return process is not null
+                ? null
+                : "Couldn't start kopuzd. Make sure kopuzd.exe is installed beside Kopuz.exe or on PATH.";
         }
         catch (Exception error) when (error is Win32Exception or FileNotFoundException)
         {
+            _spawnedProcess = null;
+            _launchedOwnDaemon = false;
             Debug.WriteLine($"could not start kopuzd: {error.Message}");
             return $"Couldn't start kopuzd ({error.Message}). Make sure kopuzd.exe is installed beside Kopuz.exe or on PATH.";
         }

@@ -260,6 +260,13 @@ struct Probed {
     at: Instant,
 }
 
+struct DeferredGapless {
+    plan: StartPlan,
+    source_sample_rate: Option<u32>,
+    seekable: bool,
+    replay_gain: ReplayGainInfo,
+}
+
 /// An admitted successor may submit audio, but the outgoing worker and its
 /// playback position remain current until the sink hears the boundary.
 struct BufferedAdvance {
@@ -366,6 +373,7 @@ struct Actor {
     fading: Option<Session>,
     /// Decoding into a ring the callback holds behind `current` for the gapless handoff.
     queued: Option<Session>,
+    deferred_gapless: Option<DeferredGapless>,
     buffered_advance: Option<BufferedAdvance>,
     /// Detached workers (superseded probes, stopped sessions) awaiting exit.
     /// Never joined on the command path — a worker stuck in network I/O must
@@ -427,6 +435,7 @@ impl Actor {
             hold_pending: false,
             fading: None,
             queued: None,
+            deferred_gapless: None,
             buffered_advance: None,
             graveyard: Vec::new(),
             last_phase: Phase::Idle,
@@ -442,11 +451,6 @@ impl Actor {
     }
 
     fn run(mut self) {
-        // Open the output up front so the pipeline is warm (silence until the
-        // first Load).
-        if let Err(e) = self.open_output(None) {
-            tracing::error!(error = %e, "failed to open initial output stream");
-        }
         self.publish();
 
         while !self.shutting_down {
@@ -475,6 +479,7 @@ impl Actor {
         self.current.is_none()
             && self.fading.is_none()
             && self.queued.is_none()
+            && self.deferred_gapless.is_none()
             && self.pending.is_none()
             && self.graveyard.is_empty()
             && self.rt_rings_outstanding == 0
@@ -552,15 +557,59 @@ impl Actor {
             Command::Pause => {
                 self.paused.store(true, Ordering::Relaxed);
                 self.sink.pause();
+                if (self.sample_rate_mode == config::SampleRateMode::Source
+                    || self.sink.exclusive())
+                    && self.fading.is_none()
+                    && self.queued.is_none()
+                    && self.deferred_gapless.is_none()
+                {
+                    self.rebase_current_to_audible();
+                    self.close_output();
+                }
                 self.publish();
             }
             Command::Resume => {
                 self.hold_pending = false;
                 self.paused.store(false, Ordering::Relaxed);
-                if let Err(e) = self.sink.play() {
+                let mut force_phase_emit = false;
+                if self.sink.config().is_none()
+                    && (self.current.as_ref().is_some_and(|c| !c.ended) || self.fading.is_some())
+                {
+                    let position = self.status.load().position();
+                    let source_rate = self.desired_output_rate(
+                        self.current.as_ref().and_then(|c| c.source_sample_rate),
+                    );
+                    match self.open_output(source_rate) {
+                        Ok(_) => {
+                            let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
+                            if resumable {
+                                self.handle_seek(position, None, EndGuard::Off, false);
+                            } else if let Some(current) = self.current.take() {
+                                let token = current.token;
+                                self.retire_session(current);
+                                self.emit(Event::Interrupted {
+                                    token,
+                                    resume: true,
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "failed to reopen output stream on resume");
+                            self.paused.store(true, Ordering::Relaxed);
+                            force_phase_emit = true;
+                        }
+                    }
+                } else if let Err(e) = self.sink.play() {
                     tracing::warn!(error = %e, "failed to resume output stream");
                 }
+                let prev_phase = self.last_phase;
                 self.publish();
+                if force_phase_emit && self.last_phase == prev_phase {
+                    self.emit(Event::PhaseChanged {
+                        token: self.last_token,
+                        phase: self.last_phase,
+                    });
+                }
             }
             Command::Stop { pause_device } => self.handle_stop(pause_device),
             Command::SetVolume(volume) => {
@@ -612,6 +661,11 @@ impl Actor {
                     && pending.plan.token == token
                 {
                     pending.plan.album_context = album_context;
+                }
+                if let Some(deferred) = self.deferred_gapless.as_mut()
+                    && deferred.plan.token == token
+                {
+                    deferred.plan.album_context = album_context;
                 }
                 for session in [
                     self.current.as_mut(),
@@ -702,6 +756,9 @@ impl Actor {
 
     fn handle_load(&mut self, request: LoadRequest) {
         self.discard_pending();
+        if request.transition == Transition::Immediate {
+            self.drop_deferred_gapless();
+        }
 
         let LoadRequest {
             token,
@@ -892,6 +949,19 @@ impl Actor {
                         message: error,
                     });
                     self.publish();
+                } else if self
+                    .deferred_gapless
+                    .as_ref()
+                    .is_some_and(|d| d.plan.token == token)
+                {
+                    if let Some(deferred) = self.deferred_gapless.take() {
+                        self.graveyard.push(deferred.plan.worker.join);
+                    }
+                    self.emit(Event::Error {
+                        token,
+                        message: error,
+                    });
+                    self.publish();
                 }
             }
         }
@@ -992,6 +1062,40 @@ impl Actor {
         seekable: bool,
         replay_gain: ReplayGainInfo,
     ) -> Result<LoadOutcome, String> {
+        self.drop_queued();
+
+        let live_config = self.sink.config();
+        let gapless_eligible = live_config.is_some()
+            && plan.transition == Transition::Gapless
+            && plan.mix.is_none()
+            && self.rt_tx.is_some()
+            && self.fading.is_none()
+            && self.current.as_ref().is_some_and(|current| !current.ended);
+        let gapless_config = if let Some(live) = live_config.filter(|_| gapless_eligible) {
+            match self.desired_output_rate(source_sample_rate) {
+                Some(desired_rate) => match self.sink.probe_config(Some(desired_rate)) {
+                    Ok(desired) if desired == live => Some(live),
+                    Ok(_) => {
+                        self.deferred_gapless = Some(DeferredGapless {
+                            plan,
+                            source_sample_rate,
+                            seekable,
+                            replay_gain,
+                        });
+                        return Ok(LoadOutcome {
+                            crossfaded: false,
+                            gapless: true,
+                            mixed: false,
+                        });
+                    }
+                    Err(e) => return Err(self.abort_start(plan.worker, e)),
+                },
+                None => Some(live),
+            }
+        } else {
+            None
+        };
+
         let StartPlan {
             token,
             worker,
@@ -1004,8 +1108,6 @@ impl Actor {
             mix,
         } = plan;
 
-        self.drop_queued();
-        // A planned mix outranks the transition: it takes the outgoing session first.
         let mixing = self.take_mix_outgoing(mix.as_ref());
         let mixed = mixing.is_some();
         let fade = match transition {
@@ -1014,15 +1116,6 @@ impl Actor {
         };
         let paused = self.paused.load(Ordering::Relaxed);
         let honor_pause = paused && (fade.is_some() || transition == Transition::Gapless);
-        // Crossfade needs a live, audible outgoing session and an open stream.
-        // The fade runs at the LIVE config — the incoming worker resamples to it
-        // — so a source-rate mismatch (YT mixes 48kHz Opus and 44.1kHz AAC
-        // freely) doesn't silently downgrade the fade to a hard cut. While
-        // paused we fall back to an immediate switch and stay paused instead of
-        // blasting audio through the user's pause; a drained (ended) outgoing
-        // session has nothing left to fade out. Take the outgoing session here
-        // so the invariant ("a fade has an outgoing") is local.
-        let live_config = self.sink.config();
         let outgoing = fade
             .filter(|_| !paused && self.rt_tx.is_some())
             .and_then(|fade| Some((fade, live_config?)))
@@ -1031,14 +1124,6 @@ impl Actor {
                     .take_if(|c| !c.ended)
                     .map(|session| (fade, config, session))
             });
-        // Gapless queues behind a current session that still has audio left,
-        // at the live config like a fade, and never under a running fade.
-        let gapless_config = live_config.filter(|_| {
-            transition == Transition::Gapless
-                && self.rt_tx.is_some()
-                && self.fading.is_none()
-                && self.current.as_ref().is_some_and(|current| !current.ended)
-        });
         let gapless = gapless_config.is_some();
 
         // Branch only on the fade decision; the ring/start/swap/install tail is
@@ -1391,12 +1476,132 @@ impl Actor {
         self.retire_worker(session.worker);
     }
 
+    fn drop_deferred_gapless(&mut self) {
+        if let Some(deferred) = self.deferred_gapless.take() {
+            self.retire_worker(deferred.plan.worker);
+        }
+    }
+
     fn drop_queued(&mut self) {
         self.buffered_advance = None;
+        self.drop_deferred_gapless();
         if let Some(queued) = self.queued.take() {
             self.send_rt(RtCmd::Unqueue(queued.token));
             self.retire_session(queued);
         }
+    }
+
+    fn start_deferred_gapless(&mut self, from_token: u64, deferred: DeferredGapless) {
+        let DeferredGapless {
+            plan,
+            source_sample_rate,
+            seekable,
+            replay_gain,
+        } = deferred;
+        let StartPlan {
+            token,
+            worker,
+            duration,
+            start_at,
+            album_context,
+            service_replay_gain,
+            ..
+        } = plan;
+
+        let desired_rate = self.desired_output_rate(source_sample_rate);
+        self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
+        let config = match self.open_output(desired_rate) {
+            Ok(config) => config,
+            Err(error) => {
+                self.retire_worker(worker);
+                self.close_output();
+                self.publish();
+                self.emit(Event::Error {
+                    token,
+                    message: error.into(),
+                });
+                self.emit(Event::Ended { token: from_token });
+                return;
+            }
+        };
+
+        if let Some(current) = self.current.take() {
+            self.retire_session(current);
+        }
+
+        let gain = Arc::new(AtomicU32::new(
+            self.replay_gain_settings
+                .linear_gain_with_fallback(replay_gain, service_replay_gain, album_context)
+                .to_bits(),
+        ));
+        let RingParts {
+            producer,
+            written,
+            drift,
+            played,
+            eof,
+            starved,
+            quiet,
+            loud_blocks,
+            rt_session,
+        } = make_ring(config, gain.clone());
+        let _ = worker.cmd_tx.send(WorkerCmd::Start {
+            producer,
+            written: written.clone(),
+            drift: drift.clone(),
+            lead_trim: None,
+            channels: config.channels,
+            sample_rate: config.sample_rate,
+            start_at,
+            epoch: 0,
+            mix: None,
+        });
+
+        let session = Session {
+            token,
+            worker,
+            written,
+            drift,
+            played,
+            eof_flag: eof,
+            starved,
+            quiet,
+            loud_blocks,
+            loud_seen: 0,
+            silence_reported: false,
+            stalled_at: None,
+            heard_by: None,
+            gain,
+            replay_gain,
+            service_replay_gain,
+            album_context,
+            ring_start_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
+            base_micros: start_at.unwrap_or(Duration::ZERO).as_micros() as u64,
+            base_samples: 0,
+            duration,
+            seekable,
+            source_sample_rate,
+            eof: false,
+            ended: false,
+            ring_epoch: 0,
+            mix_start: None,
+            cancelled_plan: None,
+        };
+
+        self.sink.flush();
+        self.send_rt(RtCmd::Swap {
+            session: rt_session,
+            fade: None,
+        });
+        self.current = Some(session);
+        self.last_token = token;
+        if self.paused.load(Ordering::Relaxed) {
+            self.sink.pause();
+        } else if let Err(e) = self.sink.play() {
+            tracing::warn!(error = %e, "failed to start output stream");
+        }
+        self.publish();
+        self.emit(Event::TrackSwitched { token, from_token });
     }
 
     fn outgoing_latency(&self, frozen_latency: Option<Duration>) -> Duration {
@@ -1426,6 +1631,38 @@ impl Actor {
         if let Some(fading) = self.fading.take() {
             self.retire_session(fading);
         }
+    }
+
+    fn rebase_current_to_audible(&mut self) {
+        let Some(config) = self.sink.config() else {
+            return;
+        };
+        let sink_latency =
+            Duration::from_micros(self.sink.output_latency_micros().load(Ordering::Relaxed));
+        let latency = self.outgoing_latency(Some(sink_latency));
+        let speed = self.speed.load(Ordering::Relaxed);
+        let Some(session) = self.current.as_mut() else {
+            return;
+        };
+        let buffered_frames =
+            (latency.as_micros() * u128::from(config.sample_rate)).div_ceil(1_000_000);
+        let buffered_samples =
+            u64::try_from(buffered_frames * config.channels as u128).unwrap_or(u64::MAX);
+        let played = session.played.load(Ordering::Acquire);
+        let audible = played.saturating_sub(buffered_samples);
+        let position = super::position_from(
+            session.base_micros,
+            session.base_samples,
+            audible,
+            &session.drift,
+            config.channels as u32,
+            config.sample_rate,
+            speed,
+            session.duration,
+        );
+        session.base_micros = position.as_micros() as u64;
+        session.base_samples = played;
+        session.drift = Arc::default();
     }
 
     fn rebase_sessions_for_speed(&mut self, old_speed: u32) {
@@ -1530,19 +1767,6 @@ impl Actor {
         guard: EndGuard,
         allow_revive: bool,
     ) {
-        let Some(config) = self.sink.config() else {
-            return;
-        };
-
-        // The seek targets the visible track: during a crossfade that's the
-        // outgoing (fading) session, otherwise the current one. Decide up front,
-        // before any teardown:
-        //   - a token that no longer matches the visible session means a
-        //     crossfade promoted a different track since the caller issued the
-        //     seek — drop it rather than scrub the wrong track;
-        //   - seeking out of a non-seekable outgoing source (radio) must leave
-        //     the fade running, not retire the incoming session and strand the
-        //     RT mid-fade.
         match self.fading.as_ref().or(self.current.as_ref()) {
             None => return,
             Some(visible) if expect_token.is_some_and(|t| t != visible.token) => {
@@ -1555,6 +1779,61 @@ impl Actor {
             }
             Some(_) => {}
         }
+        let config = match self.sink.config() {
+            Some(config) => config,
+            None => {
+                let visible_ended = self
+                    .fading
+                    .as_ref()
+                    .or(self.current.as_ref())
+                    .is_some_and(|s| s.ended);
+                let will_play =
+                    !self.paused.load(Ordering::Relaxed) || (allow_revive && visible_ended);
+                if !will_play {
+                    self.drop_queued();
+                    let Some(current) = &mut self.current else {
+                        return;
+                    };
+                    let target = match guard {
+                        EndGuard::Off => target,
+                        EndGuard::Keep if current.duration > SEEK_END_GUARD => {
+                            target.min(current.duration - SEEK_END_GUARD)
+                        }
+                        EndGuard::Keep if !current.duration.is_zero() => {
+                            target.min(current.duration)
+                        }
+                        EndGuard::Keep => target,
+                    };
+                    let seeked_token = current.token;
+                    current.ring_epoch = current.ring_epoch.wrapping_add(1);
+                    current.drift = Arc::default();
+                    current.ring_start_micros = target.as_micros() as u64;
+                    current.base_micros = target.as_micros() as u64;
+                    current.base_samples = current.played.load(Ordering::Acquire);
+                    self.publish();
+                    if allow_revive {
+                        self.emit(Event::Seeked {
+                            token: seeked_token,
+                            position: target,
+                        });
+                    }
+                    return;
+                }
+                let source_rate = self.desired_output_rate(
+                    self.fading
+                        .as_ref()
+                        .or(self.current.as_ref())
+                        .and_then(|s| s.source_sample_rate),
+                );
+                match self.open_output(source_rate) {
+                    Ok(config) => config,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "failed to reopen output stream for seek");
+                        return;
+                    }
+                }
+            }
+        };
         self.drop_queued();
         self.sink.flush();
 
@@ -1654,18 +1933,14 @@ impl Actor {
         }
     }
 
-    fn handle_stop(&mut self, pause_device: bool) {
+    fn handle_stop(&mut self, _pause_device: bool) {
         self.discard_pending();
         self.drop_queued();
         if let Some(current) = self.current.take() {
             self.retire_session(current);
         }
         self.stop_fading();
-        if self.paused.load(Ordering::Relaxed) || pause_device {
-            self.close_output();
-        } else {
-            self.send_rt(RtCmd::DropAll);
-        }
+        self.close_output();
         self.paused.store(false, Ordering::Relaxed);
         self.publish();
     }
@@ -1814,7 +2089,12 @@ impl Actor {
         // The rebuilt callback starts without the queued ring; the outgoing
         // session then ends normally and the controller loads the next track.
         // Told before the publish, so the phase reported next is the current track's.
-        if let Some(token) = self.queued.as_ref().map(|queued| queued.token) {
+        if let Some(token) = self
+            .queued
+            .as_ref()
+            .map(|queued| queued.token)
+            .or_else(|| self.deferred_gapless.as_ref().map(|d| d.plan.token))
+        {
             self.drop_queued();
             self.emit(Event::Unqueued { token });
         }
@@ -1943,9 +2223,20 @@ impl Actor {
         if fade_completed && let Some(outgoing) = self.fading.take() {
             let from_token = outgoing.token;
             self.retire_session(outgoing);
+            let ended_token = self.current.as_ref().filter(|c| c.ended).map(|c| c.token);
+            let deferred = (self.queued.is_none() && ended_token.is_some())
+                .then(|| self.deferred_gapless.take())
+                .flatten();
+            if self.queued.is_none() && ended_token.is_some() && deferred.is_none() {
+                self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
+                self.close_output();
+            }
             self.publish();
             if let Some(token) = self.current.as_ref().map(|c| c.token) {
                 self.emit(Event::TrackSwitched { token, from_token });
+            }
+            if let (Some(ended_token), Some(deferred)) = (ended_token, deferred) {
+                self.start_deferred_gapless(ended_token, deferred);
             }
         }
 
@@ -2044,9 +2335,14 @@ impl Actor {
             None => None,
         };
         if let Some(token) = ended_token {
-            // emit() wakes the platform run loop, so the subscriber's
-            // auto-advance fires without waiting for a poll tick; by then the
-            // status already says the track ended.
+            if self.fading.is_none() {
+                if let Some(deferred) = self.deferred_gapless.take() {
+                    self.start_deferred_gapless(token, deferred);
+                    return;
+                }
+                self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
+                self.close_output();
+            }
             self.publish();
             self.emit(Event::Ended { token });
         }
@@ -2368,6 +2664,9 @@ impl Actor {
         }
         if let Some(queued) = self.queued.take() {
             self.retire_session(queued);
+        }
+        if let Some(deferred) = self.deferred_gapless.take() {
+            self.retire_worker(deferred.plan.worker);
         }
         // Closing the sink drops the stream and with it the RT state and any
         // consumers it still owns, unblocking workers stuck on full rings.
