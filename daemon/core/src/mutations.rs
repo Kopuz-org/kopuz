@@ -120,6 +120,7 @@ impl MutationService {
         let title = patch.title.unwrap_or_else(|| track.title.clone());
         let artist_unchanged = match &patch.artist {
             None => true,
+            Some(_) if patch.replace_artist => false,
             Some(next) => {
                 let trimmed = next.trim();
                 trimmed == track.artist.trim()
@@ -750,6 +751,20 @@ mod tests {
             after_same_artist.track.artists,
             vec!["Ada".to_string(), "Boris".to_string()]
         );
+
+        mutations
+            .update_track_metadata(TrackMetadataPatch {
+                key: key.clone(),
+                artist: Some("Ada".to_string()),
+                replace_artist: true,
+                ..Default::default()
+            })
+            .await
+            .expect("explicit artist replacement patch");
+
+        let after_explicit_trim = reader::read_metadata(&audio_path).expect("read back");
+        assert_eq!(after_explicit_trim.track.artist, "Ada");
+        assert_eq!(after_explicit_trim.track.artists, vec!["Ada".to_string()]);
 
         mutations
             .update_track_metadata(TrackMetadataPatch {

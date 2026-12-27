@@ -66,6 +66,7 @@ impl BatchDialog {
                 key: key.clone(),
                 title: None,
                 artist: artist.clone(),
+                replace_artist: artist.is_some(),
                 album: album.clone(),
                 clear_track_number: false,
                 track_number: None,

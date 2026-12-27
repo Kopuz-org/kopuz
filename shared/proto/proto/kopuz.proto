@@ -1583,6 +1583,7 @@ message TrackMetadataPatch {
   optional uint32 disc_number = 7;
   bool clear_disc_number = 8;
   optional ArtworkChange cover = 9;
+  bool replace_artist = 10;
 }
 
 message DeleteTracksRequest {
