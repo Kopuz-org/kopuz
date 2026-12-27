@@ -666,7 +666,7 @@ impl Render for Radio {
         if ::theme::mobile::is_compact(cx) {
             return self.phone(cx).into_any_element();
         }
-        let search = self.search(cx).w_full().max_w(search_width()).min_w_0();
+        let search = self.search(cx).w(search_width()).min_w(rems(12.));
         components::page()
             .child(
                 div().w_full().mb_8().child(
@@ -699,5 +699,16 @@ impl Radio {
             )
             .child(search)
             .child(self.rows(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_box_uses_a_finite_positive_width() {
+        assert!(search_width().0 >= 12.);
+        assert_eq!(search_width(), rems(24.));
     }
 }
