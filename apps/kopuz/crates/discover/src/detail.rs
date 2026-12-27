@@ -60,6 +60,9 @@ impl PlaylistPager {
         } else if fresh > 0 {
             self.next = pending;
         } else {
+            if pending.is_some() {
+                self.incomplete = true;
+            }
             self.next = None;
         }
         (fresh > 0, self.take_next())
@@ -753,6 +756,7 @@ mod tests {
         let (appended, next) = pager.append(vec![track_row("t1")], Some("cursor-3".to_string()));
         assert!(!appended);
         assert_eq!(next, None);
+        assert!(pager.is_incomplete());
 
         let mut capped = PlaylistPager::default();
         let mut cursor = capped.reset(vec![track_row("t0")], Some("c1".to_string()));
