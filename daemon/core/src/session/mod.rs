@@ -643,6 +643,7 @@ impl SessionHandle {
             mixes: mix_plan::MixPlans::default(),
             mix_ahead_playing_tried: None,
             rounds_seen: 0,
+            consecutive_auto_skips: 0,
             source_state: Arc::clone(&source_state),
             adopted_source_tx,
             queue_coord: Arc::clone(&queue_coord),
@@ -1230,6 +1231,7 @@ enum PlaybackIntent {
         /// A crossfade or gapless candidate; the outgoing track keeps playing.
         deferred: bool,
         from_token: u64,
+        auto_advance: bool,
     },
     Committed {
         token: u64,
@@ -1386,6 +1388,7 @@ struct Session {
     /// The model's shuffle round last published; a peek that deals a new round
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
+    consecutive_auto_skips: usize,
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
     adopted_source_tx: watch::Sender<(config::Source, u64)>,
     queue_coord: Arc<QueueCoordinator>,
@@ -1923,7 +1926,7 @@ impl Session {
                 .is_some_and(|external| external.completed_key.is_some());
             if matches!(command, PlayerCommand::Play)
                 && ended
-                && self.start_load(self.model.current_position(), false)
+                && self.start_load(self.model.current_position(), false, false)
             {
                 return Ok(self.publish(state_tx, false));
             }
@@ -1964,7 +1967,7 @@ impl Session {
                     self.resume(state_tx);
                 }
             }
-            PlayerCommand::Next => self.play_next(false, state_tx)?,
+            PlayerCommand::Next => self.play_next(false, false, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => {
                 self.queue_coord.bump_replace();
@@ -2085,7 +2088,7 @@ impl Session {
                 }
                 let mut candidate = self.model.clone();
                 let position = candidate.jump_to(index);
-                self.start_immediate_load(candidate, position)?;
+                self.start_immediate_load(candidate, position, false)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Insert { index, .. } => {
@@ -2152,7 +2155,7 @@ impl Session {
                 let position = candidate
                     .jump_to_position(index as usize)
                     .ok_or_else(|| ApiError::invalid_input("no track at that queue position"))?;
-                self.start_immediate_load(candidate, position)?;
+                self.start_immediate_load(candidate, position, false)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Move { from, to } => {
@@ -2315,7 +2318,7 @@ impl Session {
                         self.model = candidate;
                         self.prefetch_next();
                     } else {
-                        self.start_immediate_load(candidate, idx)?;
+                        self.start_immediate_load(candidate, idx, false)?;
                     }
                     self.set_radio_feed(more);
                     self.origin = origin.clone();
@@ -2376,13 +2379,14 @@ impl Session {
     fn play_next(
         &mut self,
         allow_crossfade: bool,
+        auto_advance: bool,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<(), ApiError> {
         let gate = self.offline_gate();
         let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
         if allow_crossfade {
             if let NextOutcome::Play(idx) = self.model.peek_next_where(playable)
-                && !self.start_load(idx, true)
+                && !self.start_load(idx, true, auto_advance)
             {
                 return Err(Self::unavailable_track_error());
             }
@@ -2399,7 +2403,7 @@ impl Session {
         let mut candidate = self.model.clone();
         match candidate.advance_next_where(playable) {
             NextOutcome::Play(idx) => {
-                self.start_immediate_load(candidate, idx)?;
+                self.start_immediate_load(candidate, idx, auto_advance)?;
             }
             NextOutcome::EndOfQueue => {
                 self.model = candidate;
@@ -2636,7 +2640,7 @@ impl Session {
         self.set_radio_feed(page.more);
         let mut candidate = self.model.clone();
         if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
-            && let Err(error) = self.start_immediate_load(candidate, idx)
+            && let Err(error) = self.start_immediate_load(candidate, idx, true)
         {
             tracing::warn!(%error, "autoplay radio would not start");
         }
@@ -2651,7 +2655,7 @@ impl Session {
             .is_some_and(|pending| pending.gapless);
         if self.revert_transition().is_some() && !gapless {
             let candidate = self.model.clone();
-            self.start_immediate_load(candidate, idx)?;
+            self.start_immediate_load(candidate, idx, false)?;
             return Ok(());
         }
 
@@ -2671,7 +2675,7 @@ impl Session {
 
         let mut candidate = self.model.clone();
         if let Some(idx) = candidate.previous_position() {
-            self.start_immediate_load(candidate, idx)?;
+            self.start_immediate_load(candidate, idx, false)?;
         }
         Ok(())
     }
@@ -2740,15 +2744,14 @@ impl Session {
                 if !is_radio && !self.engine_released {
                     self.store_pending_resume();
                 }
-                if !self.start_load(idx, false) {
+                if !self.start_load(idx, false, false) {
                     self.fail_unresolvable(idx);
                 }
             }
             return;
         }
 
-        // Re-adopt a live engine session after a flow that quiesced playback
-        // but kept it resumable, or the stale-session rule would stop it.
+        self.consecutive_auto_skips = 0;
         let engine_token = self.player.session_token();
         if engine_token != 0 {
             self.set_intent(PlaybackIntent::Committed {
@@ -2817,6 +2820,7 @@ impl Session {
         self.pending_resume = None;
         self.pending_seek = None;
         self.pending_seek_notify = None;
+        self.consecutive_auto_skips = 0;
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
@@ -3046,7 +3050,7 @@ impl Session {
             if matches!(self.sleep, Some(Sleep::EndOfTrack(_))) {
                 self.sleep = None;
                 self.dispatch_external(PlayerCommand::Pause);
-            } else if let Err(error) = self.play_next(false, state_tx) {
+            } else if let Err(error) = self.play_next(false, true, state_tx) {
                 tracing::warn!(%error, "advancing after an external track failed");
             }
         }
@@ -3495,10 +3499,15 @@ impl Session {
         }
     }
 
-    fn start_immediate_load(&mut self, model: QueueModel, idx: usize) -> Result<(), ApiError> {
+    fn start_immediate_load(
+        &mut self,
+        model: QueueModel,
+        idx: usize,
+        auto_advance: bool,
+    ) -> Result<(), ApiError> {
         self.admit_offline(model.track_at(idx))?;
         let previous = std::mem::replace(&mut self.model, model);
-        if !self.start_load(idx, false) {
+        if !self.start_load(idx, false, auto_advance) {
             self.model = previous;
             return Err(Self::unavailable_track_error());
         }
@@ -3554,6 +3563,7 @@ impl Session {
         token: u64,
         code: api::ErrorCode,
         error: impl std::fmt::Display,
+        state_tx: &watch::Sender<PlayerState>,
     ) -> bool {
         self.drop_mix_plan(token);
         let intent = self.intent;
@@ -3585,6 +3595,34 @@ impl Session {
                     .map(|_| from_token);
                 self.model.clear_transition_round();
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
+            }
+            PlaybackIntent::Loading {
+                deferred: false,
+                auto_advance: true,
+                ..
+            } if self.consecutive_auto_skips < self.model.len().max(1)
+                && self
+                    .peek_next_index()
+                    .is_some_and(|next| next != self.model.current_position()) =>
+            {
+                self.consecutive_auto_skips += 1;
+                self.pending_transition = None;
+                self.model.clear_transition_round();
+                self.armed_transition = None;
+                if self.play_next(false, true, state_tx).is_err() {
+                    self.set_intent(PlaybackIntent::Stopped);
+                    self.player.stop_for_transition();
+                    self.engine_released = true;
+                    if self.phase != ApiPhase::Ended {
+                        self.phase = ApiPhase::Idle;
+                    }
+                    let ms = self.position.map(|anchor| anchor.ms).unwrap_or(0);
+                    self.position = Some(PositionAnchor {
+                        ms,
+                        at_ms: self.now_ms(),
+                        playing: false,
+                    });
+                }
             }
             _ => {
                 self.pending_transition = None;

@@ -7390,3 +7390,78 @@ async fn adopt_queue_synced_preserves_unread_local_store() {
         "adoption must not advance synced_remote when the local store was preserved unread"
     );
 }
+
+#[tokio::test]
+async fn auto_advance_skips_missing_track_and_plays_next() {
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(|track| {
+            if track.title == "missing-b" {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            } else {
+                Some(wav_factory(track.duration))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(replace(&["short-a", "missing-b", "track-c"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let landed = drive_until(&harness, "auto-advance skips missing track", |state| {
+        state.queue.index == Some(2) && state.phase == ApiPhase::Playing && state.error.is_none()
+    })
+    .await;
+    assert_eq!(landed.queue.index, Some(2));
+    assert_eq!(landed.phase, ApiPhase::Playing);
+    assert!(landed.error.is_none());
+}
+
+#[tokio::test]
+async fn auto_advance_stops_when_all_tracks_are_missing() {
+    let first_plays = Arc::new(AtomicUsize::new(0));
+    let provider_plays = first_plays.clone();
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(move |track| {
+            if track.title == "short-a" && provider_plays.fetch_add(1, Ordering::Relaxed) == 0 {
+                Some(wav_factory(track.duration))
+            } else {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(replace(&["short-a", "missing-b", "missing-c"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    harness
+        .api
+        .player_command(PlayerCommand::SetMode {
+            shuffle: None,
+            loop_mode: Some(LoopMode::Queue),
+        })
+        .await
+        .expect("loop queue");
+
+    let stopped = drive_until(&harness, "all-missing queue stops cleanly", |state| {
+        state.intent == Intent::Stopped && state.error.is_some()
+    })
+    .await;
+    assert_eq!(stopped.intent, Intent::Stopped);
+    assert!(stopped.error.is_some());
+}

@@ -46,6 +46,9 @@ impl Session {
                 phase: phase @ (EnginePhase::Playing | EnginePhase::Paused),
             } => {
                 if token == self.intent.token() {
+                    if phase == EnginePhase::Playing {
+                        self.consecutive_auto_skips = 0;
+                    }
                     let next_phase = engine_phase(phase);
                     if self.phase != next_phase {
                         self.phase = next_phase;
@@ -104,6 +107,7 @@ impl Session {
                         idx,
                         deferred: false,
                         from_token: token,
+                        auto_advance: true,
                     });
                     self.phase = ApiPhase::Ended;
                     self.publish(state_tx, false);
@@ -121,7 +125,7 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 self.phase = ApiPhase::Ended;
-                let _ = self.play_next(false, state_tx);
+                let _ = self.play_next(false, true, state_tx);
                 self.publish(state_tx, false);
             }
             EngineEvent::TrackSwitched { token, .. }
@@ -136,6 +140,7 @@ impl Session {
                     .is_some_and(|pending| pending.gapless);
                 let committed = self.commit_transition(token);
                 debug_assert!(committed);
+                self.consecutive_auto_skips = 0;
                 if gapless && let Some(track) = self.model.current_track().cloned() {
                     self.track_committed(track, token);
                 }
@@ -173,7 +178,7 @@ impl Session {
                     None
                 };
                 let idx = self.model.current_position();
-                if self.start_load(idx, false) {
+                if self.start_load(idx, false, false) {
                     if let Some(position_ms) = recovery_ms {
                         self.pending_seek_notify = Some((self.intent.token(), position_ms));
                     }
@@ -208,6 +213,7 @@ impl Session {
                     token,
                     super::load::engine_failure_code(message.kind),
                     message,
+                    state_tx,
                 ) {
                     self.publish(state_tx, false);
                 }
@@ -256,7 +262,7 @@ impl Session {
                 }
                 if resume && matches!(self.phase, ApiPhase::Playing | ApiPhase::Ended) {
                     let idx = self.model.current_position();
-                    if !self.start_load(idx, false) {
+                    if !self.start_load(idx, false, false) {
                         self.fail_unresolvable(idx);
                     }
                 }
@@ -449,7 +455,7 @@ impl Session {
             length: mix.length,
             deck: mix.incoming,
         });
-        let loading = self.start_load(idx, true);
+        let loading = self.start_load(idx, true, true);
         self.mixes.staged = None;
 
         let carried = self
@@ -468,7 +474,7 @@ impl Session {
         let Some(idx) = self.peek_next_index() else {
             return;
         };
-        self.start_load(idx, true);
+        self.start_load(idx, true, true);
     }
 
     /// The queue position that plays next, skipping what cannot play.
