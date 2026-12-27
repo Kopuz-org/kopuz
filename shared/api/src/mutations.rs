@@ -22,6 +22,7 @@ pub struct TrackMetadataPatch {
     pub key: String,
     pub title: Option<String>,
     pub artist: Option<String>,
+    pub replace_artist: bool,
     pub album: Option<String>,
     pub track_number: Option<u32>,
     pub clear_track_number: bool,

@@ -635,8 +635,8 @@ impl LibraryService {
         }
 
         let cache_key = request.cache_key();
-        // `stored`: the answer was looked up before, so it may predate a provider that now has word timing.
-        let (lyrics, stored) = match server::lyrics::cached_lyrics_for_request(&request) {
+        let is_local = track.id.local_path().is_some();
+        let (mut lyrics, stored) = match server::lyrics::cached_lyrics_for_request(&request) {
             Some(cached) => (cached, true),
             None => match self.persisted_lyrics(&cache_key).await {
                 Some(persisted) => {
@@ -656,6 +656,15 @@ impl LibraryService {
                 }
             },
         };
+        if lyrics.is_none()
+            && stored
+            && is_local
+            && let Some(local) = server::lyrics::local_lyrics_for_request(&request).await
+        {
+            server::lyrics::prime(&cache_key, Some(local.clone()));
+            self.persist_lyrics(&cache_key, &Some(local.clone())).await;
+            lyrics = Some(local);
+        }
         if stored && config.lyrics.prefer_word_synced_lyrics && !self.offline().offline_mode() {
             self.upgrade_to_word_sync(&cache_key, request.clone(), lyrics.as_ref());
         }
@@ -2096,5 +2105,520 @@ mod tests {
             .await
             .expect_err("jazz refused");
         assert_eq!(err.reason, Some(api::ErrorReason::OfflineMode));
+    }
+
+    #[tokio::test]
+    async fn local_track_with_cached_miss_picks_up_newly_added_local_lyrics() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("local_lyrics_cache.db"))
+            .await
+            .expect("db");
+        let source = config::Source::default();
+        let audio_path = dir.path().join("fresh_song.wav");
+        std::fs::write(&audio_path, b"RIFF").expect("audio");
+        let key = audio_path.to_string_lossy().into_owned();
+
+        let track = Track {
+            id: reader::TrackId::Local(audio_path.clone()),
+            cover: None,
+            album_id: "alb-local-1".into(),
+            title: "Fresh Song".into(),
+            artist: "Local Artist".into(),
+            album: "Local Album".into(),
+            duration: 120,
+            khz: 44_100,
+            bitrate: 1_411,
+            bit_depth: 16,
+            bpm: None,
+            track_number: Some(1),
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec!["Local Artist".into()],
+            credits: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        };
+        database
+            .upsert_tracks(&source, std::slice::from_ref(&track))
+            .await
+            .expect("track");
+
+        let library = Arc::new(LibraryService::new(
+            database.clone(),
+            source,
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+
+        let config = library.current_config();
+        let request = server::lyrics::LyricsRequest::new(
+            &track.artist,
+            &track.title,
+            &track.album,
+            track.duration,
+            track.id.uid(),
+        )
+        .prefer_local(config.lyrics.prefer_local_lyrics)
+        .prefer_word_sync(config.lyrics.prefer_word_synced_lyrics);
+        let cache_key = request.cache_key();
+        database
+            .cache_lyrics(&cache_key, None)
+            .await
+            .expect("cache miss");
+        server::lyrics::prime(&cache_key, None);
+
+        let before = library.lyrics(&key, None).await;
+        assert!(before.is_err());
+
+        std::fs::write(
+            audio_path.with_extension("lrc"),
+            "[00:01.00]First local line\n[00:04.00]Second local line\n",
+        )
+        .expect("lrc");
+
+        let after = library
+            .lyrics(&key, None)
+            .await
+            .expect("newly added local lyrics should bypass cached miss");
+        assert_eq!(after.synced.len(), 2);
+        assert_eq!(after.synced[0].text, "First local line");
+        assert_eq!(after.synced[1].text, "Second local line");
+    }
+
+    #[tokio::test]
+    async fn local_cached_miss_schedules_word_sync_upgrade_on_first_request_when_online() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("local_lyrics_upgrade.db"))
+            .await
+            .expect("db");
+        let source = config::Source::default();
+        let offline_audio = dir.path().join("offline_upgrade_song.wav");
+        let online_audio = dir.path().join("online_upgrade_song.wav");
+        std::fs::write(&offline_audio, b"RIFF").expect("offline audio");
+        std::fs::write(&online_audio, b"RIFF").expect("online audio");
+        std::fs::write(
+            offline_audio.with_extension("lrc"),
+            "[00:01.00]Offline line\n",
+        )
+        .expect("offline lrc");
+        std::fs::write(
+            online_audio.with_extension("lrc"),
+            "[00:01.00]Online line\n",
+        )
+        .expect("online lrc");
+
+        let make_track = |path: &Path, title: &str| Track {
+            id: reader::TrackId::Local(path.to_path_buf()),
+            cover: None,
+            album_id: "alb-local-upgrade".into(),
+            title: title.into(),
+            artist: "Upgrade Test Artist".into(),
+            album: "Upgrade Test Album".into(),
+            duration: 120,
+            khz: 44_100,
+            bitrate: 1_411,
+            bit_depth: 16,
+            bpm: None,
+            track_number: Some(1),
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec!["Upgrade Test Artist".into()],
+            credits: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        };
+        let offline_track = make_track(&offline_audio, "Offline Upgrade Song");
+        let online_track = make_track(&online_audio, "Online Upgrade Song");
+        database
+            .upsert_tracks(&source, &[offline_track.clone(), online_track.clone()])
+            .await
+            .expect("tracks");
+
+        let settings = config::Settings {
+            lyrics: config::Lyrics {
+                prefer_word_synced_lyrics: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let offline = crate::OfflineIndex::load(&database).await.expect("index");
+        offline.set_offline_mode(true);
+
+        let library = Arc::new(LibraryService::new(
+            database.clone(),
+            source.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                settings: settings.clone(),
+                sources: Arc::new(server::sources::Sources {
+                    active: source,
+                    ..Default::default()
+                }),
+                offline: offline.clone(),
+                ..Default::default()
+            },
+        );
+        library.attach_session(session);
+
+        let cache_key_for = |track: &Track| {
+            server::lyrics::LyricsRequest::new(
+                &track.artist,
+                &track.title,
+                &track.album,
+                track.duration,
+                track.id.uid(),
+            )
+            .prefer_local(settings.lyrics.prefer_local_lyrics)
+            .prefer_word_sync(settings.lyrics.prefer_word_synced_lyrics)
+            .cache_key()
+        };
+
+        let offline_cache_key = cache_key_for(&offline_track);
+        database
+            .cache_lyrics(&offline_cache_key, None)
+            .await
+            .expect("cache offline miss");
+        server::lyrics::prime(&offline_cache_key, None);
+
+        let offline_res = library
+            .lyrics(&offline_track.id.key(), None)
+            .await
+            .expect("offline local lyrics");
+        assert_eq!(offline_res.synced.len(), 1);
+        assert!(!lyrics_cache::upgrade_scheduled(&offline_cache_key));
+
+        offline.set_offline_mode(false);
+        let online_cache_key = cache_key_for(&online_track);
+        database
+            .cache_lyrics(&online_cache_key, None)
+            .await
+            .expect("cache online miss");
+        server::lyrics::prime(&online_cache_key, None);
+
+        let online_res = library
+            .lyrics(&online_track.id.key(), None)
+            .await
+            .expect("online local lyrics");
+        assert_eq!(online_res.synced.len(), 1);
+        assert!(lyrics_cache::upgrade_scheduled(&online_cache_key));
+    }
+
+    fn silent_wav() -> Vec<u8> {
+        let samples = [0u8; 1600];
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8_000u32.to_le_bytes());
+        wav.extend_from_slice(&16_000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&samples);
+        wav
+    }
+
+    fn tiny_png(rgb: [u8; 3]) -> Vec<u8> {
+        let mut img = image::RgbImage::new(1, 1);
+        img.put_pixel(0, 0, image::Rgb(rgb));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("encode png");
+        bytes
+    }
+
+    async fn run_local_scan(
+        library: &Arc<LibraryService>,
+        session: &SessionHandle,
+        config: &config::Settings,
+    ) {
+        let runner = JobRunner::new(session.clone());
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let lib = library.clone();
+        let cfg = config.clone();
+        runner
+            .start(JobKind::Scan, move |ctx| async move {
+                let res = lib.run_scan(&ctx, &cfg).await;
+                let _ = done_tx.send(res.is_ok());
+                res
+            })
+            .expect("start scan");
+        assert!(done_rx.await.expect("scan task finished"));
+    }
+
+    #[tokio::test]
+    async fn run_scan_clears_deleted_same_stem_cover_and_falls_back_to_album_cover() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("music");
+        let loose = root.join("Loose");
+        std::fs::create_dir_all(&loose).expect("create folder");
+
+        let audio_a = loose.join("a.wav");
+        let same_stem = loose.join("a.jpg");
+        let folder_cover = loose.join("cover.jpg");
+        std::fs::write(&audio_a, silent_wav()).expect("write a.wav");
+        std::fs::write(&same_stem, tiny_png([255, 0, 0])).expect("write a.jpg");
+        std::fs::write(&folder_cover, tiny_png([0, 0, 255])).expect("write cover.jpg");
+
+        let database = db::init(&dir.path().join("scan_clear_cover.db"))
+            .await
+            .expect("db");
+        let source = config::Source::default();
+        let config = config::Settings {
+            library: config::Library {
+                local_sources: vec![config::SavedLocalSource::default_library(vec![root])],
+                auto_fetch_covers: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let library = Arc::new(LibraryService::new(
+            database.clone(),
+            source.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                settings: config.clone(),
+                sources: Arc::new(server::sources::Sources {
+                    active: source.clone(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        library.attach_session(session.clone());
+
+        run_local_scan(&library, &session, &config).await;
+
+        let key_a = audio_a.to_string_lossy().into_owned();
+        let album_id = database
+            .tracks_by_keys(&source, std::slice::from_ref(&key_a))
+            .await
+            .expect("track")
+            .into_iter()
+            .next()
+            .expect("a.wav in db")
+            .album_id;
+        let folder_cover_str = folder_cover.to_string_lossy().into_owned();
+        database
+            .update_album_cover_if_not_manual(&source, &album_id, &folder_cover_str)
+            .await
+            .expect("set folder cover");
+
+        let overrides_before = database
+            .track_cover_overrides(&source)
+            .await
+            .expect("overrides");
+        assert_eq!(
+            overrides_before.get(&key_a).map(String::as_str),
+            Some(same_stem.to_string_lossy().as_ref())
+        );
+
+        session
+            .set_queue(api::SetQueueRequest {
+                mode: api::QueueMode::Replace,
+                context: QueueContext::Tracks {
+                    keys: vec![key_a.clone()],
+                },
+                start_index: Some(0),
+                shuffle: Some(false),
+            })
+            .await
+            .expect("queue track");
+        let queued_before = session.queued_track(&key_a).await.expect("queued before");
+        assert_eq!(
+            queued_before.cover.as_deref(),
+            Some(same_stem.to_string_lossy().as_ref())
+        );
+
+        std::fs::remove_file(&same_stem).expect("delete same-stem cover");
+        run_local_scan(&library, &session, &config).await;
+
+        let overrides_after = database
+            .track_cover_overrides(&source)
+            .await
+            .expect("overrides after");
+        assert!(!overrides_after.contains_key(&key_a));
+
+        let stored_after = database
+            .tracks_by_keys(&source, std::slice::from_ref(&key_a))
+            .await
+            .expect("track after")
+            .into_iter()
+            .next()
+            .expect("a.wav still in db");
+        assert_eq!(
+            stored_after.cover.as_deref(),
+            Some(folder_cover_str.as_str())
+        );
+
+        let queued_after = session.queued_track(&key_a).await.expect("queued after");
+        assert_eq!(
+            queued_after.cover.as_deref(),
+            Some(folder_cover_str.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn run_scan_repairing_album_cover_preserves_unchanged_per_track_cover_in_queue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("music");
+        let loose = root.join("Loose");
+        std::fs::create_dir_all(&loose).expect("create folder");
+
+        let audio_a = loose.join("a.wav");
+        let audio_b = loose.join("b.wav");
+        std::fs::write(&audio_a, silent_wav()).expect("write a.wav");
+        std::fs::write(&audio_b, silent_wav()).expect("write b.wav");
+        reader::write_tags(
+            &audio_a,
+            &reader::TrackEdits {
+                title: "Track A".to_string(),
+                artist: "Artist".to_string(),
+                artists: Vec::new(),
+                album: String::new(),
+                track_number: None,
+                disc_number: None,
+                cover: reader::CoverChange::Set(tiny_png([255, 0, 0])),
+                ..Default::default()
+            },
+        )
+        .expect("embed art on a.wav");
+
+        let database = db::init(&dir.path().join("scan_repair_album_cover.db"))
+            .await
+            .expect("db");
+        let source = config::Source::default();
+        let config = config::Settings {
+            library: config::Library {
+                local_sources: vec![config::SavedLocalSource::default_library(vec![root])],
+                auto_fetch_covers: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let library = Arc::new(LibraryService::new(
+            database.clone(),
+            source.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                settings: config.clone(),
+                sources: Arc::new(server::sources::Sources {
+                    active: source.clone(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        library.attach_session(session.clone());
+
+        run_local_scan(&library, &session, &config).await;
+
+        let key_a = audio_a.to_string_lossy().into_owned();
+        let key_b = audio_b.to_string_lossy().into_owned();
+        let overrides = database
+            .track_cover_overrides(&source)
+            .await
+            .expect("overrides");
+        let track_a_cover = overrides
+            .get(&key_a)
+            .cloned()
+            .expect("a.wav per-track cover");
+
+        let album = database
+            .albums(&source)
+            .await
+            .expect("albums")
+            .into_iter()
+            .next()
+            .expect("untitled album");
+        let old_album_cover = album.cover_path.expect("initial album cover");
+        assert_ne!(
+            old_album_cover.to_string_lossy().as_ref(),
+            track_a_cover.as_str()
+        );
+
+        session
+            .set_queue(api::SetQueueRequest {
+                mode: api::QueueMode::Replace,
+                context: QueueContext::Tracks {
+                    keys: vec![key_a.clone(), key_b.clone()],
+                },
+                start_index: Some(0),
+                shuffle: Some(false),
+            })
+            .await
+            .expect("queue tracks");
+
+        std::fs::remove_file(&old_album_cover).expect("delete cached album cover");
+        let new_folder_cover = loose.join("folder.jpg");
+        std::fs::write(&new_folder_cover, tiny_png([0, 255, 0])).expect("write folder.jpg");
+        database
+            .update_album_cover_if_not_manual(&source, &album.id, "/nonexistent/stale.jpg")
+            .await
+            .expect("mark album cover missing");
+
+        run_local_scan(&library, &session, &config).await;
+
+        let queued_a = session.queued_track(&key_a).await.expect("queued a");
+        let queued_b = session.queued_track(&key_b).await.expect("queued b");
+        let repaired_album = database
+            .album(&source, &album.id)
+            .await
+            .expect("repaired album")
+            .expect("album exists");
+        let repaired_album_cover = repaired_album
+            .cover_path
+            .expect("repaired album cover")
+            .to_string_lossy()
+            .into_owned();
+
+        assert_ne!(repaired_album_cover, track_a_cover);
+        assert_eq!(queued_a.cover.as_deref(), Some(track_a_cover.as_str()));
+        assert_eq!(
+            queued_b.cover.as_deref(),
+            Some(repaired_album_cover.as_str())
+        );
     }
 }

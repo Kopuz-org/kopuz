@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use api::{ApiEvent, Phase as ApiPhase, PlayerState};
+use api::{ApiEvent, Phase as ApiPhase, PlayerState, PositionAnchor};
 use player::engine::{Event as EngineEvent, Phase as EnginePhase};
 use tokio::sync::watch;
 
@@ -154,8 +154,16 @@ impl Session {
                 self.maybe_record_recent();
                 let _ = self.arm_gapless_now();
                 self.prefetch_next();
+                let position = self.displayed_position();
+                let anchor_playing = playing && self.stalled != Some(token);
+                self.position = Some(PositionAnchor {
+                    ms: position.as_millis() as u64,
+                    at_ms: self.now_ms(),
+                    playing: anchor_playing,
+                });
+                self.position_token = Some(token);
                 self.publish(state_tx, false);
-                self.publish_position_anchor(state_tx, Some(token), None, playing);
+                self.publish_position_anchor(state_tx, Some(token), Some(position), playing);
             }
             // A seek back into the outgoing track reached the engine after the fade
             // it undid had finished (an output move finishes a fade at once), so the
