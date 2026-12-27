@@ -654,28 +654,30 @@ impl LibraryService {
         let mut artists_changed = false;
         {
             let _guard = self.artist_photo_sync.lock().await;
-            let clear_missing = is_jellyfin && self.artist_photo_epoch(&src) == photo_epoch;
-            for (artist, url) in &snapshot.artists {
-                let Some(key) = super::artist_art::credit_key(artist, &linked) else {
-                    continue;
-                };
-                match url {
-                    Some(url) if !server::artist_photo::is_placeholder_url(url) => {
-                        artists_changed |= source
-                            .set_artist_image(&key, "server", Some(url))
-                            .await
-                            .is_ok();
+            if self.artist_photo_epoch(&src) == photo_epoch {
+                for (artist, url) in &snapshot.artists {
+                    let Some(key) = super::artist_art::credit_key(artist, &linked) else {
+                        continue;
+                    };
+                    match url {
+                        Some(url) if !server::artist_photo::is_placeholder_url(url) => {
+                            artists_changed |= source
+                                .set_artist_image(&key, "server", Some(url))
+                                .await
+                                .is_ok();
+                        }
+                        _ if is_jellyfin => {
+                            artists_changed |=
+                                source.set_artist_image(&key, "server", None).await.is_ok();
+                            artists_changed |=
+                                source.set_artist_image(&key, "web", None).await.is_ok();
+                        }
+                        _ => {}
                     }
-                    _ if clear_missing => {
-                        artists_changed |=
-                            source.set_artist_image(&key, "server", None).await.is_ok();
-                        artists_changed |= source.set_artist_image(&key, "web", None).await.is_ok();
-                    }
-                    _ => {}
                 }
-            }
-            if artists_changed {
-                self.bump_artist_photo_epoch(&src);
+                if artists_changed {
+                    self.bump_artist_photo_epoch(&src);
+                }
             }
         }
         match source.name_listed_artists(&snapshot.artists).await {
