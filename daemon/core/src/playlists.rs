@@ -574,9 +574,21 @@ impl PlaylistService {
                 Some(total),
                 None,
             );
-            sync_entries(source.as_ref(), &meta.id, &mut seen).await?;
-            self.session.invalidate(Table::Playlists);
-            self.session.invalidate(Table::Tracks);
+            match sync_entries(source.as_ref(), &meta.id, &mut seen).await {
+                Ok(()) => {
+                    self.session.invalidate(Table::Playlists);
+                    self.session.invalidate(Table::Tracks);
+                }
+                Err(error) if is_restricted_playlist_error(&error) => {
+                    tracing::warn!(
+                        playlist_id = %meta.id,
+                        playlist = %meta.name,
+                        %error,
+                        "skipping restricted playlist entries during sync"
+                    );
+                }
+                Err(error) => return Err(error),
+            }
         }
 
         if ctx.cancelled() {
@@ -595,6 +607,14 @@ impl PlaylistService {
         self.session.invalidate(Table::Playlists);
         Ok(())
     }
+}
+
+fn is_restricted_playlist_error(error: &ApiError) -> bool {
+    matches!(
+        error.code,
+        api::ErrorCode::SourceRefused | api::ErrorCode::ItemUnavailable
+    ) || (error.code == api::ErrorCode::Internal
+        && (error.message.contains("403") || error.message.contains("Forbidden")))
 }
 
 async fn sync_entries(
@@ -840,5 +860,189 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn playlist_sync_skips_forbidden_playlist_and_syncs_remaining_playlists() {
+        use super::PlaylistService;
+        use server::source::{PlaylistMeta, Refusal};
+        use std::sync::Arc;
+
+        struct BulkSource {
+            inner: Box<dyn MediaSource>,
+        }
+
+        fn sample_track(path: &str, title: &str) -> reader::Track {
+            serde_json::from_value(serde_json::json!({
+                "id": {"Local": path},
+                "album_id": "album",
+                "title": title,
+                "artist": "Artist",
+                "album": "Album",
+                "duration": 60,
+                "khz": 44,
+                "track_number": null,
+                "disc_number": null
+            }))
+            .expect("track")
+        }
+
+        #[async_trait::async_trait]
+        impl MediaSource for BulkSource {
+            fn source(&self) -> &config::Source {
+                self.inner.source()
+            }
+            fn db(&self) -> &db::Db {
+                self.inner.db()
+            }
+            fn capabilities(&self) -> Capabilities {
+                Capabilities {
+                    sync: true,
+                    ..self.inner.capabilities()
+                }
+            }
+            async fn add_to_playlist(
+                &self,
+                id: &str,
+                keys: &[String],
+            ) -> Result<Vec<String>, SourceError> {
+                self.inner.add_to_playlist(id, keys).await
+            }
+            async fn create_playlist(
+                &self,
+                name: &str,
+                keys: &[String],
+            ) -> Result<String, SourceError> {
+                self.inner.create_playlist(name, keys).await
+            }
+            async fn remove_from_playlist(
+                &self,
+                id: &str,
+                track: &reader::Track,
+                position: usize,
+            ) -> Result<(), SourceError> {
+                self.inner.remove_from_playlist(id, track, position).await
+            }
+            async fn resolve_stream(
+                &self,
+                key: &str,
+                quality: config::StreamQuality,
+            ) -> Result<StreamInfo, SourceError> {
+                self.inner.resolve_stream(key, quality).await
+            }
+            async fn validate(&self) -> AuthOutcome {
+                self.inner.validate().await
+            }
+            async fn fetch_favorites(&self) -> Result<Vec<String>, SourceError> {
+                self.inner.fetch_favorites().await
+            }
+            async fn push_favorite(&self, key: &str, on: bool) -> Result<(), SourceError> {
+                self.inner.push_favorite(key, on).await
+            }
+            async fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>, SourceError> {
+                Ok(vec![
+                    PlaylistMeta {
+                        id: "pl-1".into(),
+                        name: "Owned First".into(),
+                        image_tag: None,
+                    },
+                    PlaylistMeta {
+                        id: "pl-followed".into(),
+                        name: "Friend Playlist".into(),
+                        image_tag: None,
+                    },
+                    PlaylistMeta {
+                        id: "pl-2".into(),
+                        name: "Owned Second".into(),
+                        image_tag: None,
+                    },
+                ])
+            }
+            async fn fetch_playlist_entries(
+                &self,
+                playlist_id: &str,
+            ) -> Result<Vec<reader::Track>, SourceError> {
+                match playlist_id {
+                    "pl-1" => Ok(vec![sample_track("/a.flac", "Track A")]),
+                    "pl-followed" => Err(SourceError::Refused(
+                        Refusal::ServiceRefused,
+                        "Spotify only exposes playlist tracks for playlists you own or collaborate on"
+                            .to_string(),
+                    )),
+                    "pl-2" => Ok(vec![sample_track("/b.flac", "Track B")]),
+                    _ => Ok(Vec::new()),
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("playlist-sync.db"))
+            .await
+            .expect("db");
+        let source_id = config::Source::default();
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player starts");
+        let session = crate::session::SessionHandle::spawn_with_player(
+            Arc::new(NoTracks),
+            player,
+            crate::PlaybackServices {
+                sources: on(&source_id),
+                ..Default::default()
+            },
+        );
+        let service = PlaylistService::new(database.clone(), session.clone());
+        let source: server::source::ActiveSource = Arc::new(BulkSource {
+            inner: server::source::local(database.clone(), source_id.clone()),
+        });
+
+        let runner = crate::jobs::JobRunner::new(session.clone());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let svc = service.clone();
+        let src = source.clone();
+        runner
+            .start(api::JobKind::PlaylistSync, move |ctx| async move {
+                let res = svc.sync(&ctx, &src).await;
+                let _ = tx.send(res.clone());
+                res
+            })
+            .expect("job started");
+
+        rx.await
+            .expect("job finished")
+            .expect("PlaylistSync succeeds despite 403 playlist");
+
+        let pl1: Vec<String> = database
+            .playlist_entries(&source_id, "pl-1")
+            .await
+            .expect("pl-1")
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        let followed = database
+            .playlist_entries(&source_id, "pl-followed")
+            .await
+            .expect("pl-followed");
+        let pl2: Vec<String> = database
+            .playlist_entries(&source_id, "pl-2")
+            .await
+            .expect("pl-2")
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+
+        assert_eq!(pl1, vec!["/a.flac"]);
+        assert!(followed.is_empty());
+        assert_eq!(pl2, vec!["/b.flac"]);
+
+        let single_err = source
+            .fetch_playlist_entries_page("pl-followed", None)
+            .await
+            .err()
+            .expect("direct refresh still surfaces restriction");
+        assert_eq!(
+            crate::sources::source_error(single_err).code,
+            api::ErrorCode::SourceRefused
+        );
     }
 }
