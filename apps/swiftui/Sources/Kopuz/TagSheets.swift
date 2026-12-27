@@ -131,7 +131,10 @@ struct BatchMetadataEditor: View {
             guard artist.map({ $0 != track.artist }) == true || album.map({ $0 != track.album }) == true else { return nil }
             return .with {
                 $0.key = track.key
-                if let artist { $0.artist = artist }
+                if let artist {
+                    $0.artist = artist
+                    $0.replaceArtist = true
+                }
                 if let album { $0.album = album }
             }
         }

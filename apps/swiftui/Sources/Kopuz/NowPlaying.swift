@@ -705,7 +705,10 @@ struct MetadataEditor: View {
         let patch = Kopuz_V1_TrackMetadataPatch.with {
             $0.key = track.key
             if title != track.title { $0.title = title }
-            if artist != track.artist { $0.artist = artist }
+            if artist != track.artist {
+                $0.artist = artist
+                $0.replaceArtist = true
+            }
             if album != track.album { $0.album = album }
             if let value = UInt32(number) { $0.trackNumber = value } else if number.isEmpty, track.hasTrackNumber { $0.clearTrackNumber_p = true }
             if let value = UInt32(disc) { $0.discNumber = value } else if disc.isEmpty, track.hasDiscNumber { $0.clearDiscNumber_p = true }
