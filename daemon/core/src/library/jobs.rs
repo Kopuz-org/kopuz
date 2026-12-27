@@ -604,6 +604,9 @@ impl LibraryService {
         let fetched_at = utils::unix_now();
         // The server's play counts hold the plays up to this read, and no later one.
         let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
+        let photo_epoch = self
+            .artist_photo_epoch
+            .load(std::sync::atomic::Ordering::Acquire);
         let mut snapshot = source
             .fetch_library_with_progress(Arc::new(move |file| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
@@ -650,26 +653,51 @@ impl LibraryService {
         self.invalidate(Table::Recents);
         let is_jellyfin = sources.service_for(&src) == Some(config::MusicService::Jellyfin);
         let linked = self.db.linked_artist_keys(&src).await.map_err(db_error)?;
-        for (artist, url) in &snapshot.artists {
-            let Some(key) = super::artist_art::credit_key(artist, &linked) else {
-                continue;
-            };
-            match url {
-                Some(url) if !server::artist_photo::is_placeholder_url(url) => {
-                    let _ = source.set_artist_image(&key, "server", Some(url)).await;
+        let mut artists_changed = false;
+        {
+            let _guard = self.artist_photo_sync.lock().await;
+            let clear_missing = is_jellyfin
+                && self
+                    .artist_photo_epoch
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == photo_epoch;
+            for (artist, url) in &snapshot.artists {
+                let Some(key) = super::artist_art::credit_key(artist, &linked) else {
+                    continue;
+                };
+                match url {
+                    Some(url) if !server::artist_photo::is_placeholder_url(url) => {
+                        artists_changed |= source
+                            .set_artist_image(&key, "server", Some(url))
+                            .await
+                            .is_ok();
+                    }
+                    _ if clear_missing => {
+                        artists_changed |=
+                            source.set_artist_image(&key, "server", None).await.is_ok();
+                        artists_changed |= source.set_artist_image(&key, "web", None).await.is_ok();
+                    }
+                    _ => {}
                 }
-                _ if is_jellyfin => {
-                    let _ = source.set_artist_image(&key, "server", None).await;
-                    let _ = source.set_artist_image(&key, "web", None).await;
-                }
-                _ => {}
+            }
+            if artists_changed {
+                self.artist_photo_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
             }
         }
-        // After the tracks: a listing renames only the rows they filed, and outranks their credits.
         match source.name_listed_artists(&snapshot.artists).await {
-            Ok(0) => {}
+            Ok(0) => {
+                if artists_changed {
+                    self.invalidate(Table::Artists);
+                }
+            }
             Ok(_) => self.invalidate(Table::Artists),
-            Err(error) => tracing::warn!(%error, "could not name the listed artists"),
+            Err(error) => {
+                if artists_changed {
+                    self.invalidate(Table::Artists);
+                }
+                tracing::warn!(%error, "could not name the listed artists");
+            }
         }
         let keep_keys: Vec<String> = snapshot
             .tracks

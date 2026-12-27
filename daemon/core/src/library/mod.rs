@@ -38,6 +38,9 @@ pub struct LibraryService {
     plugins: OnceLock<std::sync::Weak<crate::plugin_integrations::PluginIntegrations>>,
     /// Held across a rating's source and store writes; see `rate_track`.
     rating: tokio::sync::Mutex<()>,
+    /// Serializes bulk server artist-photo reconciliation so older listings cannot overwrite newer writes.
+    artist_photo_sync: tokio::sync::Mutex<()>,
+    artist_photo_epoch: std::sync::atomic::AtomicU64,
 }
 
 /// Bounded O(1)-amortized recency cache shared by transient tracks and catalog thumbnails.
@@ -269,6 +272,8 @@ impl LibraryService {
             photo_sweeps: std::sync::Mutex::default(),
             plugins: OnceLock::new(),
             rating: tokio::sync::Mutex::default(),
+            artist_photo_sync: tokio::sync::Mutex::default(),
+            artist_photo_epoch: std::sync::atomic::AtomicU64::new(0),
         }
     }
 

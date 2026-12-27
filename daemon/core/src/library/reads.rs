@@ -46,18 +46,24 @@ struct ArtistArt {
     images: db::ArtistImages,
     covers: std::collections::HashMap<String, reader::CoverRef>,
     source: config::Source,
+    native_only: bool,
 }
 
 impl ArtistArt {
     fn info(&self, artist: db::ArtistRow) -> ArtistInfo {
-        ArtistInfo {
-            key: artist.key.clone(),
-            artwork: crate::artwork::artist_ref(
+        let artwork = if self.native_only {
+            crate::artwork::artist_ref_native(&artist, &self.source, &self.images)
+        } else {
+            crate::artwork::artist_ref(
                 &artist,
                 &self.source,
                 &self.images,
                 self.covers.get(&artist.key),
-            ),
+            )
+        };
+        ArtistInfo {
+            key: artist.key.clone(),
+            artwork,
             name: artist.name,
             track_count: artist.tracks,
             album_count: artist.albums,
@@ -299,9 +305,9 @@ impl LibraryService {
     async fn artist_art(&self, one: Option<&str>) -> Result<ArtistArt, ApiError> {
         let source = self.query_source();
         let images = self.db.artist_images().await.map_err(db_error)?;
-        let allow_fallback =
-            self.current_sources().service_for(&source) != Some(config::MusicService::Jellyfin);
-        let covers = if !allow_fallback {
+        let native_only =
+            self.current_sources().service_for(&source) == Some(config::MusicService::Jellyfin);
+        let covers = if native_only {
             std::collections::HashMap::new()
         } else {
             match one {
@@ -329,6 +335,7 @@ impl LibraryService {
             images,
             covers,
             source,
+            native_only,
         })
     }
 
@@ -336,9 +343,9 @@ impl LibraryService {
     async fn artist_art_for(&self, keys: &[String]) -> Result<ArtistArt, ApiError> {
         let source = self.query_source();
         let images = self.db.artist_images().await.map_err(db_error)?;
-        let allow_fallback =
-            self.current_sources().service_for(&source) != Some(config::MusicService::Jellyfin);
-        let covers = if !allow_fallback {
+        let native_only =
+            self.current_sources().service_for(&source) == Some(config::MusicService::Jellyfin);
+        let covers = if native_only {
             std::collections::HashMap::new()
         } else {
             let scope = source.as_str();
@@ -360,6 +367,7 @@ impl LibraryService {
             images,
             covers,
             source,
+            native_only,
         })
     }
 

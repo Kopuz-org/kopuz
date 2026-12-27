@@ -117,6 +117,7 @@ impl LibraryService {
         source: &ActiveSource,
         clear_missing: bool,
     ) -> Result<bool, ApiError> {
+        let _guard = self.artist_photo_sync.lock().await;
         let listed = source.fetch_artists().await.unwrap_or_default();
         if listed.is_empty() {
             return Ok(false);
@@ -148,7 +149,7 @@ impl LibraryService {
                 };
                 if matches!(
                     photos.get(&(scope.clone(), key.clone())),
-                    Some(reader::ArtistImageRef::Remote(_))
+                    Some(reader::ArtistImageRef::Remote(_) | reader::ArtistImageRef::Web(_))
                 ) {
                     changed |= source.set_artist_image(&key, "server", None).await.is_ok();
                     changed |= source.set_artist_image(&key, "web", None).await.is_ok();
@@ -161,6 +162,8 @@ impl LibraryService {
                 .await
                 .is_ok();
         }
+        self.artist_photo_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         if changed {
             self.invalidate(Table::Artists);
         }
@@ -406,7 +409,8 @@ impl LibraryService {
 fn is_placeholder_ref(photo: &reader::ArtistImageRef) -> bool {
     matches!(
         photo,
-        reader::ArtistImageRef::Remote(url) if server::artist_photo::is_placeholder_url(url)
+        reader::ArtistImageRef::Remote(url) | reader::ArtistImageRef::Web(url)
+            if server::artist_photo::is_placeholder_url(url)
     )
 }
 

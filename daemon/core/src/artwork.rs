@@ -77,6 +77,21 @@ pub fn artist_cover(
     images: &db::ArtistImages,
     fallback: Option<&CoverRef>,
 ) -> CoverRef {
+    artist_cover_inner(source, key, images, fallback, true)
+}
+
+/// An artist's picture restricted to custom overrides and source-provided images (excluding web lookups and album/track fallbacks).
+pub fn artist_cover_native(source: &str, key: &str, images: &db::ArtistImages) -> CoverRef {
+    artist_cover_inner(source, key, images, None, false)
+}
+
+fn artist_cover_inner(
+    source: &str,
+    key: &str,
+    images: &db::ArtistImages,
+    fallback: Option<&CoverRef>,
+    allow_web: bool,
+) -> CoverRef {
     let (overrides, photos) = images;
     let identity = (source.to_string(), key.to_string());
     if let Some(path) = overrides.get(&identity) {
@@ -93,7 +108,15 @@ pub fn artist_cover(
                     typed => typed,
                 };
             }
-            reader::ArtistImageRef::Remote(_) => {}
+            reader::ArtistImageRef::Web(url)
+                if allow_web && !server::artist_photo::is_placeholder_url(url) =>
+            {
+                return match CoverRef::parse(url) {
+                    CoverRef::None | CoverRef::Local(_) => CoverRef::EmbeddedUrl(url.clone()),
+                    typed => typed,
+                };
+            }
+            reader::ArtistImageRef::Remote(_) | reader::ArtistImageRef::Web(_) => {}
         }
     }
     fallback.cloned().unwrap_or(CoverRef::None)
@@ -164,6 +187,17 @@ pub fn artist_ref(
     ref_for(
         ArtworkTarget::Artist(artist.key.clone()),
         artist_cover(source.as_str(), &artist.key, images, fallback),
+    )
+}
+
+pub fn artist_ref_native(
+    artist: &db::ArtistRow,
+    source: &config::Source,
+    images: &db::ArtistImages,
+) -> Option<ArtworkRef> {
+    ref_for(
+        ArtworkTarget::Artist(artist.key.clone()),
+        artist_cover_native(source.as_str(), &artist.key, images),
     )
 }
 
@@ -418,10 +452,10 @@ impl ArtworkService {
             ArtworkTarget::Artist(key) => {
                 let artist = crate::artist_row::require(&self.db, active, key).await?;
                 let images = self.db.artist_images().await.map_err(db_error)?;
-                let uses_fallback = sources.service_for(active)
-                    != Some(config::MusicService::Jellyfin)
-                    && !has_stored_artist_image(active.as_str(), &artist.key, &images);
-                let fallback = if uses_fallback {
+                if sources.service_for(active) == Some(config::MusicService::Jellyfin) {
+                    return Ok(artist_cover_native(active.as_str(), &artist.key, &images));
+                }
+                let fallback = if !has_stored_artist_image(active.as_str(), &artist.key, &images) {
                     self.db
                         .artist_fallback_cover(active, &artist.key)
                         .await
