@@ -39,11 +39,29 @@ pub fn legacy_https_client() -> &'static reqwest::Client {
 }
 
 pub fn url_has_legacy_password(url: &str) -> bool {
-    reqwest::Url::parse(url).is_ok_and(|parsed| {
-        parsed
-            .query_pairs()
-            .any(|(key, value)| key == "p" && !value.is_empty())
-    })
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !parsed.path().contains("/rest/") {
+        return false;
+    }
+    let mut has_user = false;
+    let mut has_password = false;
+    let mut has_version = false;
+    let mut has_client = false;
+    for (key, value) in parsed.query_pairs() {
+        if value.is_empty() {
+            continue;
+        }
+        match key.as_ref() {
+            "u" => has_user = true,
+            "p" => has_password = true,
+            "v" => has_version = true,
+            "c" => has_client = true,
+            _ => {}
+        }
+    }
+    has_user && has_password && has_version && has_client
 }
 
 fn https_only_redirect_policy() -> reqwest::redirect::Policy {

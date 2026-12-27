@@ -365,7 +365,7 @@ impl ArtworkService {
                         }) else {
                             return Err(error);
                         };
-                        if server::subsonic::uses_legacy_auth(&subsonic.url)
+                        if server::subsonic::url_has_legacy_password(&url)
                             || !server::subsonic::mark_legacy_auth(&subsonic.url)
                         {
                             return Err(error);
