@@ -108,6 +108,27 @@ async fn bind_tcp(address: std::net::SocketAddr) -> std::io::Result<tokio::net::
     Ok(listener)
 }
 
+async fn bind_tcp_listener(
+    cli_listen: Option<std::net::SocketAddr>,
+    config_listen: Option<std::net::SocketAddr>,
+) -> std::io::Result<Option<tokio::net::TcpListener>> {
+    match (cli_listen, config_listen) {
+        (Some(address), _) => Ok(Some(bind_tcp(address).await?)),
+        (None, Some(address)) => match bind_tcp(address).await {
+            Ok(listener) => Ok(Some(listener)),
+            Err(error) => {
+                tracing::warn!(
+                    %address,
+                    %error,
+                    "could not bind configured listen_address; serving the socket alone"
+                );
+                Ok(None)
+            }
+        },
+        (None, None) => Ok(None),
+    }
+}
+
 async fn serve_tcp_if(
     tcp: Option<tokio::net::TcpListener>,
     state: Arc<GrpcState>,
@@ -118,61 +139,112 @@ async fn serve_tcp_if(
     }
 }
 
-/// No app connected and nothing playing for this long ends a daemon started with `--exit-with-app`.
-const APP_GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+const APP_START_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+const APP_GONE_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Resolves once the apps a `--exit-with-app` daemon serves have all gone and nothing is playing; never otherwise.
+#[derive(Clone, Copy)]
+struct AppGoneGrace {
+    start: std::time::Duration,
+    disconnect: std::time::Duration,
+}
+
+async fn wait_apps_gone<R, RFut, P, PFut>(
+    clients: &service::Clients,
+    mut events: tokio::sync::broadcast::Receiver<api::ApiEvent>,
+    mut playing: bool,
+    grace: AppGoneGrace,
+    mut refresh_playing: R,
+    mut on_orphaned_playback: P,
+) where
+    R: FnMut() -> RFut,
+    RFut: std::future::Future<Output = bool>,
+    P: FnMut() -> PFut,
+    PFut: std::future::Future<Output = ()>,
+{
+    let mut clients_rx = clients.subscribe();
+    let mut gone_at: Option<tokio::time::Instant> = None;
+    loop {
+        let (count, ever_connected) = *clients_rx.borrow_and_update();
+        if count != 0 {
+            gone_at = None;
+        } else if gone_at.is_none() {
+            let wait = if ever_connected {
+                grace.disconnect
+            } else {
+                grace.start
+            };
+            gone_at = Some(tokio::time::Instant::now() + wait);
+        }
+
+        let sleep = async {
+            match gone_at {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending().await,
+            }
+        };
+
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(api::ApiEvent::PlayerState(state)) => playing = state.phase == api::Phase::Playing,
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    playing = refresh_playing().await;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            },
+            changed = clients_rx.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = sleep => {
+                let (count, _) = *clients_rx.borrow();
+                if count == 0 {
+                    if playing {
+                        on_orphaned_playback().await;
+                    }
+                    return;
+                }
+                gone_at = None;
+            }
+        }
+    }
+}
+
 async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients) {
     use api::prelude::*;
     if !exit_with_app {
         return std::future::pending().await;
     }
-    let playing_now = async || {
-        core.api
-            .player_state()
-            .await
-            .is_ok_and(|state| state.phase == api::Phase::Playing)
+    let events = core.session.subscribe();
+    let playing = core
+        .api
+        .player_state()
+        .await
+        .is_ok_and(|state| state.phase == api::Phase::Playing);
+    let grace = AppGoneGrace {
+        start: APP_START_GRACE,
+        disconnect: APP_GONE_AFTER,
     };
-    // The phase follows the session's events, so the once-a-second check only reads a counter.
-    let mut events = core.session.subscribe();
-    let mut playing = playing_now().await;
-    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
-    let mut idle_since: Option<Instant> = None;
-    let mut alone_since: Option<Instant> = None;
-    loop {
-        tokio::select! {
-            event = events.recv() => match event {
-                Ok(api::ApiEvent::PlayerState(state)) => playing = state.phase == api::Phase::Playing,
-                Ok(_) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => playing = playing_now().await,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    return;
-                }
-            },
-            _ = tick.tick() => {
-                match clients.count() == 0 && playing {
-                    true if alone_since.get_or_insert_with(Instant::now).elapsed()
-                        >= APP_GONE_AFTER =>
-                    {
-                        tracing::info!("every app is gone with music still playing; pausing it");
-                        if let Err(error) = core.api.player_command(api::PlayerCommand::Pause).await {
-                            tracing::warn!(%error, "could not pause the orphaned playback");
-                        }
-                        alone_since = None;
-                    }
-                    true => {}
-                    false => alone_since = None,
-                }
-                match clients.count() == 0 && !playing {
-                true if idle_since.get_or_insert_with(Instant::now).elapsed() >= APP_GONE_AFTER => {
-                    return;
-                }
-                true => {}
-                false => idle_since = None,
-                }
+    wait_apps_gone(
+        clients,
+        events,
+        playing,
+        grace,
+        || async {
+            core.api
+                .player_state()
+                .await
+                .is_ok_and(|state| state.phase == api::Phase::Playing)
+        },
+        || async {
+            tracing::info!("every app is gone with music still playing; pausing it");
+            if let Err(error) = core.api.player_command(api::PlayerCommand::Pause).await {
+                tracing::warn!(%error, "could not pause the orphaned playback");
             }
-        }
-    }
+        },
+    )
+    .await;
 }
 
 async fn terminate_signal() {
@@ -212,14 +284,11 @@ async fn run_assembled(args: ServeArgs, core: &Core) -> Result<(), Box<dyn std::
     let updater = updates::Updater::new(core.session.clone());
     updater.spawn_checks(core.config_service.clone());
     tracing::info!(path = %socket.display(), "kopuzd listening");
-    let listen = match args.listen {
-        Some(address) => Some(address),
+    let config_listen = match args.listen {
+        Some(_) => None,
         None => configured_listen(core).await,
     };
-    let tcp = match listen {
-        Some(address) => Some(bind_tcp(address).await?),
-        None => None,
-    };
+    let tcp = bind_tcp_listener(args.listen, config_listen).await?;
     tokio::select! {
         served = serve(listener, state(core, Some(&updater), &clients)) => served.map_err(Into::into),
         served = serve_tcp_if(tcp, state(core, Some(&updater), &clients)) => served.map_err(Into::into),
@@ -448,5 +517,138 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
 
         runtime.shutdown_background();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use super::{AppGoneGrace, bind_tcp_listener, service, wait_apps_gone};
+
+    #[tokio::test]
+    async fn configured_listen_conflict_degrades_while_cli_listen_fails() {
+        let occupied = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind occupied port");
+        let taken = occupied.local_addr().expect("occupied addr");
+
+        let config_result = bind_tcp_listener(None, Some(taken))
+            .await
+            .expect("configured listen_address conflict should not crash");
+        assert!(config_result.is_none());
+
+        let cli_err = bind_tcp_listener(Some(taken), None)
+            .await
+            .expect_err("explicit --listen conflict must fail");
+        assert_eq!(cli_err.kind(), std::io::ErrorKind::AddrInUse);
+
+        let free = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        let bound = bind_tcp_listener(None, Some(free))
+            .await
+            .expect("available configured listen_address binds");
+        assert!(bound.is_some());
+    }
+
+    #[tokio::test]
+    async fn apps_gone_exits_promptly_after_last_client_disconnects() {
+        let clients = service::Clients::default();
+        let (_events_tx, events_rx) = tokio::sync::broadcast::channel(8);
+        let guard = clients.join();
+        let wait_clients = clients.clone();
+        let task = tokio::spawn(async move {
+            wait_apps_gone(
+                &wait_clients,
+                events_rx,
+                false,
+                AppGoneGrace {
+                    start: Duration::from_secs(10),
+                    disconnect: Duration::from_millis(50),
+                },
+                || async { false },
+                || async {},
+            )
+            .await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(!task.is_finished());
+
+        drop(guard);
+        tokio::time::timeout(Duration::from_millis(500), task)
+            .await
+            .expect("should exit promptly once last client leaves")
+            .expect("task join");
+    }
+
+    #[tokio::test]
+    async fn apps_gone_pauses_orphaned_playback_and_exits() {
+        let clients = service::Clients::default();
+        let (_events_tx, events_rx) = tokio::sync::broadcast::channel(8);
+        let paused = Arc::new(AtomicBool::new(false));
+        let paused_flag = Arc::clone(&paused);
+        let guard = clients.join();
+        let wait_clients = clients.clone();
+        let task = tokio::spawn(async move {
+            wait_apps_gone(
+                &wait_clients,
+                events_rx,
+                true,
+                AppGoneGrace {
+                    start: Duration::from_secs(10),
+                    disconnect: Duration::from_millis(40),
+                },
+                || async { true },
+                move || {
+                    let paused_flag = Arc::clone(&paused_flag);
+                    async move {
+                        paused_flag.store(true, Ordering::SeqCst);
+                    }
+                },
+            )
+            .await;
+        });
+
+        drop(guard);
+        tokio::time::timeout(Duration::from_millis(500), task)
+            .await
+            .expect("should pause and exit promptly")
+            .expect("task join");
+        assert!(paused.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn apps_gone_waits_while_another_client_remains() {
+        let clients = service::Clients::default();
+        let (_events_tx, events_rx) = tokio::sync::broadcast::channel(8);
+        let guard1 = clients.join();
+        let guard2 = clients.join();
+        let wait_clients = clients.clone();
+        let task = tokio::spawn(async move {
+            wait_apps_gone(
+                &wait_clients,
+                events_rx,
+                false,
+                AppGoneGrace {
+                    start: Duration::from_secs(10),
+                    disconnect: Duration::from_millis(40),
+                },
+                || async { false },
+                || async {},
+            )
+            .await;
+        });
+
+        drop(guard1);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(!task.is_finished());
+
+        drop(guard2);
+        tokio::time::timeout(Duration::from_millis(500), task)
+            .await
+            .expect("should exit once all clients leave")
+            .expect("task join");
     }
 }
