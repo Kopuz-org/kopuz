@@ -3140,6 +3140,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "android"))]
     #[tokio::test]
     async fn private_socket_publish_does_not_replace_existing_socket() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3152,6 +3153,28 @@ mod tests {
             std::os::unix::net::UnixStream::connect(&path).is_ok(),
             "first listener must remain reachable"
         );
+    }
+
+    /// Publication renames on Android, so it takes over the path. Refusing a live daemon is left
+    /// to the check `bind_socket` makes before publishing.
+    #[cfg(target_os = "android")]
+    #[tokio::test]
+    async fn private_socket_publish_replaces_existing_socket() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("kopuzd.sock");
+        let _first = super::bind_private_unix_socket(&path, 100).expect("first bind");
+        let second = super::bind_private_unix_socket(&path, 100).expect("second bind");
+
+        let _client = std::os::unix::net::UnixStream::connect(&path).expect("connect");
+        tokio::time::timeout(std::time::Duration::from_secs(5), second.accept())
+            .await
+            .expect("the path must lead to the second listener")
+            .expect("accept");
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(left, ["kopuzd.sock"], "the staging directory is removed");
     }
 }
 
