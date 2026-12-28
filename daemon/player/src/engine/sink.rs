@@ -517,6 +517,7 @@ impl AudioSink for CpalSink {
         let mut scratch = vec![0.0f32; SCRATCH_SAMPLES];
         let on_event = self.on_event.clone();
         let latency_micros = self.latency_micros.clone();
+        let fatal_reported = std::sync::atomic::AtomicBool::new(false);
 
         self.latency_micros
             .store(0, std::sync::atomic::Ordering::Relaxed);
@@ -553,34 +554,12 @@ impl AudioSink for CpalSink {
                     if stream_gen.load(std::sync::atomic::Ordering::Acquire) != gen_id {
                         return;
                     }
-                    let event = match err.kind() {
-                        cpal::ErrorKind::DeviceNotAvailable => SinkEvent::DeviceLost,
-
-                        cpal::ErrorKind::Xrun => {
-                            tracing::warn!("audio buffer underrun (recovered in place)");
-                            return;
-                        }
-
-                        cpal::ErrorKind::DeviceChanged => {
-                            #[cfg(target_os = "windows")]
-                            {
-                                tracing::info!(
-                                    "WASAPI default output device changed; rebuilding stream"
-                                );
-                                on_event(SinkEvent::DefaultDeviceChanged);
-                                return;
-                            }
-                            #[cfg(not(target_os = "windows"))]
-                            {
-                                tracing::info!("audio stream rerouted by the backend");
-                                on_event(SinkEvent::Rerouted);
-                                return;
-                            }
-                        }
-
-                        _ => SinkEvent::StreamStalled,
+                    let Some(event) = stream_error_event(err.kind(), &fatal_reported) else {
+                        return;
                     };
-                    tracing::error!(error = %err, "cpal stream error");
+                    if matches!(event, SinkEvent::DeviceLost | SinkEvent::StreamStalled) {
+                        tracing::error!(error = %err, "cpal stream error");
+                    }
                     on_event(event);
                 },
                 None,
@@ -692,6 +671,44 @@ fn spawn_default_device_watcher(
                 std::thread::sleep(DEVICE_WATCH_INTERVAL);
             }
         });
+}
+
+/// Map a backend stream error to a sink event, latching fatal errors so a dying
+/// ALSA/WASAPI/AAudio stream firing in a tight loop only logs and notifies once.
+fn stream_error_event(
+    kind: cpal::ErrorKind,
+    fatal_reported: &std::sync::atomic::AtomicBool,
+) -> Option<SinkEvent> {
+    match kind {
+        cpal::ErrorKind::Xrun => {
+            tracing::warn!("audio buffer underrun (recovered in place)");
+            None
+        }
+        cpal::ErrorKind::DeviceChanged => {
+            #[cfg(target_os = "windows")]
+            {
+                tracing::info!("WASAPI default output device changed; rebuilding stream");
+                Some(SinkEvent::DefaultDeviceChanged)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                tracing::info!("audio stream rerouted by the backend");
+                Some(SinkEvent::Rerouted)
+            }
+        }
+        cpal::ErrorKind::DeviceNotAvailable => {
+            if fatal_reported.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                return None;
+            }
+            Some(SinkEvent::DeviceLost)
+        }
+        _ => {
+            if fatal_reported.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                return None;
+            }
+            Some(SinkEvent::StreamStalled)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -843,6 +860,30 @@ mod tests {
         assert_eq!(
             CpalSink::preferred_stream_config(&cfg_192k_tight).buffer_size,
             cpal::BufferSize::Fixed(4096)
+        );
+    }
+
+    #[test]
+    fn fatal_cpal_stream_error_is_reported_once_per_stream() {
+        let reported = std::sync::atomic::AtomicBool::new(false);
+        assert_eq!(
+            stream_error_event(cpal::ErrorKind::Xrun, &reported),
+            None,
+            "recoverable xrun must not latch fatal reporting"
+        );
+        assert_eq!(
+            stream_error_event(cpal::ErrorKind::StreamInvalidated, &reported),
+            Some(SinkEvent::StreamStalled)
+        );
+        assert_eq!(
+            stream_error_event(cpal::ErrorKind::StreamInvalidated, &reported),
+            None,
+            "repeated fatal errors from the same stream must be suppressed"
+        );
+        assert_eq!(
+            stream_error_event(cpal::ErrorKind::DeviceNotAvailable, &reported),
+            None,
+            "subsequent fatal errors on the same stream must stay suppressed"
         );
     }
 }
