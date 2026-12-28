@@ -165,11 +165,14 @@ impl LibraryService {
             return Ok(Vec::new());
         };
         let query = album_query(self.query_source(), query, offline);
-        if query.sort.first().map(|sort| sort.field) != Some(config::AlbumSortField::Title) {
+        if !matches!(
+            query.sort.first().map(|sort| sort.field),
+            Some(config::AlbumSortField::Title | config::AlbumSortField::Artist)
+        ) {
             return Ok(Vec::new());
         }
-        let titles = self.db.album_sort_titles(&query).await.map_err(db_error)?;
-        Ok(api::letter_offsets(titles.iter().map(String::as_str)))
+        let labels = self.db.album_sort_titles(&query).await.map_err(db_error)?;
+        Ok(api::letter_offsets(labels.iter().map(String::as_str)))
     }
 
     pub async fn artist_letters(&self, query: ArtistQuery) -> Result<Vec<LetterOffset>, ApiError> {
@@ -565,5 +568,117 @@ impl LibraryService {
             albums: albums.albums,
             ..Default::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use api::{AlbumQuery, LetterOffset, Page};
+
+    use super::LibraryService;
+
+    #[tokio::test]
+    async fn album_letters_index_artist_and_title_sorts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("test.db")).await.expect("db");
+        let source = config::Source::default();
+        let make = |id: &str, title: &str, artist: &str| reader::Album {
+            id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            genre: String::new(),
+            year: 2020,
+            cover_path: None,
+            manual_cover: false,
+            artist_id: None,
+            artist_key: None,
+        };
+        database
+            .upsert_albums(
+                &source,
+                &[
+                    make("a1", "Zebra", "Ada"),
+                    make("a2", "Yellow", "Ada"),
+                    make("a3", "Alpha", "Cyd"),
+                    make("a4", "Middle", "Boris"),
+                ],
+            )
+            .await
+            .expect("albums");
+
+        let library = LibraryService::new(
+            database,
+            source,
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        );
+
+        let at = |letter, offset| LetterOffset { letter, offset };
+
+        let by_artist = AlbumQuery {
+            sort: vec![config::SortCriterion::new(
+                config::AlbumSortField::Artist,
+                config::SortDirection::Asc,
+            )],
+            ..AlbumQuery::default()
+        };
+        let artist_page = library
+            .albums(
+                by_artist.clone(),
+                Page {
+                    offset: 0,
+                    limit: 10,
+                },
+            )
+            .await
+            .expect("albums");
+        assert_eq!(
+            artist_page
+                .albums
+                .iter()
+                .map(|a| a.artist.as_str())
+                .collect::<Vec<_>>(),
+            ["Ada", "Ada", "Boris", "Cyd"]
+        );
+        assert_eq!(
+            library.album_letters(by_artist).await.expect("letters"),
+            [at('A', 0), at('B', 2), at('C', 3)]
+        );
+
+        let by_title = AlbumQuery {
+            sort: vec![config::SortCriterion::new(
+                config::AlbumSortField::Title,
+                config::SortDirection::Asc,
+            )],
+            ..AlbumQuery::default()
+        };
+        assert_eq!(
+            library.album_letters(by_title).await.expect("letters"),
+            [at('A', 0), at('M', 1), at('Y', 2), at('Z', 3)]
+        );
+
+        let by_year = AlbumQuery {
+            sort: vec![config::SortCriterion::new(
+                config::AlbumSortField::Year,
+                config::SortDirection::Desc,
+            )],
+            ..AlbumQuery::default()
+        };
+        assert!(
+            library
+                .album_letters(by_year)
+                .await
+                .expect("letters")
+                .is_empty()
+        );
+        assert!(
+            library
+                .album_letters(AlbumQuery::default())
+                .await
+                .expect("letters")
+                .is_empty()
+        );
     }
 }
