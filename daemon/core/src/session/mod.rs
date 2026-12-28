@@ -568,6 +568,7 @@ impl SessionHandle {
         player.set_replay_gain(services.settings.playback.replay_gain);
         player.set_device_change_behavior(services.settings.playback.device_change_behavior);
         player.set_sample_rate_mode(services.settings.playback.sample_rate_mode);
+        player.set_spatialize_stereo(services.settings.playback.spatialize_stereo);
         let remote_synced = SyncedMark::default();
         let (remote_writer, remote_jobs) = mpsc::unbounded_channel();
         tokio::spawn(write_remote_queue(
@@ -3029,6 +3030,9 @@ impl Session {
                 SettingKey::Playback(PlaybackKey::ExclusiveOutput) => self
                     .player
                     .set_exclusive_output(settings.playback.exclusive_output),
+                SettingKey::Playback(PlaybackKey::SpatializeStereo) => self
+                    .player
+                    .set_spatialize_stereo(settings.playback.spatialize_stereo),
                 SettingKey::Playback(PlaybackKey::DeviceChangeBehavior) => {
                     self.player
                         .set_device_change_behavior(settings.playback.device_change_behavior);
