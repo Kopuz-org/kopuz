@@ -114,6 +114,23 @@ Discord card. The daemon makes and reads the payload, which carries a song,
 a position and a queue; it is not meant to be written by hand. The website
 form, `https://kopuz.moe/j#<payload>`, opens it when Kopuz is installed.
 
+## Share links
+
+`kopuz://s/1/<kind>/<artist>/<title>` names a track or an album instead of
+carrying a source's id, so it opens on whatever source the reader uses. "Copy
+Kopuz link" in a track's or album's menu makes one, and so does `kopuzctl share`:
+
+```
+kopuz://s/1/track/Miles%20Davis/So%20What
+kopuz://s/1/album/Miles%20Davis/Kind%20of%20Blue
+kopuz://s/1/artist/Miles%20Davis
+```
+
+`<kind>` is `track`, `album` or `artist`, and `1` is the version of the format.
+Percent-encode the names. Opening one searches the active source and replaces
+the queue with the match, or says the shared song could not be played when
+nothing there has both names.
+
 ## Kopuz Nightly
 
 Kopuz and Kopuz Nightly both answer `kopuz://`. With both installed, the

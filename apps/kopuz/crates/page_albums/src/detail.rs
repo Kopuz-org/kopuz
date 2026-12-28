@@ -561,6 +561,7 @@ impl AlbumDetail {
         };
         let browse_id = view.browse_id.clone();
         let first_key = self.rows.first().map(|row| row.key.clone());
+        let album_id = view.id.clone();
         let radius = style::thumb_radius() * 2.;
         let picture = picture(&cover);
         let spot = picture.as_ref().map(Picture::spot);
@@ -596,6 +597,9 @@ impl AlbumDetail {
                     .shuffle_play(commands::shuffle_play)
                     .share(move |_, _, cx| {
                         actions::share_album(browse_id.clone(), first_key.clone(), cx)
+                    })
+                    .kopuz_link(move |_, _, cx| {
+                        actions::copy_kopuz_link(CatalogItemKind::Album, album_id.clone(), cx)
                     }),
             );
         if let Some(year) = view.year.clone() {

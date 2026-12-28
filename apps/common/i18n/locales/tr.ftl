@@ -1787,3 +1787,4 @@ customize_panels = Üst çubuğu düzenle
 customize_panels_description = Üst çubuktaki gezinti, arama, kaynaklar ve denetimlerin sırasını değiştirir.
 panel_slot_navigation = Gezinti
 panel_slot_controls = Denetimler
+copy_kopuz_link = Kopuz bağlantısını kopyala

@@ -1,6 +1,6 @@
 //! Title matching and normalization across editions and featured artists.
 
-use unicode_script::{Script, UnicodeScript as _};
+use crate::matching;
 
 const EDITION: &[&str] = &[
     "remaster",
@@ -129,32 +129,18 @@ enum Part {
 
 fn split_parts(title: &str) -> Vec<(&str, Part)> {
     let mut out = Vec::new();
-    let mut rest = title;
-    while let Some(open) = rest.find(['(', '[', '{', '（', '［', '【']) {
-        push_unbracketed(&rest[..open], &mut out);
-        let inside = &rest[open..];
-        let mut depth = 0usize;
-        let end = inside
-            .char_indices()
-            .find_map(|(index, c)| {
-                if matches!(c, '(' | '[' | '{' | '（' | '［' | '【') {
-                    depth += 1;
-                } else if matches!(c, ')' | ']' | '}' | '）' | '］' | '】') {
-                    depth -= 1;
-                }
-                (depth == 0).then_some(index + c.len_utf8())
-            })
-            .unwrap_or(inside.len());
-        let text = &inside[..end];
-        out.push((text, aside_kind(text).unwrap_or(Part::Alias)));
-        rest = &inside[end..];
+    for (text, bracketed) in matching::split_bracketed(title) {
+        if bracketed {
+            out.push((text, aside_kind(text).unwrap_or(Part::Alias)));
+        } else {
+            push_unbracketed(text, &mut out);
+        }
     }
-    push_unbracketed(rest, &mut out);
     out
 }
 
 fn push_unbracketed<'a>(text: &'a str, out: &mut Vec<(&'a str, Part)>) {
-    for (index, piece) in split_at_dashes(text).into_iter().enumerate() {
+    for (index, piece) in matching::split_at_dashes(text).into_iter().enumerate() {
         let piece = piece.trim();
         if index > 0 {
             if let Some(kind) = aside_kind(piece) {
@@ -166,7 +152,9 @@ fn push_unbracketed<'a>(text: &'a str, out: &mut Vec<(&'a str, Part)>) {
                 continue;
             }
         }
-        let guest = guest_at(piece).filter(|&at| at > 0).unwrap_or(piece.len());
+        let guest = matching::guest_at(piece)
+            .filter(|&at| at > 0)
+            .unwrap_or(piece.len());
         for (segment, kind) in [
             (piece[..guest].trim(), Part::Name),
             (&piece[guest..], Part::Edition),
@@ -176,22 +164,6 @@ fn push_unbracketed<'a>(text: &'a str, out: &mut Vec<(&'a str, Part)>) {
             }
         }
     }
-}
-
-fn split_at_dashes(text: &str) -> Vec<&str> {
-    let mut pieces = Vec::new();
-    let mut from = 0;
-    for (at, dash) in text.match_indices(['-', '–', '—']) {
-        let after = at + dash.len();
-        if text[..at].ends_with(char::is_whitespace)
-            && text[after..].starts_with(char::is_whitespace)
-        {
-            pieces.push(&text[from..at]);
-            from = after;
-        }
-    }
-    pieces.push(&text[from..]);
-    pieces
 }
 
 fn aside_kind(text: &str) -> Option<Part> {
@@ -209,31 +181,9 @@ fn aside_kind(text: &str) -> Option<Part> {
     }
 }
 
-fn guest_at(text: &str) -> Option<usize> {
-    let mut at = 0;
-    text.split_inclusive(char::is_whitespace).find_map(|word| {
-        let start = at;
-        at += word.len();
-        let clean = word.trim().trim_end_matches('.').to_lowercase();
-        GUEST.contains(&clean.as_str()).then_some(start)
-    })
-}
-
 fn words(text: &str) -> Vec<String> {
-    let mut folded = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c == '&' {
-            folded.push_str(" and ");
-        } else if c.script() == Script::Latin {
-            folded.push_str(any_ascii::any_ascii_char(c));
-        } else {
-            folded.push(c);
-        }
-    }
-    folded
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
+    matching::fold_words(text)
+        .split_whitespace()
         .map(|word| if word == "pt" { "part" } else { word }.to_string())
         .collect()
 }

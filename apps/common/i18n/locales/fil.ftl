@@ -1792,3 +1792,4 @@ customize_panels = I-customize ang top bar
 customize_panels_description = Baguhin ang ayos ng navigation, paghahanap, mga source at kontrol sa top bar.
 panel_slot_navigation = Navigation
 panel_slot_controls = Mga kontrol
+copy_kopuz_link = Kopyahin ang link ng Kopuz

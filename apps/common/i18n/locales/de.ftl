@@ -1803,3 +1803,4 @@ customize_panels = Obere Leiste anpassen
 customize_panels_description = Navigation, Suche, Quellen und Steuerung in der oberen Leiste neu anordnen.
 panel_slot_navigation = Navigation
 panel_slot_controls = Steuerung
+copy_kopuz_link = Kopuz-Link kopieren

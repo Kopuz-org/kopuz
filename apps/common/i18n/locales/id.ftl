@@ -1791,3 +1791,4 @@ customize_panels = Sesuaikan bilah atas
 customize_panels_description = Atur ulang urutan navigasi, pencarian, sumber, dan kontrol di bilah atas.
 panel_slot_navigation = Navigasi
 panel_slot_controls = Kontrol
+copy_kopuz_link = Salin tautan Kopuz

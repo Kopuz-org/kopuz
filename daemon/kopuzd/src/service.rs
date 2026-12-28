@@ -727,6 +727,23 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::WebUrl { url }))
     }
 
+    async fn get_share_link(
+        &self,
+        request: Request<proto::ShareLinkRequest>,
+    ) -> Result<Response<proto::ShareLink>, Status> {
+        let request = request.into_inner();
+        let url = self
+            .0
+            .api
+            .share_link(
+                convert::catalog_item_kind_from_proto(request.kind),
+                request.id,
+            )
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::ShareLink { url }))
+    }
+
     async fn get_catalog(
         &self,
         request: Request<proto::CatalogRequest>,

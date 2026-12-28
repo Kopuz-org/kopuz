@@ -1803,3 +1803,4 @@ customize_panels = トップバーをカスタマイズ
 customize_panels_description = トップバーのナビゲーション、検索、ソース、操作ボタンの順番を変えます。
 panel_slot_navigation = ナビゲーション
 panel_slot_controls = 操作ボタン
+copy_kopuz_link = Kopuz リンクをコピー

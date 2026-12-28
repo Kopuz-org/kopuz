@@ -1827,3 +1827,4 @@ customize_panels = Personalizza la barra superiore
 customize_panels_description = Riordina navigazione, ricerca, sorgenti e controlli nella barra superiore.
 panel_slot_navigation = Navigazione
 panel_slot_controls = Controlli
+copy_kopuz_link = Copia link Kopuz

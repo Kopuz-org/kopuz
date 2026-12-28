@@ -187,6 +187,7 @@ Library:
 | `GetRecentTracks` | `Page` | most recently played first |
 | `Search` | `{query}` | tracks and albums; a remote source answers over the network |
 | `GetTrackWebUrl` / `GetAlbumWebUrl` | `{key}` / `{id}` | the source's public page, absent when it has none |
+| `GetShareLink` | `{kind, id}` | a `kopuz://s/` link naming a track or album, for `OpenListenLink` on another install |
 | `GetStats` | | `{listen_counts: {uid: count}}` |
 | `GetLyrics` | `{key}` | `{plain?, synced: [lines with word timing]}` |
 | `GetFavorites` / `SetFavorite` | | `{refs, generation}`; a rejected remote push reverts and emits a `notice` |

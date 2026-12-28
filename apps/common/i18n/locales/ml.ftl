@@ -1840,3 +1840,4 @@ customize_panels = മുകളിലെ ബാർ ഇഷ്ടാനുസൃ�
 customize_panels_description = Reorder navigation, search, sources and controls in the top bar.
 panel_slot_navigation = Navigation
 panel_slot_controls = നിയന്ത്രണങ്ങൾ
+copy_kopuz_link = Kopuz ലിങ്ക് പകർത്തുക
