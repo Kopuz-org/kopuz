@@ -83,6 +83,33 @@ pub struct EngineHandle {
     join: Option<std::thread::JoinHandle<()>>,
 }
 
+/// Initializes COM as MTA on the dedicated engine thread on Windows so
+/// WASAPI's `ActivateAudioInterfaceAsync` (used by cpal for the default
+/// output device) does not fail with `RPC_E_CHANGED_MODE` after cpal's
+/// default STA `CoInitializeEx`.
+#[cfg(target_os = "windows")]
+struct ComMtaGuard(bool);
+
+#[cfg(target_os = "windows")]
+impl ComMtaGuard {
+    fn init() -> Self {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // SAFETY: paired with `CoUninitialize` in `Drop` only when initialization succeeds.
+        let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        Self(ok)
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for ComMtaGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: balances the matching `CoInitializeEx` on this thread.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
 impl EngineHandle {
     /// Spawn the actor thread. `make_sink` runs on that thread (the sink and
     /// its streams live there); spawn blocks until the sink exists so init
@@ -104,6 +131,8 @@ impl EngineHandle {
         let join = std::thread::Builder::new()
             .name("kopuz-player-engine".to_string())
             .spawn(move || {
+                #[cfg(target_os = "windows")]
+                let _com = ComMtaGuard::init();
                 let sink = match make_sink(&actor_tx) {
                     Ok(sink) => {
                         let _ = init_tx.send(Ok(()));
