@@ -61,8 +61,8 @@ pub use library::{
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
-    OutputKind, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor, QueueSummary,
-    SleepAfter, SleepTimer, TrackKind, VideoChunk, VideoRequest,
+    OutputKind, OutputMode, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor,
+    QueueSummary, SignalPath, SleepAfter, SleepTimer, TrackKind, VideoChunk, VideoRequest,
 };
 pub use playlists::{
     ExternalPlaylist, PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistImport,

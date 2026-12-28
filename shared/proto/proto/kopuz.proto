@@ -497,6 +497,7 @@ message PlayerState {
   optional SleepTimer sleep = 17;
   // Where this daemon's player sends audio; absent while it has no device or `external` plays.
   optional OutputRoute output = 18;
+  optional SignalPath signal_path = 19;
 }
 
 message SleepTimer {
@@ -613,6 +614,35 @@ message OutputRoute {
   OutputKind kind = 3;
   // The system default output, which the player follows, rather than one output_device names.
   bool system_default = 4;
+}
+
+enum OutputMode {
+  OUTPUT_MODE_UNSPECIFIED = 0;
+  OUTPUT_MODE_SHARED = 1;
+  OUTPUT_MODE_WASAPI_EXCLUSIVE = 2;
+  OUTPUT_MODE_CORE_AUDIO_HOG = 3;
+  OUTPUT_MODE_ALSA_HARDWARE = 4;
+}
+
+message SignalPath {
+  string source_codec = 1;
+  uint32 source_sample_rate = 2;
+  optional uint32 source_bit_depth = 3;
+  uint32 source_channels = 4;
+  optional uint32 resampled_to = 5;
+  optional float replay_gain_db = 6;
+  bool eq_active = 7;
+  ChannelMode channel_mode = 8;
+  float speed = 9;
+  float volume = 10;
+  string output_device = 11;
+  OutputMode output_mode = 12;
+  uint32 output_sample_rate = 13;
+  uint32 output_channels = 18;
+  optional uint32 output_bit_depth = 14;
+  string output_format = 15;
+  uint32 buffer_frames = 16;
+  bool bit_perfect = 17;
 }
 
 message OutputDeviceList {
@@ -2281,6 +2311,8 @@ message ConfigEdit {
     bool hub_public_remote_control_enabled = 97;
     OptionalBool log_collection_enabled = 98;
     string log_collection_url = 99;
+    uint32 fixed_sample_rate = 100;
+    uint32 audio_buffer_frames = 101;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2418,6 +2450,8 @@ enum SettingKey {
   SETTING_KEY_HUB_PUBLIC_REMOTE_CONTROL_ENABLED = 97;
   SETTING_KEY_LOG_COLLECTION_ENABLED = 98;
   SETTING_KEY_LOG_COLLECTION_URL = 99;
+  SETTING_KEY_FIXED_SAMPLE_RATE = 100;
+  SETTING_KEY_AUDIO_BUFFER_FRAMES = 101;
 }
 
 message GetFrontendPrefsRequest {
@@ -2759,6 +2793,8 @@ message Config {
   // Absent means the user has not chosen yet (disabled until opted in).
   optional bool log_collection_enabled = 98;
   optional string log_collection_url = 99;
+  optional uint32 fixed_sample_rate = 100;
+  optional uint32 audio_buffer_frames = 101;
 }
 
 message DownloaderOptions {
@@ -2824,6 +2860,7 @@ enum SampleRateMode {
   SAMPLE_RATE_MODE_UNSPECIFIED = 0;
   SAMPLE_RATE_MODE_SYSTEM = 1;
   SAMPLE_RATE_MODE_SOURCE = 2;
+  SAMPLE_RATE_MODE_FIXED = 3;
 }
 
 enum SettingsLayout {
