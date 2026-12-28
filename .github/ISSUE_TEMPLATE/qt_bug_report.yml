@@ -1,0 +1,131 @@
+name: Qt desktop bug report
+description: Report a reproducible problem in the Qt desktop app
+title: "[Qt]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report problems specific to the Qt desktop app here. For other frontends (GPUI, Android, WinUI, SwiftUI), use the matching bug report template. Include logs, screenshots, and exact steps; see the [AI policy](https://github.com/Kopuz-org/kopuz/blob/master/CONTRIBUTING.md#ai-policy).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+      placeholder: When I..., the Qt app...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps needed to trigger the issue.
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. Play...
+        4. See error...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Desktop platform
+      options:
+        - Linux desktop
+        - Windows desktop
+        - macOS desktop
+        - Flatpak
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: Install source
+      options:
+        - Release build
+        - Nightly build
+        - Flatpak
+        - AUR
+        - Nix
+        - Built from source
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Kopuz version
+      description: App version, commit hash, or "latest git".
+      placeholder: v0.x.y, nightly, or commit hash
+    validations:
+      required: true
+
+  - type: input
+    id: qt_env
+    attributes:
+      label: Qt version and desktop environment
+      description: Qt 6 version, desktop environment, and display server or compositor (e.g. Wayland/X11 on Linux).
+      placeholder: Qt 6.8, KDE Plasma 6 (Wayland)
+
+  - type: dropdown
+    id: ui_style
+    attributes:
+      label: UI style
+      options:
+        - Kopuz
+        - Material 3 Expressive
+        - Not sure
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Music source
+      options:
+        - Local library
+        - Jellyfin
+        - Subsonic / Navidrome
+        - YouTube Music
+        - SoundCloud
+        - Spotify
+        - Apple Music
+        - Bandcamp / Clippsly
+        - Nextcloud / SMB
+        - Multiple / mixed
+        - Other
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or console output
+      description: Paste terminal output (including QML warnings) or logs from Settings -> Logs -> Export logs.
+      render: shell
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recordings
+      description: Required for visual or audio bugs. Drag and drop images or videos here.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Include related settings, window mode, graphics backend (RHI/OpenGL/Vulkan), file formats, or anything else relevant.
+
+  - type: checkboxes
+    id: ai_usage
+    attributes:
+      label: AI usage
+      options:
+        - label: I used an LLM to write this issue.

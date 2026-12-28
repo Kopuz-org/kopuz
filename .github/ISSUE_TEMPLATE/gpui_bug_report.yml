@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Report problems specific to the GPUI desktop app here. For Android issues use the Android bug report template. Include logs, screenshots, and exact steps; see the [AI policy](https://github.com/Kopuz-org/kopuz/blob/master/CONTRIBUTING.md#ai-policy).
+        Report problems specific to the GPUI desktop app here. For other frontends (Android, WinUI, SwiftUI, Qt), use the matching bug report template. Include logs, screenshots, and exact steps; see the [AI policy](https://github.com/Kopuz-org/kopuz/blob/master/CONTRIBUTING.md#ai-policy).
 
   - type: textarea
     id: summary
@@ -86,7 +86,9 @@ body:
         - YouTube Music
         - SoundCloud
         - Spotify
+        - Apple Music
         - Bandcamp / Clippsly
+        - Nextcloud / SMB
         - Multiple / mixed
         - Other
         - Not sure
