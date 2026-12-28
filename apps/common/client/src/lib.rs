@@ -2225,50 +2225,6 @@ impl api::HubApi for GrpcApi {
         Ok(convert::hub_auth_result_from_proto(result.get_ref()))
     }
 
-    async fn hub_oauth_login(
-        &self,
-        provider: api::HubOauthProvider,
-    ) -> Result<api::HubAuthResult, ApiError> {
-        let result = self
-            .client()
-            .hub_oauth_login(Request::new(proto::HubOauthLoginRequest {
-                provider: convert::hub_oauth_provider_to_proto(provider) as i32,
-            }))
-            .await
-            .map_err(wire_error)?;
-        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
-    }
-
-    async fn hub_begin_oauth(
-        &self,
-        provider: api::HubOauthProvider,
-        redirect_uri: String,
-        code_challenge: String,
-    ) -> Result<api::HubOauthStart, ApiError> {
-        let start = self
-            .client()
-            .hub_begin_oauth(Request::new(proto::HubBeginOauthRequest {
-                provider: convert::hub_oauth_provider_to_proto(provider) as i32,
-                redirect_uri,
-                code_challenge,
-            }))
-            .await
-            .map_err(wire_error)?;
-        Ok(convert::hub_oauth_start_from_proto(start.get_ref()))
-    }
-
-    async fn hub_complete_oauth(
-        &self,
-        request: api::HubOauthCompleteRequest,
-    ) -> Result<api::HubAuthResult, ApiError> {
-        let result = self
-            .client()
-            .hub_complete_oauth(Request::new(convert::hub_oauth_complete_to_proto(&request)))
-            .await
-            .map_err(wire_error)?;
-        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
-    }
-
     async fn hub_begin_passkey_registration(
         &self,
         passkey_name: String,

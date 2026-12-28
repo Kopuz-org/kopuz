@@ -1,8 +1,8 @@
 //! Kopuz Account (Kopuzer hub) settings card under Connectivity.
 
 use api::{
-    HubAccountKeyStatus, HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, HubSyncStatus,
-    JamControlPolicy, JamStatus, NoticeLevel, Table,
+    HubAccountKeyStatus, HubDeviceInfo, HubPasskeyInfo, HubStatus, HubSyncStatus, JamControlPolicy,
+    JamStatus, NoticeLevel, Table,
 };
 use components::ErrorBanner;
 use components::format::{t, t_with};
@@ -22,14 +22,6 @@ use link::Link;
 use store::{ConfigModel, Notice, Notices, PlayerModel, Query};
 
 use crate::ui;
-
-fn provider_name(provider: HubOauthProvider) -> &'static str {
-    match provider {
-        HubOauthProvider::Google => "Google",
-        HubOauthProvider::Apple => "Apple",
-        HubOauthProvider::Facebook => "Facebook",
-    }
-}
 
 pub struct HubAccount {
     status: Entity<Query<HubStatus>>,
@@ -453,40 +445,6 @@ impl HubAccount {
         .detach();
     }
 
-    fn oauth_login(&mut self, provider: HubOauthProvider, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.error = None;
-        cx.notify();
-
-        let call =
-            Link::global(cx).call(move |api| async move { api.hub_oauth_login(provider).await });
-        cx.spawn(async move |this, cx| {
-            let result = call.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                match result {
-                    Ok(auth) => {
-                        if auth.linked_existing_account {
-                            Notices::push(
-                                Notice::new(NoticeLevel::Info, t("hub_linked_existing_account")),
-                                cx,
-                            );
-                        }
-                        this.refresh(cx);
-                    }
-                    Err(error) => {
-                        this.error = Some(SharedString::from(store::human(&error).to_string()));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn logout(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -536,7 +494,7 @@ impl HubAccount {
         .detach();
     }
 
-    fn signed_out_view(&self, public: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn signed_out_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy;
         let register = self.register_mode;
         v_flex()
@@ -597,35 +555,6 @@ impl HubAccount {
                         cx,
                     )),
             )
-            .when(!public, |panel| {
-                panel.child(
-                    h_flex().w_full().gap_2().flex_wrap().children(
-                        [
-                            HubOauthProvider::Google,
-                            HubOauthProvider::Apple,
-                            HubOauthProvider::Facebook,
-                        ]
-                        .into_iter()
-                        .map(|provider| {
-                            let name = provider_name(provider);
-                            components::phone::touch_height(
-                                Button::new(SharedString::from(format!("hub-oauth-{name}")))
-                                    .custom(style::soft_button(cx.theme().foreground, cx))
-                                    .small()
-                                    .disabled(busy)
-                                    .label(t_with(
-                                        "hub_continue_with",
-                                        &[("provider", name.into())],
-                                    ))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.oauth_login(provider, cx);
-                                    })),
-                                cx,
-                            )
-                        }),
-                    ),
-                )
-            })
     }
 
     fn signed_in_view(
@@ -671,18 +600,6 @@ impl HubAccount {
                         cx,
                     )),
             )
-            .when(!public && !user.linked_identities.is_empty(), |panel| {
-                let names = user
-                    .linked_identities
-                    .iter()
-                    .map(|id| provider_name(id.provider))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                panel.child(ui::hint(
-                    SharedString::from(format!("{}: {names}", t("hub_linked_accounts"))),
-                    cx,
-                ))
-            })
             .child(
                 v_flex()
                     .w_full()
@@ -871,7 +788,7 @@ impl Render for HubAccount {
             .child(if status.signed_in {
                 self.signed_in_view(&status, public, cx).into_any_element()
             } else {
-                self.signed_out_view(public, cx).into_any_element()
+                self.signed_out_view(cx).into_any_element()
             });
 
         let key_card = status.signed_in.then(|| {

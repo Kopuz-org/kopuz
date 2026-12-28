@@ -3,7 +3,7 @@
 //! Owns the gRPC channel to the configured Kopuzer hub (`settings.hub.hub_url`),
 //! persists JWT/refresh tokens and device key material in [`CredentialStore`],
 //! rotates access tokens transparently on expiry or `UNAUTHENTICATED`, and drives
-//! password, OAuth (loopback PKCE + explicit), and Passkey flows.
+//! password and Passkey flows.
 
 pub(crate) mod crypto;
 pub(crate) mod jam;
@@ -15,9 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use api::{
-    ApiError, ErrorCode, ErrorReason, HubAccountKeyStatus, HubAuthResult, HubDeviceInfo,
-    HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider, HubOauthStart,
-    HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubUserProfile, Table,
+    ApiError, ErrorCode, HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubPasskeyChallenge,
+    HubPasskeyInfo, HubStatus, HubUserProfile, Table,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -26,16 +25,12 @@ use hub_proto::tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 use hub_proto::tonic::{Code, Request, Status};
 use hub_proto::v1::auth_service_client::AuthServiceClient;
 use hub_proto::v1::{
-    AuthResponse, BeginOauthRequest, BeginPasskeyLoginRequest, BeginPasskeyRegistrationRequest,
-    CompleteOauthRequest, DeletePasskeyRequest, DeviceInfo, FinishPasskeyLoginRequest,
-    FinishPasskeyRegistrationRequest, GetProfileRequest, LinkedIdentity, ListDevicesRequest,
-    ListPasskeysRequest, LoginWithPasswordRequest, LogoutRequest, OauthProvider, PasskeyInfo,
+    AuthResponse, BeginPasskeyLoginRequest, BeginPasskeyRegistrationRequest, DeletePasskeyRequest,
+    DeviceInfo, FinishPasskeyLoginRequest, FinishPasskeyRegistrationRequest, GetProfileRequest,
+    ListDevicesRequest, ListPasskeysRequest, LoginWithPasswordRequest, LogoutRequest, PasskeyInfo,
     RefreshTokenRequest, RegisterWithPasswordRequest, RevokeDeviceRequest, UserProfile,
 };
 use rand::RngExt;
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use crate::config_service::ConfigService;
@@ -44,7 +39,6 @@ use crate::session::SessionHandle;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const REFRESH_MARGIN_SECS: i64 = 30;
 const PASSKEY_ATTEMPT_TTL: Duration = Duration::from_secs(600);
 const MAX_PASSKEY_ATTEMPTS: usize = 64;
@@ -523,11 +517,7 @@ impl HubService {
             order.last_success = attempt;
         }
         self.session.invalidate(Table::Hub);
-        Ok(HubAuthResult {
-            user,
-            device,
-            linked_existing_account: response.linked_existing_account,
-        })
+        Ok(HubAuthResult { user, device })
     }
 
     async fn clear_session(&self) -> Result<(), ApiError> {
@@ -766,118 +756,6 @@ impl HubService {
             .map_err(map_hub_status)?
             .into_inner();
         self.persist_auth(&url, &response, Some(attempt)).await
-    }
-
-    pub async fn begin_oauth(
-        &self,
-        provider: HubOauthProvider,
-        redirect_uri: String,
-        code_challenge: String,
-    ) -> Result<HubOauthStart, ApiError> {
-        self.require_self_hosted().await?;
-        let (_, mut client) = self.auth_client().await?;
-        let response = client
-            .begin_oauth(BeginOauthRequest {
-                provider: oauth_provider_to_hub(provider) as i32,
-                redirect_uri,
-                code_challenge,
-            })
-            .await
-            .map_err(map_hub_status)?
-            .into_inner();
-        Ok(HubOauthStart {
-            authorization_url: response.authorization_url,
-            state: response.state,
-        })
-    }
-
-    pub async fn complete_oauth(
-        &self,
-        request: HubOauthCompleteRequest,
-    ) -> Result<HubAuthResult, ApiError> {
-        let attempt = self.begin_auth_attempt().await;
-        self.complete_oauth_with_attempt(request, attempt).await
-    }
-
-    async fn complete_oauth_with_attempt(
-        &self,
-        request: HubOauthCompleteRequest,
-        attempt: u64,
-    ) -> Result<HubAuthResult, ApiError> {
-        self.require_self_hosted().await?;
-        let (device_id, device_name, device_platform, device_public_key) =
-            self.ensure_device_identity().await?;
-        let (url, mut client) = self.auth_client().await?;
-        let response = client
-            .complete_oauth(CompleteOauthRequest {
-                provider: oauth_provider_to_hub(request.provider) as i32,
-                code: request.code,
-                redirect_uri: request.redirect_uri,
-                state: request.state,
-                code_verifier: request.code_verifier,
-                id_token: request.id_token,
-                access_token: request.access_token,
-                display_name_hint: request.display_name_hint,
-                device_id,
-                device_name,
-                device_platform,
-                device_public_key,
-            })
-            .await
-            .map_err(map_hub_status)?
-            .into_inner();
-        self.persist_auth(&url, &response, Some(attempt)).await
-    }
-
-    /// Runs the full desktop browser OAuth PKCE flow with a temporary loopback
-    /// HTTP listener on `127.0.0.1:<ephemeral>`.
-    pub async fn oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError> {
-        self.require_self_hosted().await?;
-        let attempt = self.begin_auth_attempt().await;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
-            ApiError::internal(format!("bind OAuth loopback listener: {error}"))
-        })?;
-        let port = listener
-            .local_addr()
-            .map_err(|error| ApiError::internal(format!("loopback local addr: {error}")))?
-            .port();
-        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-
-        let mut verifier_bytes = [0u8; 32];
-        rand::rng().fill(&mut verifier_bytes);
-        let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
-        let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-
-        let start = self
-            .begin_oauth(provider, redirect_uri.clone(), code_challenge)
-            .await?;
-
-        if webbrowser::open(&start.authorization_url).is_err() {
-            return Err(
-                ApiError::internal("could not open system browser for OAuth sign-in")
-                    .because(ErrorReason::BrowserNotOpened),
-            );
-        }
-
-        let (code, returned_state) = accept_oauth_callback(listener).await?;
-        if !start.state.is_empty() && returned_state != start.state {
-            return Err(ApiError::invalid_input("OAuth state mismatch"));
-        }
-
-        self.complete_oauth_with_attempt(
-            HubOauthCompleteRequest {
-                provider,
-                code,
-                redirect_uri,
-                state: returned_state,
-                code_verifier,
-                id_token: String::new(),
-                access_token: String::new(),
-                display_name_hint: String::new(),
-            },
-            attempt,
-        )
-        .await
     }
 
     pub async fn begin_passkey_registration(
@@ -1130,32 +1008,6 @@ pub(crate) fn authed_request<T>(body: T, token: &str) -> Result<Request<T>, Stat
     Ok(request)
 }
 
-fn oauth_provider_to_hub(provider: HubOauthProvider) -> OauthProvider {
-    match provider {
-        HubOauthProvider::Google => OauthProvider::Google,
-        HubOauthProvider::Apple => OauthProvider::Apple,
-        HubOauthProvider::Facebook => OauthProvider::Facebook,
-    }
-}
-
-fn oauth_provider_from_hub(value: i32) -> Option<HubOauthProvider> {
-    match OauthProvider::try_from(value).ok()? {
-        OauthProvider::Google => Some(HubOauthProvider::Google),
-        OauthProvider::Apple => Some(HubOauthProvider::Apple),
-        OauthProvider::Facebook => Some(HubOauthProvider::Facebook),
-        OauthProvider::Unspecified => None,
-    }
-}
-
-fn linked_identity_from_hub(value: &LinkedIdentity) -> Option<HubLinkedIdentity> {
-    Some(HubLinkedIdentity {
-        provider: oauth_provider_from_hub(value.provider)?,
-        email: value.email.clone(),
-        email_verified: value.email_verified,
-        linked_at_unix: value.linked_at_unix,
-    })
-}
-
 fn profile_from_hub(value: &UserProfile) -> HubUserProfile {
     HubUserProfile {
         user_id: value.user_id.clone(),
@@ -1164,11 +1016,6 @@ fn profile_from_hub(value: &UserProfile) -> HubUserProfile {
         display_name: value.display_name.clone(),
         avatar_url: value.avatar_url.clone(),
         has_password: value.has_password,
-        linked_identities: value
-            .linked_identities
-            .iter()
-            .filter_map(linked_identity_from_hub)
-            .collect(),
         created_at_unix: value.created_at_unix,
     }
 }
@@ -1230,160 +1077,17 @@ fn detect_device_name() -> String {
     format!("Kopuz ({})", std::env::consts::OS)
 }
 
-fn escape_html(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#x27;"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
-}
-
-async fn read_http_head(
-    stream: &mut tokio::net::TcpStream,
-    deadline: tokio::time::Instant,
-) -> std::io::Result<Vec<u8>> {
-    const MAX_HEADER_BYTES: usize = 16 * 1024;
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 1024];
-    while buf.len() < MAX_HEADER_BYTES {
-        let per_read_deadline =
-            (tokio::time::Instant::now() + Duration::from_secs(5)).min(deadline);
-        let n = tokio::time::timeout_at(per_read_deadline, stream.read(&mut chunk))
-            .await
-            .map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::TimedOut, "header read timeout")
-            })??;
-        if n == 0 {
-            break;
-        }
-        let take = n.min(MAX_HEADER_BYTES - buf.len());
-        buf.extend_from_slice(&chunk[..take]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-    }
-    Ok(buf)
-}
-
-async fn write_http_response(
-    stream: &mut tokio::net::TcpStream,
-    deadline: tokio::time::Instant,
-    bytes: &[u8],
-) {
-    let _ = tokio::time::timeout_at(deadline, async {
-        let _ = stream.write_all(bytes).await;
-        let _ = stream.shutdown().await;
-    })
-    .await;
-}
-
-async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String), ApiError> {
-    let deadline = tokio::time::Instant::now() + OAUTH_TIMEOUT;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(
-                ApiError::new(ErrorCode::SourceAuthExpired, "OAuth sign-in timed out")
-                    .because(ErrorReason::SignInTimedOut),
-            );
-        }
-        let accepted = tokio::time::timeout_at(deadline, listener.accept())
-            .await
-            .map_err(|_| {
-                ApiError::new(ErrorCode::SourceAuthExpired, "OAuth sign-in timed out")
-                    .because(ErrorReason::SignInTimedOut)
-            })?
-            .map_err(|error| ApiError::internal(format!("accepting OAuth callback: {error}")))?;
-        let (mut stream, _) = accepted;
-
-        let buf = match read_http_head(&mut stream, deadline).await {
-            Ok(buf) if !buf.is_empty() => buf,
-            // Browser speculative preconnects often open and close without sending a request.
-            Ok(_) | Err(_) => continue,
-        };
-        let raw = String::from_utf8_lossy(&buf);
-        let request_line = raw.lines().next().unwrap_or_default();
-        let target = request_line.split_whitespace().nth(1).unwrap_or_default();
-
-        let Ok(parsed) = reqwest::Url::parse(&format!("http://127.0.0.1{target}")) else {
-            let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            write_http_response(&mut stream, deadline, resp.as_bytes()).await;
-            continue;
-        };
-        if parsed.path() != "/callback" {
-            let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            write_http_response(&mut stream, deadline, resp.as_bytes()).await;
-            continue;
-        }
-
-        let mut code = None;
-        let mut state = String::new();
-        let mut error_param = None;
-        for (k, v) in parsed.query_pairs() {
-            match k.as_ref() {
-                "code" => code = Some(v.into_owned()),
-                "state" => state = v.into_owned(),
-                "error" | "error_description" if error_param.is_none() => {
-                    error_param = Some(v.into_owned());
-                }
-                _ => {}
-            }
-        }
-
-        let (status_line, body) = if let Some(ref err) = error_param {
-            let safe_err = escape_html(err);
-            (
-                "HTTP/1.1 400 Bad Request",
-                format!(
-                    "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Sign-in cancelled</h2><p>{safe_err}</p><p>You can close this tab.</p></body></html>"
-                ),
-            )
-        } else if code.is_some() {
-            (
-                "HTTP/1.1 200 OK",
-                "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Signed in to Kopuz</h2><p>You can close this tab and return to Kopuz.</p></body></html>".to_string(),
-            )
-        } else {
-            (
-                "HTTP/1.1 400 Bad Request",
-                "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Missing authorization code</h2><p>You can close this tab.</p></body></html>".to_string(),
-            )
-        };
-
-        let response = format!(
-            "{status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        write_http_response(&mut stream, deadline, response.as_bytes()).await;
-
-        if let Some(err) = error_param {
-            return Err(ApiError::new(
-                ErrorCode::SourceAuthExpired,
-                format!("OAuth provider returned error: {err}"),
-            ));
-        }
-        let code = code.ok_or_else(|| ApiError::invalid_input("OAuth callback missing code"))?;
-        return Ok((code, state));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_proto::tonic::Response;
     use hub_proto::v1::auth_service_server::{AuthService, AuthServiceServer};
     use hub_proto::v1::{
-        BeginOauthResponse, Empty, ListDevicesResponse, ListPasskeysResponse,
-        PasskeyChallengeResponse,
+        BeginOauthRequest, BeginOauthResponse, CompleteOauthRequest, Empty, ListDevicesResponse,
+        ListPasskeysResponse, PasskeyChallengeResponse,
     };
     use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::net::TcpListener;
 
     struct MockHub {
         force_expired_once: AtomicBool,
@@ -1447,20 +1151,14 @@ mod tests {
             &self,
             _: Request<BeginOauthRequest>,
         ) -> Result<Response<BeginOauthResponse>, Status> {
-            Ok(Response::new(BeginOauthResponse {
-                authorization_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
-                state: "st-1".into(),
-            }))
+            Err(Status::unimplemented("oauth removed"))
         }
 
         async fn complete_oauth(
             &self,
             _: Request<CompleteOauthRequest>,
         ) -> Result<Response<AuthResponse>, Status> {
-            let mut auth =
-                self.sample_auth("access-oauth", "refresh-oauth", utils::unix_now() + 900);
-            auth.linked_existing_account = true;
-            Ok(Response::new(auth))
+            Err(Status::unimplemented("oauth removed"))
         }
 
         async fn begin_passkey_registration(
@@ -1734,13 +1432,6 @@ mod tests {
             ErrorCode::Unsupported
         );
         assert_eq!(
-            hub.begin_oauth(HubOauthProvider::Google, String::new(), String::new())
-                .await
-                .unwrap_err()
-                .code,
-            ErrorCode::Unsupported
-        );
-        assert_eq!(
             hub.begin_passkey_login(None).await.unwrap_err().code,
             ErrorCode::Unsupported
         );
@@ -1790,43 +1481,6 @@ mod tests {
         // Signing out keeps the key for the next sign-in to the same account.
         credentials.update(|c| c.hub.clear_session()).await.unwrap();
         assert!(!credentials.snapshot().hub.account_key.is_empty());
-    }
-
-    #[tokio::test]
-    async fn oauth_callback_ignores_favicon_handles_split_writes_and_escapes_html() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let task = tokio::spawn(accept_oauth_callback(listener));
-
-        // 1. Preconnect that closes without sending bytes.
-        drop(tokio::net::TcpStream::connect(addr).await.unwrap());
-
-        // 2. Browser requests /favicon.ico first.
-        let mut fav = tokio::net::TcpStream::connect(addr).await.unwrap();
-        fav.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-            .await
-            .unwrap();
-        let mut fav_resp = String::new();
-        fav.read_to_string(&mut fav_resp).await.unwrap();
-        assert!(fav_resp.starts_with("HTTP/1.1 404"), "{fav_resp}");
-
-        // 3. Split write of callback with XSS payload in `error`.
-        let mut cb = tokio::net::TcpStream::connect(addr).await.unwrap();
-        cb.write_all(b"GET /callback?error=%3Cscript%3Ealert(1)%3C/script%3E HTTP/1.1\r\n")
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        cb.write_all(b"Host: 127.0.0.1\r\n\r\n").await.unwrap();
-        let mut cb_resp = String::new();
-        cb.read_to_string(&mut cb_resp).await.unwrap();
-        assert!(
-            cb_resp.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
-            "{cb_resp}"
-        );
-        assert!(!cb_resp.contains("<script>"), "{cb_resp}");
-
-        let err = task.await.unwrap().unwrap_err();
-        assert_eq!(err.code, ErrorCode::SourceAuthExpired);
     }
 
     #[tokio::test]
