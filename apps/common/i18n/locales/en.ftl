@@ -1803,3 +1803,13 @@ interface_sheet_controls_policy_description = Choose whether transport controls 
 interface_sheet_controls_always_shown = Always shown
 interface_sheet_controls_always_hidden = Always hidden
 automatic = Automatic
+
+block_ai_music = Block AI-generated music
+block_ai_music_description = Skip tracks tagged as AI-generated in queues and radio.
+yes = Yes
+offline_availability = Offline availability
+downloaded = Downloaded
+cached = Cached
+song_credits = Credited artists
+in_playlists = In playlists
+start_track_radio = Start track radio

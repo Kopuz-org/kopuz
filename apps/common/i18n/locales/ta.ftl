@@ -1804,3 +1804,13 @@ interface_sheet_controls_policy_description = Choose whether transport controls 
 interface_sheet_controls_always_shown = எப்போதும் காட்டு
 interface_sheet_controls_always_hidden = எப்போதும் மறை
 automatic = தானியங்கி
+
+block_ai_music = AI உருவாக்கிய இசையைத் தடு
+block_ai_music_description = வரிசைகளிலும் வானொலிகளிலும் AI உருவாக்கியதாகக் குறிக்கப்பட்ட தடங்களைத் தானாகத் தவிர்.
+yes = ஆம்
+offline_availability = Offline availability
+downloaded = பதிவிறக்கப்பட்டது
+cached = Cached
+song_credits = Credited artists
+in_playlists = உள்ள பிளேலிஸ்ட்கள்
+start_track_radio = தட வானொலியைத் தொடங்கு

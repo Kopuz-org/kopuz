@@ -1802,3 +1802,13 @@ interface_sheet_controls_policy_description = Αν τα κουμπιά αναπ�
 interface_sheet_controls_always_shown = Πάντα ορατά
 interface_sheet_controls_always_hidden = Πάντα κρυφά
 automatic = Αυτόματα
+
+block_ai_music = Αποκλεισμός μουσικής από τεχνητή νοημοσύνη
+block_ai_music_description = Αυτόματη παράλειψη, σε ουρές και ραδιόφωνα, κομματιών που έχουν επισημανθεί ως δημιουργίες τεχνητής νοημοσύνης.
+yes = Ναι
+offline_availability = Διαθεσιμότητα εκτός σύνδεσης
+downloaded = Ληφθέν
+cached = Στην κρυφή μνήμη
+song_credits = Αναφερόμενοι καλλιτέχνες
+in_playlists = Σε λίστες αναπαραγωγής
+start_track_radio = Έναρξη ραδιοφώνου κομματιού

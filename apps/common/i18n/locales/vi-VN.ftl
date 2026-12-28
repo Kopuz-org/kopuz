@@ -1755,3 +1755,13 @@ interface_sheet_controls_policy_description = Chọn để các nút phát ở c
 interface_sheet_controls_always_shown = Luôn hiện
 interface_sheet_controls_always_hidden = Luôn ẩn
 automatic = Tự động
+
+block_ai_music = Chặn nhạc do AI tạo
+block_ai_music_description = Tự động bỏ qua các bài được đánh dấu là do AI tạo trong hàng đợi và radio.
+yes = Có
+offline_availability = Khả năng nghe ngoại tuyến
+downloaded = Đã tải xuống
+cached = Đã lưu đệm
+song_credits = Nghệ sĩ được ghi nhận
+in_playlists = Trong danh sách phát
+start_track_radio = Bắt đầu radio từ bài hát

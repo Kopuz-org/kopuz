@@ -1800,3 +1800,13 @@ interface_sheet_controls_policy_description = Of de afspeelknoppen op volledig s
 interface_sheet_controls_always_shown = Altijd tonen
 interface_sheet_controls_always_hidden = Altijd verbergen
 automatic = Automatisch
+
+block_ai_music = Door AI gemaakte muziek blokkeren
+block_ai_music_description = Nummers die als door AI gemaakt zijn gemarkeerd automatisch overslaan in wachtrijen en radio's.
+yes = Ja
+offline_availability = Offline beschikbaar
+downloaded = Gedownload
+cached = In cache
+song_credits = Vermelde artiesten
+in_playlists = In afspeellijsten
+start_track_radio = Radio van dit nummer starten

@@ -1837,3 +1837,13 @@ interface_sheet_controls_policy_description = Чи кнопки відтворе
 interface_sheet_controls_always_shown = Завжди показувати
 interface_sheet_controls_always_hidden = Завжди приховувати
 automatic = Автоматично
+
+block_ai_music = Блокувати музику, створену ШІ
+block_ai_music_description = Автоматично пропускати в чергах і радіо треки, позначені як створені ШІ.
+yes = Так
+offline_availability = Доступність офлайн
+downloaded = Завантажено
+cached = У кеші
+song_credits = Зазначені виконавці
+in_playlists = У плейлистах
+start_track_radio = Запустити радіо за треком

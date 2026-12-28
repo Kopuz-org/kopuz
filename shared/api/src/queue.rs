@@ -63,6 +63,19 @@ pub enum QueueContext {
 }
 
 impl QueueContext {
+    /// Whether the source chooses the songs, so its first one is nobody's pick.
+    pub fn is_mix(&self) -> bool {
+        matches!(
+            self,
+            Self::TrackRadio { .. }
+                | Self::PlaylistRadio { .. }
+                | Self::AlbumRadio { .. }
+                | Self::ArtistRadio { .. }
+                | Self::MixRadio { .. }
+                | Self::SonicPath { .. }
+        )
+    }
+
     /// Whether a queue built from this one is "playing from" something: not a raw track list, a mix of tracks or a sonic path.
     pub fn names_container(&self) -> bool {
         !matches!(

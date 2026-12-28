@@ -1837,3 +1837,13 @@ interface_sheet_controls_policy_description = Czy przyciski odtwarzania na pełn
 interface_sheet_controls_always_shown = Zawsze widoczne
 interface_sheet_controls_always_hidden = Zawsze ukryte
 automatic = Automatycznie
+
+block_ai_music = Blokuj muzykę wygenerowaną przez AI
+block_ai_music_description = Automatycznie pomija w kolejkach i radiu utwory oznaczone jako wygenerowane przez AI.
+yes = Tak
+offline_availability = Dostępność offline
+downloaded = Pobrane
+cached = W pamięci podręcznej
+song_credits = Wymienieni wykonawcy
+in_playlists = Na playlistach
+start_track_radio = Uruchom radio utworu

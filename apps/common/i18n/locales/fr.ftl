@@ -1812,3 +1812,13 @@ interface_sheet_controls_policy_description = Choisir si les commandes de lectur
 interface_sheet_controls_always_shown = Toujours affichées
 interface_sheet_controls_always_hidden = Toujours masquées
 automatic = Automatique
+
+block_ai_music = Bloquer la musique générée par IA
+block_ai_music_description = Ignorer automatiquement les pistes signalées comme générées par IA dans les files d'attente et les radios.
+yes = Oui
+offline_availability = Disponibilité hors ligne
+downloaded = Téléchargé
+cached = En cache
+song_credits = Artistes crédités
+in_playlists = Dans les playlists
+start_track_radio = Lancer la radio du titre

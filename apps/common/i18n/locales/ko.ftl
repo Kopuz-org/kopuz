@@ -1761,3 +1761,13 @@ interface_sheet_controls_policy_description = 전체 화면 플레이어의 재�
 interface_sheet_controls_always_shown = 항상 표시
 interface_sheet_controls_always_hidden = 항상 숨기기
 automatic = 자동
+
+block_ai_music = AI 생성 음악 차단
+block_ai_music_description = 대기열과 라디오에서 AI 생성으로 표시된 트랙을 자동으로 건너뜁니다.
+yes = 예
+offline_availability = 오프라인 사용
+downloaded = 다운로드됨
+cached = 캐시됨
+song_credits = 참여 아티스트
+in_playlists = 포함된 재생목록
+start_track_radio = 트랙 라디오 시작

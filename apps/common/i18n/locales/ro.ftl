@@ -1821,3 +1821,13 @@ interface_sheet_controls_policy_description = Alege dacă butoanele de redare de
 interface_sheet_controls_always_shown = Mereu vizibile
 interface_sheet_controls_always_hidden = Mereu ascunse
 automatic = Automat
+
+block_ai_music = Blochează muzica generată de AI
+block_ai_music_description = Omite automat din cozi și radiouri piesele marcate ca generate de AI.
+yes = Da
+offline_availability = Disponibilitate offline
+downloaded = Descărcată
+cached = În cache
+song_credits = Artiști creditați
+in_playlists = În liste de redare
+start_track_radio = Pornește radioul piesei

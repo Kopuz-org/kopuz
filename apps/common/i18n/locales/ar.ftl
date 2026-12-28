@@ -1825,3 +1825,13 @@ interface_sheet_controls_policy_description = اختر إن كانت أزرار 
 interface_sheet_controls_always_shown = ظاهرة دائمًا
 interface_sheet_controls_always_hidden = مخفية دائمًا
 automatic = تلقائي
+
+block_ai_music = حظر الموسيقى المولّدة بالذكاء الاصطناعي
+block_ai_music_description = تخطي المقاطع المصنّفة على أنها مولّدة بالذكاء الاصطناعي تلقائيًا في قوائم الانتظار والراديو.
+yes = نعم
+offline_availability = التوفر دون اتصال
+downloaded = تم التنزيل
+cached = مخزّن مؤقتًا
+song_credits = الفنانون المشاركون
+in_playlists = في قوائم التشغيل
+start_track_radio = بدء راديو المقطع

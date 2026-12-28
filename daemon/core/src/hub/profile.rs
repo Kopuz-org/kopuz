@@ -106,7 +106,7 @@ portable! {
         volume_scroll_step => VolumeScrollStep, crossfade_seconds => CrossfadeSeconds,
         smart_crossfade => SmartCrossfade, back_behavior => BackBehavior, channel_mode => ChannelMode,
         equalizer => Equalizer, replay_gain => ReplayGain, stream_quality => StreamQuality,
-        autoplay_radio => AutoplayRadio, skip_explicit => SkipExplicit, pause_watch_history => PauseWatchHistory,
+        autoplay_radio => AutoplayRadio, skip_explicit => SkipExplicit, block_ai_music => BlockAiMusic, pause_watch_history => PauseWatchHistory,
     }
 }
 

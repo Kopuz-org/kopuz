@@ -1767,3 +1767,13 @@ interface_sheet_controls_policy_description = 全画面プレーヤーの操作�
 interface_sheet_controls_always_shown = 常に表示
 interface_sheet_controls_always_hidden = 常に隠す
 automatic = 自動
+
+block_ai_music = AI 生成の音楽をブロック
+block_ai_music_description = キューとラジオで、AI 生成とされているトラックを自動的にスキップします。
+yes = はい
+offline_availability = オフライン再生
+downloaded = ダウンロード済み
+cached = キャッシュ済み
+song_credits = クレジットされたアーティスト
+in_playlists = 含まれるプレイリスト
+start_track_radio = トラックからラジオを開始

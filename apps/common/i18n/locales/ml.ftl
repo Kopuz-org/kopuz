@@ -1804,3 +1804,13 @@ interface_sheet_controls_policy_description = Choose whether transport controls 
 interface_sheet_controls_always_shown = എപ്പോഴും കാണിക്കുക
 interface_sheet_controls_always_hidden = എപ്പോഴും മറയ്ക്കുക
 automatic = ഓട്ടോമാറ്റിക്
+
+block_ai_music = AI നിർമ്മിച്ച സംഗീതം തടയുക
+block_ai_music_description = AI നിർമ്മിച്ചതെന്ന് അടയാളപ്പെടുത്തിയ ട്രാക്കുകൾ ക്യൂവിലും റേഡിയോയിലും സ്വയമേവ ഒഴിവാക്കുക.
+yes = അതെ
+offline_availability = Offline availability
+downloaded = ഡൗൺലോഡ് ചെയ്തു
+cached = Cached
+song_credits = Credited artists
+in_playlists = ഉൾപ്പെടുന്ന പ്ലേലിസ്റ്റുകൾ
+start_track_radio = ട്രാക്ക് റേഡിയോ ആരംഭിക്കുക

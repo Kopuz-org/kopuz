@@ -1805,3 +1805,13 @@ interface_sheet_controls_policy_description = Escolhe se os controles do player 
 interface_sheet_controls_always_shown = Sempre visíveis
 interface_sheet_controls_always_hidden = Sempre ocultos
 automatic = Automático
+
+block_ai_music = Bloquear música gerada por IA
+block_ai_music_description = Pula automaticamente, em filas e rádios, as faixas marcadas como geradas por IA.
+yes = Sim
+offline_availability = Disponibilidade offline
+downloaded = Baixada
+cached = Em cache
+song_credits = Artistas creditados
+in_playlists = Em playlists
+start_track_radio = Iniciar rádio da faixa
