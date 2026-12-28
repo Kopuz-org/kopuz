@@ -93,6 +93,8 @@ pub struct SourceCapabilities {
     /// Playing a search result starts a track radio from it rather than
     /// queueing the results.
     pub search_radio: bool,
+    /// Its songs can be sent to another install, as a "Listen on Kopuz" link.
+    pub listen_links: bool,
     /// It plays on devices of its own, which a client can list and move to.
     pub external_devices: bool,
     /// It plays through a browser on the host, not the engine.

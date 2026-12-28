@@ -302,6 +302,7 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
             .filter(|_| caps.radio.playlist)
             .map(str::to_string),
         search_radio: caps.radio.track && caps.radio.search,
+        listen_links: source.listen_links(),
         playlists: match caps.playlists {
             PlaylistOps::None => PlaylistCapability::None,
             PlaylistOps::AddRemove => PlaylistCapability::AddRemove,

@@ -181,6 +181,11 @@ impl MusicService {
         Self::ALL.iter().copied().find(|service| service.id() == id)
     }
 
+    /// Source label shown on Discord presence cards.
+    pub fn card_name(service: Option<Self>) -> &'static str {
+        service.map_or("Local", |service| service.display_name())
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::Jellyfin => "Jellyfin",
