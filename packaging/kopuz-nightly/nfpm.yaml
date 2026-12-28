@@ -1,6 +1,6 @@
 # Kopuz Nightly's .deb and .rpm, from the repo root after CI has copied the release binaries to their -nightly names.
 name: kopuz-nightly
-arch: amd64
+arch: ${ARCH}
 platform: linux
 version: ${VERSION}
 release: 1

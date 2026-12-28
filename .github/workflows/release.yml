@@ -11,7 +11,17 @@ permissions:
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+            deb_arch: amd64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+            deb_arch: arm64
+    runs-on: ${{ matrix.runner }}
     # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -33,6 +43,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
 
       - uses: actions/setup-go@v5
         with:
@@ -40,7 +52,9 @@ jobs:
 
       - name: Install cargo-packager and nfpm
         run: |
-          cargo install cargo-packager@0.11.8 --locked
+          if [[ "${{ matrix.arch }}" == "x86_64" ]]; then
+            cargo install cargo-packager@0.11.8 --locked
+          fi
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
@@ -67,6 +81,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           PACKAGE: ${{ steps.version.outputs.package }}
           CHANNEL: ${{ steps.version.outputs.channel }}
+          ARCH: ${{ matrix.deb_arch }}
+          RPM_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
 
@@ -75,14 +91,15 @@ jobs:
           nfpm package -f "packaging/${PACKAGE}/nfpm.yaml" -p rpm -t dist/
           # nfpm spells a pre-release its own way per format (1.0.0~beta.1); the AUR packages and the docs expect these names.
           if [[ "$CHANNEL" == nightly ]]; then
-            mv dist/kopuz-nightly*.deb "dist/kopuz-nightly_${VERSION}_amd64.deb"
-            mv dist/kopuz-nightly*.rpm "dist/kopuz-nightly-${VERSION}.x86_64.rpm"
+            mv dist/kopuz-nightly*.deb "dist/kopuz-nightly_${VERSION}_${ARCH}.deb"
+            mv dist/kopuz-nightly*.rpm "dist/kopuz-nightly-${VERSION}.${RPM_ARCH}.rpm"
           elif [[ "$CHANNEL" == beta ]]; then
-            mv dist/kopuz_*.deb "dist/kopuz_${VERSION}-1_amd64.deb"
-            mv dist/kopuz-*.rpm "dist/kopuz-${VERSION}-1.x86_64.rpm"
+            mv dist/kopuz_*.deb "dist/kopuz_${VERSION}-1_${ARCH}.deb"
+            mv dist/kopuz-*.rpm "dist/kopuz-${VERSION}-1.${RPM_ARCH}.rpm"
           fi
 
       - name: Build AppImage
+        if: matrix.arch == 'x86_64'
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -143,7 +160,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           # A nightly's artifacts keep their own prefix, so its release never takes in another job's packages.
-          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-linux' || format('kopuz-release-linux-{0}', steps.version.outputs.version) }}
+          name: ${{ steps.version.outputs.nightly == 'true' && format('kopuz-nightly-linux-{0}', matrix.arch) || format('kopuz-release-linux-{0}-{1}', matrix.arch, steps.version.outputs.version) }}
           path: dist/*
           if-no-files-found: error
 

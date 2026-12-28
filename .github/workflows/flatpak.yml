@@ -19,7 +19,85 @@ permissions:
   contents: read
 
 jobs:
-  flatpak:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            deb_arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            deb_arch: arm64
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*_${DEB_ARCH}.deb" --dir dist
+
+      - name: Pick the apps
+        env:
+          TAG: ${{ inputs.tag }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          # Each line: manifest directory, app ID, the .deb it wraps, and the name its commits go under.
+          {
+            if [[ "$TAG" == *-nightly.* ]]; then
+              printf '%s\t%s\t%s\t%s\n' packaging/kopuz-nightly/flatpak moe.kopuz.kopuz.nightly \
+                "kopuz-nightly_${version}_${DEB_ARCH}.deb" "Kopuz Nightly"
+            else
+              printf '%s\t%s\t%s\t%s\n' packaging/kopuz/flatpak moe.kopuz.kopuz \
+                "kopuz_${version}-1_${DEB_ARCH}.deb" "Kopuz"
+            fi
+          } > "$RUNNER_TEMP/flatpak-apps"
+          cat "$RUNNER_TEMP/flatpak-apps"
+
+      - name: Install Flatpak tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install -y --noninteractive flathub \
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+
+      - name: Build into a staging repo
+        env:
+          TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          while IFS=$'\t' read -r dir id deb title; do
+            echo "::group::${id} (${ARCH})"
+            dpkg-deb -x "dist/${deb}" "${dir}/payload"
+            flatpak-builder --user --force-clean --disable-rofiles-fuse \
+              --default-branch=stable --repo=staging-repo \
+              --subject="${title} ${version}" \
+              "build-${id}" "${dir}/${id}.yml"
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/flatpak-apps"
+          tar -cf "staging-${ARCH}.tar" staging-repo
+
+      - name: Upload staging repo
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-staging-${{ matrix.arch }}
+          path: staging-${{ matrix.arch }}.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
     runs-on: ubuntu-24.04
     # Each run rewrites the repo's index, so two at once would lose one's commit.
     concurrency:
@@ -33,26 +111,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download the Linux packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.deb" --dir dist
+      - name: Download staging repos
+        uses: actions/download-artifact@v4
+        with:
+          pattern: flatpak-staging-*
+          path: staging
+          merge-multiple: true
 
       - name: Pick the apps
         env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          version="${TAG#v}"
-          # Each line: manifest directory, app ID, the .deb it wraps, and the name its commits go under.
+          # Each line: manifest directory and app ID, for publishing .flatpakref files.
           {
             if [[ "$TAG" == *-nightly.* ]]; then
-              printf '%s\t%s\t%s\t%s\n' packaging/kopuz-nightly/flatpak moe.kopuz.kopuz.nightly \
-                "kopuz-nightly_${version}_amd64.deb" "Kopuz Nightly"
+              printf '%s\t%s\n' packaging/kopuz-nightly/flatpak moe.kopuz.kopuz.nightly
             else
-              printf '%s\t%s\t%s\t%s\n' packaging/kopuz/flatpak moe.kopuz.kopuz \
-                "kopuz_${version}-1_amd64.deb" "Kopuz"
+              printf '%s\t%s\n' packaging/kopuz/flatpak moe.kopuz.kopuz
             fi
           } > "$RUNNER_TEMP/flatpak-apps"
           cat "$RUNNER_TEMP/flatpak-apps"
@@ -88,32 +164,35 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder appstream
-          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak --user install -y --noninteractive flathub \
-            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.gnome.Platform//49 org.gnome.Sdk//49
+          sudo apt-get install -y flatpak ostree appstream
 
-      - name: Build onto the published repo
-        env:
-          TAG: ${{ inputs.tag }}
+      - name: Merge builds onto the published repo
         run: |
           set -euo pipefail
-          version="${TAG#v}"
-          # The repo's history lives in R2, so this commit lands on top of the builds already there.
+          # The repo's history lives in R2, so these commits land on top of the builds already there.
           aws s3 sync "s3://$R2_BUCKET/repo" repo --endpoint-url "$R2_ENDPOINT" --only-show-errors
           # R2 keeps no empty directories, and ostree will not open a repo missing these.
           if [[ -f repo/config ]]; then
             mkdir -p repo/refs/{heads,mirrors,remotes} repo/objects repo/state repo/tmp/cache repo/extensions
+          else
+            ostree init --mode=archive-z2 --repo=repo
           fi
-          while IFS=$'\t' read -r dir id deb title; do
-            echo "::group::${id}"
-            dpkg-deb -x "dist/${deb}" "${dir}/payload"
-            flatpak-builder --user --force-clean --disable-rofiles-fuse \
-              --default-branch=stable --gpg-sign="$GPG_KEY" --repo=repo \
-              --subject="${title} ${version}" \
-              "build-${id}" "${dir}/${id}.yml"
-            echo "::endgroup::"
-          done < "$RUNNER_TEMP/flatpak-apps"
+          for arch in x86_64 aarch64; do
+            mkdir -p "staging/${arch}"
+            tar -xf "staging/staging-${arch}.tar" -C "staging/${arch}"
+            while IFS= read -r ref; do
+              case "$ref" in
+                appstream/*|appstream2/*) continue ;;
+              esac
+              echo "Committing ${ref}"
+              flatpak build-commit-from \
+                --src-repo="staging/${arch}/staging-repo" \
+                --src-ref="$ref" \
+                --gpg-sign="$GPG_KEY" \
+                --no-update-summary \
+                repo "$ref"
+            done < <(ostree refs --repo="staging/${arch}/staging-repo")
+          done
           flatpak build-update-repo --gpg-sign="$GPG_KEY" --title=Kopuz --default-branch=stable \
             --generate-static-deltas --prune --prune-depth=10 repo
 
@@ -131,7 +210,7 @@ jobs:
           done
           s3 sync repo "s3://$R2_BUCKET/repo" --exclude 'objects/*' --exclude 'deltas/*' --exclude 'tmp/*' \
             --cache-control no-cache --delete
-          while IFS=$'\t' read -r dir id _ _; do
+          while IFS=$'\t' read -r dir id; do
             sed "s|@GPGKEY@|$key|" "${dir}/${id}.flatpakref.in" > "${id}.flatpakref"
             s3 cp "${id}.flatpakref" "s3://$R2_BUCKET/${id}.flatpakref" \
               --cache-control no-cache --content-type application/vnd.flatpak.ref

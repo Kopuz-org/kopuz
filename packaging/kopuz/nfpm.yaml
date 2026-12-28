@@ -1,6 +1,6 @@
 # The GPUI app's .deb and .rpm, from the repo root after a release build of kopuz, kopuzd and kopuzctl.
 name: kopuz
-arch: amd64
+arch: ${ARCH}
 platform: linux
 version: ${VERSION}
 release: 1
