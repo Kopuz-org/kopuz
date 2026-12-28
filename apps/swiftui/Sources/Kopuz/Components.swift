@@ -1022,10 +1022,7 @@ private struct TrackRowCoverOverlay: View {
                     .buttonStyle(.plain)
                     .help(playingNow ? "Pause" : "Play")
                 } else if current {
-                    Image(systemName: "waveform")
-                        .font(.caption.weight(.semibold))
-                        .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, isActive: playingNow && !reduceMotion)
-                        .foregroundStyle(.white)
+                    PlayingBars(animating: playingNow && !reduceMotion)
                 }
             }
         }
@@ -1067,10 +1064,7 @@ private struct TrackRowNumberLeading: View {
             .buttonStyle(.plain)
             .help(playingNow ? "Pause" : "Play")
         } else if current {
-            Image(systemName: "waveform")
-                .font(.caption.weight(.semibold))
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, isActive: playingNow && !reduceMotion)
-                .foregroundStyle(colors["accent-soft"] ?? .accentColor)
+            PlayingBars(animating: playingNow && !reduceMotion, color: colors["accent-soft"] ?? .accentColor)
         } else {
             Text(track.hasTrackNumber && track.trackNumber > 0 ? "\(track.trackNumber)" : "\(index + 1)")
                 .font(.callout)

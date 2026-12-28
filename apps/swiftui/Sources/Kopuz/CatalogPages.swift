@@ -1258,7 +1258,8 @@ struct PlaylistDetailsSheet: View {
 
 // MARK: - Catalog Feed
 
-/// The source's home feed, one shelf after another, read further as it scrolls.
+/// The source's home feed, one shelf after another. The first dozen shelves load at once and stay
+/// built: opening a shelf takes several frames, which a lazy stack would spend while scrolling.
 struct CatalogFeed: View {
     private var daemon: Daemon { .shared }
     @State private var shelves: [CatalogShelf] = []
@@ -1271,9 +1272,10 @@ struct CatalogFeed: View {
     @State private var retryID = 0
 
     private enum Phase { case loading, loaded, failed }
+    private static let readAhead = 12
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 28) {
             ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
                 CatalogShelfView(shelf: shelf)
             }
@@ -1321,6 +1323,10 @@ struct CatalogFeed: View {
             moreFailed = false
             phase = .loading
             await load(after: nil)
+            while shelves.count < Self.readAhead, !moreFailed, let next = continuation, !Task.isCancelled {
+                await load(after: next)
+                guard continuation != next else { return }
+            }
         }
     }
 

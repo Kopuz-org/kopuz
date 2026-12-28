@@ -72,9 +72,17 @@ struct TileTextHeightProbe: View {
 struct LibraryPage: View {
     private var shell: Shell { .shared }
 
+    /// As an overlay the page takes the column's size as given. Sized directly, every row the
+    /// table scrolls in makes the window measure the header and its picker again.
     var body: some View {
+        Color.clear
+            .overlay { page }
+            .navigationTitle(shell.libraryTab.title)
+    }
+
+    private var page: some View {
         @Bindable var shell = shell
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             PageHeader(verbatim: fluent("library")) {
                 ViewThatFits(in: .horizontal) {
                     tabPicker(selection: $shell.libraryTab)
@@ -100,7 +108,6 @@ struct LibraryPage: View {
                 }
             }
         }
-        .navigationTitle(shell.libraryTab.title)
     }
 
     private func tabPicker(selection: Binding<LibraryTab>) -> some View {

@@ -678,10 +678,7 @@ private struct QueueRow: View {
                     if current {
                         ZStack {
                             Color.black.opacity(0.35)
-                            Image(systemName: "waveform")
-                                .font(.system(size: 13, weight: .semibold))
-                                .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, isActive: Daemon.shared.playing && !reduceMotion)
-                                .foregroundStyle(.white)
+                            PlayingBars(animating: Daemon.shared.playing && !reduceMotion, size: 14)
                         }
                         .clipShape(.rect(cornerRadius: 5, style: .continuous))
                     }

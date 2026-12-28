@@ -186,9 +186,10 @@ private struct StationCard: View {
                         PlayGlyph(state: .loading)
                             .foregroundStyle(.tint)
                     } else if currentState != .idle {
-                        Image(systemName: "waveform")
-                            .symbolEffect(.variableColor.iterative, isActive: currentState == .playing && !reduceMotion)
-                            .foregroundStyle(.tint)
+                        PlayingBars(
+                            animating: currentState == .playing && !reduceMotion,
+                            color: colors["accent-soft"] ?? .accentColor
+                        )
                     }
                 }
                 .frame(width: 20)

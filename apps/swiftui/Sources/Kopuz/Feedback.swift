@@ -342,6 +342,90 @@ struct PlayGlyph: View {
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 }
 
+/// The moving bars on the song or station that plays. Core Animation runs them in the render
+/// server; a repeating symbol effect redraws on the main thread every frame, and scrolling
+/// stutters for as long as music plays.
+struct PlayingBars: NSViewRepresentable {
+    let animating: Bool
+    var color: Color = .white
+    var size: CGFloat = 13
+
+    func makeNSView(context: Context) -> BarsView { BarsView() }
+
+    func updateNSView(_ view: BarsView, context: Context) {
+        view.update(color: color.resolve(in: context.environment).cgColor, animating: animating)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: BarsView, context: Context) -> CGSize? {
+        CGSize(width: size, height: size)
+    }
+
+    final class BarsView: NSView {
+        private static let rest: [CGFloat] = [0.45, 0.9, 0.6, 0.75]
+        private static let periods: [Double] = [0.52, 0.44, 0.61, 0.48]
+        private let bars = rest.map { _ in CALayer() }
+        private var animating = false
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            for bar in bars { layer?.addSublayer(bar) }
+            setAccessibilityHidden(true)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func update(color: CGColor, animating: Bool) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for bar in bars { bar.backgroundColor = color }
+            CATransaction.commit()
+            guard animating != self.animating else { return }
+            self.animating = animating
+            animate()
+        }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let slot = bounds.width / CGFloat(bars.count)
+            for (index, bar) in bars.enumerated() {
+                bar.bounds = CGRect(x: 0, y: 0, width: slot * 0.6, height: bounds.height * Self.rest[index])
+                bar.position = CGPoint(x: slot * (CGFloat(index) + 0.5), y: bounds.midY)
+                bar.cornerRadius = slot * 0.3
+            }
+            CATransaction.commit()
+        }
+
+        /// Leaving the window drops a layer's animations.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            animate()
+        }
+
+        private func animate() {
+            for (index, bar) in bars.enumerated() {
+                bar.removeAnimation(forKey: "bars")
+                guard animating, window != nil else { continue }
+                let animation = CABasicAnimation(keyPath: "transform.scale.y")
+                animation.fromValue = 0.4
+                animation.toValue = 1 / Self.rest[index]
+                animation.duration = Self.periods[index]
+                animation.autoreverses = true
+                animation.repeatCount = .infinity
+                animation.isRemovedOnCompletion = false
+                animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                animation.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+                bar.add(animation, forKey: "bars")
+            }
+        }
+    }
+}
+
 /// "Play", "Pause" or "Play" with a spinner, for a labelled play button.
 struct PlayLabel: View {
     let state: Playback.State
