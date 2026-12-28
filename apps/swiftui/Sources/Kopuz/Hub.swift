@@ -160,7 +160,7 @@ struct AccountSettings: View {
             Section {
                 LabeledContent {
                     HStack(spacing: 8) {
-                        TextField("Server", text: $hubURL, prompt: Text("https://public-sync.kopuz.moe"))
+                        TextField("Server", text: $hubURL, prompt: Text(verbatim: "https://public-sync.kopuz.moe"))
                             .textFieldStyle(.roundedBorder)
                             .labelsHidden()
                             .textContentType(.URL)
@@ -301,7 +301,7 @@ private struct HubSignIn: View {
                     .textContentType(.name)
                     .disabled(working)
             }
-            TextField("Email", text: $email, prompt: Text("you@example.com"))
+            TextField("Email", text: $email, prompt: Text(verbatim: "you@example.com"))
                 .textContentType(.username)
                 .autocorrectionDisabled()
                 .disabled(working)

@@ -158,7 +158,7 @@ struct PlaylistImportSheet: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    TextField("URL", text: $link, prompt: Text("https://open.spotify.com/playlist/…"))
+                    TextField("URL", text: $link, prompt: Text(verbatim: "https://open.spotify.com/playlist/…"))
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .focused($linkFocused)

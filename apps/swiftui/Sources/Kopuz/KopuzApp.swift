@@ -80,6 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct KopuzApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+
+    /// Keep every scroll view on overlay scrollers, also when the system setting shows scroll bars
+    /// always: a legacy scroller sits in an opaque track that cuts the page's wash and the toolbar
+    /// glass off at the window's trailing edge. AppKit reads the app's own value of the setting
+    /// before the system's, and this has to be in place before the first window.
+    init() {
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+    }
+
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     private var hub: Hub { .shared }
@@ -216,6 +225,10 @@ struct KopuzApp: App {
                 Divider()
                 Button("Mini Player") { openWindow(id: "mini") }
                 Button("Now Playing Window") { openWindow(id: "presentation") }
+            }
+
+            CommandGroup(replacing: .help) {
+                Link("Kopuz Help", destination: URL(string: "https://github.com/Kopuz-org/kopuz/wiki")!)
             }
         }
 

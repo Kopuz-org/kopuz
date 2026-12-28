@@ -126,6 +126,15 @@ final class Daemon {
         return duration > 0 ? min(seconds, duration) : seconds
     }
 
+    /// The seek bar's value and VoiceOver text at this moment, or at `scrub` during a drag.
+    func spokenPlayhead(scrub: TimeInterval?) -> (value: Double, text: String) {
+        let position = scrub ?? position()
+        return (
+            duration > 0 ? position / duration : 0,
+            "\(Duration.seconds(position).clock) of \(Duration.seconds(duration).clock)"
+        )
+    }
+
     /// Whether this bundle is the Nightly flavour, matching `config::flavor::Flavor::Nightly`.
     nonisolated static var isNightly: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "KopuzFlavor") as? String) == "nightly"

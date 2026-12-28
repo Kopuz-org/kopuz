@@ -53,7 +53,7 @@ struct PlayerBar: View {
         let hasSlider = density == .full
         return BarZones(spacing: compact ? 10 : 16, mirrorTrailing: density == .full) {
             BarNowPlaying()
-                .frame(minWidth: 44, idealWidth: compact ? 130 : 190, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 44, idealWidth: compact ? 164 : 190, maxWidth: .infinity, alignment: .leading)
             BarRows {
                 Transport(modes: fullTransport, size: .bar)
             } lower: {
@@ -134,7 +134,7 @@ private struct BarZones: Layout {
             let remaining = max(0, usable - trailing)
             if remaining >= leadingIdeal + centreIdeal {
                 let extra = remaining - leadingIdeal - centreIdeal
-                let centreGrow = min(extra, max(0, Self.centreMax - centreIdeal))
+                let centreGrow = min(extra / 2, max(0, Self.centreMax - centreIdeal))
                 centre = centreIdeal + centreGrow
                 leading = remaining - centre
             } else if remaining >= leadingIdeal + centreMin {
@@ -153,7 +153,8 @@ private struct BarZones: Layout {
     }
 }
 
-/// The cover, then the title and its favorite button over the artist.
+/// The cover, then the title and its favorite button over the artist. The narrowest bar drops the
+/// button to keep the title readable; the context menu and Now Playing still offer it.
 private struct BarNowPlaying: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -185,9 +186,11 @@ private struct BarNowPlaying: View {
                                     .truncationMode(.tail)
                                     .help(track.title)
                             }
-                            FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                                .font(.system(size: 12, weight: .medium))
-                                .fixedSize()
+                            if availableWidth >= 180 {
+                                FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .fixedSize()
+                            }
                         }
                     } lower: {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -214,7 +217,7 @@ private struct BarNowPlaying: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
-                            } else if availableWidth >= 210, let from = shell.playingFrom {
+                            } else if availableWidth >= 210, let from = shell.playingFrom, from.name != track.artist {
                                 Button("\u{00B7} \(from.name)") { shell.open(from.route) }
                                     .buttonStyle(.plain)
                                     .font(.system(size: 12))
@@ -389,9 +392,7 @@ private struct SeekRow: View {
                 value: duration > 0 ? position / duration : 0,
                 rate: rate,
                 thumb: true,
-                accessibilityValueText: duration > 0
-                    ? "\(Duration.seconds(position).clock) of \(Duration.seconds(duration).clock)"
-                    : nil,
+                playhead: duration > 0 ? { daemon.spokenPlayhead(scrub: scrub) } : nil,
                 change: { scrub = $0 * duration },
                 commit: {
                     daemon.seek(to: $0 * duration)
@@ -431,9 +432,7 @@ struct SeekLine: View {
             rate: scrub == nil && daemon.advancing && duration > 0 ? daemon.speed / duration : 0,
             thickness: 3,
             expanded: true,
-            accessibilityValueText: duration > 0
-                ? "\(Duration.seconds(position).clock) of \(Duration.seconds(duration).clock)"
-                : nil,
+            playhead: duration > 0 ? { daemon.spokenPlayhead(scrub: scrub) } : nil,
             change: { scrub = $0 * duration },
             commit: {
                 daemon.seek(to: $0 * duration)
@@ -844,6 +843,9 @@ struct Scrubber: View {
     /// Show a round knob at `value` (animated in Core Animation when `rate != nil`).
     var thumb = false
     var accessibilityValueText: String?
+    /// Where a playhead is now, for VoiceOver: Core Animation moves the fill without redrawing this
+    /// view, so `value` is as old as the last redraw.
+    var playhead: (() -> (value: Double, text: String))?
     var change: (Double) -> Void
     var commit: (Double) -> Void
     var cancel: (() -> Void)?
@@ -946,19 +948,24 @@ struct Scrubber: View {
         }
         .onDisappear { cancel?() }
         .accessibilityRepresentation {
-            Slider(value: Binding(get: { value }, set: { commit($0) }), in: 0...1) {
-                Text(label)
+            TimelineView(.playhead(every: 1, paused: playhead == nil || (rate ?? 0) == 0)) { _ in
+                let live = playhead?()
+                let value = min(max(live?.value ?? value, 0), 1)
+                Slider(value: Binding(get: { value }, set: { commit($0) }), in: 0...1) {
+                    Text(label)
+                }
+                .accessibilityValue(Text(verbatim: live?.text ?? accessibilityValueText ?? "\(Int((value * 100).rounded()))%"))
             }
-            .accessibilityValue(Text(verbatim: accessibilityValueText ?? "\(Int((min(max(value, 0), 1) * 100).rounded()))%"))
         }
     }
 }
 
 extension View {
-    /// Reserves bottom room for the single persistent `PlayerBar` mounted on `DetailColumn`
-    /// and applies the page's subtle artwork wash and clear toolbar without custom-path masks.
+    /// Floats the `PlayerBar` over the page with room under its content to clear it, and applies
+    /// the page's subtle artwork wash and clear toolbar without custom-path masks.
     func withPlayerBar() -> some View {
         playerBarClearance()
+            .overlay(alignment: .bottom) { PlayerBar() }
             .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             // The split view sizes the detail column from the page's ideal width when the

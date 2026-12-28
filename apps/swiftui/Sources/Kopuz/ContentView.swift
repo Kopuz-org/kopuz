@@ -32,7 +32,7 @@ struct ContentView: View {
                 }
             }
             .themedColumn()
-            .navigationSplitViewColumnWidth(min: 200, ideal: 224, max: 300)
+            .modifier(SidebarWidth())
         } detail: {
             DetailColumn()
         }
@@ -60,10 +60,15 @@ struct ContentView: View {
                     Spacer()
                     InspectorToggle()
                 }
-                .inspectorColumnWidth(min: 260, ideal: 290, max: 380)
+                .modifier(InspectorWidth())
         }
         .accessibilityHidden(shell.fullPlayer || !ready)
+        .onGeometryChange(for: CGFloat.self) { ($0.size.width / 20).rounded(.down) * 20 } action: {
+            ColumnRoom.shared.width = $0
+        }
         .clearToolbar()
+        .background { FullScreenToolbarFix() }
+        .background { SearchFieldWidth(compact: shell.inspector) }
         .overlay { NowPlayingOverlay() }
         .overlay { PaletteOverlay() }
         .overlay { StartupGateOverlay() }
@@ -98,7 +103,87 @@ struct ContentView: View {
     }
 }
 
-/// Detail navigation stack with a single persistent `PlayerBar` mounted once outside pushed pages.
+/// The window's width in steps of 20 points, so a resize redraws only the two column limits, and
+/// only when one can change. The sidebar and inspector belong to separate split views; the limits
+/// keep at least 375 points between them for the header actions and transport.
+@MainActor
+@Observable
+private final class ColumnRoom {
+    static let shared = ColumnRoom()
+    var width: CGFloat = 1280
+    var extra: CGFloat { max(0, width - 900) }
+}
+
+private struct SidebarWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        content.navigationSplitViewColumnWidth(
+            min: 200,
+            ideal: 224,
+            max: Shell.shared.inspector ? min(300, 225 + ColumnRoom.shared.extra * 0.4) : 300
+        )
+    }
+}
+
+private struct InspectorWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        content.inspectorColumnWidth(min: 260, ideal: 290, max: min(380, 300 + ColumnRoom.shared.extra * 0.6))
+    }
+}
+
+private struct FullScreenToolbarFix: View {
+    @Environment(\.windowIsFullScreen) private var fullScreen
+
+    var body: some View {
+        if #available(macOS 26.0, *), fullScreen {
+            FullScreenToolbar()
+        }
+    }
+}
+
+/// Once focused, the toolbar's search field asks for a width that pushes the inspector's toggle out
+/// of its section and into the overflow menu, and it keeps asking. While the inspector is open the
+/// field asks for no more than fits beside the toggle.
+private struct SearchFieldWidth: NSViewRepresentable {
+    let compact: Bool
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.compact = compact
+        probe.apply()
+    }
+
+    final class Probe: NSView {
+        var compact = false
+        private var natural: CGFloat?
+        private var observer: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didUpdateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.apply() }
+            }
+            apply()
+        }
+
+        func apply() {
+            guard let search = window?.toolbar?.items.lazy.compactMap({ $0 as? NSSearchToolbarItem }).first else { return }
+            if natural == nil { natural = search.preferredWidthForSearchField }
+            guard let natural else { return }
+            let width = compact ? min(natural, 190) : natural
+            if search.preferredWidthForSearchField != width { search.preferredWidthForSearchField = width }
+        }
+    }
+}
+
+/// Detail navigation stack. A pushed page replaces everything in the detail column, whatever is
+/// attached to the stack included, so each page carries its own `PlayerBar`.
 private struct DetailColumn: View {
     private var shell: Shell { .shared }
 
@@ -118,7 +203,6 @@ private struct DetailColumn: View {
         // Search swaps the whole stack, results for the pages that were open; sliding those
         // off as a pop would show the page under them for a moment.
         .transaction(value: shell.searching) { $0.disablesAnimations = true }
-        .overlay(alignment: .bottom) { PlayerBar() }
     }
 
     @ViewBuilder
@@ -255,6 +339,7 @@ private struct NoticeOverlay: View {
                     .controlSize(.regular)
                     .accessibilityLabel("Dismiss notification")
                 }
+                .frame(maxWidth: 560)
                 .padding(.horizontal, 16)
                 .padding(.bottom, bottomPadding)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -519,6 +604,7 @@ struct Sidebar: View {
             }
         }
         .bottomBar { SidebarStatus() }
+        .background { Reselection() }
         .task(id: "\(daemon.connected)-\(daemon.activeSource?.id ?? "")") { await Pins.shared.load() }
         .onAppear {
             rebuildPlaylistGroups()
@@ -1176,6 +1262,84 @@ extension View {
             toolbarBackgroundVisibility(.automatic, for: .windowToolbar)
         } else {
             self
+        }
+    }
+}
+
+/// A click on the sidebar row already selected takes its destination back to its root. The list
+/// reports only a selection that changed, and the row's table tracks the click itself, so a
+/// SwiftUI gesture on the row is not told about it; the window's mouse-down is the one place that
+/// sees it. Sits behind the sidebar to know its bounds and passes every event on.
+private struct Reselection: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.mouseDownSeen(event) }
+                return event
+            }
+        }
+
+        private func mouseDownSeen(_ event: NSEvent) {
+            guard let window, event.window === window, !event.modifierFlags.contains(.control),
+                  bounds.contains(convert(event.locationInWindow, from: nil)),
+                  let section = Shell.shared.section else { return }
+            var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
+            while let view = hit, !(view is NSTableView) { hit = view.superview }
+            guard let table = hit as? NSTableView else { return }
+            let row = table.row(at: table.convert(event.locationInWindow, from: nil))
+            guard row >= 0, table.isRowSelected(row) else { return }
+            Shell.shared.select(section)
+        }
+    }
+}
+
+/// AppKit moves the toolbar to a child window in full screen. Each split column
+/// gets an opaque backing there even with a clear toolbar style. Showing the
+/// toolbar again after Now Playing resets their opacity.
+private struct FullScreenToolbar: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private var restorations: [() -> Void] = []
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            for restore in restorations { restore() }
+            restorations.removeAll()
+            guard let window, window.styleMask.contains(.fullScreen),
+                  let toolbar = window.standardWindowButton(.closeButton)?.window,
+                  toolbar.parent === window,
+                  let content = toolbar.contentView,
+                  let background = NSClassFromString("NSTitlebarBackgroundView") else { return }
+            for container in content.subviews {
+                for view in container.subviews where view.isKind(of: background) {
+                    let opacity = view.alphaValue
+                    view.alphaValue = 0
+                    let observation = view.observe(\.alphaValue) { view, _ in
+                        MainActor.assumeIsolated {
+                            if view.alphaValue > 0 { view.alphaValue = 0 }
+                        }
+                    }
+                    restorations.append { [weak view] in
+                        observation.invalidate()
+                        view?.alphaValue = opacity
+                    }
+                }
+            }
         }
     }
 }

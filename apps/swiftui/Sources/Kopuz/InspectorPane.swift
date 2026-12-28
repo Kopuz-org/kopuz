@@ -1,4 +1,5 @@
 import AppKit
+import GRPCCore
 import KopuzProto
 import SwiftUI
 
@@ -732,6 +733,7 @@ struct LyricsPane: View {
     var large = false
     @State private var lyrics: Kopuz_V1_Lyrics?
     @State private var loading = false
+    /// The read itself failed. A song without lyrics, or a radio stream, is an empty answer instead.
     @State private var failed = false
     @State private var attempt = 0
 
@@ -808,7 +810,12 @@ struct LyricsPane: View {
             }
             lyrics = nil
             loading = true
-            let fetched = try? await api.getLyrics(.with { $0.key = key })
+            var fetched: Kopuz_V1_Lyrics?
+            do {
+                fetched = try await api.getLyrics(.with { $0.key = key })
+            } catch let error as RPCError where error.code == .notFound || error.code == .invalidArgument {
+                fetched = Kopuz_V1_Lyrics()
+            } catch {}
             guard !Task.isCancelled else { return }
             loading = false
             lyrics = fetched

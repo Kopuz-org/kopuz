@@ -451,6 +451,7 @@ struct SettingsView: View {
                     .controlSize(.small)
                     .accessibilityLabel("Dismiss notification")
                 }
+                .frame(maxWidth: 560)
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, SettingsTab.from(storedTab: tab) == .sources ? 52 : 16)

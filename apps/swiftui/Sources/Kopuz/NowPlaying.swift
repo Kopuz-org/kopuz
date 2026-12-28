@@ -370,9 +370,7 @@ private struct LargeSeekBar: View {
                 value: duration > 0 ? position / duration : 0,
                 rate: scrub == nil && daemon.advancing && duration > 0 ? daemon.speed / duration : 0,
                 thickness: 5,
-                accessibilityValueText: duration > 0
-                    ? "\(Duration.seconds(position).clock) of \(Duration.seconds(duration).clock)"
-                    : nil,
+                playhead: duration > 0 ? { daemon.spokenPlayhead(scrub: scrub) } : nil,
                 change: { scrub = $0 * duration },
                 commit: {
                     daemon.seek(to: $0 * duration)
@@ -721,7 +719,6 @@ struct NoticeToast: View {
         .padding(.trailing, 18)
         .padding(.vertical, 10)
         .glassCapsule()
-        .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.updatesFrequently)
     }

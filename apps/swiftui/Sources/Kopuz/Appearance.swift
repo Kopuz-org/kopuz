@@ -433,6 +433,8 @@ extension Glass {
     }
 }
 
+/// The system drops a glass tint while the window is inactive, so the theme's color is
+/// painted over the glass there instead.
 @available(macOS 26.0, *)
 struct ThemedGlass<S: Shape>: ViewModifier {
     var glass: Glass = .regular
@@ -442,7 +444,8 @@ struct ThemedGlass<S: Shape>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .glassEffect(glass.themed(active ? tint : tint?.opacity(0.45)), in: shape)
+            .background { if !active, let tint { shape.fill(tint) } }
+            .glassEffect(glass.themed(tint), in: shape)
     }
 }
 

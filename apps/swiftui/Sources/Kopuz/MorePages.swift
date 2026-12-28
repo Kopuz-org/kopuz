@@ -553,6 +553,7 @@ struct StatsPage: View {
                     error: error,
                     isEmpty: { $0.plays == 0 },
                     empty: ("Nothing Played Yet", "chart.bar"),
+                    emptyDescription: "Songs you play in this period show up here.",
                     retry: {
                         error = nil
                         attempt += 1

@@ -2407,7 +2407,10 @@ private struct PlaylistsBrowser: View {
                                 value: playlists,
                                 error: nil,
                                 isEmpty: \.isEmpty,
-                                empty: (folderID == nil ? "No Playlists" : "Empty Folder", "music.note.list")
+                                empty: (folderID == nil ? "No Playlists" : "Empty Folder", "music.note.list"),
+                                emptyDescription: folderID == nil
+                                    ? "Playlists you create or import show up here."
+                                    : "Move playlists here from their menu."
                             ) { _ in EmptyView() }
                         }
                     }
@@ -2517,6 +2520,7 @@ struct FavoritesPage: View {
                     error: error,
                     isEmpty: \.isEmpty,
                     empty: ("No Favorites", "heart"),
+                    emptyDescription: "Songs you mark with the heart show up here.",
                     retry: {
                         error = nil
                         attempt += 1

@@ -304,6 +304,8 @@ extension View {
     }
 }
 
+/// Glass fades a button's label past reading in an inactive window whatever its color, so
+/// buttons are bordered ones there, which have the same metrics.
 private struct ChromeButtonModifier: ViewModifier {
     let prominent: Bool
     let circle: Bool
@@ -313,8 +315,12 @@ private struct ChromeButtonModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            if prominent {
-                if active, let accent = colors["accent"] {
+            if !active {
+                content
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(circle ? .circle : .capsule)
+            } else if prominent {
+                if let accent = colors["accent"] {
                     content
                         .buttonStyle(.glassProminent)
                         .buttonBorderShape(circle ? .circle : .capsule)

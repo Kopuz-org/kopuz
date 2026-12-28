@@ -57,6 +57,7 @@ private struct FullScreenReader: NSViewRepresentable {
     }
 }
 
+/// The Window menu opens both from `KopuzApp`, so the items their scenes add are removed.
 struct PlayerWindows: Scene {
     var body: some Scene {
         Window("Mini Player", id: "mini") {
@@ -69,6 +70,7 @@ struct PlayerWindows: Scene {
         .windowLevel(.floating)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
 
         Window("Now Playing", id: "presentation") {
             NowPlayingView(separateWindow: true)
@@ -82,6 +84,7 @@ struct PlayerWindows: Scene {
         .defaultSize(width: 1120, height: 720)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 }
 

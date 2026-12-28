@@ -289,7 +289,7 @@ struct RadioRegistries: View {
             }
             LabeledContent("Add Registry") {
                 HStack(spacing: 8) {
-                    TextField("Registry URL", text: $address, prompt: Text("https://example.com/registry.json"))
+                    TextField("Registry URL", text: $address, prompt: Text(verbatim: "https://example.com/registry.json"))
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                         .textContentType(.URL)
