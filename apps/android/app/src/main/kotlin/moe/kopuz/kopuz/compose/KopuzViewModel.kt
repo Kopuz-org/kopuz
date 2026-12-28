@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
@@ -348,6 +349,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     fun saveHubUrl(url: String) {
         if (_savingHubUrl.value) return
         _savingHubUrl.value = true
+        cancelSsoSignIn()
         _hubUrlError.value = null
         viewModelScope.launch {
             submitConfigEdit(ConfigEdit.newBuilder().setHubUrl(url).build())
@@ -363,6 +365,28 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearHubUrlError() {
         _hubUrlError.value = null
+    }
+
+    private var ssoJob: Job? = null
+    private val _ssoSignIns = MutableStateFlow(0)
+
+    /** Counts finished single sign-ons, so the account page reads the status again. */
+    val ssoSignIns: StateFlow<Int> = _ssoSignIns
+
+    /**
+     * Held here, not by the page: the browser covers the app while the daemon waits for its redirect.
+     * A new attempt cancels the last one, so closing the browser tab does not leave one behind.
+     */
+    fun signInWithSso() {
+        ssoJob?.cancel()
+        ssoJob = viewModelScope.launch {
+            attempt { hubSsoLogin() }.onFailure(::failed)
+            _ssoSignIns.value++
+        }
+    }
+
+    fun cancelSsoSignIn() {
+        ssoJob?.cancel()
     }
 
     suspend fun forYou(): ForYou? = fetch { forYou() }

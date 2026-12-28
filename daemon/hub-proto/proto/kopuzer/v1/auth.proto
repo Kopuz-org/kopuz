@@ -37,6 +37,7 @@ enum OauthProvider {
   OAUTH_PROVIDER_GOOGLE = 1;
   OAUTH_PROVIDER_APPLE = 2;
   OAUTH_PROVIDER_FACEBOOK = 3;
+  OAUTH_PROVIDER_OIDC = 4;
 }
 
 message RegisterWithPasswordRequest {

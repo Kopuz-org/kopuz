@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.text.format.DateUtils
@@ -468,6 +470,10 @@ private fun IntegrationsPage(viewModel: KopuzViewModel, padding: PaddingValues, 
     }
 }
 
+/** Mirrors the daemon's `is_public_hub`, which refuses single sign-on there. */
+private fun isPublicHub(url: String): Boolean =
+    url.isBlank() || Uri.parse(url.trim()).host?.trimEnd('.')?.lowercase() == "public-sync.kopuz.moe"
+
 @Composable
 private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -477,7 +483,8 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     val urlLock = view?.locksList.orEmpty().firstOrNull { it.key == K.SettingKey.SETTING_KEY_HUB_URL }
     // Read again after a server change for the same reason as the sync status below.
     val wantUrl = config?.hubUrl?.trim()?.trimEnd('/')
-    val status by produceState<K.HubStatus?>(null, revision, wantUrl) {
+    val ssoSignIns by viewModel.ssoSignIns.collectAsStateWithLifecycle()
+    val status by produceState<K.HubStatus?>(null, revision, wantUrl, ssoSignIns) {
         repeat(10) { tries ->
             value = viewModel.fetch { hubStatus() }
             if (wantUrl.isNullOrEmpty() || value?.hubUrl == wantUrl || value == null) return@produceState
@@ -560,6 +567,13 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                             run { if (registering) hubRegister(email, password, name) else hubLogin(email, password) }
                         }) { Text(t(if (registering) "hub_create_account" else "hub_sign_in")) }
                         TextButton(onClick = { registering = !registering }) { Text(t(if (registering) "hub_switch_to_login" else "hub_switch_to_register")) }
+                    }
+                    // The public hub only takes email and password.
+                    if (!isPublicHub(current.hubUrl)) {
+                        OutlinedButton(
+                            onClick = viewModel::signInWithSso, shapes = ButtonDefaults.shapes(),
+                            enabled = !serverPending, modifier = Modifier.fillMaxWidth(),
+                        ) { Text(t("hub_continue_with", "provider" to "SSO")) }
                     }
                 }
             }

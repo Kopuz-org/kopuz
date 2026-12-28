@@ -304,6 +304,9 @@ suspend fun Daemon.hubStatus(): K.HubStatus = stub.getHubStatus(K.GetHubStatusRe
 suspend fun Daemon.hubLogin(email: String, password: String): K.HubAuthResult =
     stub.hubLogin(K.HubLoginRequest.newBuilder().setEmail(email).setPassword(password).build())
 
+suspend fun Daemon.hubSsoLogin(): K.HubAuthResult =
+    stub.hubSsoLogin(K.HubSsoLoginRequest.getDefaultInstance())
+
 suspend fun Daemon.hubRegister(email: String, password: String, name: String): K.HubAuthResult =
     stub.hubRegister(K.HubRegisterRequest.newBuilder().setEmail(email).setPassword(password).setDisplayName(name).build())
 

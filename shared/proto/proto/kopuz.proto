@@ -186,6 +186,7 @@ service Kopuz {
   rpc GetHubStatus(GetHubStatusRequest) returns (HubStatus);
   rpc HubRegister(HubRegisterRequest) returns (HubAuthResult);
   rpc HubLogin(HubLoginRequest) returns (HubAuthResult);
+  rpc HubSsoLogin(HubSsoLoginRequest) returns (HubAuthResult);
   rpc HubBeginPasskeyRegistration(HubBeginPasskeyRegistrationRequest) returns (HubPasskeyChallenge);
   rpc HubFinishPasskeyRegistration(HubFinishPasskeyRegistrationRequest) returns (HubPasskeyInfo);
   rpc HubBeginPasskeyLogin(HubBeginPasskeyLoginRequest) returns (HubPasskeyChallenge);
@@ -3226,6 +3227,8 @@ message HubLoginRequest {
   string email = 1;
   string password = 2;
 }
+
+message HubSsoLoginRequest {}
 
 message HubBeginPasskeyRegistrationRequest {
   string passkey_name = 1;

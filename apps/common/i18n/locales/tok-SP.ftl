@@ -1388,6 +1388,7 @@ hub_sign_in = Sign in
 hub_create_account = Create account
 hub_sign_out = Sign out
 hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
 hub_devices = Devices
 hub_this_device = This device
 hub_revoke_device = Revoke

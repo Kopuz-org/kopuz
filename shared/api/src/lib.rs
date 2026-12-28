@@ -845,6 +845,10 @@ pub trait HubApi: Send + Sync {
 
     async fn hub_login(&self, email: String, password: String) -> Result<HubAuthResult, ApiError>;
 
+    /// Signs in through the hub's OpenID Connect provider: the daemon opens the system browser
+    /// and takes the redirect on a loopback port.
+    async fn hub_sso_login(&self) -> Result<HubAuthResult, ApiError>;
+
     async fn hub_begin_passkey_registration(
         &self,
         passkey_name: String,
