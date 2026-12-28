@@ -148,6 +148,86 @@ actions!(
     ]
 );
 
+/// Horizontal two-finger trackpad swipe detector for Back/Forward navigation.
+#[derive(Default)]
+struct SwipeNavigator {
+    accum_x: f32,
+    accum_y: f32,
+    triggered: bool,
+    last_event: Option<std::time::Instant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwipeNav {
+    Back,
+    Forward,
+}
+
+impl SwipeNavigator {
+    const THRESHOLD: f32 = 64.0;
+    const HORIZONTAL_RATIO: f32 = 1.6;
+    const IDLE_RESET: std::time::Duration = std::time::Duration::from_millis(250);
+
+    fn feed(&mut self, event: &gpui_kit::ScrollWheelEvent) -> Option<SwipeNav> {
+        self.feed_at(event, std::time::Instant::now())
+    }
+
+    fn feed_at(
+        &mut self,
+        event: &gpui_kit::ScrollWheelEvent,
+        now: std::time::Instant,
+    ) -> Option<SwipeNav> {
+        let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
+            return None;
+        };
+        let dx = f32::from(delta.x);
+        let dy = f32::from(delta.y);
+        match event.touch_phase {
+            gpui_kit::TouchPhase::Started => {
+                self.accum_x = 0.0;
+                self.accum_y = 0.0;
+                self.triggered = false;
+                self.last_event = Some(now);
+                None
+            }
+            gpui_kit::TouchPhase::Moved => {
+                if self
+                    .last_event
+                    .is_some_and(|prev| now.saturating_duration_since(prev) > Self::IDLE_RESET)
+                {
+                    self.accum_x = 0.0;
+                    self.accum_y = 0.0;
+                    self.triggered = false;
+                }
+                self.last_event = Some(now);
+                if self.triggered {
+                    return None;
+                }
+                self.accum_x += dx;
+                self.accum_y += dy;
+                if self.accum_x.abs() >= Self::THRESHOLD
+                    && self.accum_x.abs() > self.accum_y.abs() * Self::HORIZONTAL_RATIO
+                {
+                    self.triggered = true;
+                    return Some(if self.accum_x > 0.0 {
+                        SwipeNav::Back
+                    } else {
+                        SwipeNav::Forward
+                    });
+                }
+                None
+            }
+            gpui_kit::TouchPhase::Ended | gpui_kit::TouchPhase::Cancelled => {
+                self.accum_x = 0.0;
+                self.accum_y = 0.0;
+                self.triggered = true;
+                self.last_event = Some(now);
+                None
+            }
+        }
+    }
+}
+
 pub struct Shell {
     router: Router,
     focus: FocusHandle,
@@ -194,9 +274,8 @@ pub struct Shell {
     // Painted bounds of `content_frame` so wheel events in its side margins forward into the page.
     page_frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     log_consent_open: bool,
-    // Read by the open dialog while the shell renders, when the shell itself cannot be read.
     log_consent_saving: std::rc::Rc<std::cell::Cell<bool>>,
-    // On its own timer: GPUI only renders on a change, and an idle app is when covers want releasing.
+    swipe: SwipeNavigator,
     _heartbeat: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -426,6 +505,7 @@ impl Shell {
             page_frame_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default())),
             log_consent_open: false,
             log_consent_saving: std::rc::Rc::default(),
+            swipe: SwipeNavigator::default(),
             _heartbeat: Self::heartbeat(window, cx),
             _subscriptions: subscriptions,
         }
@@ -1114,7 +1194,22 @@ impl Render for Shell {
                         .update(cx, |overlay, cx| overlay.toggle(cx));
                 }),
             )
-            .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
+            .on_scroll_wheel(
+                cx.listener(|this, event: &gpui_kit::ScrollWheelEvent, _, cx| {
+                    components::scroll::saw_wheel(event);
+                    if theme::mobile::is_touch(cx) {
+                        return;
+                    }
+                    match this.swipe.feed(event) {
+                        Some(SwipeNav::Back) => this.go_back(cx),
+                        Some(SwipeNav::Forward) => {
+                            Navigator::global(cx)
+                                .update(cx, |navigator, cx| navigator.go_forward(cx));
+                        }
+                        None => {}
+                    }
+                }),
+            )
             .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
@@ -1443,6 +1538,82 @@ mod tests {
     #[test]
     fn a_wide_window_keeps_the_playlists_beside_the_queue() {
         assert!(playlists_fit(px(1400.), px(260.), Some(px(320.))));
+    }
+
+    #[test]
+    fn horizontal_trackpad_swipe_navigates_back_and_forward_once_per_gesture() {
+        let mut swipe = SwipeNavigator::default();
+        let make = |phase, dx: f32, dy: f32| gpui_kit::ScrollWheelEvent {
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(dx), px(dy))),
+            touch_phase: phase,
+            ..Default::default()
+        };
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Started, 0., 0.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, 40., 2.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, 30., 2.)),
+            Some(SwipeNav::Back)
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, 50., 0.)),
+            None
+        );
+        assert_eq!(swipe.feed(&make(gpui_kit::TouchPhase::Ended, 0., 0.)), None);
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Started, 0., 0.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, -70., 80.)),
+            None
+        );
+        assert_eq!(swipe.feed(&make(gpui_kit::TouchPhase::Ended, 0., 0.)), None);
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Started, 0., 0.)),
+            None
+        );
+        assert_eq!(
+            swipe.feed(&make(gpui_kit::TouchPhase::Moved, -80., 5.)),
+            Some(SwipeNav::Forward)
+        );
+    }
+
+    #[test]
+    fn a_long_swipe_or_its_momentum_navigates_once() {
+        use gpui_kit::TouchPhase::{Ended, Moved, Started};
+        let fired = |events: Vec<(u64, gpui_kit::TouchPhase, f32)>| {
+            let mut swipe = SwipeNavigator::default();
+            let start = std::time::Instant::now();
+            events
+                .into_iter()
+                .filter(|&(at, phase, dx)| {
+                    let event = gpui_kit::ScrollWheelEvent {
+                        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(dx), px(0.))),
+                        touch_phase: phase,
+                        ..Default::default()
+                    };
+                    let now = start + std::time::Duration::from_millis(at);
+                    swipe.feed_at(&event, now).is_some()
+                })
+                .count()
+        };
+        let long: Vec<_> = (0..112).map(|step| (step * 8, Moved, 8.)).collect();
+        assert_eq!(fired(long.clone()), 1);
+        let again = long.iter().map(|&(at, phase, dx)| (at + 1_200, phase, dx));
+        assert_eq!(fired(long.iter().copied().chain(again).collect()), 2);
+        let mut flick = vec![(0, Started, 0.)];
+        flick.extend((1..15).map(|step| (step * 8, Moved, 30.)));
+        flick.push((121, Ended, 0.));
+        flick.extend(
+            (0..160).map(|step| (125 + step * 8, Moved, 30. * 0.975_f32.powi(step as i32))),
+        );
+        assert_eq!(fired(flick), 1);
     }
 
     #[test]

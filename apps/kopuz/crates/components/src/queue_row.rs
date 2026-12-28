@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 use store::{Pictured, Target};
 
+use crate::cards::spoken_name;
 use crate::drag::carry;
 use crate::format::t;
 use crate::menus::{Picture, WithContextMenu as _};
@@ -36,8 +37,10 @@ pub struct QueueRow {
     artwork: Option<ArtworkRef>,
     covers: bool,
     active: bool,
+    selected: bool,
     played: bool,
     last: bool,
+    set_size: Option<usize>,
     target: Option<Target>,
     jump: Option<Press>,
     up: Option<Press>,
@@ -62,8 +65,10 @@ impl QueueRow {
             artwork: None,
             covers: false,
             active: false,
+            selected: false,
             played: false,
             last: false,
+            set_size: None,
             target: None,
             jump: None,
             up: None,
@@ -94,6 +99,12 @@ impl QueueRow {
         self
     }
 
+    /// Picked, to be moved or removed with the others picked.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
     /// Already played, so dimmed.
     pub fn played(mut self, played: bool) -> Self {
         self.played = played;
@@ -103,6 +114,11 @@ impl QueueRow {
     /// The last row, which cannot move down.
     pub fn last(mut self, last: bool) -> Self {
         self.last = last;
+        self
+    }
+
+    pub fn set_size(mut self, size: usize) -> Self {
+        self.set_size = Some(size);
         self
     }
 
@@ -147,15 +163,34 @@ impl QueueRow {
         self.zones = Some(zones);
         self
     }
+
+    /// The bare row, named and placed in its queue for assistive technology.
+    pub(crate) fn spoken(&self) -> Stateful<Div> {
+        div()
+            .id(("queue-row", self.index))
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(spoken_name(&self.title, &self.artist))
+            .aria_selected(self.selected)
+            .when(self.active, |row| row.aria_description(t("now_playing")))
+            .aria_position_in_set(self.index + 1)
+            .when_some(self.set_size, |row, size| row.aria_size_of_set(size))
+    }
 }
 
-fn reorder_button(id: (&'static str, usize), glyph: &'static str, cx: &App) -> Button {
+fn reorder_button(
+    id: (&'static str, usize),
+    glyph: &'static str,
+    name: SharedString,
+    cx: &App,
+) -> Button {
     Button::new(id)
         .custom(style::quiet_button(style::slate_500(cx), cx))
         .with_size(REORDER_GLYPH * (4. / 3.))
         .size(style::chrome().tool_button)
         .tab_stop(false)
         .icon(icons::icon(glyph))
+        .tooltip(name.clone())
+        .accessibility_label(name)
 }
 
 fn stopped(
@@ -196,12 +231,12 @@ impl RenderOnce for QueueRow {
         let wash = motion::color(motion::row_id("queue-wash", index), wash_target, window, cx);
         let lit = motion::color(motion::row_id("queue-title", index), lit_target, window, cx);
         let lead = motion::color(motion::row_id("queue-lead", index), lead_target, window, cx);
+        let row = self.spoken();
         let jump = self.jump;
         let cursor = self.cursor;
         let compact = phone::is_compact(cx);
 
-        let row = div()
-            .id(("queue-row", index))
+        let row = row
             .group(ROW_GROUP)
             .relative()
             .h(style::media_row())
@@ -288,6 +323,7 @@ impl RenderOnce for QueueRow {
                         .size(phone::TOUCH_TARGET)
                         .flex_shrink_0()
                         .icon(icons::icon(icons::CLOSE))
+                        .accessibility_label(t("remove"))
                         .on_click(stopped(self.remove.clone())),
                 )
             })
@@ -318,21 +354,33 @@ impl RenderOnce for QueueRow {
                                 .rounded_r(style::radius_lg())
                                 .bg(surface.opacity(0.92))
                                 .child(
-                                    reorder_button(("queue-up", index), icons::CHEVRON_UP, cx)
-                                        .tooltip(t("move_up"))
-                                        .disabled(index == 0)
-                                        .on_click(stopped(self.up)),
+                                    reorder_button(
+                                        ("queue-up", index),
+                                        icons::CHEVRON_UP,
+                                        t("move_up"),
+                                        cx,
+                                    )
+                                    .disabled(index == 0)
+                                    .on_click(stopped(self.up)),
                                 )
                                 .child(
-                                    reorder_button(("queue-down", index), icons::CHEVRON_DOWN, cx)
-                                        .tooltip(t("move_down"))
-                                        .disabled(self.last)
-                                        .on_click(stopped(self.down)),
+                                    reorder_button(
+                                        ("queue-down", index),
+                                        icons::CHEVRON_DOWN,
+                                        t("move_down"),
+                                        cx,
+                                    )
+                                    .disabled(self.last)
+                                    .on_click(stopped(self.down)),
                                 )
                                 .child(
-                                    reorder_button(("queue-remove", index), icons::CLOSE, cx)
-                                        .tooltip(t("remove"))
-                                        .on_click(stopped(self.remove)),
+                                    reorder_button(
+                                        ("queue-remove", index),
+                                        icons::CLOSE,
+                                        t("remove"),
+                                        cx,
+                                    )
+                                    .on_click(stopped(self.remove)),
                                 ),
                         ),
                 )

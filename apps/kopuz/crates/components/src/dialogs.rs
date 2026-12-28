@@ -13,6 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use crate::bidi::wrapped;
 use crate::format::{t, t_with};
 
 /// Ask for a rename through whichever feature registered the prompt.
@@ -175,7 +176,7 @@ pub fn confirm(
         let go = go.clone();
         alert
             .title(title.clone())
-            .description(description.clone())
+            .description(wrapped(description.clone()))
             .button_props(
                 DialogButtonProps::default()
                     .show_cancel(true)
@@ -212,7 +213,7 @@ fn confirm_on_phone(
             .overlay_closable(false)
             .margin_top(theme::mobile::safe_insets(cx).top + px(16.))
             .w(DialogSize::Form.width().min(room))
-            .child(DialogDescription::new().child(description.clone()))
+            .child(DialogDescription::new().child(wrapped(description.clone())))
             .footer(
                 DialogFooter::new()
                     .gap_2()

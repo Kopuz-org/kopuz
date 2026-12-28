@@ -7,6 +7,7 @@ use gpui_kit::{
     App, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled, Window, div,
 };
 
+use crate::bidi::wrapped;
 use crate::format::t;
 use crate::{icons, style};
 
@@ -121,7 +122,7 @@ impl RenderOnce for Callout {
                                 false => line.text_sm(),
                             })
                             .text_color(ink)
-                            .child(self.text),
+                            .child(wrapped(self.text)),
                     ),
             )
             .children(self.command.map(|command| {

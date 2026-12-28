@@ -1,5 +1,8 @@
 //! Every shared component, each defined once: a page composes these and never draws its own copy.
 
+#[cfg(test)]
+mod a11y_tests;
+
 pub mod album_collection;
 pub mod browser_sessions;
 pub mod callout;
@@ -81,8 +84,8 @@ pub mod transport;
 pub mod volume_control;
 
 pub use primitives::{
-    Axis, Roving, Spinner, Step, backdrop, duration, focus, format, hover, icons, marker, measure,
-    motion, scroll, skin, style, t, t_with, text, total_duration,
+    Axis, Roving, Spinner, Step, backdrop, bidi, duration, focus, format, hover, icons, marker,
+    measure, motion, scroll, skin, style, t, t_with, text, total_duration,
 };
 
 pub use album_collection::AlbumCollection;

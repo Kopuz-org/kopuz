@@ -1,6 +1,7 @@
 //! The banners over the routed page: the scan line, the playback error, and the daemon's absence.
 
 use api::{JobKind, JobProgress};
+use components::bidi::wrapped;
 use components::format::t;
 use components::{DismissButton, JobLine, ProgressBar, icons, motion, style};
 use gpui_kit::base::motion::{Easing, Presence, Transition};
@@ -150,7 +151,7 @@ impl Overlays {
                     .gap_2()
                     .items_center()
                     .child(icons::icon(icons::WARNING).size(SMALL_ICON).flex_shrink_0())
-                    .child(div().flex_1().min_w_0().child(message.clone())),
+                    .child(div().flex_1().min_w_0().child(wrapped(message.clone()))),
             )
             .child(
                 DismissButton::new("dismiss-playback-error").on_dismiss(|_, cx| {

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use api::{LyricLineView, LyricsView as LyricsSource, Table};
+use components::bidi::wrapped;
 use components::format::t;
 use components::lyric_line::{BLURRED_INK, sung_ink};
 use components::motion::MotionExt as _;
@@ -1092,19 +1093,18 @@ impl Render for LyricsView {
                 .scroller(cx)
                 .py_4()
                 .px_4()
-                .child(words(div()).child(text.clone()))
+                .child(words(div()).child(wrapped(text.clone())))
                 .into_any_element(),
             Lyrics::Read(lines) => self
                 .scroller(cx)
                 .py_4()
                 .px_4()
                 .child(words(div()).children(lines.iter().map(|(line, reading)| {
-                    // A blank line still holds its height, so stanzas stay apart.
                     if line.trim().is_empty() {
                         return div().child("\u{a0}");
                     }
                     div()
-                        .child(line.clone())
+                        .child(wrapped(line.clone()))
                         .children(reading.clone().map(|reading| {
                             div()
                                 .text_size(rems(words_size * READING_SIZE))
