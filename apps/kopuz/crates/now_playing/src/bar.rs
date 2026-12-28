@@ -195,10 +195,29 @@ impl NowPlaying {
         }
 
         let skin = style::chrome();
-        let floating = skin.pane_radius > px(0.);
+        let prefs = &store::layout(cx).player;
+        let transparent = prefs.transparent_bar;
+        let island = self.presentation == crate::Presentation::Bar
+            && prefs.bar_style == store::layout::PlayerBarStyle::FloatingIsland;
+        let floating = skin.pane_radius > px(0.) || island;
+        let tint = match (island, floating) {
+            (true, _) if transparent => style::black(0.32, cx),
+            (true, _) if over_art => style::black(scrim, cx),
+            (true, _) => cx.theme().popover,
+            (false, true) => style::white(if transparent { 0.03 } else { FLOATING_TINT }, cx),
+            (false, false) if transparent => style::black(0.22, cx),
+            (false, false) if over_art => style::black(scrim, cx),
+            (false, false) => cx.theme().popover,
+        };
+        let at_top = ConfigModel::global(cx)
+            .read(cx)
+            .config()
+            .ui
+            .player_bar_position
+            == config::PlayerBarPosition::Top;
         let room = components::measure::width(("player-bar", cx.entity_id()), window, cx);
         let pad = match floating {
-            true => skin.pane_gap * 3.,
+            true => skin.pane_gap * 3. + if island { px(32.) } else { px(0.) },
             false => px(0.),
         };
         self.bar_room = room.get(cx).unwrap_or(window.viewport_size().width - pad);
@@ -229,26 +248,29 @@ impl NowPlaying {
             .h(height)
             .flex_shrink_0()
             .relative()
-            // A skin with rounded panes floats the bar as one more card: Material's surface container.
-            .when(floating, |bar| {
-                bar.rounded(skin.pane_radius)
-                    .bg(style::white(FLOATING_TINT, cx))
-            })
-            .when(!floating, |bar| {
-                bar.border_t_1()
-                    .border_color(style::white(
-                        if over_art {
-                            style::BORDER_SOFT
-                        } else {
-                            style::BORDER
-                        },
-                        cx,
-                    ))
-                    .bg(if over_art {
-                        style::black(scrim, cx)
-                    } else {
-                        cx.theme().popover
+            .bg(tint)
+            .when(island, |bar| {
+                bar.mx_4()
+                    .map(|bar| match at_top {
+                        true => bar.mt_3(),
+                        false => bar.mb_3(),
                     })
+                    .w_auto()
+                    .rounded(style::radius_xl())
+                    .border_1()
+                    .border_color(style::white(style::BORDER, cx))
+                    .shadow_lg()
+            })
+            .when(floating && !island, |bar| bar.rounded(skin.pane_radius))
+            .when(!floating, |bar| {
+                bar.border_t_1().border_color(style::white(
+                    if over_art {
+                        style::BORDER_SOFT
+                    } else {
+                        style::BORDER
+                    },
+                    cx,
+                ))
             })
             .child(room.probe());
         let frame = match plan.rows {
@@ -640,9 +662,17 @@ pub fn bar_height(cx: &App) -> Pixels {
     if theme::mobile::is_compact(cx) {
         return crate::phone::BAR_HEIGHT;
     }
-    let scale = store::layout(cx).player.size.scale();
+    let player_prefs = &store::layout(cx).player;
+    let scale = player_prefs.size.scale();
     let rows = cx.try_global::<BarRows>().copied().unwrap_or_default();
-    style::chrome().player_height * scale + rows_extra(rows.two, rows.seek_below, scale, cx)
+    let island_margin = if player_prefs.bar_style == store::layout::PlayerBarStyle::FloatingIsland {
+        px(12.)
+    } else {
+        px(0.)
+    };
+    style::chrome().player_height * scale
+        + rows_extra(rows.two, rows.seek_below, scale, cx)
+        + island_margin
 }
 
 #[cfg(test)]

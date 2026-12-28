@@ -3,11 +3,14 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use components::dialogs::ConfirmKind;
+use components::format::{t, t_with};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use gpui_kit::component::Root;
-use gpui_kit::{App, AppContext as _, AsyncApp, WindowHandle};
+use gpui_kit::{App, AppContext as _, AsyncApp, Entity, Window, WindowHandle};
+use store::deep_link::DeepLink;
 
 use crate::{args, instance};
 
@@ -56,7 +59,10 @@ pub fn follow(
     cx.spawn(async move |cx| {
         let _ = boot.await;
         while let Some(action) = held.next().await {
-            attached(cx).await;
+            until(link::Link::connection, |held| held.is_connected(), cx).await;
+            if matches!(&action, Action::Link(link) if names_theme(link)) {
+                until(store::ConfigModel::global, |held| held.is_loaded(), cx).await;
+            }
             cx.update(|cx| match action {
                 Action::Link(link) => open(&link, cx),
                 Action::Files(files) => open_files(files, cx),
@@ -66,17 +72,25 @@ pub fn follow(
     .detach();
 }
 
-/// Wait for the daemon: a play or queue link sent before it attaches is refused, not held.
-async fn attached(cx: &mut AsyncApp) {
+fn names_theme(link: &str) -> bool {
+    matches!(store::deep_link::parse(link), Some(DeepLink::Theme(_)))
+}
+
+/// Wait until the model `global` finds is `ready`.
+async fn until<T: 'static>(
+    global: fn(&App) -> Entity<T>,
+    ready: fn(&T) -> bool,
+    cx: &mut AsyncApp,
+) {
     loop {
         let (changed, change) = oneshot::channel();
         let watching = cx.update(|cx| {
-            let connection = link::Link::connection(cx);
-            if connection.read(cx).is_connected() {
+            let model = global(cx);
+            if ready(model.read(cx)) {
                 return None;
             }
             let mut changed = Some(changed);
-            Some(cx.observe(&connection, move |_, _| {
+            Some(cx.observe(&model, move |_, _| {
                 if let Some(changed) = changed.take() {
                     let _ = changed.send(());
                 }
@@ -87,6 +101,15 @@ async fn attached(cx: &mut AsyncApp) {
         };
         let _ = change.await;
     }
+}
+
+/// Whether `id` names a theme this app can draw.
+fn has_theme(id: &str, cx: &App) -> bool {
+    let config = store::ConfigModel::global(cx);
+    theme::palette(id).is_some()
+        || theme::is_dynamic(id)
+        || id == theme::LIVE
+        || config.read(cx).config().ui.custom_themes.contains_key(id)
 }
 
 /// Bring the main window forward, reopening it if it was hidden to the tray.
@@ -115,15 +138,32 @@ fn open(text: &str, cx: &mut App) {
         tracing::warn!(link, "not a link this app opens");
         return store::Notices::error(i18n::t("link_unknown"), cx);
     };
+    if matches!(&link, DeepLink::Theme(id) if !has_theme(id, cx)) {
+        return store::Notices::error(i18n::t("link_unknown"), cx);
+    }
     let Some(window) = window else {
         return;
     };
-    // Through the untyped handle: the typed one holds the root, which opening a dialog needs.
     let opened = cx.update_window(window.into(), |_, window, cx| {
         window.activate_window();
-        store::deep_link::open(link, window, cx);
+        match &link {
+            DeepLink::JoinJam(code) => ask_to_join(code, link.clone(), window, cx),
+            _ => store::deep_link::open(link, window, cx),
+        }
     });
     if let Err(error) = opened {
         tracing::warn!(%error, "could not open a link in the window");
     }
+}
+
+/// Any page can open a link, and a Jam puts the listener in a stranger's room.
+fn ask_to_join(code: &str, link: DeepLink, window: &mut Window, cx: &mut App) {
+    components::dialogs::confirm(
+        ConfirmKind::Join,
+        t("hub_jam_join"),
+        t_with("jam_link_confirm", &[("code", code.into())]),
+        move |window, cx| store::deep_link::open(link.clone(), window, cx),
+        window,
+        cx,
+    );
 }

@@ -24,10 +24,13 @@ pub fn saved_bounds(cx: &App) -> Option<WindowBounds> {
 
 /// Write down where the window is now; the layout file only catches up once resizing settles.
 pub fn remember(window: &Window, cx: &mut App) {
-    let (bounds, maximized) = match window.window_bounds() {
+    let placed = match cx.compositor_name() {
+        "Wayland" => window.inner_window_bounds(),
+        _ => window.window_bounds(),
+    };
+    let (bounds, maximized) = match placed {
         WindowBounds::Windowed(bounds) => (bounds, false),
         WindowBounds::Maximized(bounds) => (bounds, true),
-        // A fullscreen window is not where it wants to open next time.
         WindowBounds::Fullscreen(_) => return,
     };
     let state = WindowState {
@@ -36,6 +39,7 @@ pub fn remember(window: &Window, cx: &mut App) {
         x: Some(bounds.origin.x.as_f32()),
         y: Some(bounds.origin.y.as_f32()),
         maximized,
+        ..store::layout(cx).window
     };
     if store::layout(cx).window == state {
         return;

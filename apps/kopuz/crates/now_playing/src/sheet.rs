@@ -309,8 +309,12 @@ impl NowPlaying {
         } else {
             px(20.)
         };
+        let controls_policy = store::layout(cx).sheet.controls_policy;
+        let controls_focused =
+            self.controls_focus.contains_focused(window, cx) && window.last_input_was_keyboard();
 
         v_flex()
+            .group("sheet-stage")
             .relative()
             .h_full()
             .flex_1()
@@ -423,18 +427,36 @@ impl NowPlaying {
                     .pb_8()
                     .pt_2()
                     .children(track.map(|track| self.title_block(&track, swap, window, cx)))
-                    .when(!use_bar, |footer| {
-                        footer.child(
-                            v_flex()
-                                .w_full()
-                                .max_w(rems(COLUMN))
-                                .items_center()
-                                .gap_4()
-                                .children(self.seek.clone())
-                                .child(self.transport(TransportMetrics::HERO, true, cx))
-                                .child(self.volume_control(true, cx)),
-                        )
-                    }),
+                    .when(
+                        !use_bar
+                            && controls_policy
+                                != store::layout::FullscreenControlsPolicy::AlwaysHidden,
+                        |footer| {
+                            footer.child(
+                                v_flex()
+                                    .w_full()
+                                    .max_w(rems(COLUMN))
+                                    .items_center()
+                                    .gap_4()
+                                    .when(
+                                        controls_policy
+                                            == store::layout::FullscreenControlsPolicy::Automatic,
+                                        |controls| {
+                                            controls
+                                                .track_focus(&self.controls_focus)
+                                                .opacity(match controls_focused {
+                                                    true => 1.0,
+                                                    false => 0.18,
+                                                })
+                                                .group_hover("sheet-stage", |f| f.opacity(1.0))
+                                        },
+                                    )
+                                    .children(self.seek.clone())
+                                    .child(self.transport(TransportMetrics::HERO, true, cx))
+                                    .child(self.volume_control(true, cx)),
+                            )
+                        },
+                    ),
             )
             .into_any_element()
     }

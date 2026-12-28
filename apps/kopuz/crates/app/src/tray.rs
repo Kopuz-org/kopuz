@@ -120,6 +120,8 @@ pub fn init(cx: &mut App) {
     sync(cx);
     cx.observe(&ConfigModel::global(cx), |_, cx| sync(cx))
         .detach();
+    cx.observe(&store::LayoutModel::global(cx), |_, cx| sync(cx))
+        .detach();
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
@@ -346,7 +348,12 @@ mod platform {
                 builder = builder.with_icon(icon);
             }
             match builder.build() {
-                Ok(tray) => Some(Self(tray)),
+                Ok(tray) => {
+                    if menu.lyric.is_some() {
+                        tray.set_title(menu.lyric.as_deref());
+                    }
+                    Some(Self(tray))
+                }
                 Err(error) => {
                     tracing::warn!(%error, "could not put the tray icon up");
                     None
