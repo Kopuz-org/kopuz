@@ -29,12 +29,14 @@ pub struct LyricsRequest {
     pub prefer_local: bool,
     /// Word-timed lyrics are wanted; a stored line-timed answer is worth asking about again.
     pub prefer_word_sync: bool,
+    /// Ordered external lyrics providers to query.
+    pub providers: Vec<String>,
     /// Ask the providers even when an answer is cached; the new answer replaces it.
     pub refresh: bool,
-    /// Optional Apple Music auth for the lyrics provider. When present and the
-    /// track path starts with `applemusic:`, the lyrics chain fetches TTML
-    /// directly from the amp-api instead of using the paxsenix proxy.
+    /// Optional Apple Music auth for direct TTML lookup.
     pub apple_music_auth: Option<AppleMusicLyricsAuth>,
+    /// Modification timestamp of a sidecar `.lrc` file beside a local track.
+    pub(super) sidecar_written: Option<u128>,
 }
 
 impl LyricsRequest {
@@ -54,8 +56,10 @@ impl LyricsRequest {
             server: None,
             prefer_local: false,
             prefer_word_sync: false,
+            providers: config::default_lyrics_providers(),
             refresh: false,
             apple_music_auth: None,
+            sidecar_written: None,
         }
     }
 
@@ -83,6 +87,11 @@ impl LyricsRequest {
         self
     }
 
+    pub fn providers(mut self, providers: Vec<String>) -> Self {
+        self.providers = providers;
+        self
+    }
+
     pub fn refresh(mut self) -> Self {
         self.refresh = true;
         self
@@ -93,14 +102,15 @@ impl LyricsRequest {
         self
     }
 
+    /// Record the modification timestamp of any sidecar `.lrc` beside a local track.
+    pub fn find_sidecar(mut self) -> Self {
+        if !super::is_remote_track(&self.track_path) {
+            self.sidecar_written = super::local::sidecar_written(&self.track_path);
+        }
+        self
+    }
+
     pub fn cache_key(&self) -> String {
-        super::lyrics_cache_key(
-            &self.artist,
-            &self.title,
-            &self.album,
-            self.duration,
-            &self.track_path,
-            self.prefer_word_sync,
-        )
+        super::lyrics_cache_key(self)
     }
 }

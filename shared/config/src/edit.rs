@@ -8,9 +8,9 @@ use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator, IntoStaticStr};
 use crate::{
     BackBehavior, Background, ChannelMode, CustomTheme, DeviceChangeBehavior, DownloaderOptions,
     Downloads, EqualizerSettings, FetchStrategy, Hub, Integrations, Library, Lyrics,
-    OfflineQuality, Playback, PlayerBarPosition, RegistryEntry, ReplayGainSettings, SampleRateMode,
-    SavedLocalSource, Settings, SettingsLayout, Spotify, StreamQuality, System, TitlebarMode, Ui,
-    UiStyle,
+    OfflineQuality, Playback, PlayerBarPosition, RegistryEntry, ReplayGainSettings,
+    RomanizeScripts, SampleRateMode, SavedLocalSource, Settings, SettingsLayout, Spotify,
+    StreamQuality, System, TitlebarMode, Ui, UiStyle,
 };
 
 #[derive(Debug, Clone, PartialEq, EnumDiscriminants)]
@@ -69,7 +69,9 @@ pub enum BackgroundEdit {
 pub enum LyricsEdit {
     PreferLocalLyrics(bool),
     RomanizeLyrics(bool),
+    RomanizeScripts(RomanizeScripts),
     PreferWordSyncedLyrics(bool),
+    LyricsProviders(Vec<String>),
     LyricsOffsetMs(i32),
     LyricsOffsetAuto(bool),
     LyricsDepthBlur(bool),
@@ -444,7 +446,9 @@ impl Lyrics {
         match edit {
             LyricsEdit::PreferLocalLyrics(value) => self.prefer_local_lyrics = value,
             LyricsEdit::RomanizeLyrics(value) => self.romanize_lyrics = value,
+            LyricsEdit::RomanizeScripts(value) => self.romanize_scripts = value,
             LyricsEdit::PreferWordSyncedLyrics(value) => self.prefer_word_synced_lyrics = value,
+            LyricsEdit::LyricsProviders(value) => self.lyrics_providers = value,
             LyricsEdit::LyricsOffsetMs(value) => self.lyrics_offset_ms = value,
             LyricsEdit::LyricsOffsetAuto(value) => self.lyrics_offset_auto = value,
             LyricsEdit::LyricsDepthBlur(value) => self.lyrics_depth_blur = value,
@@ -617,7 +621,20 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Background(BackgroundEdit::CustomBackgroundPath("/bg.png".into())),
         SettingsEdit::Lyrics(LyricsEdit::PreferLocalLyrics(true)),
         SettingsEdit::Lyrics(LyricsEdit::RomanizeLyrics(true)),
+        SettingsEdit::Lyrics(LyricsEdit::RomanizeScripts(RomanizeScripts {
+            japanese: true,
+            chinese: false,
+            korean: true,
+            cyrillic: false,
+            greek: true,
+            arabic: false,
+            other: true,
+        })),
         SettingsEdit::Lyrics(LyricsEdit::PreferWordSyncedLyrics(true)),
+        SettingsEdit::Lyrics(LyricsEdit::LyricsProviders(vec![
+            "unison".into(),
+            "lrclib".into(),
+        ])),
         SettingsEdit::Lyrics(LyricsEdit::LyricsOffsetMs(-250)),
         SettingsEdit::Lyrics(LyricsEdit::LyricsOffsetAuto(false)),
         SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlur(false)),

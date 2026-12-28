@@ -94,6 +94,7 @@ pub fn table_to_proto(value: api::Table) -> Table {
         api::Table::Artists => Table::Artists,
         api::Table::Plugins => Table::Plugins,
         api::Table::Hub => Table::Hub,
+        api::Table::Lyrics => Table::Lyrics,
         api::Table::Unknown => Table::Unspecified,
     }
 }
@@ -111,6 +112,7 @@ pub fn table_from_proto(value: i32) -> api::Table {
         Table::Artists => api::Table::Artists,
         Table::Plugins => api::Table::Plugins,
         Table::Hub => api::Table::Hub,
+        Table::Lyrics => api::Table::Lyrics,
         Table::Unspecified => api::Table::Unknown,
     }
 }
@@ -408,6 +410,7 @@ mod tests {
             api::Table::Artists,
             api::Table::Plugins,
             api::Table::Hub,
+            api::Table::Lyrics,
             api::Table::Unknown,
         ] {
             assert_eq!(table, table_from_proto(table_to_proto(table) as i32));

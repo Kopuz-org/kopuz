@@ -24,6 +24,8 @@ pub enum Table {
     Plugins,
     /// Kopuzer hub account session, passkeys, and linked devices.
     Hub,
+    /// Stored lyrics: better words replaced the ones a track had.
+    Lyrics,
     Unknown,
 }
 
