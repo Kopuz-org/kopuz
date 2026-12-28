@@ -126,6 +126,8 @@ struct KopuzApp: App {
             }
 
             CommandGroup(after: .sidebar) {
+                Button("Customize Sidebar…") { inMain { shell.customizingSidebar = true } }
+                    .disabled(!ready)
                 Button("Command Palette…") { inMain { Command.palette.run() } }
                     .keyboardShortcut(.palette)
                     .disabled(!ready)

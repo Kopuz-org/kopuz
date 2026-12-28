@@ -135,10 +135,15 @@ struct PinnedSection: View {
     @ViewBuilder
     var body: some View {
         if pins.shown, !pins.pins.isEmpty {
-            Section(fluent("pinned"), isExpanded: $expanded) {
+            Section(isExpanded: $expanded) {
                 ForEach(pins.pins) { pin in
                     PinnedRow(pin: pin)
                 }
+            } header: {
+                Text(fluent("pinned"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                    .contextMenu { SidebarItemMenu(item: .pinned) }
             }
         }
     }

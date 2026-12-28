@@ -368,6 +368,7 @@ private struct ShellSheets: View {
                 QuickControlsSheet()
             }
             .sheet(isPresented: $shell.importingPlaylist) { PlaylistImportSheet() }
+            .sheet(isPresented: $shell.customizingSidebar) { SidebarCustomizeSheet() }
             .sheet(item: $shell.prompt) { prompt in
                 PlaylistNamePrompt(prompt: prompt)
             }
@@ -522,17 +523,28 @@ private struct FolderNamePrompt: View {
 struct Sidebar: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    private var layout: SidebarLayout { .shared }
+    @Environment(\.sidebarRowSize) private var systemRowSize
     @AppStorage("sidebar.playlists") private var playlistsExpanded = true
     @State private var expandedFolders: Set<String> = []
     @State private var playlistsByFolder: [String: [Playlist]] = [:]
     @State private var unfiledPlaylists: [Playlist] = []
 
-    private var selection: Binding<Destination?> {
+    /// A Library tab with a row of its own is selected there, and on the Library row otherwise.
+    private var selection: Binding<SidebarTarget?> {
         Binding(
-            get: { shell.searching ? nil : shell.section },
+            get: {
+                guard !shell.searching, let section = shell.section else { return nil }
+                let tab = SidebarTarget.tab(shell.libraryTab)
+                let hasRow = layout.order.contains { $0.target == tab && layout.isShown($0) }
+                return section == .library && hasRow ? tab : .page(section)
+            },
             set: { next in
-                guard let next else { return }
-                shell.select(next)
+                switch next {
+                case .page(let destination): shell.select(destination)
+                case .tab(let tab): shell.openLibrary(tab)
+                case nil: break
+                }
             }
         )
     }
@@ -546,53 +558,15 @@ struct Sidebar: View {
 
     var body: some View {
         List(selection: selection) {
-            Section {
-                rows(listen)
-            }
-            Section {
-                rows(collection)
-            }
-            PinnedSection()
-            if showPlaylistsSection {
-                Section(isExpanded: $playlistsExpanded) {
-                    ForEach(daemon.folders, id: \.id) { folder in
-                        let expanded = expandedFolders.contains(folder.id)
-                        let members = playlistsByFolder[folder.id] ?? []
-                        FolderRow(
-                            folder: folder,
-                            selected: !shell.searching && shell.section == .playlistFolder(folder.id),
-                            expanded: expanded,
-                            hasMembers: !members.isEmpty,
-                            toggleExpand: {
-                                if expanded { expandedFolders.remove(folder.id) }
-                                else { expandedFolders.insert(folder.id) }
-                            }
-                        )
-                        if expanded {
-                            ForEach(members, id: \.id) { playlist in
-                                PlaylistRow(
-                                    playlist: playlist,
-                                    selected: !shell.searching && shell.section == .playlist(playlist.id),
-                                    indented: true
-                                )
-                            }
-                        }
-                    }
-                    ForEach(unfiledPlaylists, id: \.id) { playlist in
-                        PlaylistRow(
-                            playlist: playlist,
-                            selected: !shell.searching && shell.section == .playlist(playlist.id)
-                        )
-                    }
-                } header: {
-                    HStack(spacing: 6) {
-                        Text(fluent("playlists"))
-                        Spacer()
-                        playlistsHeaderAction
-                    }
+            ForEach(Array(layout.blocks(daemon.capabilities).enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .pages(let items): Section { rows(items) }
+                case .pinned: PinnedSection()
+                case .playlists: if showPlaylistsSection { playlistsSection }
                 }
             }
         }
+        .environment(\.sidebarRowSize, layout.size.resolved(system: systemRowSize))
         .listStyle(.sidebar)
         .topBar {
             VStack(spacing: 0) {
@@ -616,6 +590,48 @@ struct Sidebar: View {
             revealActivePlaylistFolder()
         }
         .onChange(of: shell.section) { revealActivePlaylistFolder() }
+    }
+
+    private var playlistsSection: some View {
+        Section(isExpanded: $playlistsExpanded) {
+            ForEach(daemon.folders, id: \.id) { folder in
+                let expanded = expandedFolders.contains(folder.id)
+                let members = playlistsByFolder[folder.id] ?? []
+                FolderRow(
+                    folder: folder,
+                    selected: !shell.searching && shell.section == .playlistFolder(folder.id),
+                    expanded: expanded,
+                    hasMembers: !members.isEmpty,
+                    toggleExpand: {
+                        if expanded { expandedFolders.remove(folder.id) }
+                        else { expandedFolders.insert(folder.id) }
+                    }
+                )
+                if expanded {
+                    ForEach(members, id: \.id) { playlist in
+                        PlaylistRow(
+                            playlist: playlist,
+                            selected: !shell.searching && shell.section == .playlist(playlist.id),
+                            indented: true
+                        )
+                    }
+                }
+            }
+            ForEach(unfiledPlaylists, id: \.id) { playlist in
+                PlaylistRow(
+                    playlist: playlist,
+                    selected: !shell.searching && shell.section == .playlist(playlist.id)
+                )
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text(fluent("playlists"))
+                Spacer()
+                playlistsHeaderAction
+            }
+            .contentShape(.rect)
+            .contextMenu { SidebarItemMenu(item: .playlists) }
+        }
     }
 
     @ViewBuilder
@@ -692,22 +708,21 @@ struct Sidebar: View {
         expandedFolders.insert(holder.id)
     }
 
-    private func rows(_ destinations: [Destination]) -> some View {
-        ForEach(destinations, id: \.self) { destination in
-            let active = !shell.searching && shell.section == destination
-            Label {
-                Text(destination.title)
-            } icon: {
-                SidebarIcon(symbol: destination.symbol, active: active)
+    private func rows(_ items: [SidebarItem]) -> some View {
+        ForEach(items) { item in
+            if let target = item.target {
+                Label {
+                    Text(item.title)
+                } icon: {
+                    SidebarIcon(symbol: item.symbol, active: selection.wrappedValue == target)
+                }
+                .lineLimit(1)
+                .tag(target)
+                .contextMenu { SidebarItemMenu(item: item) }
             }
-            .lineLimit(1)
-            .tag(destination)
         }
+        .onMove { layout.move(in: items, from: $0, to: $1) }
     }
-
-    private var listen: [Destination] { Self.listen(daemon.capabilities) }
-
-    private var collection: [Destination] { Self.library(daemon.capabilities) }
 
     static func listen(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
         var destinations: [Destination] = [.home, .library]
@@ -764,19 +779,27 @@ private struct InspectorToggle: View {
     }
 }
 
-/// A sidebar glyph fitted to one box with subdued macOS icon styling rather than neon accent fills.
+/// A sidebar glyph fitted to one box, subdued unless the person asked for accent colored icons.
 struct SidebarIcon: View {
     let symbol: String
     var active = false
     @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.sidebarRowSize) private var rowSize
 
     var body: some View {
+        let glyph: CGFloat = rowSize == .small ? 13 : rowSize == .large ? 19 : 16
         Image(systemName: symbol)
             .resizable()
             .scaledToFit()
-            .frame(maxWidth: 16, maxHeight: 15)
-            .frame(width: 20, height: 18)
-            .foregroundStyle(active || prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .frame(maxWidth: glyph, maxHeight: glyph - 1)
+            .frame(width: glyph + 4, height: glyph + 2)
+            .foregroundStyle(style)
+    }
+
+    private var style: AnyShapeStyle {
+        if prominence == .increased { return AnyShapeStyle(.primary) }
+        if SidebarLayout.shared.tintedIcons { return AnyShapeStyle(.tint) }
+        return active ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)
     }
 }
 
@@ -810,7 +833,7 @@ private struct FolderRow: View {
                 .accessibilityLabel(expanded ? "Collapse folder" : "Expand folder")
             }
         }
-        .tag(Destination.playlistFolder(folder.id))
+        .tag(SidebarTarget.page(.playlistFolder(folder.id)))
         .contextMenu { FolderMenu(folder: folder) }
     }
 }
@@ -860,7 +883,7 @@ private struct PlaylistRow: View {
             .frame(width: 20, height: 18)
         }
         .padding(.leading, indented ? 18 : 0)
-        .tag(Destination.playlist(playlist.id))
+        .tag(SidebarTarget.page(.playlist(playlist.id)))
         .contextMenu { PlaylistActions(playlist: playlist) }
         .dropDestination(for: String.self) { keys, _ in
             guard daemon.capabilities.playlists != .none else { return false }

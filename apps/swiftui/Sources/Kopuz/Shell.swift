@@ -230,6 +230,7 @@ final class Shell {
     var quickControls = false
     var addingSource = false
     var importingPlaylist = false
+    var customizingSidebar = false
     var prompt: Prompt?
     var folderPrompt: FolderPrompt?
     /// The full-window Now Playing view, over everything else.
