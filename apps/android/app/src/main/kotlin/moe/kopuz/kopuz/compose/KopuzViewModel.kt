@@ -339,6 +339,32 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val _savingHubUrl = MutableStateFlow(false)
+    private val _hubUrlError = MutableStateFlow<String?>(null)
+    val savingHubUrl: StateFlow<Boolean> = _savingHubUrl
+    val hubUrlError: StateFlow<String?> = _hubUrlError
+
+    /** Held here, not by the page, so leaving it does not forget that a save is running. */
+    fun saveHubUrl(url: String) {
+        if (_savingHubUrl.value) return
+        _savingHubUrl.value = true
+        _hubUrlError.value = null
+        viewModelScope.launch {
+            submitConfigEdit(ConfigEdit.newBuilder().setHubUrl(url).build())
+                .onSuccess { outcome ->
+                    if (outcome.outcomeCase == kopuz.v1.KopuzOuterClass.EditOutcome.OutcomeCase.INVALID) {
+                        _hubUrlError.value = outcome.invalid.reason.ifBlank { I18n.t("invalid_server_url") }
+                    }
+                }
+                .onFailure(::failed)
+            _savingHubUrl.value = false
+        }
+    }
+
+    fun clearHubUrlError() {
+        _hubUrlError.value = null
+    }
+
     suspend fun forYou(): ForYou? = fetch { forYou() }
     suspend fun recentTracks(): List<TrackInfo> = fetch { recentTracks(HOME_ROW) }.orEmpty()
     suspend fun recentlyAdded(): List<AlbumInfo> = fetch { recentlyAdded(HOME_ROW) }.orEmpty()

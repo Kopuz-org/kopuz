@@ -485,11 +485,12 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
         }
     }
     var server by remember(config?.hubUrl) { mutableStateOf(config?.hubUrl.orEmpty()) }
-    var serverError by remember(config?.hubUrl) { mutableStateOf<String?>(null) }
-    var savingServer by remember { mutableStateOf(false) }
+    val serverError by viewModel.hubUrlError.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.clearHubUrlError() }
+    val savingServer by viewModel.savingHubUrl.collectAsStateWithLifecycle()
     // Signing in waits for a typed address to be saved, so credentials never go to another server.
     val serverUnsaved = config != null && server.trim() != config.hubUrl.trim()
-    val serverPending = savingServer || serverUnsaved
+    val serverPending = savingServer || config == null || serverUnsaved
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
     // The session applies the edit after it returns, so read again for a moment until the two agree.
     val wantSync = config?.hubSyncEnabled
@@ -535,27 +536,18 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
             item {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        server, { server = it; serverError = null },
+                        server, { server = it; viewModel.clearHubUrlError() },
                         label = { Text(t("hub_server_url")) },
                         supportingText = { Text(urlLock?.let(::lockText) ?: serverError ?: t("hub_server_url_description")) },
                         isError = serverError != null, enabled = urlLock == null, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (serverPending) {
-                        FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = !savingServer && server.isNotBlank(), onClick = {
-                            savingServer = true
-                            scope.launch {
-                                viewModel.submitConfigEdit(K.ConfigEdit.newBuilder().setHubUrl(server.trim()).build())
-                                    .onSuccess { outcome ->
-                                        if (outcome.outcomeCase == K.EditOutcome.OutcomeCase.INVALID) {
-                                            serverError = outcome.invalid.reason.ifBlank { t("invalid_server_url") }
-                                        }
-                                    }
-                                    .onFailure(viewModel::failed)
-                                savingServer = false
-                            }
-                        }) { Text(t("save")) }
+                    if (savingServer || serverUnsaved) {
+                        FilledTonalButton(
+                            shapes = ButtonDefaults.shapes(), enabled = !savingServer && server.isNotBlank(),
+                            onClick = { viewModel.saveHubUrl(server.trim()) },
+                        ) { Text(t("save")) }
                     }
                     if (registering) OutlinedTextField(name, { name = it }, label = { Text(t("hub_display_name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(email, { email = it }, label = { Text(t("hub_email")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
