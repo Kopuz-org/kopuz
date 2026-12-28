@@ -56,6 +56,7 @@ pub mod segmented;
 pub mod selection;
 pub mod settings;
 pub mod shortcut;
+pub mod signal_path;
 pub mod skeleton;
 pub mod sort;
 pub mod source_card;
