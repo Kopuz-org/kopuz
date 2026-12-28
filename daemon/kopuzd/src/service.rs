@@ -2551,50 +2551,6 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
     }
 
-    async fn hub_oauth_login(
-        &self,
-        request: Request<proto::HubOauthLoginRequest>,
-    ) -> Result<Response<proto::HubAuthResult>, Status> {
-        local_only(&request, "managing Kopuzer account sessions")?;
-        let provider = convert::hub_oauth_provider_from_proto(request.into_inner().provider)
-            .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
-        let result = self.0.api.hub_oauth_login(provider).await.map_err(failed)?;
-        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
-    }
-
-    async fn hub_begin_oauth(
-        &self,
-        request: Request<proto::HubBeginOauthRequest>,
-    ) -> Result<Response<proto::HubOauthStart>, Status> {
-        local_only(&request, "managing Kopuzer account sessions")?;
-        let request = request.into_inner();
-        let provider = convert::hub_oauth_provider_from_proto(request.provider)
-            .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
-        let start = self
-            .0
-            .api
-            .hub_begin_oauth(provider, request.redirect_uri, request.code_challenge)
-            .await
-            .map_err(failed)?;
-        Ok(Response::new(convert::hub_oauth_start_to_proto(&start)))
-    }
-
-    async fn hub_complete_oauth(
-        &self,
-        request: Request<proto::HubCompleteOauthRequest>,
-    ) -> Result<Response<proto::HubAuthResult>, Status> {
-        local_only(&request, "managing Kopuzer account sessions")?;
-        let request = convert::hub_oauth_complete_from_proto(&request.into_inner())
-            .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
-        let result = self
-            .0
-            .api
-            .hub_complete_oauth(request)
-            .await
-            .map_err(failed)?;
-        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
-    }
-
     async fn hub_begin_passkey_registration(
         &self,
         request: Request<proto::HubBeginPasskeyRegistrationRequest>,

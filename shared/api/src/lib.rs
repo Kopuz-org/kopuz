@@ -43,10 +43,9 @@ pub use events::{
     SourceState, Table,
 };
 pub use hub::{
-    HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest,
-    HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubSyncStatus,
-    HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus,
-    JamTrackInfo,
+    HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubPasskeyChallenge, HubPasskeyInfo,
+    HubStatus, HubSyncStatus, HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo,
+    JamRoomState, JamStatus, JamTrackInfo,
 };
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
@@ -845,21 +844,6 @@ pub trait HubApi: Send + Sync {
     ) -> Result<HubAuthResult, ApiError>;
 
     async fn hub_login(&self, email: String, password: String) -> Result<HubAuthResult, ApiError>;
-
-    /// Desktop browser OAuth flow with PKCE and a local loopback callback handled by the daemon.
-    async fn hub_oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError>;
-
-    async fn hub_begin_oauth(
-        &self,
-        provider: HubOauthProvider,
-        redirect_uri: String,
-        code_challenge: String,
-    ) -> Result<HubOauthStart, ApiError>;
-
-    async fn hub_complete_oauth(
-        &self,
-        request: HubOauthCompleteRequest,
-    ) -> Result<HubAuthResult, ApiError>;
 
     async fn hub_begin_passkey_registration(
         &self,

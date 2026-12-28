@@ -186,9 +186,6 @@ service Kopuz {
   rpc GetHubStatus(GetHubStatusRequest) returns (HubStatus);
   rpc HubRegister(HubRegisterRequest) returns (HubAuthResult);
   rpc HubLogin(HubLoginRequest) returns (HubAuthResult);
-  rpc HubOauthLogin(HubOauthLoginRequest) returns (HubAuthResult);
-  rpc HubBeginOauth(HubBeginOauthRequest) returns (HubOauthStart);
-  rpc HubCompleteOauth(HubCompleteOauthRequest) returns (HubAuthResult);
   rpc HubBeginPasskeyRegistration(HubBeginPasskeyRegistrationRequest) returns (HubPasskeyChallenge);
   rpc HubFinishPasskeyRegistration(HubFinishPasskeyRegistrationRequest) returns (HubPasskeyInfo);
   rpc HubBeginPasskeyLogin(HubBeginPasskeyLoginRequest) returns (HubPasskeyChallenge);
@@ -3212,13 +3209,6 @@ message SimilarArtists {
 
 // ---------------- Kopuzer hub account & auth ----------------
 
-enum HubOauthProvider {
-  HUB_OAUTH_PROVIDER_UNSPECIFIED = 0;
-  HUB_OAUTH_PROVIDER_GOOGLE = 1;
-  HUB_OAUTH_PROVIDER_APPLE = 2;
-  HUB_OAUTH_PROVIDER_FACEBOOK = 3;
-}
-
 message GetHubStatusRequest {}
 message HubListPasskeysRequest {}
 message HubLogoutRequest {
@@ -3235,32 +3225,6 @@ message HubRegisterRequest {
 message HubLoginRequest {
   string email = 1;
   string password = 2;
-}
-
-message HubOauthLoginRequest {
-  HubOauthProvider provider = 1;
-}
-
-message HubBeginOauthRequest {
-  HubOauthProvider provider = 1;
-  string redirect_uri = 2;
-  string code_challenge = 3;
-}
-
-message HubOauthStart {
-  string authorization_url = 1;
-  string state = 2;
-}
-
-message HubCompleteOauthRequest {
-  HubOauthProvider provider = 1;
-  string code = 2;
-  string redirect_uri = 3;
-  string state = 4;
-  string code_verifier = 5;
-  string id_token = 6;
-  string access_token = 7;
-  string display_name_hint = 8;
 }
 
 message HubBeginPasskeyRegistrationRequest {
@@ -3302,13 +3266,6 @@ message HubDeletePasskeyRequest {
   string passkey_id = 1;
 }
 
-message HubLinkedIdentity {
-  HubOauthProvider provider = 1;
-  string email = 2;
-  bool email_verified = 3;
-  int64 linked_at_unix = 4;
-}
-
 message HubUserProfile {
   string user_id = 1;
   string email = 2;
@@ -3316,7 +3273,7 @@ message HubUserProfile {
   string display_name = 4;
   string avatar_url = 5;
   bool has_password = 6;
-  repeated HubLinkedIdentity linked_identities = 7;
+  reserved 7; // was linked_identities; hub OAuth was removed
   int64 created_at_unix = 8;
 }
 
@@ -3340,7 +3297,7 @@ message HubRevokeDeviceRequest {
 message HubAuthResult {
   HubUserProfile user = 1;
   HubDeviceInfo device = 2;
-  bool linked_existing_account = 3;
+  reserved 3; // was linked_existing_account; hub OAuth was removed
 }
 
 message HubStatus {

@@ -103,24 +103,6 @@ final class Hub {
     }
 }
 
-extension Kopuz_V1_HubOauthProvider {
-    var title: String {
-        switch self {
-        case .google: "Google"
-        case .apple: "Apple"
-        case .facebook: "Facebook"
-        default: ""
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .apple: "apple.logo"
-        default: "person.crop.circle.badge.checkmark"
-        }
-    }
-}
-
 extension Kopuz_V1_JamControlPolicy {
     var title: LocalizedStringKey {
         switch self {
@@ -223,21 +205,6 @@ private struct HubSignIn: View {
                     .foregroundStyle(.secondary)
             }
         }
-        if !Preferences.shared.config.usesPublicHub {
-            Section("Or Continue With") {
-                HStack {
-                    ForEach([Kopuz_V1_HubOauthProvider.apple, .google, .facebook], id: \.self) { provider in
-                        Button {
-                            oauth(provider)
-                        } label: {
-                            Label(provider.title, systemImage: provider.symbol)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .disabled(working)
-                    }
-                }
-            }
-        }
     }
 
     private func submit() {
@@ -259,21 +226,14 @@ private struct HubSignIn: View {
         }
     }
 
-    private func oauth(_ provider: Kopuz_V1_HubOauthProvider) {
-        run { try await $0.hubOauthLogin(.with { $0.provider = provider }) }
-    }
-
     private func run(_ call: @escaping @Sendable (KopuzClient) async throws -> Kopuz_V1_HubAuthResult) {
         guard let api = daemon.api else { return }
         working = true
         error = nil
         Task {
             do {
-                let result = try await call(api)
+                _ = try await call(api)
                 password = ""
-                if result.linkedExistingAccount {
-                    daemon.raise(Notice(level: .info, text: String(localized: "Linked to your existing account")))
-                }
                 await Hub.shared.load()
             } catch {
                 self.error = Daemon.describe(error)
@@ -316,9 +276,6 @@ private struct SignedInSections: View {
                 }
                 Spacer()
                 Button("Sign Out", action: signOut)
-            }
-            if !Preferences.shared.config.usesPublicHub, !status.user.linkedIdentities.isEmpty {
-                LabeledContent("Linked", value: status.user.linkedIdentities.map(\.provider.title).joined(separator: ", "))
             }
             LabeledContent("Server", value: status.hubURL)
         }
