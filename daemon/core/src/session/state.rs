@@ -130,12 +130,33 @@ impl Session {
     }
 
     pub(super) fn should_crossfade(&self, next: Option<&reader::Track>) -> bool {
-        // A drive has one optical head; overlapping tracks cause competing seeks.
         self.sources.active_service() != Some(config::MusicService::AudioCd)
             && self.settings.playback.crossfade_seconds > 0
             && !self.joins_album(next)
+            && !self.needs_own_stream(next)
             && self.phase == ApiPhase::Playing
             && self.player.can_resume()
+    }
+
+    /// Whether the live stream holds its device alone, which fixes every track
+    /// that joins it to the current stream's rate and bit depth.
+    fn holds_hardware(&self) -> bool {
+        self.player
+            .signal_path()
+            .is_some_and(|path| path.output_mode.is_exclusive())
+    }
+
+    /// Whether tracks play at their own rate and `next` would lose that, or its low bits, on the current track's stream.
+    fn needs_own_stream(&self, next: Option<&reader::Track>) -> bool {
+        let native = self.holds_hardware()
+            || self.settings.playback.sample_rate_mode == config::SampleRateMode::Source;
+        let (true, Some(current), Some(next)) = (native, self.model.current_track(), next) else {
+            return false;
+        };
+        let other_rate = current.khz > 0 && next.khz > 0 && current.khz != next.khz;
+        let deeper =
+            self.holds_hardware() && current.bit_depth > 0 && next.bit_depth > current.bit_depth;
+        other_rate || deeper
     }
 
     /// A smart crossfade fades in music, not the dead air a track may open with.
@@ -226,6 +247,10 @@ impl Session {
             output: match self.external {
                 Some(_) => None,
                 None => self.player.output_route().map(crate::wire::output_route),
+            },
+            signal_path: match self.external {
+                Some(_) => None,
+                None => self.player.signal_path().map(crate::wire::signal_path),
             },
             buffered: self.buffered.clone(),
             fading,

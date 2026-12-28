@@ -255,7 +255,7 @@ impl Session {
                 #[cfg(target_os = "linux")]
                 player::systemint::notify_seeked(position.as_secs_f64());
             }
-            EngineEvent::OutputChanged => {
+            EngineEvent::OutputChanged | EngineEvent::SignalPathChanged => {
                 self.publish(state_tx, false);
             }
             // A live stream starts over on the new output, unless a pause got in
