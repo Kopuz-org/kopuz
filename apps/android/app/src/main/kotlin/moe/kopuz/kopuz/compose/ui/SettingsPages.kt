@@ -494,7 +494,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     // A managed setting that appears drops the typed draft, which could not be saved any more.
     var server by remember(config?.hubUrl, urlLock != null) { mutableStateOf(config?.hubUrl.orEmpty()) }
     val serverError by viewModel.hubUrlError.collectAsStateWithLifecycle()
-    LaunchedEffect(config?.hubUrl) { viewModel.clearHubUrlError() }
+    LaunchedEffect(config?.hubUrl, urlLock != null) { viewModel.clearHubUrlError() }
     val savingServer by viewModel.savingHubUrl.collectAsStateWithLifecycle()
     // Signing in waits for a typed address to be saved, so credentials never go to another server.
     val serverUnsaved = config != null && server.trim() != config.hubUrl.trim()
