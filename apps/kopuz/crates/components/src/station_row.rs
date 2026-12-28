@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use api::RadioStationInfo;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,7 +16,8 @@ use gpui_kit::{
 use crate::format::{t, t_with};
 use crate::icon_button::{IconButton, IconTone};
 use crate::{
-    Badge, BadgeTone, Chip, ChipSize, ChipTone, Cover, icons, measure, motion, phone, style,
+    Badge, BadgeTone, Chip, ChipSize, ChipTone, Cover, Spinner, icons, measure, motion, phone,
+    style,
 };
 
 // `w-11 h-11` station art, and `rounded-md` on it; `Cover` only takes pixels.

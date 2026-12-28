@@ -7,20 +7,17 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Render, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, linear_color_stop, linear_gradient, px,
+    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    linear_color_stop, linear_gradient, px,
 };
 use store::{Pictured, Target};
 
+use crate::drag::carry;
 use crate::format::t;
 use crate::menus::{Picture, WithContextMenu as _};
 use crate::reorder::ReorderDropZones;
 use crate::{focus, icons, lead, menus, motion, phone, style, track_row};
-
-const WASH: u64 = 1;
-const TITLE: u64 = 2;
-const LEAD: u64 = 3;
 
 const LEAD_WIDTH: Pixels = px(16.);
 const REORDER_GLYPH: Pixels = px(14.);
@@ -34,7 +31,6 @@ type Wire = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
 #[derive(IntoElement)]
 pub struct QueueRow {
     index: usize,
-    uid: SharedString,
     title: SharedString,
     artist: SharedString,
     artwork: Option<ArtworkRef>,
@@ -53,16 +49,14 @@ pub struct QueueRow {
 }
 
 impl QueueRow {
-    /// The row at play-order `index`, whose track has the unique `uid` that keys its colours.
+    /// The row at play-order `index`, which keys its colours: one track can be queued twice.
     pub fn new(
         index: usize,
-        uid: impl Into<SharedString>,
         title: impl Into<SharedString>,
         artist: impl Into<SharedString>,
     ) -> Self {
         Self {
             index,
-            uid: uid.into(),
             title: title.into(),
             artist: artist.into(),
             artwork: None,
@@ -141,9 +135,9 @@ impl QueueRow {
     /// Carry `payload` when the row is dragged, for the drop strips of another row to take.
     pub fn drag<D: Clone + Render + 'static>(mut self, payload: D) -> Self {
         self.drag = Some(Box::new(move |row| {
-            row.on_drag(payload, |drag, _, _, cx| {
+            row.on_drag(payload, |drag, grabbed, _, cx| {
                 cx.stop_propagation();
-                cx.new(|_| drag.clone())
+                carry(drag, grabbed, cx)
             })
         }));
         self
@@ -199,9 +193,9 @@ impl RenderOnce for QueueRow {
         } else {
             style::white(style::TEXT_SECONDARY, cx)
         };
-        let wash = motion::color(motion::channel(&self.uid, WASH), wash_target, window, cx);
-        let lit = motion::color(motion::channel(&self.uid, TITLE), lit_target, window, cx);
-        let lead = motion::color(motion::channel(&self.uid, LEAD), lead_target, window, cx);
+        let wash = motion::color(motion::row_id("queue-wash", index), wash_target, window, cx);
+        let lit = motion::color(motion::row_id("queue-title", index), lit_target, window, cx);
+        let lead = motion::color(motion::row_id("queue-lead", index), lead_target, window, cx);
         let jump = self.jump;
         let cursor = self.cursor;
         let compact = phone::is_compact(cx);
@@ -220,7 +214,11 @@ impl RenderOnce for QueueRow {
             .rounded(style::radius_lg())
             .bg(wash)
             .hover(move |row| row.bg(raised))
-            .on_click(move |_, window, cx| {
+            .on_click(move |event, window, cx| {
+                let mods = event.modifiers();
+                if mods.shift || mods.control || mods.platform {
+                    return;
+                }
                 if let Some(jump) = &jump {
                     jump(window, cx);
                 }

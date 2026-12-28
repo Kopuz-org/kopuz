@@ -2,25 +2,29 @@
 
 use std::rc::Rc;
 
-use components::format::{duration, t};
+use components::format::{duration, t, t_with};
 use components::{
     Axis, EmptyState, Heading, IconButton, Link, PlayingFromLink, QueueRow, ReorderDropZones,
     Roving, SectionHeading, Step, Tone, TrackDrag, dialogs, focus, icons, style,
 };
 use config::{PlaybackEdit, SettingsEdit};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, ExternalPaths, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, div,
-    px, rems, uniform_list,
+    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Render, ScrollStrategy, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle,
+    Window, div, px, rems, uniform_list,
 };
 use store::layout::QueueStyle;
 use store::{ConfigModel, LayoutModel, PlaylistsModel, QueueModel, SourcesModel, Target};
 
 use crate::queue_drop::queue_files;
+use crate::queue_selection::{Selection, Uids, follow};
+
+gpui_kit::actions!(kopuz, [ClearQueueSelection]);
 
 // Above this point in a row a drop lands before it, below it after.
 const DROP_SPLIT: Pixels = px(23.);
@@ -38,30 +42,35 @@ enum Line {
     Track(usize),
 }
 
-/// A queue row dragged over the list, to reorder it in place.
+/// One or more queue rows dragged over the list, to reorder or drag out to remove.
 #[derive(Clone)]
 struct QueueRowDrag {
-    from: u32,
+    rows: Vec<u32>,
+    /// The queue those rows were counted in, which can change before the drop.
+    uids: Uids,
     label: SharedString,
+}
+
+impl QueueRowDrag {
+    /// Where the rows held are by now.
+    fn rows_now(&self, cx: &App) -> Vec<u32> {
+        let now: Vec<String> = queue_uids(cx).map(String::from).collect();
+        let held = self.rows.iter().map(|&row| row as usize);
+        follow(&self.uids, held, &now)
+            .map(|row| row as u32)
+            .collect()
+    }
+}
+
+fn queue_uids(cx: &App) -> impl Iterator<Item = &str> + Clone {
+    let queue = QueueModel::global(cx).read(cx);
+    queue.items().iter().map(|track| track.uid.as_str())
 }
 
 impl Render for QueueRowDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         components::DragChip::new(self.label.clone())
     }
-}
-
-/// An insertion point turned into the index `QueueEdit::Move` wants, or nothing when it is a no-op.
-fn move_target(from: u32, insert_at: u32, count: u32) -> Option<u32> {
-    if from >= count || insert_at > count {
-        return None;
-    }
-    let to = if from < insert_at {
-        insert_at.saturating_sub(1)
-    } else {
-        insert_at
-    };
-    (to < count && to != from).then_some(to)
 }
 
 fn insert_at(at: u32, keys: Vec<String>, cx: &mut App) {
@@ -76,6 +85,8 @@ pub struct QueueView {
     auto_follow: bool,
     history_open: bool,
     followed: Option<u32>,
+    /// The rows picked with `Ctrl` or `Shift` held.
+    selection: Selection,
     /// One tab stop for the rows; the arrows move the cursor over list slots.
     roving: Roving,
     /// The row the cursor should land on once the queue reports the move just asked for.
@@ -115,6 +126,7 @@ impl QueueView {
             auto_follow: true,
             history_open: false,
             followed: None,
+            selection: Selection::default(),
             roving: Roving::new(Axis::Column, cx),
             cursor_to: None,
             _subscriptions: subscriptions,
@@ -126,6 +138,12 @@ impl QueueView {
     /// The section layout, recomputed where the queue changes rather than once a frame.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.build_lines(cx);
+        self.selection.sync(queue_uids(cx));
+        let first = self.lines.iter().find_map(|line| match line {
+            Line::Track(index) => Some(*index),
+            _ => None,
+        });
+        self.selection.fold(first.unwrap_or_default());
         self.roving.set_len(self.lines.len());
         if let Some(index) = self.cursor_to.take()
             && let Some(slot) = self.slot_of(index)
@@ -344,11 +362,18 @@ impl QueueView {
             }
             return;
         }
-        if let Some(index) = held
-            && matches!(keystroke.key.as_str(), "delete" | "backspace")
-        {
-            store::actions::queue_remove(index as u32, cx);
-            return;
+        if matches!(keystroke.key.as_str(), "delete" | "backspace") {
+            if !self.selection.is_empty() {
+                let rows = self.selection.rows();
+                self.selection.clear();
+                store::actions::queue_remove_rows(&rows, cx);
+                cx.notify();
+                return;
+            }
+            if let Some(index) = held {
+                store::actions::queue_remove(index as u32, cx);
+                return;
+            }
         }
         match self.roving.walk(event) {
             Step::Moved(at) => {
@@ -381,6 +406,7 @@ impl QueueView {
         let at = index as u32;
         let view = cx.entity().downgrade();
         let title = SharedString::from(track.title.clone());
+        let drop_view = view.clone();
         let zones = ReorderDropZones::new(("queue-drop", index), style::media_row(), index)
             .split(DROP_SPLIT)
             .on_drop::<TrackDrag>(move |drag, at, _, cx| {
@@ -388,51 +414,94 @@ impl QueueView {
             })
             .on_drop::<ExternalPaths>(move |dropped, at, _, cx| queue_files(dropped, at as u32, cx))
             .on_drop::<QueueRowDrag>(move |drag, to, _, cx| {
-                if let Some(to) = move_target(drag.from, to as u32, count) {
-                    let from = drag.from;
-                    QueueModel::global(cx)
-                        .update(cx, move |queue, cx| queue.move_item(from, to, cx));
-                }
+                let rows = drag.rows_now(cx);
+                QueueModel::global(cx)
+                    .update(cx, |queue, cx| queue.move_rows(&rows, to as u32, cx));
+                drop_view
+                    .update(cx, |this, cx| {
+                        this.selection.clear();
+                        cx.notify();
+                    })
+                    .ok();
             });
 
-        QueueRow::new(
-            index,
-            track.uid.clone(),
-            track.title.clone(),
-            track.artist.clone(),
-        )
-        .cover(
-            track.artwork.clone(),
-            ConfigModel::global(cx).read(cx).row_images(),
-        )
-        .cursor(cursor)
-        .active(queue.position() == Some(at))
-        .played(queue.position().is_some_and(|position| at < position))
-        .last(at + 1 >= count)
-        .menu(Target::QueueItem {
-            index: at,
-            key: SharedString::from(track.key.clone()),
-        })
-        .on_jump(move |_, cx| {
-            // A song picked by hand is followed even out of a list scrolled away from the old one.
-            view.update(cx, |this, _| this.auto_follow = true).ok();
-            QueueModel::global(cx).update(cx, |queue, cx| queue.jump(at, cx));
-        })
-        .on_move_up(move |_, cx| {
-            QueueModel::global(cx).update(cx, |queue, cx| {
-                queue.move_item(at, at.saturating_sub(1), cx)
-            });
-        })
-        .on_move_down(move |_, cx| {
-            QueueModel::global(cx).update(cx, |queue, cx| queue.move_item(at, at + 1, cx));
-        })
-        .on_remove(move |_, cx| store::actions::queue_remove(at, cx))
-        .drag(QueueRowDrag {
-            from: at,
-            label: title,
-        })
-        .drop_zones(zones)
-        .into_any_element()
+        let is_selected = self.selection.contains(index);
+        let drag_rows = match is_selected {
+            true => self.selection.rows(),
+            false => vec![at],
+        };
+        let menu_rows = drag_rows
+            .iter()
+            .filter_map(|&row| Some((row, queue.items().get(row as usize)?.key.clone().into())))
+            .collect();
+        let drag_label = if drag_rows.len() > 1 {
+            t_with("track_count", &[("count", drag_rows.len().into())])
+        } else {
+            title
+        };
+        let remove_rows = drag_rows.clone();
+        let select_view = view.clone();
+        let row = QueueRow::new(index, track.title.clone(), track.artist.clone())
+            .cover(
+                track.artwork.clone(),
+                ConfigModel::global(cx).read(cx).row_images(),
+            )
+            .cursor(cursor)
+            .active(queue.position() == Some(at))
+            .played(queue.position().is_some_and(|position| at < position))
+            .last(at + 1 >= count)
+            .menu(Target::QueueItems(menu_rows))
+            .on_jump(move |_, cx| {
+                view.update(cx, |this, _| {
+                    this.auto_follow = true;
+                    this.selection.restart(index);
+                })
+                .ok();
+                QueueModel::global(cx).update(cx, |queue, cx| queue.jump(at, cx));
+            })
+            .on_move_up(move |_, cx| {
+                QueueModel::global(cx).update(cx, |queue, cx| {
+                    queue.move_item(at, at.saturating_sub(1), cx)
+                });
+            })
+            .on_move_down(move |_, cx| {
+                QueueModel::global(cx).update(cx, |queue, cx| queue.move_item(at, at + 1, cx));
+            })
+            .on_remove(move |_, cx| store::actions::queue_remove_rows(&remove_rows, cx))
+            .drag(QueueRowDrag {
+                rows: drag_rows,
+                uids: self.selection.uids().clone(),
+                label: drag_label,
+            })
+            .drop_zones(zones);
+
+        div()
+            .w_full()
+            .rounded(style::thumb_radius())
+            .when(is_selected, |el| el.bg(cx.theme().primary.opacity(0.18)))
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let mods = event.modifiers;
+                let toggles = mods.control || mods.platform;
+                if !mods.shift && !toggles {
+                    return;
+                }
+                cx.stop_propagation();
+                select_view
+                    .update(cx, |this, cx| {
+                        match mods.shift {
+                            true => this.selection.extend(index, toggles),
+                            false => this.selection.toggle(index),
+                        }
+                        if let Some(slot) = this.slot_of(index) {
+                            this.roving.set_cursor(slot);
+                        }
+                        this.roving.focus_handle().clone().focus(window, cx);
+                        cx.notify();
+                    })
+                    .ok();
+            })
+            .child(row)
+            .into_any_element()
     }
 
     /// "3/57 • 3:41:02", then everything that can be done to the rest of the queue.
@@ -465,12 +534,22 @@ impl QueueView {
         let from = origin.is_some();
 
         v_flex()
+            .id("queue-toolbar")
             .w_full()
             .flex_shrink_0()
             .gap_1()
             .px_2()
             .pt_1()
             .pb_2()
+            .on_drop::<QueueRowDrag>(cx.listener(|this, drag: &QueueRowDrag, _, cx| {
+                this.selection.clear();
+                store::actions::queue_remove_rows(&drag.rows_now(cx), cx);
+                cx.notify();
+            }))
+            .drag_over::<QueueRowDrag>(|bar, _, _, cx| {
+                bar.rounded(style::thumb_radius())
+                    .bg(cx.theme().danger.opacity(0.22))
+            })
             .when(!radio, |bar| {
                 bar.child(
                     h_flex()
@@ -586,6 +665,14 @@ impl Render for QueueView {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .on_action(cx.listener(|this, _: &ClearQueueSelection, _, cx| {
+                        if this.selection.is_empty() {
+                            cx.propagate();
+                            return;
+                        }
+                        this.selection.clear();
+                        cx.notify();
+                    }))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.key(event, window, cx)
                     }))
@@ -659,18 +746,91 @@ fn tool(id: &'static str, glyph: &'static str, cx: &App) -> Button {
 
 #[cfg(test)]
 mod tests {
-    use super::move_target;
+    use std::time::Duration;
 
-    #[test]
-    fn an_insertion_point_below_the_row_loses_the_row_itself() {
-        assert_eq!(move_target(0, 3, 5), Some(2));
-        assert_eq!(move_target(4, 1, 5), Some(1));
+    use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, point};
+
+    use super::*;
+
+    /// The queue `keys`, with the rows `picked` clicked while `Ctrl` is held.
+    fn picked<'a>(
+        keys: &str,
+        picked: &[usize],
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<QueueView>, &'a mut VisualTestContext) {
+        crate::playhead_tests::boot(cx);
+        let (view, cx) = cx.add_window_view(QueueView::new);
+        let keys = keys.chars().map(String::from).collect();
+        cx.update(|_, cx| insert_at(0, keys, cx));
+        cx.run_until_parked();
+        let list = view.read_with(cx, |view, _| view.scroll.0.borrow().base_handle.bounds());
+        for &row in picked {
+            let middle = style::media_row() * (row as f32 + 0.5);
+            let at = point(list.left() + px(60.), list.top() + middle);
+            cx.simulate_click(at, Modifiers::control());
+        }
+        (view, cx)
     }
 
-    #[test]
-    fn dropping_a_row_back_where_it_was_moves_nothing() {
-        assert_eq!(move_target(2, 2, 5), None);
-        assert_eq!(move_target(2, 3, 5), None);
-        assert_eq!(move_target(5, 1, 5), None);
+    fn rows(view: &Entity<QueueView>, cx: &VisualTestContext) -> Vec<u32> {
+        view.read_with(cx, |view, _| view.selection.rows())
+    }
+
+    #[gpui_kit::test]
+    fn delete_takes_out_the_rows_picked_with_the_pointer(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        assert_eq!(rows(&view, cx), [1, 3]);
+        cx.simulate_keystrokes("delete");
+        let left: String = cx.update(|_, cx| queue_uids(cx).collect());
+        assert_eq!(left, "ac");
+        assert!(rows(&view, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn the_cross_on_a_picked_row_takes_out_every_picked_row(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        let list = view.read_with(cx, |view, _| view.scroll.0.borrow().base_handle.bounds());
+        let cross = point(
+            list.right() - px(16.),
+            list.top() + style::media_row() * 1.5,
+        );
+        cx.simulate_mouse_move(cross, None, Modifiers::none());
+        cx.simulate_click(cross, Modifiers::none());
+        let left: String = cx.update(|_, cx| queue_uids(cx).collect());
+        assert_eq!(left, "ac");
+    }
+
+    #[gpui_kit::test]
+    fn a_queue_holding_the_playing_track_twice_comes_to_rest(cx: &mut TestAppContext) {
+        let (_, cx) = picked("aba", &[], cx);
+        cx.update(|_, cx| {
+            let queue = QueueModel::global(cx);
+            queue.update(cx, |queue, cx| queue.jump(0, cx));
+        });
+        for _ in 0..40 {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+    }
+
+    #[gpui_kit::test]
+    fn the_clear_action_reaches_the_list_after_a_pick(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        cx.dispatch_action(ClearQueueSelection);
+        assert!(rows(&view, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rows_folded_into_the_history_are_no_longer_picked(cx: &mut TestAppContext) {
+        let (view, cx) = picked("abcd", &[1, 3], cx);
+        cx.update(|_, cx| {
+            let queue = QueueModel::global(cx);
+            queue.update(cx, |queue, cx| queue.jump(2, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(rows(&view, cx), [3]);
     }
 }

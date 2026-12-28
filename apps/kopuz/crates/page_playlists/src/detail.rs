@@ -1,5 +1,6 @@
 //! One playlist's tracks, its cover, and what the source lets you do to it.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use api::{ArtworkTarget, PlaylistCapability, PlaylistReorder, QueueContext, Table, TrackInfo};
@@ -37,6 +38,7 @@ pub struct PlaylistDetail {
     refreshed: bool,
     /// A phone's header folds into a slim bar once the rows scroll, so it stops covering them.
     collapsed: bool,
+    header_height: Rc<Cell<Pixels>>,
     /// Whether the track list is narrow enough to draw two-line rows, which have no column header.
     stacked: bool,
     _subscriptions: Vec<Subscription>,
@@ -88,7 +90,12 @@ impl PlaylistDetail {
             cx.observe(&list, |this, list, cx| {
                 let list = list.read(cx);
                 let (collapsed, stacked) = (
-                    components::phone::collapsed(list.scrolled()),
+                    components::phone::folds(
+                        this.collapsed,
+                        list.scrolled(),
+                        list.scroll_room(),
+                        this.header_height.get(),
+                    ),
                     list.stacked(),
                 );
                 if (collapsed, stacked) != (this.collapsed, this.stacked) {
@@ -110,6 +117,7 @@ impl PlaylistDetail {
                 this.refresh_offline(cx);
                 cx.notify();
             }),
+            cx.observe(&store::LayoutModel::global(cx), |_, _, cx| cx.notify()),
         ];
         let mut detail = Self {
             id,
@@ -119,6 +127,7 @@ impl PlaylistDetail {
             list,
             refreshed: false,
             collapsed: false,
+            header_height: Rc::default(),
             stacked: false,
             _subscriptions: subscriptions,
         };
@@ -340,7 +349,9 @@ impl Render for PlaylistDetail {
                 glyph: px(20.),
                 tone: IconTone::Outline,
             });
+        let folded = self.collapsed && store::layout(cx).interface.compact_folding_headers;
         let header = DetailHeader::new(name)
+            .folded(folded)
             .when(compact, |header| {
                 header.layout(HeaderLayout::Column).size(PHONE_COVER)
             })
@@ -368,8 +379,8 @@ impl Render for PlaylistDetail {
             );
 
         let body = self.body(self.keys.len(), window, cx);
-        let header = match compact && self.collapsed {
-            true => components::phone::slim_header(
+        let header = match (folded, compact) {
+            (true, true) => components::phone::slim_header(
                 "playlist-slim",
                 SharedString::from(playlist.name.clone()),
                 playlist.artwork.as_ref(),
@@ -377,7 +388,8 @@ impl Render for PlaylistDetail {
                 move |_, cx| actions::play_context(slim.clone(), None, cx),
                 cx,
             ),
-            false => header.into_any_element(),
+            (true, false) => header.into_any_element(),
+            (false, _) => components::phone::foldable(header, &self.header_height),
         };
         components::page()
             .gap_8()

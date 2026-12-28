@@ -469,6 +469,17 @@ impl RenderOnce for Tile {
                 false => tile.gap_4(),
             })
             .when(click.is_some(), |tile| tile.cursor_pointer())
+            .when_some(
+                self.menu
+                    .as_ref()
+                    .and_then(store::layout::Pin::of)
+                    .map(|pin| crate::PinItemDrag { pin }),
+                |tile, drag| {
+                    tile.on_drag(drag, |drag, grabbed, _, cx| {
+                        crate::drag::carry(drag, grabbed, cx)
+                    })
+                },
+            )
             .on_hover({
                 let track = motion::track(pointer);
                 let prefetch = self.prefetch;

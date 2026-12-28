@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use api::{ApiEvent, FrontendPref, PrefEntry};
-use config::{AlbumSortField, AlbumViewMode, ArtistSortField, SortCriterion, SortDirection};
+use config::{
+    AlbumSortField, AlbumViewMode, ArtistSortField, SortCriterion, SortDirection, TitlebarMode,
+};
 use futures::channel::oneshot;
-use gpui_kit::{App, Context, Entity, Subscription, Task};
+use gpui_kit::{App, Context, Decorations, Entity, Subscription, Task};
 use link::Link;
 use serde::{Deserialize, Serialize};
 
@@ -1012,6 +1014,109 @@ impl Palette {
     }
 }
 
+/// Window backdrop surface mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowBackdrop {
+    #[default]
+    Opaque,
+    Blurred,
+    Transparent,
+}
+
+impl WindowBackdrop {
+    pub fn appearance(self) -> gpui_kit::WindowBackgroundAppearance {
+        match self {
+            WindowBackdrop::Opaque => gpui_kit::WindowBackgroundAppearance::Opaque,
+            WindowBackdrop::Blurred => gpui_kit::WindowBackgroundAppearance::Blurred,
+            WindowBackdrop::Transparent => gpui_kit::WindowBackgroundAppearance::Transparent,
+        }
+    }
+
+    /// How much of the desktop the window's background covers.
+    pub fn opacity(self) -> f32 {
+        match self {
+            WindowBackdrop::Opaque => 1.,
+            WindowBackdrop::Blurred => 0.68,
+            WindowBackdrop::Transparent => 0.45,
+        }
+    }
+}
+
+/// Window outer corner rounding mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowCorners {
+    #[default]
+    Default,
+    Rounded,
+    Square,
+}
+
+/// Window button style in client-drawn titlebars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficLights {
+    #[default]
+    #[serde(alias = "native")]
+    Auto,
+    MacOs,
+}
+
+/// Whether the app draws a titlebar strip with its own window buttons.
+pub fn draws_titlebar(mode: TitlebarMode, decorations: Decorations) -> bool {
+    match mode {
+        TitlebarMode::Custom => cfg!(any(target_os = "linux", target_os = "windows")),
+        TitlebarMode::System => {
+            cfg!(target_os = "linux") && matches!(decorations, Decorations::Client { .. })
+        }
+        TitlebarMode::Off => false,
+    }
+}
+
+/// Frame rate cap for continuous animations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameCap {
+    #[default]
+    Unlimited,
+    Fps120,
+    Fps60,
+    Fps30,
+}
+
+impl FrameCap {
+    pub fn interval(self) -> Option<Duration> {
+        match self {
+            FrameCap::Unlimited => None,
+            FrameCap::Fps120 => Some(Duration::from_micros(8_333)),
+            FrameCap::Fps60 => Some(Duration::from_micros(16_667)),
+            FrameCap::Fps30 => Some(Duration::from_micros(33_333)),
+        }
+    }
+}
+
+/// Customizable chrome slots along the top panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelSlot {
+    Navigation,
+    Search,
+    Sources,
+    Controls,
+}
+
+impl PanelSlot {
+    pub fn default_order() -> Vec<Self> {
+        vec![
+            Self::Navigation,
+            Self::Search,
+            Self::Sources,
+            Self::Controls,
+        ]
+    }
+}
+
 /// Type size and face, over whatever the theme asks for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1025,6 +1130,13 @@ pub struct Interface {
     pub queue_width: Option<f32>,
     /// Snow at launch on Christmas Eve and Christmas Day.
     pub snow: bool,
+    pub window_backdrop: WindowBackdrop,
+    pub window_corners: WindowCorners,
+    pub traffic_lights: TrafficLights,
+    pub frame_cap: FrameCap,
+    pub battery_saver: bool,
+    pub compact_folding_headers: bool,
+    pub panel_slots: Vec<PanelSlot>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1046,6 +1158,13 @@ impl Default for Interface {
             queue_side: Side::Right,
             queue_width: None,
             snow: true,
+            window_backdrop: WindowBackdrop::Opaque,
+            window_corners: WindowCorners::Default,
+            traffic_lights: TrafficLights::Auto,
+            frame_cap: FrameCap::Unlimited,
+            battery_saver: false,
+            compact_folding_headers: true,
+            panel_slots: PanelSlot::default_order(),
         }
     }
 }
@@ -1167,6 +1286,7 @@ impl Section {
             }
             Section::Interface => {
                 layout.interface = fresh.interface;
+                layout.ambient = fresh.ambient;
                 layout.accent = fresh.accent;
                 layout.motion = fresh.motion;
             }
@@ -1707,6 +1827,15 @@ mod tests {
             toml::from_str("what_is_this = 3\n[panel]\nshown = false\n").expect("deserialise");
         assert!(!layout.panel.shown);
         assert_eq!(layout.nav, Nav::default());
+    }
+
+    #[test]
+    fn the_retired_native_window_controls_read_as_automatic() {
+        let layout: Layout =
+            toml::from_str("[interface]\ntraffic_lights = \"native\"\nbattery_saver = true\n")
+                .expect("deserialise");
+        assert_eq!(layout.interface.traffic_lights, TrafficLights::Auto);
+        assert!(layout.interface.battery_saver);
     }
 
     #[test]

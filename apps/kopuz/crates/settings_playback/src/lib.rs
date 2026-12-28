@@ -494,7 +494,7 @@ impl PlaybackSettings {
         let devices = output_device_options(listed, output_device.as_deref());
         let exclusive = config.playback.exclusive_output;
         let spatialize_stereo = config.playback.spatialize_stereo;
-        let spatialize_disabled = exclusive || output_device.is_some();
+        let spatialize_disabled = !spatialize_stereo && (exclusive || output_device.is_some());
         // Only a device the daemon can hold alone offers it; one left on stays so it can be turned off.
         let offers_exclusive = exclusive
             || listed

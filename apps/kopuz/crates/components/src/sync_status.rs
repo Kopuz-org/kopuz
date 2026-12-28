@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use api::JobKind;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -14,7 +13,7 @@ use gpui_kit::{
 use store::JobsModel;
 
 use crate::format::t;
-use crate::{ProgressBar, icons, style};
+use crate::{ProgressBar, Spinner, icons, style};
 
 type OnRefresh = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 

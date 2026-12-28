@@ -33,6 +33,7 @@ futures = "0.3"
 directories = "6.0"
 fluent-bundle = "0.16"
 image = { version = "0.25", default-features = false, features = [
+  "gif",
   "jpeg",
   "png",
   "webp",

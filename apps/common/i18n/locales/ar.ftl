@@ -1835,3 +1835,33 @@ cached = مخزّن مؤقتًا
 song_credits = الفنانون المشاركون
 in_playlists = في قوائم التشغيل
 start_track_radio = بدء راديو المقطع
+
+removed_from_queue_many =
+    { $count ->
+        [few] أُزيلت { $count } مقاطع من قائمة الانتظار
+       *[other] أُزيل { $count } مقطع من قائمة الانتظار
+    }
+interface_window_backdrop = خلفية النافذة
+interface_window_backdrop_description = مدى شفافية النافذة، وهل يُموَّه سطح المكتب خلفها.
+window_backdrop_opaque = معتمة
+window_backdrop_blurred = مموّهة
+window_backdrop_transparent = شفافة
+interface_window_corners = Window corners
+interface_window_corners_description = Corner rounding for client-decorated windows
+window_corners_default = Default
+window_corners_rounded = Rounded
+window_corners_square = Square
+interface_traffic_lights = أزرار النافذة
+interface_traffic_lights_description = نمط أزرار النافذة التي يرسمها Kopuz.
+traffic_lights_macos = نمط macOS
+interface_frame_cap = حد معدل الإطارات
+interface_frame_cap_description = أقصى عدد من الإطارات في الثانية للرسوم المتحركة والخلفيات المتحركة.
+frame_cap_unlimited = بلا حد
+interface_battery_saver = توفير البطارية
+interface_battery_saver_description = تقليل الحركة عندما يكون Kopuz في الخلفية أو متوقفًا مؤقتًا.
+interface_compact_folding = رؤوس صفحات تتقلص عند التمرير
+interface_compact_folding_description = تصغير رؤوس صفحات الألبومات والفنانين وقوائم التشغيل أثناء التمرير.
+customize_panels = تخصيص الشريط العلوي
+customize_panels_description = إعادة ترتيب التنقل والبحث والمصادر وعناصر التحكم في الشريط العلوي.
+panel_slot_navigation = التنقل
+panel_slot_controls = عناصر التحكم

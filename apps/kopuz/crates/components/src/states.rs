@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -12,7 +11,7 @@ use gpui_kit::{
 };
 
 use crate::format::t;
-use crate::{icons, motion, style};
+use crate::{Spinner, icons, motion, style};
 
 /// How much room a state takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

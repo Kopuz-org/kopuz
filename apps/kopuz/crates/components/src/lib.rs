@@ -81,8 +81,8 @@ pub mod transport;
 pub mod volume_control;
 
 pub use primitives::{
-    Axis, Roving, Step, backdrop, duration, focus, format, hover, icons, marker, measure, motion,
-    scroll, skin, style, t, t_with, text, total_duration,
+    Axis, Roving, Spinner, Step, backdrop, duration, focus, format, hover, icons, marker, measure,
+    motion, scroll, skin, style, t, t_with, text, total_duration,
 };
 
 pub use album_collection::AlbumCollection;
@@ -103,7 +103,7 @@ pub use device_row::DeviceRow;
 pub use dismiss::DismissButton;
 pub use dock_panel::{DockPanel, DockSize};
 pub use download_toggle::{DownloadToggle, ToggleSize};
-pub use drag::DragChip;
+pub use drag::{DragChip, PinItemDrag};
 pub use explicit::ExplicitBadge;
 pub use fields::{ComboChoice, FieldFrame, PathField, PathKind, RadioGroup, SecretInput};
 pub use filter_bar::{FilterBar, FilterChip, FilterEntry};

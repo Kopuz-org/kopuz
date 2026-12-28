@@ -119,6 +119,7 @@ impl NowPlaying {
                 store::artwork_source(artwork, true),
                 darkening,
                 WASH_BLUR,
+                1.,
                 window,
                 cx,
             )

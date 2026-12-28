@@ -659,6 +659,21 @@ impl Render for PlaylistsPanel {
                 .pt_2()
                 .border_t_1()
                 .border_color(style::white(style::BORDER_SOFT, cx))
+                .on_drop::<components::PinItemDrag>(|drag, _, cx| {
+                    let source = SourcesModel::global(cx)
+                        .read(cx)
+                        .active()
+                        .map(|s| s.id.clone());
+                    let pin = drag.pin.clone().with_source(source.clone());
+                    LayoutModel::edit(cx, move |layout| {
+                        if !layout
+                            .panel
+                            .is_pinned_in(pin.kind, &pin.id, source.as_deref())
+                        {
+                            layout.panel.toggle_pin(pin);
+                        }
+                    });
+                })
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
                 .on_action(cx.listener(|this, _: &MoveRowUp, _, cx| this.move_row(-1, cx)))
                 .on_action(cx.listener(|this, _: &MoveRowDown, _, cx| this.move_row(1, cx)))
@@ -681,6 +696,21 @@ impl Render for PlaylistsPanel {
             .group(v_flex().id("playlists-panel"), "PlaylistsPanel")
             .h_full()
             .w_full()
+            .on_drop::<components::PinItemDrag>(|drag, _, cx| {
+                let source = SourcesModel::global(cx)
+                    .read(cx)
+                    .active()
+                    .map(|s| s.id.clone());
+                let pin = drag.pin.clone().with_source(source.clone());
+                LayoutModel::edit(cx, move |layout| {
+                    if !layout
+                        .panel
+                        .is_pinned_in(pin.kind, &pin.id, source.as_deref())
+                    {
+                        layout.panel.toggle_pin(pin);
+                    }
+                });
+            })
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
             .on_action(cx.listener(|this, _: &MoveRowUp, _, cx| this.move_row(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveRowDown, _, cx| this.move_row(1, cx)))

@@ -6,12 +6,13 @@ use gpui_kit::base::slider::{
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Axis, Div, Entity, HitboxBehavior, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TouchDragEvent,
-    TouchPhase, Window, canvas, div, px, relative,
+    Animation, AnyElement, App, Axis, Div, Entity, HitboxBehavior, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, TouchDragEvent, TouchPhase, Window,
+    canvas, div, px, relative,
 };
 
+use crate::motion::MotionExt as _;
 use crate::{focus, motion, skin, style};
 
 const KNOB_CHANNEL: u64 = 90;
@@ -533,7 +534,7 @@ fn scan(color: Hsla) -> impl IntoElement {
         .h_full()
         .rounded_full()
         .bg(color)
-        .with_animation(
+        .with_motion(
             "seek-scan",
             Animation::new(SCAN_PERIOD).repeat(),
             |bar, progress| {

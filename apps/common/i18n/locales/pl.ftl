@@ -1847,3 +1847,34 @@ cached = W pamięci podręcznej
 song_credits = Wymienieni wykonawcy
 in_playlists = Na playlistach
 start_track_radio = Uruchom radio utworu
+
+removed_from_queue_many =
+    { $count ->
+        [one] Usunięto { $count } utwór z kolejki
+        [few] Usunięto { $count } utwory z kolejki
+       *[other] Usunięto { $count } utworów z kolejki
+    }
+interface_window_backdrop = Tło okna
+interface_window_backdrop_description = Jak bardzo przezroczyste jest okno i czy pulpit za nim jest rozmyty.
+window_backdrop_opaque = Nieprzezroczyste
+window_backdrop_blurred = Rozmyte
+window_backdrop_transparent = Przezroczyste
+interface_window_corners = Window corners
+interface_window_corners_description = Corner rounding for client-decorated windows
+window_corners_default = Default
+window_corners_rounded = Rounded
+window_corners_square = Square
+interface_traffic_lights = Przyciski okna
+interface_traffic_lights_description = Styl przycisków okna, które rysuje Kopuz.
+traffic_lights_macos = Styl macOS
+interface_frame_cap = Limit klatek
+interface_frame_cap_description = Ile klatek na sekundę mogą najwyżej rysować animacje i animowane tła.
+frame_cap_unlimited = Bez limitu
+interface_battery_saver = Oszczędzanie baterii
+interface_battery_saver_description = Mniej animacji, gdy Kopuz działa w tle lub jest wstrzymany.
+interface_compact_folding = Zwijane nagłówki
+interface_compact_folding_description = Zmniejsza nagłówki albumów, wykonawców i playlist podczas przewijania.
+customize_panels = Dostosuj górny pasek
+customize_panels_description = Zmienia kolejność nawigacji, wyszukiwania, źródeł i sterowania na górnym pasku.
+panel_slot_navigation = Nawigacja
+panel_slot_controls = Sterowanie

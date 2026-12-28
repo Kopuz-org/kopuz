@@ -317,6 +317,11 @@ impl TrackList {
         -self.scroll.0.borrow().base_handle.offset().y
     }
 
+    /// How far the rows can scroll in all.
+    pub fn scroll_room(&self) -> Pixels {
+        self.scroll.0.borrow().base_handle.max_offset().y
+    }
+
     pub fn rows(&self) -> &[TrackInfo] {
         &self.rows
     }

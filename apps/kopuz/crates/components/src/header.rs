@@ -292,6 +292,8 @@ const TABLET_COVER: Pixels = px(224.);
 /// A tablet's detail title: the room beside the cover takes more than a phone's.
 const TABLET_TITLE: Pixels = px(36.);
 const TITLE_LEADING: f32 = 1.1;
+/// Room under a clamped title, as a share of its size: the clamp clips descenders without it.
+const TAIL_ROOM: f32 = 0.15;
 
 /// The block every detail page opens with: the cover, what it is, and what you can do to it.
 #[derive(IntoElement)]
@@ -314,6 +316,7 @@ pub struct DetailHeader {
     custom_cover: Option<AnyElement>,
     cover_menu: Option<Menu>,
     picture: Option<Picture>,
+    folded: bool,
 }
 
 impl DetailHeader {
@@ -336,7 +339,14 @@ impl DetailHeader {
             custom_cover: None,
             cover_menu: None,
             picture: None,
+            folded: false,
         }
+    }
+
+    /// Collapse into a compact sticky bar when scrolled past the hero.
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
     }
 
     pub fn layout(mut self, layout: HeaderLayout) -> Self {
@@ -520,6 +530,7 @@ impl DetailHeader {
                             .line_clamp(3)
                             .text_size(hero_title)
                             .line_height(relative(TITLE_LEADING))
+                            .pb(rems(hero_title.0 * TAIL_ROOM))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title),
                     )
@@ -614,6 +625,7 @@ impl DetailHeader {
                             .line_clamp(2)
                             .text_size(TABLET_TITLE)
                             .line_height(TABLET_TITLE * 1.15)
+                            .pb(TABLET_TITLE * TAIL_ROOM)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title),
                     )
@@ -630,6 +642,66 @@ impl DetailHeader {
                         )
                     }),
             )
+            .into_any_element()
+    }
+
+    fn compact_bar(self, cx: &App) -> AnyElement {
+        let thumb = Cover::new(self.artwork.as_ref())
+            .size(px(40.))
+            .placeholder(self.placeholder)
+            .rounded(if self.round {
+                px(20.)
+            } else {
+                style::thumb_radius()
+            });
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .rounded(style::radius_xl())
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(style::white(style::BORDER_SOFT, cx))
+            .child(thumb)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(self.title),
+                    )
+                    .when(!self.meta.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(style::white(style::TEXT_MUTED, cx))
+                                .child(
+                                    self.meta
+                                        .iter()
+                                        .map(|s| s.as_ref())
+                                        .collect::<Vec<_>>()
+                                        .join(" • "),
+                                ),
+                        )
+                    }),
+            )
+            .when(!self.actions.is_empty(), |bar| {
+                bar.child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .children(self.actions),
+                )
+            })
             .into_any_element()
     }
 
@@ -779,6 +851,9 @@ fn tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyVie
 
 impl RenderOnce for DetailHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.folded && store::layout(cx).interface.compact_folding_headers {
+            return self.compact_bar(cx);
+        }
         let measured = measure::width("detail-header", window, cx);
         let short = window.viewport_size().height < CRAMPED_HEIGHT;
         let viewport = window.viewport_size().width;

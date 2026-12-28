@@ -173,6 +173,7 @@ pub struct Shell {
     // The titlebar the window was opened with; macOS and Windows can only change it by reopening.
     frame_mode: config::TitlebarMode,
     shown_artwork: Option<api::ArtworkRef>,
+    was_playing: bool,
     system_ease: crate::system_ease::SystemEase,
     accent_ease: crate::accent_ease::AccentEase,
     // The route last drawn and the incoming page's fade, kept here so a cached page fades like a new one.
@@ -241,6 +242,7 @@ impl Shell {
             && store::SetupModel::global(cx).read(cx).is_decided();
 
         let overlays = cx.new(|cx| overlays::Overlays::new(window, cx));
+        window.set_background_appearance(store::layout(cx).interface.window_backdrop.appearance());
         let subscriptions = vec![
             // The banners are drawn in the shell's flow, so a change in them has to redraw it.
             cx.observe(&overlays, |_, _, cx| cx.notify()),
@@ -284,16 +286,21 @@ impl Shell {
             }),
             #[cfg(not(target_os = "android"))]
             cx.observe_window_activation(window, |_, window, cx| {
-                crate::inhibit::sync_window(window, cx)
+                crate::inhibit::sync_window(window, cx);
+                if store::layout(cx).interface.battery_saver {
+                    cx.notify();
+                }
             }),
-            // System colors and the backdrop follow the cover; the player ticks constantly, so only a new cover redraws.
             cx.observe(&PlayerModel::global(cx), |this, player, cx| {
                 this.follow_phone_bar(cx);
-                let artwork = player
-                    .read(cx)
-                    .track()
-                    .and_then(|track| track.artwork.clone());
-                if artwork != this.shown_artwork {
+                let state = player.read(cx);
+                let playing = state.is_playing();
+                let artwork = state.track().and_then(|track| track.artwork.clone());
+                let playing_changed = playing != this.was_playing;
+                this.was_playing = playing;
+                if artwork != this.shown_artwork
+                    || (playing_changed && store::layout(cx).interface.battery_saver)
+                {
                     this.shown_artwork = artwork;
                     cx.notify();
                 }
@@ -322,10 +329,17 @@ impl Shell {
                 cx.notify();
             }),
             // The skin sizes the player bar, which the toasts have to clear; the rest moves the panes.
-            cx.observe(&store::LayoutModel::global(cx), |_, _, cx| {
-                place_toasts(cx);
-                cx.notify();
-            }),
+            cx.observe_in(
+                &store::LayoutModel::global(cx),
+                window,
+                |_, _, window, cx| {
+                    window.set_background_appearance(
+                        store::layout(cx).interface.window_backdrop.appearance(),
+                    );
+                    place_toasts(cx);
+                    cx.notify();
+                },
+            ),
             cx.observe_global::<theme::mobile::Mobile>(|_, cx| {
                 place_toasts(cx);
                 cx.notify();
@@ -396,6 +410,7 @@ impl Shell {
             applied_theme,
             frame_mode,
             shown_artwork: None,
+            was_playing: PlayerModel::global(cx).read(cx).is_playing(),
             system_ease: Default::default(),
             accent_ease: Default::default(),
             page_key: String::new(),
@@ -687,7 +702,7 @@ impl Shell {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .bg(cx.theme().background)
+                                .bg(window_backdrop_color(cx))
                                 .child(self.side_panel.clone()),
                         )
                     })
@@ -735,7 +750,7 @@ impl Shell {
             .track_focus(&self.focus)
             .key_context("FirstRun")
             .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
-            .bg(cx.theme().background)
+            .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
@@ -796,11 +811,11 @@ impl Render for Shell {
                 .child(loader)
                 .children(Root::render_notification_layer(window, cx))
                 .into_any_element();
-            return framed(loader, true, window, cx);
+            return framed(loader, true, false, window, cx);
         }
         if store::SetupModel::global(cx).read(cx).showing() {
             let first_run = self.render_first_run(window, cx);
-            return framed(first_run, true, window, cx);
+            return framed(first_run, true, false, window, cx);
         }
         self.maybe_prompt_log_consent(window, cx);
         self.follow_snow(cx);
@@ -963,7 +978,7 @@ impl Render for Shell {
                         .max_w_full()
                         .overflow_hidden()
                         .opacity(dock)
-                        .bg(cx.theme().background)
+                        .bg(window_backdrop_color(cx))
                         .child(
                             gpui_kit::AnyView::from(self.side_panel.clone())
                                 .cached(gpui_kit::StyleRefinement::default().size_full()),
@@ -1063,16 +1078,22 @@ impl Render for Shell {
                 .into_any_element()
         };
 
+        let backdrop = match compact {
+            true => None,
+            false => crate::backdrop::layer(window, cx),
+        };
+        let backed = backdrop.is_some();
         let shell = components::focus::watch(topbar::mouse_history(div()))
             .size_full()
             .track_focus(&self.focus)
             .key_context("Shell")
             .on_action(cx.listener(|this, _: &TogglePlayback, window, cx| {
-                // In keyboard mode a focused control keeps its own Space; a pointer user always gets play/pause.
+                use gpui_kit::component::WindowExt as _;
                 let elsewhere = window
                     .focused(cx)
                     .is_some_and(|focused| focused != this.focus);
-                if elsewhere && components::focus::keyboard(cx) {
+                let covered = window.has_active_dialog(cx);
+                if covered || (elsewhere && components::focus::keyboard(cx)) {
                     cx.propagate();
                     return;
                 }
@@ -1094,15 +1115,12 @@ impl Render for Shell {
                 }),
             )
             .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
-            .bg(cx.theme().background)
+            .bg(shell_background(cx))
             .text_color(cx.theme().foreground)
             .when(theme::mobile::is_touch(cx), |shell| {
                 shell.child(components::phone::touch_gestures())
             })
-            .children(match compact {
-                true => None,
-                false => crate::backdrop::layer(window, cx),
-            })
+            .children(backdrop)
             .child(body)
             .when(sheet_open && connected && !compact, |shell| {
                 shell.child(div().absolute().inset_0().child(self.fullscreen.clone()))
@@ -1116,8 +1134,7 @@ impl Render for Shell {
             .children(Root::render_sheet_layer(window, cx))
             .children(Root::render_notification_layer(window, cx))
             .into_any_element();
-        // Compact has no top bar to drag the window by.
-        framed(shell, compact, window, cx)
+        framed(shell, compact, backed, window, cx)
     }
 }
 
@@ -1342,10 +1359,24 @@ fn safe_area(content: gpui_kit::Div, cx: &gpui_kit::App) -> gpui_kit::Div {
         .pr(insets.right)
 }
 
-/// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by.
+fn window_backdrop_color(cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    let opacity = store::layout(cx).interface.window_backdrop.opacity();
+    cx.theme().background.opacity(opacity)
+}
+
+/// What the shell paints itself: nothing under a see-through backdrop, which its frame washes.
+fn shell_background(cx: &gpui_kit::App) -> gpui_kit::Hsla {
+    match store::layout(cx).interface.window_backdrop {
+        store::layout::WindowBackdrop::Opaque => cx.theme().background,
+        _ => cx.theme().transparent,
+    }
+}
+
+/// `content` inside the window's frame: the app-drawn titlebar above it and the resize edges around it; `bare` is a screen without the top bar to move the window by, and `backed` one that draws its own backdrop.
 fn framed(
     content: gpui_kit::AnyElement,
     bare: bool,
+    backed: bool,
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::AnyElement {
@@ -1362,14 +1393,42 @@ fn framed(
                 .h(components::style::chrome().bar_height)
                 .occlude()
         });
-    if titlebar.is_none() && handles.is_none() && drag.is_none() {
+    let iface = &store::layout(cx).interface;
+    let backdrop_mode = iface.window_backdrop;
+    let corners = iface.window_corners;
+    let root_bg = window_backdrop_color(cx);
+    let backed = backed && backdrop_mode != store::layout::WindowBackdrop::Opaque;
+    let round_corners = !window.is_maximized()
+        && !window.is_fullscreen()
+        && corners == store::layout::WindowCorners::Rounded;
+    if titlebar.is_none()
+        && handles.is_none()
+        && drag.is_none()
+        && !round_corners
+        && backdrop_mode == store::layout::WindowBackdrop::Opaque
+    {
         return content;
     }
     v_flex()
         .size_full()
         .relative()
-        .bg(cx.theme().background)
-        .children(titlebar)
+        .when(!backed, |frame| frame.bg(root_bg))
+        .when(round_corners, |frame| {
+            frame
+                .rounded(components::style::radius_xl())
+                .overflow_hidden()
+        })
+        .children(titlebar.map(|bar| {
+            match backed {
+                true => div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(root_bg)
+                    .child(bar)
+                    .into_any_element(),
+                false => bar,
+            }
+        }))
         .child(div().relative().w_full().flex_1().min_h_0().child(content))
         .children(drag)
         .children(handles)
