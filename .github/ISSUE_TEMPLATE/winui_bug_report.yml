@@ -1,0 +1,118 @@
+name: WinUI bug report
+description: Report a reproducible problem in the WinUI 3 Windows app
+title: "[WinUI]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report problems specific to the WinUI 3 Windows app here. For other frontends (GPUI, Android, SwiftUI, Qt), use the matching bug report template. Include logs, screenshots, and exact steps; see the [AI policy](https://github.com/Kopuz-org/kopuz/blob/master/CONTRIBUTING.md#ai-policy).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+      placeholder: When I..., the WinUI app...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps needed to trigger the issue.
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. Play...
+        4. See error...
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows version
+      description: Windows release, build number, and architecture (x64 or ARM64).
+      placeholder: Windows 11 24H2 (x64)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: Install source
+      options:
+        - Release installer (x64)
+        - Release installer (ARM64)
+        - Nightly installer
+        - Built from source
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Kopuz version
+      description: App version, commit hash, or "latest git".
+      placeholder: v0.x.y, nightly, or commit hash
+    validations:
+      required: true
+
+  - type: dropdown
+    id: look
+    attributes:
+      label: Appearance / look
+      options:
+        - Windows native
+        - Kopuz (GPUI)
+        - Not sure
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Music source
+      options:
+        - Local library
+        - Jellyfin
+        - Subsonic / Navidrome
+        - YouTube Music
+        - SoundCloud
+        - Spotify
+        - Apple Music
+        - Bandcamp / Clippsly
+        - Nextcloud / SMB
+        - Multiple / mixed
+        - Other
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or console output
+      description: Paste logs from Settings -> Logs -> Export logs or terminal output.
+      render: shell
+
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recordings
+      description: Required for visual or audio bugs. Drag and drop images or videos here.
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Include related settings, audio output device, compact overlay / window mode, file formats, or anything else relevant.
+
+  - type: checkboxes
+    id: ai_usage
+    attributes:
+      label: AI usage
+      options:
+        - label: I used an LLM to write this issue.
