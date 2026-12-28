@@ -70,17 +70,35 @@ async fn open_database(path: &Path) -> Result<db::Db, Box<dyn std::error::Error>
     Ok(db::init(path).await?)
 }
 
+/// Install the process-wide rustls CryptoProvider before any TLS client builds
+/// a config: the daemon links both `ring` and `aws-lc-rs`, so rustls panics
+/// when asked to auto-select one.
+pub fn ensure_crypto_provider() {
+    static PROVIDER: std::sync::Once = std::sync::Once::new();
+    PROVIDER.call_once(|| {
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            #[expect(
+                deprecated,
+                reason = "rustls 0.23.48 deprecated ring for lack of PQ; tonic tls uses ring"
+            )]
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
+    });
+}
+
 /// What the core needs done on the thread that builds its runtime, before it
-/// is built. Today that is the JS platform: every thread that will run V8
-/// has to descend from the one that initialised it, and the runtime's workers
-/// are the ancestors of everything the core spawns.
+/// is built. Today that is the JS platform and process-wide TLS provider:
+/// every thread that will run V8 has to descend from the one that initialised
+/// it, and the runtime's workers are the ancestors of everything the core spawns.
 pub fn prepare_thread() {
+    ensure_crypto_provider();
     #[cfg(not(target_os = "android"))]
     server::ytmusic::ensure_v8_platform();
 }
 
 /// Open the library, start the audio engine, and wire every service onto it.
 pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error>> {
+    ensure_crypto_provider();
     let using_default_database =
         args.db_path.is_none() && std::env::var_os("KOPUZ_DB_PATH").is_none();
     if using_default_database {
@@ -491,4 +509,16 @@ pub async fn shutdown(core: Core) {
     flush_playback_state(&core.session, &core.db).await;
     core.session.persist_now().await;
     core.spotify.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_crypto_provider;
+
+    #[test]
+    fn ensure_crypto_provider_installs_default_idempotently() {
+        ensure_crypto_provider();
+        ensure_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
 }

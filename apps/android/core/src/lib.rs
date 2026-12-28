@@ -163,8 +163,10 @@ fn prepare_environment() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Give rustls the Android trust store before any TLS connection; it panics on first use otherwise.
+/// Give rustls a process-wide CryptoProvider and the Android trust store before
+/// any TLS connection; rustls panics on first use otherwise.
 fn init_tls() {
+    kopuz_core::boot::ensure_crypto_provider();
     let ctx = ndk_context::android_context();
     // SAFETY: `bind_context` stored both, and they outlive the process's use of them.
     let vm = unsafe { jni22::JavaVM::from_raw(ctx.vm().cast()) };

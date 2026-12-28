@@ -51,16 +51,7 @@ const MAX_PASSKEY_ATTEMPTS: usize = 64;
 /// the frontend only sees "h2 protocol error". Install `ring` (what tonic's
 /// `tls` feature uses) unless something else already chose a provider.
 fn hub_tls_config() -> ClientTlsConfig {
-    static PROVIDER: std::sync::Once = std::sync::Once::new();
-    PROVIDER.call_once(|| {
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            #[expect(
-                deprecated,
-                reason = "rustls 0.23.48 deprecated ring for lack of PQ; tonic tls uses ring"
-            )]
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-    });
+    crate::boot::ensure_crypto_provider();
     ClientTlsConfig::new().with_webpki_roots()
 }
 
