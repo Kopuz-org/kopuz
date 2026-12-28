@@ -480,7 +480,8 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     val status by produceState<K.HubStatus?>(null, revision, wantUrl) {
         repeat(10) { tries ->
             value = viewModel.fetch { hubStatus() }
-            if (wantUrl.isNullOrEmpty() || value?.hubUrl == wantUrl || value == null) return@produceState
+            // A failed read is tried again: the page stays on its spinner while there is no status.
+            if (value != null && (wantUrl.isNullOrEmpty() || value?.hubUrl == wantUrl)) return@produceState
             if (tries < 9) kotlinx.coroutines.delay(300)
         }
     }
