@@ -469,6 +469,7 @@ struct AppearanceSettings: View {
     @State private var editing = false
     @State private var editingNew = false
     @State private var community = false
+    @State private var customizingSidebar = false
     @State private var confirmDelete: ConfirmRequest?
     @State private var error: String?
     @State private var languages: [String: String] = [:]
@@ -600,7 +601,17 @@ struct AppearanceSettings: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Section(fluent("interface_sidebar")) {
+                LabeledContent {
+                    Button("Customize…") { customizingSidebar = true }
+                } label: {
+                    Text("Pages and Sections")
+                    Text("Choose what the sidebar shows and in which order.")
+                }
+                SidebarStyleControls()
+            }
         }
+        .sheet(isPresented: $customizingSidebar) { SidebarCustomizeSheet() }
         .sheet(isPresented: $editing) {
             ThemeEditor(
                 id: editingNew ? nil : (custom == nil ? nil : config.theme),

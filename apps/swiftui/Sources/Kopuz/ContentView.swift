@@ -577,7 +577,23 @@ struct Sidebar: View {
                     .opacity(0.35)
             }
         }
-        .bottomBar { SidebarStatus() }
+        .bottomBar {
+            VStack(spacing: 0) {
+                SidebarStatus()
+                Button {
+                    shell.customizingSidebar = true
+                } label: {
+                    Label("Customize Sidebar", systemImage: "slider.horizontal.3")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.accessoryBar)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+        }
         .background { Reselection() }
         .task(id: "\(daemon.connected)-\(daemon.activeSource?.id ?? "")") { await Pins.shared.load() }
         .onAppear {

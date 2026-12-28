@@ -227,12 +227,22 @@ struct SidebarItemMenu: View {
     }
 }
 
+/// How the rows look, in the sheet and in the Appearance settings.
+struct SidebarStyleControls: View {
+    var body: some View {
+        @Bindable var layout = SidebarLayout.shared
+        Picker("Row Size", selection: $layout.size) {
+            ForEach(SidebarSize.allCases) { Text($0.title).tag($0) }
+        }
+        Toggle("Use Accent Color for Icons", isOn: $layout.tintedIcons)
+    }
+}
+
 struct SidebarCustomizeSheet: View {
     private var layout: SidebarLayout { .shared }
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        @Bindable var layout = layout
         SheetScaffold(
             title: "Customize Sidebar",
             subtitle: String(localized: "Drag to reorder. Clear a box to hide it."),
@@ -251,10 +261,7 @@ struct SidebarCustomizeSheet: View {
                 .scrollContentBackground(.hidden)
                 Divider()
                 Form {
-                    Picker("Row Size", selection: $layout.size) {
-                        ForEach(SidebarSize.allCases) { Text($0.title).tag($0) }
-                    }
-                    Toggle("Use Accent Color for Icons", isOn: $layout.tintedIcons)
+                    SidebarStyleControls()
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
