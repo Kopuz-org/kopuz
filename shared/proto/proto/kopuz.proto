@@ -42,6 +42,7 @@ service Kopuz {
   rpc GetTracks(TracksRequest) returns (TrackPage);
   rpc GetFolderTracks(FolderRequest) returns (TrackPage);
   rpc GetTracksByKeys(TracksByKeysRequest) returns (TrackList);
+  rpc FindFiles(FindFilesRequest) returns (FoundFiles);
   rpc GetAlbums(AlbumsRequest) returns (AlbumPage);
   rpc GetRecentlyAddedAlbums(Page) returns (AlbumPage);
   rpc GetAlbum(AlbumRef) returns (AlbumResponse);
@@ -876,6 +877,27 @@ message TrackList {
 
 message TracksByKeysRequest {
   repeated string keys = 1;
+}
+
+message FindFilesRequest {
+  oneof files {
+    FilePaths paths = 1;
+    PlaylistFile playlist = 2;
+  }
+}
+
+message FilePaths {
+  repeated string paths = 1;
+}
+
+message PlaylistFile {
+  string m3u = 1;
+  optional string base_dir = 2;
+}
+
+message FoundFiles {
+  repeated TrackInfo tracks = 1;
+  repeated string missing = 2;
 }
 
 message AlbumInfo {

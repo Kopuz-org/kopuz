@@ -147,7 +147,6 @@ shuffle = Мішання
 tracks = Треки
 albums = Альбоми
 artists = Виконавці
-all_albums = Всі альбоми
 your_library = Ваша бібліотека
 listening_logs = Журнали прослуховування
 browse_genres = Дивитися жанри
@@ -1558,7 +1557,6 @@ source_signed_out_discover = Увійдіть до { $source }, щоб пере�
 server_playlist_detail = Плейлист сервера · { $detail }
 cd_rip_hide = Сховати
 cd_rip_runs_on = Копіювання триває у фоновому режимі.
-no_artists_found = У бібліотеці ще немає виконавців
 playlist_tracks_unavailable = Цих треків ще немає в бібліотеці
 playlist_tracks_unavailable_detail = Вони з'являться після синхронізації бібліотеки.
 playlist_folder_empty = Ця тека порожня
@@ -1811,3 +1809,15 @@ launch_at_login = Запускати під час входу в систему
 launch_at_login_description = Автоматично запускати Kopuz, коли ви входите в систему.
 launch_at_login_failed = Не вдалося змінити запуск Kopuz під час входу в систему
 launch_at_login_foreign = Для Kopuz уже є запис автозапуску, який створив не Kopuz, тому його залишено без змін
+random_order = Випадковий порядок
+reshuffle = Перемішати знову
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } трек додано до черги
+        [few] { $count } треки додано до черги
+       *[other] { $count } треків додано до черги
+    }
+dropped_files_skipped = Не вдалося додати: { $count }
+dropped_nothing_found = Серед перетягнутого немає чого відтворити
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

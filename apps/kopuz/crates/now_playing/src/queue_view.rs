@@ -12,13 +12,15 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Stateful,
+    AnyElement, App, Context, Div, ExternalPaths, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled, Subscription, UniformListScrollHandle, Window, div,
     px, rems, uniform_list,
 };
 use store::layout::QueueStyle;
 use store::{ConfigModel, LayoutModel, PlaylistsModel, QueueModel, SourcesModel, Target};
+
+use crate::queue_drop::queue_files;
 
 // Above this point in a row a drop lands before it, below it after.
 const DROP_SPLIT: Pixels = px(23.);
@@ -384,6 +386,7 @@ impl QueueView {
             .on_drop::<TrackDrag>(move |drag, at, _, cx| {
                 insert_at(at as u32, drag.keys.to_vec(), cx)
             })
+            .on_drop::<ExternalPaths>(move |dropped, at, _, cx| queue_files(dropped, at as u32, cx))
             .on_drop::<QueueRowDrag>(move |drag, to, _, cx| {
                 if let Some(to) = move_target(drag.from, to as u32, count) {
                     let from = drag.from;
@@ -566,6 +569,7 @@ impl Render for QueueView {
                 .size_full()
                 .id("empty-queue")
                 .on_drop::<TrackDrag>(|drag, _, cx| insert_at(0, drag.keys.to_vec(), cx))
+                .on_drop::<ExternalPaths>(|dropped, _, cx| queue_files(dropped, 0, cx))
                 .child(EmptyState::new(t("no_more_songs")).icon(icons::LIST))
                 .into_any_element();
         }
@@ -604,6 +608,9 @@ impl Render for QueueView {
                         }))
                         .on_drop::<TrackDrag>(move |drag, _, cx| {
                             insert_at(end, drag.keys.to_vec(), cx)
+                        })
+                        .on_drop::<ExternalPaths>(move |dropped, _, cx| {
+                            queue_files(dropped, end, cx)
                         }),
                     )
                     .child(components::scroll::bar(

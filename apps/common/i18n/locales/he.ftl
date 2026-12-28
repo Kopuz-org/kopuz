@@ -147,7 +147,6 @@ shuffle = ערבוב
 tracks = שירים
 albums = אלבומים
 artists = אמנים
-all_albums = כל האלבומים
 your_library = הספרייה שלך
 listening_logs = היסטוריית האזנה
 browse_genres = עיון בז’אנרים
@@ -1533,7 +1532,6 @@ source_signed_out_discover = התחברו ל-{ $source } כדי לגלוש ב"ג
 server_playlist_detail = רשימת השמעה בשרת · { $detail }
 cd_rip_hide = הסתרה
 cd_rip_runs_on = ההעתקה ממשיכה ברקע.
-no_artists_found = אין עדיין אמנים בספרייה שלכם
 playlist_tracks_unavailable = השירים האלה עדיין לא נמצאים בספרייה שלכם
 playlist_tracks_unavailable_detail = הם יופיעו לאחר שהספרייה תסתנכרן.
 playlist_folder_empty = התיקייה הזו ריקה
@@ -1785,3 +1783,14 @@ launch_at_login = הפעלה בכניסה למערכת
 launch_at_login_description = הפעלה אוטומטית של Kopuz בעת כניסה למחשב.
 launch_at_login_failed = לא ניתן היה לשנות את ההפעלה של Kopuz בכניסה למערכת
 launch_at_login_foreign = כבר קיים פריט הפעלה עבור Kopuz ש-Kopuz לא יצר, ולכן הוא נשאר ללא שינוי
+random_order = סדר אקראי
+reshuffle = ערבוב מחדש
+dropped_tracks_queued =
+    { $count ->
+        [one] שיר { $count } נוסף לתור
+       *[other] { $count } שירים נוספו לתור
+    }
+dropped_files_skipped = לא ניתן היה להוסיף: { $count }
+dropped_nothing_found = אין מה לנגן במה שנגרר
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

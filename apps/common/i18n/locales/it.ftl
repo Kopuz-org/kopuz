@@ -217,7 +217,6 @@ shuffle = Rimescola
 tracks = Tracce
 albums = Album
 artists = Artisti
-all_albums = Tutti gli album
 your_library = La tua libreria
 listening_logs = Registro degli ascolti
 browse_genres = Esplora generi
@@ -1515,7 +1514,6 @@ source_signed_out_discover = Accedi a { $source } per usare Esplora.
 server_playlist_detail = Playlist del server · { $detail }
 cd_rip_hide = Nascondi
 cd_rip_runs_on = L'estrazione continua in background.
-no_artists_found = Nessun artista nella libreria per ora
 playlist_tracks_unavailable = Questi brani non sono ancora nella libreria
 playlist_tracks_unavailable_detail = Compariranno quando la libreria sarà sincronizzata.
 playlist_folder_empty = Questa cartella è vuota
@@ -1766,3 +1764,14 @@ launch_at_login = Avvia all'accesso
 launch_at_login_description = Avvia Kopuz automaticamente quando accedi al computer.
 launch_at_login_failed = Impossibile modificare l'avvio di Kopuz all'accesso
 launch_at_login_foreign = Esiste già una voce di avvio per Kopuz che Kopuz non ha creato, quindi non è stata modificata
+random_order = Ordine casuale
+reshuffle = Rimescola
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } brano aggiunto alla coda
+       *[other] { $count } brani aggiunti alla coda
+    }
+dropped_files_skipped = Impossibile aggiungere: { $count }
+dropped_nothing_found = Niente da riprodurre tra gli elementi rilasciati
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

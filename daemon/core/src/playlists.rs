@@ -168,7 +168,7 @@ impl PlaylistService {
             return Err(ApiError::invalid_input("the playlist file lists no songs"));
         }
         let library = self.library_for_matching().await?;
-        let matched = crate::m3u::match_entries(&entries, base_dir, &library);
+        let matched = crate::m3u::match_entries(&entries, base_dir, &library, |_| false);
         let missing: Vec<String> = entries
             .iter()
             .zip(&matched)
@@ -188,6 +188,28 @@ impl PlaylistService {
             matched,
             missing,
         })
+    }
+
+    /// Each M3U entry as the file wrote it, and the key it plays as: the library's, or the path of a file
+    /// that is there. Nothing is saved.
+    pub async fn locate(
+        &self,
+        m3u: &str,
+        base_dir: Option<String>,
+    ) -> Result<(Vec<String>, Vec<Option<String>>), ApiError> {
+        let entries = crate::m3u::parse(m3u);
+        if entries.is_empty() {
+            return Err(ApiError::invalid_input("the playlist file lists no songs"));
+        }
+        let library = self.library_for_matching().await?;
+        tokio::task::spawn_blocking(move || {
+            let on_disk = |path: &str| std::path::Path::new(path).is_file();
+            let keys = crate::m3u::match_entries(&entries, base_dir.as_deref(), &library, on_disk);
+            let names = entries.into_iter().map(|entry| entry.location).collect();
+            (names, keys)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("could not match the playlist: {error}")))
     }
 
     async fn library_for_matching(&self) -> Result<Vec<crate::m3u::LibraryTrack>, ApiError> {

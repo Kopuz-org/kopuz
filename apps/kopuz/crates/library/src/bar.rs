@@ -12,7 +12,7 @@ use components::{
 use config::{SortCriterion, SortDirection};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _,
@@ -42,7 +42,6 @@ impl Library {
                 .total(count)
                 .on_refresh(|_, _, cx| start(JobKind::FavoritesSync, cx))
         });
-        // A server's flat playlist catalog is pulled in by a job, whose progress the Dioxus page showed.
         let playlist_sync = (!self.is_liked()
             && self.filters().facet == Facet::Playlists
             && !capabilities.folders
@@ -73,7 +72,6 @@ impl Library {
                     .map(IntoElement::into_any_element),
                 refreshing.map(IntoElement::into_any_element),
             ];
-            // Favorites is one facet, so there is nothing to switch between.
             let switch = (!self.standalone()).then(|| self.facet_switch(false, cx));
             return self.phone_chrome(count, &capabilities, status, switch, filter_bar, cx);
         }
@@ -85,7 +83,6 @@ impl Library {
         );
         let controls = self.controls(cx);
         let standalone = self.standalone();
-        // The tab row carries the counts, so the header repeats one only for a filtered total or a page without tabs.
         let show_count = standalone || self.filters().is_narrowed();
         let mut header = PageHeader::new(self.title())
             .when(show_count, |header| {
@@ -150,14 +147,11 @@ impl Library {
                 t_with("artist_count", &[("count", count.into())])
             }
             Facet::Playlists => {
-                let query = self.filters().search.trim().to_lowercase();
                 let playlists = store::PlaylistsModel::global(cx)
                     .read(cx)
                     .playlists()
                     .iter()
-                    .filter(|playlist| {
-                        query.is_empty() || playlist.name.to_lowercase().contains(&query)
-                    })
+                    .filter(|playlist| self.shows_playlist(playlist, cx))
                     .count();
                 t_with("playlist_folder_count", &[("count", playlists.into())])
             }
@@ -232,7 +226,6 @@ impl Library {
     /// Type to filter, then the chips that compose on top of what was typed.
     fn filter_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let filters = self.filters().clone();
-        // On Favorites the liked filter is the page itself, not a narrowing to clear.
         let narrowed = match self.is_liked() {
             true => filters != Filters::default().held_to_liked(),
             false => filters.is_narrowed(),
@@ -389,6 +382,7 @@ impl Library {
         h_flex()
             .gap_2()
             .items_center()
+            .children(self.shuffle_control(cx))
             .child(sort)
             .child(self.view_menu(cx))
             .into_any_element()
@@ -586,6 +580,7 @@ impl Library {
                 row.child(self.phone_view_control(cx))
                     .child(self.phone_tile_control(cx))
                     .child(self.grid_sort_control(cx))
+                    .children(self.shuffle_control(cx))
             })
             .child(div().flex_1())
             .children(more)
@@ -805,10 +800,9 @@ impl Library {
                 ("played", "sort_field_last_played"),
             ],
         };
-        // The listing holds one criterion; the shared control edits a stack, so it is a stack of one.
         let criteria: Vec<SortCriterion<&'static str>> = fields
             .iter()
-            .find(|(id, _)| *id == held.field)
+            .find(|(id, _)| *id == held.field && self.shuffle.is_none())
             .map(|(id, _)| {
                 let direction = match held.descending {
                     true => SortDirection::Desc,
@@ -831,11 +825,33 @@ impl Library {
                     descending: first.direction == SortDirection::Desc,
                 };
                 page.update(cx, |this, cx| {
-                    this.write_facet(cx, move |facet| facet.sort = next)
+                    this.write_facet(cx, move |facet| {
+                        facet.sort = next;
+                        facet.shuffle = None;
+                    })
                 })
                 .ok();
             })
             .into_any_element()
+    }
+
+    /// Random order for albums and artists; pressed again, another one. Picking a sort ends it.
+    fn shuffle_control(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.can_shuffle() {
+            return None;
+        }
+        let lit = self.shuffle.is_some();
+        let label = match lit {
+            true => t("reshuffle"),
+            false => t("random_order"),
+        };
+        let ink = cx.theme().primary;
+        Some(
+            self.quiet("library-shuffle", icons::SHUFFLE, label, cx)
+                .when(lit, |button| button.custom(style::raised_button(ink, cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.reshuffle(cx)))
+                .into_any_element(),
+        )
     }
 
     /// The pill over the listing while anything is picked. It never says nothing is.
@@ -850,7 +866,6 @@ impl Library {
         let target = self.pill_target();
         let run = cx.entity().downgrade();
         let cancel = cx.entity().downgrade();
-        // The dots menu runs through the same callback, so `run_on_selection` guards it too.
         let pill = commands::selection_bar(
             "library-selection",
             count,
@@ -948,7 +963,6 @@ impl Library {
         self._resolve = Some(cx.spawn_in(window, async move |this, cx| {
             let keys = match resolve.await {
                 Ok(keys) => keys,
-                // Said out loud, or the verb pressed would just do nothing.
                 Err(error) => {
                     tracing::warn!(%error, "could not resolve the selection");
                     this.update(cx, |this, cx| {
@@ -1020,12 +1034,9 @@ async fn gather(
     playlists: Vec<(String, Vec<String>)>,
 ) -> Result<Vec<String>, api::ApiError> {
     if picked.is_empty() {
-        // Playlists are always held whole, so select-all there arrives as explicit ids.
         if facet == Facet::Playlists {
             return Ok(Vec::new());
         }
-        // Select-all: the listing entire, read once rather than held as keys; a folder chip is the
-        // listing the page draws.
         let page = match folder {
             Some(prefix) => api.folder_tracks(prefix, store::all()).await?,
             None => api.tracks(filter, store::all()).await?,
@@ -1087,7 +1098,6 @@ fn group_items(mut menu: PopupMenu, page: &WeakEntity<Library>, held: Option<&st
             move |_, _, cx| {
                 page.update(cx, |this, cx| {
                     let group = field.map(str::to_string);
-                    // Groups are only contiguous when the listing runs in their order.
                     let sort = group.clone().map(|field| store::layout::Sort {
                         field,
                         descending: false,

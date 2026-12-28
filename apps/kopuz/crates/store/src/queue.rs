@@ -1,4 +1,7 @@
-use api::{ApiEvent, QueueContext, QueueEdit, QueueSnapshot, TrackInfo};
+use std::collections::{HashSet, VecDeque};
+
+use api::{ApiError, ApiEvent, QueueContext, QueueEdit, QueueSnapshot, TrackInfo};
+use futures::channel::oneshot;
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use link::Link;
 
@@ -12,11 +15,27 @@ pub struct QueueSummary {
     pub total_ms: Option<u64>,
 }
 
+/// A point between two rows, kept by the tracks around it so it can be found after the queue has moved.
+#[derive(Debug, Clone)]
+pub struct QueuePlace {
+    uids: Vec<String>,
+    at: usize,
+}
+
+/// An edit on its way to the daemon, and who waits to hear how many rows it added.
+struct Unsent {
+    edit: QueueEdit,
+    added: Option<oneshot::Sender<u32>>,
+}
+
 /// The whole queue in play order, refetched whenever its revision moves.
 pub struct QueueModel {
     snapshot: QueueSnapshot,
     summary: QueueSummary,
     generation: u64,
+    /// Edits the snapshot already shows and the daemon has yet to be sent, oldest first.
+    unsent: VecDeque<Unsent>,
+    sending: bool,
     _fetch: Option<Task<()>>,
     _subscription: Subscription,
 }
@@ -29,6 +48,7 @@ impl QueueModel {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let connection = Link::connection(cx);
         let subscription = cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| match event {
+            _ if this.sending => {}
             ApiEvent::QueueChanged { rev, .. } if *rev != this.snapshot.rev => this.refetch(cx),
             // The rows are still right, only the playhead moved: take it without a round trip.
             ApiEvent::PlayerState(state)
@@ -46,6 +66,8 @@ impl QueueModel {
             snapshot: QueueSnapshot::default(),
             summary: QueueSummary::default(),
             generation: 0,
+            unsent: VecDeque::new(),
+            sending: false,
             _fetch: None,
             _subscription: subscription,
         }
@@ -195,8 +217,64 @@ impl QueueModel {
         Some(gone)
     }
 
+    /// Remember the insertion point `at`, for tracks that are not ready to go in yet.
+    pub fn place(&self, at: u32) -> QueuePlace {
+        QueuePlace {
+            uids: self.uids(),
+            at: (at as usize).min(self.len()),
+        }
+    }
+
+    /// Put `tracks` at a remembered place, locally first. Answers how many the daemon took, or not at all if it refused.
+    pub fn insert_at_place(
+        &mut self,
+        place: &QueuePlace,
+        tracks: Vec<TrackInfo>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<u32> {
+        let index = match place.at < place.uids.len() {
+            true => find_place(&place.uids, place.at, place.at, &self.uids()),
+            false => self.len(),
+        };
+        let (added, answer) = oneshot::channel();
+        self.insert_tracks(index as u32, tracks, Some(added), cx);
+        answer
+    }
+
+    fn insert_tracks(
+        &mut self,
+        index: u32,
+        tracks: Vec<TrackInfo>,
+        added: Option<oneshot::Sender<u32>>,
+        cx: &mut Context<Self>,
+    ) {
+        if tracks.is_empty() {
+            return;
+        }
+        let index = index.min(self.len() as u32);
+        let keys = tracks.iter().map(|track| track.key.clone()).collect();
+        insert_rows(&mut self.snapshot, index as usize, tracks);
+        self.resummarize();
+        crate::notify(cx);
+        let edit = QueueEdit::Insert { index, keys };
+        self.send([Unsent { edit, added }], cx);
+    }
+
     pub fn insert(&mut self, index: u32, keys: Vec<String>, cx: &mut Context<Self>) {
-        edit(QueueEdit::Insert { index, keys }, cx);
+        let tracks = keys
+            .into_iter()
+            .map(|key| TrackInfo {
+                uid: key.clone(),
+                key,
+                ..TrackInfo::default()
+            })
+            .collect();
+        self.insert_tracks(index, tracks, None, cx);
+    }
+
+    fn uids(&self) -> Vec<String> {
+        let items = self.snapshot.items.iter();
+        items.map(|item| item.uid.clone()).collect()
     }
 
     /// The rows after the one playing, in play order.
@@ -244,16 +322,84 @@ impl QueueModel {
         self.commit(QueueEdit::ShuffleUpcoming, cx);
     }
 
-    /// Send an edit the local snapshot has already taken; a refusal reloads the daemon's queue,
-    /// since putting back the old snapshot would also undo any edit sent after this one.
     fn commit(&mut self, change: QueueEdit, cx: &mut Context<Self>) {
-        let call = Link::global(cx).call(move |api| async move { api.queue_edit(change).await });
+        self.send(
+            [Unsent {
+                edit: change,
+                added: None,
+            }],
+            cx,
+        );
+    }
+
+    /// Queue edits the snapshot has already taken; an index counts on every edit before it, so they go one at a time.
+    fn send(&mut self, edits: impl IntoIterator<Item = Unsent>, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.unsent.extend(edits);
+        if self.sending {
+            return;
+        }
+        self.sending = true;
         cx.spawn(async move |this, cx| {
-            let Err(error) = call.await else { return };
-            this.update(cx, |this, cx| this.refetch(cx)).ok();
-            cx.update(|cx| crate::Notices::failed(&error, cx));
+            while let Ok(Some(call)) = this.update(cx, |this, cx| this.send_next(cx)) {
+                let Err(error) = call.await else { continue };
+                this.update(cx, |this, _| this.unsent.clear()).ok();
+                cx.update(|cx| crate::Notices::failed(&error, cx));
+            }
         })
         .detach();
+    }
+
+    /// Everything unsent as one call, or a fresh look at the daemon's queue once there is nothing.
+    fn send_next(&mut self, cx: &mut Context<Self>) -> Option<link::Call<()>> {
+        if self.unsent.is_empty() {
+            self.sending = false;
+            self.refetch(cx);
+            return None;
+        }
+        let edits = std::mem::take(&mut self.unsent);
+        Some(Link::global(cx).call(move |api| async move {
+            for Unsent { edit, added } in edits {
+                let Some(added) = added else {
+                    api.queue_edit(edit).await?;
+                    continue;
+                };
+                let before = api.player_state().await?.queue.length;
+                api.queue_edit(edit).await?;
+                let after = api.player_state().await?.queue.length;
+                let _ = added.send(after.saturating_sub(before));
+            }
+            Ok::<(), ApiError>(())
+        }))
+    }
+}
+
+fn insert_rows(snapshot: &mut QueueSnapshot, index: usize, tracks: Vec<TrackInfo>) {
+    let count = tracks.len() as u32;
+    let was_empty = snapshot.items.is_empty();
+    snapshot.items.splice(index..index, tracks);
+    snapshot.position = match snapshot.position {
+        Some(at) if index <= at as usize && !was_empty => Some(at + count),
+        position => position,
+    };
+}
+
+/// Where the gap between `above` and `below` of `then` lies in `now`: beside the nearest row still there, above it first.
+fn find_place(then: &[String], above: usize, below: usize, now: &[String]) -> usize {
+    let held: HashSet<&String> = now.iter().collect();
+    let nearest = |uid: &String, near: usize| {
+        let copies = now.iter().enumerate().filter(|(_, held)| *held == uid);
+        copies
+            .map(|(at, _)| at)
+            .min_by_key(|at| at.abs_diff(near))
+            .unwrap_or(near)
+    };
+    if let Some(at) = (0..above).rev().find(|&at| held.contains(&then[at])) {
+        return nearest(&then[at], at) + 1;
+    }
+    match (below..then.len()).find(|&at| held.contains(&then[at])) {
+        Some(at) => nearest(&then[at], at),
+        None => above.min(now.len()),
     }
 }
 
@@ -305,17 +451,14 @@ fn holds_by<'a>(
     }
 }
 
-fn edit(edit: QueueEdit, cx: &App) {
-    Link::global(cx).fire(cx, "queue edit", move |api| async move {
-        api.queue_edit(edit).await
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use api::{QueueContext, TrackFilter};
 
-    use super::{QueueSnapshot, TrackInfo, built_from, holds_by, physical_key, reindex};
+    use super::{
+        QueueSnapshot, TrackInfo, built_from, find_place, holds_by, insert_rows, physical_key,
+        reindex,
+    };
 
     fn snapshot(keys: &[&str], shuffle_order: Vec<u32>) -> QueueSnapshot {
         QueueSnapshot {
@@ -410,5 +553,46 @@ mod tests {
     #[test]
     fn a_move_on_the_far_side_leaves_the_playhead_alone() {
         assert_eq!(reindex(2, 5, 8), 2);
+    }
+
+    fn uids(rows: &str) -> Vec<String> {
+        rows.chars().map(String::from).collect()
+    }
+
+    fn track(uid: char) -> TrackInfo {
+        TrackInfo {
+            uid: uid.into(),
+            key: uid.into(),
+            ..TrackInfo::default()
+        }
+    }
+
+    fn queue(rows: &str, position: u32) -> QueueSnapshot {
+        QueueSnapshot {
+            items: rows.chars().map(track).collect(),
+            position: Some(position),
+            ..QueueSnapshot::default()
+        }
+    }
+
+    fn rows(queue: &QueueSnapshot) -> String {
+        queue.items.iter().map(|item| item.uid.as_str()).collect()
+    }
+
+    #[test]
+    fn a_place_moves_with_the_row_above_it() {
+        assert_eq!(find_place(&uids("abcd"), 2, 2, &uids("bcd")), 1);
+        assert_eq!(find_place(&uids("abcd"), 0, 0, &uids("xabcd")), 1);
+        assert_eq!(find_place(&uids("abcd"), 3, 3, &uids("xyz")), 3);
+        assert_eq!(find_place(&uids("abcd"), 3, 3, &uids("x")), 1);
+    }
+
+    #[test]
+    fn rows_put_in_at_or_above_the_playhead_push_it_down() {
+        let mut held = queue("abc", 1);
+        insert_rows(&mut held, 1, vec![track('x'), track('y')]);
+        assert_eq!((rows(&held).as_str(), held.position), ("axybc", Some(3)));
+        insert_rows(&mut held, 4, vec![track('z')]);
+        assert_eq!(held.position, Some(3));
     }
 }

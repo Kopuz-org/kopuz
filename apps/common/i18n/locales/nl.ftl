@@ -217,7 +217,6 @@ shuffle = Shuffle
 tracks = Nummers
 albums = Albums
 artists = Artiesten
-all_albums = Alle albums
 your_library = Jouw bibliotheek
 listening_logs = Luistergeschiedenis
 browse_genres = Genres verkennen
@@ -1524,7 +1523,6 @@ source_signed_out_discover = Log in op { $source } om Ontdekken te bekijken.
 server_playlist_detail = Serverafspeellijst · { $detail }
 cd_rip_hide = Verbergen
 cd_rip_runs_on = Het rippen gaat door op de achtergrond.
-no_artists_found = Nog geen artiesten in je bibliotheek
 playlist_tracks_unavailable = Deze nummers staan nog niet in je bibliotheek
 playlist_tracks_unavailable_detail = Ze verschijnen zodra de bibliotheek is gesynchroniseerd.
 playlist_folder_empty = Deze map is leeg
@@ -1775,3 +1773,14 @@ launch_at_login = Starten bij inloggen
 launch_at_login_description = Kopuz automatisch starten wanneer je op je computer inlogt.
 launch_at_login_failed = Kan niet wijzigen of Kopuz start bij het inloggen
 launch_at_login_foreign = Er is al een opstartitem voor Kopuz dat Kopuz niet heeft gemaakt; het is niet gewijzigd
+random_order = Willekeurige volgorde
+reshuffle = Opnieuw schudden
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } nummer aan de wachtrij toegevoegd
+       *[other] { $count } nummers aan de wachtrij toegevoegd
+    }
+dropped_files_skipped = Niet toegevoegd: { $count }
+dropped_nothing_found = Niets om af te spelen in wat is neergezet
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

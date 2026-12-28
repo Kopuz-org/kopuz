@@ -217,7 +217,6 @@ shuffle = Blanda
 tracks = Låtar
 albums = Album
 artists = Artister
-all_albums = Alla album
 your_library = Ditt bibliotek
 listening_logs = Lyssningshistorik
 browse_genres = Bläddra bland genrer
@@ -1520,7 +1519,6 @@ source_signed_out_discover = Logga in på { $source } för att bläddra i Discov
 server_playlist_detail = Serverspellista · { $detail }
 cd_rip_hide = Dölj
 cd_rip_runs_on = Ripningen fortsätter i bakgrunden.
-no_artists_found = Det finns inga artister i biblioteket ännu
 playlist_tracks_unavailable = De här låtarna finns inte i biblioteket än
 playlist_tracks_unavailable_detail = De visas när biblioteket har synkroniserats.
 playlist_folder_empty = Mappen är tom
@@ -1771,3 +1769,14 @@ launch_at_login = Starta vid inloggning
 launch_at_login_description = Starta Kopuz automatiskt när du loggar in på datorn.
 launch_at_login_failed = Det gick inte att ändra om Kopuz startar vid inloggning
 launch_at_login_foreign = Det finns redan en startpost för Kopuz som Kopuz inte har skapat, så den lämnades orörd
+random_order = Slumpmässig ordning
+reshuffle = Blanda om
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } låt lades till i kön
+       *[other] { $count } låtar lades till i kön
+    }
+dropped_files_skipped = { $count } kunde inte läggas till
+dropped_nothing_found = Inget att spela i det som släpptes
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

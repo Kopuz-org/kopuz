@@ -217,7 +217,6 @@ shuffle = ഷഫിൾ
 tracks = ട്രാക്കുകൾ
 albums = ആൽബങ്ങൾ
 artists = കലാകാരന്മാർ
-all_albums = എല്ലാ ആൽബങ്ങളും
 your_library = നിങ്ങളുടെ ലൈബ്രറി
 listening_logs = കേൾവി ലോഗുകൾ
 browse_genres = വിഭാഗങ്ങൾ ബ്രൗസ് ചെയ്യുക
@@ -1528,7 +1527,6 @@ source_signed_out_discover = Discover ബ്രൗസ് ചെയ്യാൻ {
 server_playlist_detail = സെർവർ പ്ലേലിസ്റ്റ് · { $detail }
 cd_rip_hide = മറയ്ക്കുക
 cd_rip_runs_on = റിപ്പിംഗ് പശ്ചാത്തലത്തിൽ തുടരും.
-no_artists_found = ലൈബ്രറിയിൽ ഇതുവരെ കലാകാരന്മാരില്ല
 playlist_tracks_unavailable = ഈ ട്രാക്കുകൾ ഇതുവരെ ലൈബ്രറിയിലില്ല
 playlist_tracks_unavailable_detail = ലൈബ്രറി സമന്വയിച്ചു കഴിഞ്ഞാൽ ഇവ കാണിക്കും.
 playlist_folder_empty = ഈ ഫോൾഡർ ശൂന്യമാണ്
@@ -1779,3 +1777,14 @@ launch_at_login = ലോഗിൻ ചെയ്യുമ്പോൾ തുറക
 launch_at_login_description = കമ്പ്യൂട്ടറിൽ ലോഗിൻ ചെയ്യുമ്പോൾ Kopuz സ്വയമേവ തുറക്കുക.
 launch_at_login_failed = Could not change whether Kopuz starts at login
 launch_at_login_foreign = There is already a login entry for Kopuz that Kopuz did not make, so it was left alone
+random_order = ക്രമരഹിത ക്രമം
+reshuffle = വീണ്ടും ഷഫിൾ ചെയ്യുക
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } ട്രാക്ക് ക്യൂവിൽ ചേർത്തു
+       *[other] { $count } ട്രാക്കുകൾ ക്യൂവിൽ ചേർത്തു
+    }
+dropped_files_skipped = { $count } എണ്ണം ചേർക്കാനായില്ല
+dropped_nothing_found = ഇട്ടവയിൽ പ്ലേ ചെയ്യാനൊന്നുമില്ല
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

@@ -147,7 +147,6 @@ shuffle = Amestecare
 tracks = Piese
 albums = Albume
 artists = Artiști
-all_albums = Toate Albumele
 your_library = Biblioteca Ta
 listening_logs = Jurnale de Ascultare
 browse_genres = Răsfoiește Genuri
@@ -1543,7 +1542,6 @@ source_signed_out_discover = Autentifică-te la { $source } ca să explorezi Des
 server_playlist_detail = Listă de redare de pe server · { $detail }
 cd_rip_hide = Ascunde
 cd_rip_runs_on = Extragerea continuă în fundal.
-no_artists_found = Nu există încă artiști în biblioteca ta
 playlist_tracks_unavailable = Aceste piese nu sunt încă în biblioteca ta
 playlist_tracks_unavailable_detail = Apar după ce biblioteca se sincronizează.
 playlist_folder_empty = Acest dosar este gol
@@ -1795,3 +1793,15 @@ launch_at_login = Pornește la conectare
 launch_at_login_description = Pornește Kopuz automat când te conectezi la computer.
 launch_at_login_failed = Nu s-a putut schimba pornirea Kopuz la conectare
 launch_at_login_foreign = Există deja o intrare de pornire pentru Kopuz pe care Kopuz nu a creat-o, așa că a rămas neschimbată
+random_order = Ordine aleatorie
+reshuffle = Amestecă din nou
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } piesă adăugată la coadă
+        [few] { $count } piese adăugate la coadă
+       *[other] { $count } de piese adăugate la coadă
+    }
+dropped_files_skipped = Nu s-au putut adăuga: { $count }
+dropped_nothing_found = Nimic de redat în ce a fost plasat
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

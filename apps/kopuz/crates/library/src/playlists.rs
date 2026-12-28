@@ -16,7 +16,9 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _,
     PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
 };
-use store::{DownloadsModel, JobsModel, PlaylistsModel, Route, SourcesModel, Target, actions};
+use store::{
+    DownloadsModel, FavoritesModel, JobsModel, PlaylistsModel, Route, SourcesModel, Target, actions,
+};
 
 use crate::{Library, Tile};
 
@@ -44,17 +46,25 @@ impl Library {
         }
     }
 
+    /// Whether the search and the favorites filter keep `playlist`, for its tile and the header's count alike.
+    pub(crate) fn shows_playlist(&self, playlist: &PlaylistInfo, cx: &App) -> bool {
+        let query = self.filters().search.trim().to_lowercase();
+        let favorites = FavoritesModel::global(cx).read(cx);
+        let mut keys = playlist.track_keys.iter();
+        playlist.name.to_lowercase().contains(&query)
+            && (!self.filters().favorites || keys.any(|key| favorites.is_favorite(key)))
+    }
+
     /// Folders first, then what sits outside them; a search reaches into the folders too.
     pub(crate) fn playlist_tiles(&self, cx: &Context<Self>) -> Vec<Tile> {
         let query = self.filters().search.trim().to_lowercase();
-        let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        let favorites_only = self.filters().favorites;
         let capabilities = SourcesModel::global(cx).read(cx).capabilities();
         let model = PlaylistsModel::global(cx).read(cx);
         let playlist = |playlist: &PlaylistInfo| {
             let mut tile =
                 crate::grid::playlist_tile(playlist, self.playing.is_playlist(&playlist.id));
             tile.offline = self.playlist_offline.get(&playlist.id).cloned();
-            // A server's playlists all come from it, which the Dioxus flat layout said on every card.
             if !capabilities.folders {
                 tile.subtitle = t_with(
                     "server_playlist_detail",
@@ -67,7 +77,7 @@ impl Library {
             return model
                 .playlists()
                 .iter()
-                .filter(|held| matches(&held.name))
+                .filter(|held| self.shows_playlist(held, cx))
                 .map(playlist)
                 .collect();
         }
@@ -79,13 +89,13 @@ impl Library {
         let folders = model
             .folders()
             .iter()
-            .filter(|folder| matches(&folder.name))
+            .filter(|folder| !favorites_only && folder.name.to_lowercase().contains(&query))
             .map(|folder| folder_tile(folder, model.playlists()));
         let loose = model
             .playlists()
             .iter()
-            .filter(|held| matches(&held.name))
-            .filter(|held| !query.is_empty() || !filed.contains(held.id.as_str()))
+            .filter(|held| self.shows_playlist(held, cx))
+            .filter(|held| !query.is_empty() || favorites_only || !filed.contains(held.id.as_str()))
             .map(playlist);
         folders.chain(loose).collect()
     }
@@ -100,7 +110,6 @@ impl Library {
                     .on_click(|_, window, cx| new_folder(window, cx)),
             );
         }
-        // A source that keeps no playlists of its own has nothing to import into or add to.
         if SourcesModel::global(cx).read(cx).capabilities().playlists == PlaylistCapability::None {
             return buttons;
         }
@@ -234,7 +243,6 @@ impl AddPlaylist {
             cx.notify();
             return;
         }
-        // A source that cannot mutate playlists gets the friendly line, not a raw refusal.
         if SourcesModel::global(cx).read(cx).capabilities().playlists == PlaylistCapability::None {
             self.error = Some(t("error_server_not_configured"));
             cx.notify();
@@ -252,9 +260,8 @@ impl AddPlaylist {
             multiple: false,
             prompt: None,
         });
-        // The dialog stays up until a folder is picked, so dismissing the picker leaves it as it was.
         cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = store::picked(picked, cx).await else {
                 return;
             };
             cx.update(|window, cx| window.close_dialog(cx)).ok();
@@ -287,7 +294,6 @@ impl AddPlaylist {
 impl Render for AddPlaylist {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let folders = SourcesModel::global(cx).read(cx).capabilities().folders;
-        // Asked for every frame, so the channel outlives the banner and the next error fades in.
         let reveal = motion::amount(
             "add-playlist-error",
             if self.error.is_some() { 1. } else { 0. },
