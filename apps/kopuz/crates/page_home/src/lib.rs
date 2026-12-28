@@ -284,6 +284,7 @@ impl Home {
             }),
         ];
 
+        let page = ScrollHandle::default();
         Self {
             albums,
             recently_added,
@@ -302,8 +303,8 @@ impl Home {
                 .iter()
                 .map(|name| (*name, ScrollHandle::default()))
                 .collect(),
-            page: ScrollHandle::default(),
-            windowed: Default::default(),
+            windowed: components::scroll::Windowed::new(page.clone()),
+            page,
             catalog: None,
             catalog_history,
             catalog_history_page: None,
@@ -428,6 +429,7 @@ impl Home {
             self.hero_album = hero_album.clone();
             point_hero(&self.hero_tracks, hero_album, cx);
         }
+        self.windowed.clear();
         cx.notify();
     }
 
@@ -529,11 +531,14 @@ impl Render for Home {
                     if self.shelves[index].form == data::Form::Featured
                         && !self.shelves[index].tiles.is_empty())
             });
+        let windowed = self.windowed.clone();
         let banner = match featured {
             true => None,
             false => shared.resume.as_ref().map(|resume| {
-                self.windowed
-                    .section("resume-banner", window, || resume::banner(resume))
+                let resume = resume.clone();
+                windowed.section("resume-banner", window, cx, move |_, _| {
+                    resume::banner(&resume)
+                })
             }),
         };
         let asks = arranged.iter().any(|row| {
@@ -550,6 +555,7 @@ impl Render for Home {
             && self.handed != Some(views.feed.entity_id())
         {
             self.handed = Some(views.feed.entity_id());
+            self.windowed.clear();
             let hand = views.strapline_to_host.clone();
             cx.defer(move |cx| hand(false, cx));
         }
@@ -571,7 +577,6 @@ impl Render for Home {
             Some(chips) => v_flex().child(chips).child(row).into_any_element(),
             None => row,
         };
-        let windowed = self.windowed.clone();
         for row in &arranged {
             let drawn: Option<AnyElement> = match row.drawn {
                 None => None,
@@ -579,26 +584,31 @@ impl Render for Home {
                     .as_ref()
                     .map(|views| headed(&mut chips, views.feed.clone().into_any_element())),
                 Some(Drawn::Shelf(index)) => {
-                    let shelf = &self.shelves[index];
-                    let handle = self.scroll.get(shelf.name).cloned().unwrap_or_default();
-                    let mut build = |window: &mut Window, cx: &mut Context<Self>| match shelf.form {
-                        data::Form::SpeedDial => {
-                            speed_dial::grid(shelf, &shared.now, show_speed_dial_random, window, cx)
-                        }
-                        data::Form::Featured => hero::hero(
-                            hero::Hero {
-                                tile: shelf.tiles.first(),
-                                height: hero_height,
-                                keys: &hero_keys,
-                                editing,
-                            },
-                            window,
-                            cx,
-                        ),
-                        data::Form::Ranked => ranked::ranked(shelf, cx),
-                        _ if shelf.name == "for_you" => headed(
-                            &mut chips,
-                            for_you::row(
+                    let shelf_name = self.shelves[index].name;
+                    let handle = self.scroll.get(shelf_name).cloned().unwrap_or_default();
+                    let row_chips = (shelf_name == "for_you").then(|| chips.take()).flatten();
+                    let build = |window: &mut Window, cx: &mut Context<Self>| {
+                        let shelf = &self.shelves[index];
+                        let body = match shelf.form {
+                            data::Form::SpeedDial => speed_dial::grid(
+                                shelf,
+                                &shared.now,
+                                show_speed_dial_random,
+                                window,
+                                cx,
+                            ),
+                            data::Form::Featured => hero::hero(
+                                hero::Hero {
+                                    tile: shelf.tiles.first(),
+                                    height: hero_height,
+                                    keys: &hero_keys,
+                                    editing,
+                                },
+                                window,
+                                cx,
+                            ),
+                            data::Form::Ranked => ranked::ranked(shelf, cx),
+                            _ if shelf.name == "for_you" => for_you::row(
                                 shelf,
                                 &shared,
                                 &self.for_you_last,
@@ -607,17 +617,19 @@ impl Render for Home {
                                 window,
                                 cx,
                             ),
-                        ),
-                        _ if shelf.name == "listen_now" && listed => {
-                            shelf::rows(shelf, &shared.now, window, cx)
+                            _ if shelf.name == "listen_now" && listed => {
+                                shelf::rows(shelf, &shared.now, window, cx)
+                            }
+                            _ => shelf::shelf(shelf, &handle, &shared.now, cards::tile_size(cx)),
+                        };
+                        match row_chips {
+                            Some(chips) => v_flex().child(chips).child(body).into_any_element(),
+                            None => body,
                         }
-                        _ => shelf::shelf(shelf, &handle, &shared.now, cards::tile_size(cx)),
                     };
-                    Some(match editing || shelf.name == "for_you" {
+                    Some(match editing {
                         true => build(window, cx),
-                        false => {
-                            windowed.section_in(shelf.name, window, |window| build(window, cx))
-                        }
+                        false => windowed.section(shelf_name, window, cx, build),
                     })
                 }
             };
