@@ -791,10 +791,7 @@ impl HubService {
             );
         }
 
-        let (code, state) = accept_sso_callback(listener).await?;
-        if !start.state.is_empty() && state != start.state {
-            return Err(ApiError::invalid_input("SSO state mismatch"));
-        }
+        let (code, state) = accept_sso_callback(listener, &start.state).await?;
 
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
@@ -1199,7 +1196,10 @@ async fn write_http_response(
     .await;
 }
 
-async fn accept_sso_callback(listener: TcpListener) -> Result<(String, String), ApiError> {
+async fn accept_sso_callback(
+    listener: TcpListener,
+    expected_state: &str,
+) -> Result<(String, String), ApiError> {
     let deadline = tokio::time::Instant::now() + SSO_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -1250,6 +1250,13 @@ async fn accept_sso_callback(listener: TcpListener) -> Result<(String, String), 
                 }
                 _ => {}
             }
+        }
+
+        // Anything on this device can reach the port, so only the hub's own redirect ends the wait.
+        if !expected_state.is_empty() && state != expected_state {
+            let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            write_http_response(&mut stream, deadline, resp.as_bytes()).await;
+            continue;
         }
 
         let (status_line, body) = if let Some(ref err) = error_param {
@@ -1699,7 +1706,7 @@ mod tests {
     async fn sso_callback_ignores_favicon_handles_split_writes_and_escapes_html() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let task = tokio::spawn(accept_sso_callback(listener));
+        let task = tokio::spawn(accept_sso_callback(listener, "st-1"));
 
         // 1. Preconnect that closes without sending bytes.
         drop(tokio::net::TcpStream::connect(addr).await.unwrap());
@@ -1713,11 +1720,23 @@ mod tests {
         fav.read_to_string(&mut fav_resp).await.unwrap();
         assert!(fav_resp.starts_with("HTTP/1.1 404"), "{fav_resp}");
 
-        // 3. Split write of callback with XSS payload in `error`.
-        let mut cb = tokio::net::TcpStream::connect(addr).await.unwrap();
-        cb.write_all(b"GET /callback?error=%3Cscript%3Ealert(1)%3C/script%3E HTTP/1.1\r\n")
+        // 3. A callback with another state is turned away and the wait goes on.
+        let mut stray = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stray
+            .write_all(b"GET /callback?code=x&state=other HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
             .await
             .unwrap();
+        let mut stray_resp = String::new();
+        stray.read_to_string(&mut stray_resp).await.unwrap();
+        assert!(stray_resp.starts_with("HTTP/1.1 400"), "{stray_resp}");
+
+        // 4. Split write of callback with XSS payload in `error`.
+        let mut cb = tokio::net::TcpStream::connect(addr).await.unwrap();
+        cb.write_all(
+            b"GET /callback?error=%3Cscript%3Ealert(1)%3C/script%3E&state=st-1 HTTP/1.1\r\n",
+        )
+        .await
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
         cb.write_all(b"Host: 127.0.0.1\r\n\r\n").await.unwrap();
         let mut cb_resp = String::new();
