@@ -501,7 +501,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
     // The session applies the edit after it returns, so read again for a moment until the two agree.
     val wantSync = config?.hubSyncEnabled
-    val sync by produceState<K.HubSyncStatus?>(null, revision, wantSync) {
+    val sync by produceState<K.HubSyncStatus?>(null, revision, wantSync, ssoSignIns) {
         repeat(10) { tries ->
             value = viewModel.fetch { hubSyncStatus() }
             if (wantSync == null || value?.enabled == wantSync || value == null) return@produceState
