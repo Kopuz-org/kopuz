@@ -655,8 +655,10 @@ impl Actor {
                 self.send_rt(RtCmd::SetChannelMode(mode));
             }
             Command::SetEqualizer(settings) => {
-                self.eq_settings = settings.clone();
-                self.send_rt(RtCmd::SetEqualizer(settings));
+                let rate = self.sink.config().map_or(48_000, |c| c.sample_rate);
+                let prepared = crate::eq::PreparedEq::from_settings(&settings, rate);
+                self.eq_settings = settings;
+                self.send_rt(RtCmd::SetEqualizer(prepared));
             }
             Command::SetReplayGain(settings) => {
                 self.replay_gain_settings = settings;

@@ -102,6 +102,7 @@ pub(crate) enum Blend {
     Overlay { start: MixStart, generation: u64 },
 }
 
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum RtCmd {
     /// Install a new active session. `fade: Some(blend)` demotes the current
     /// active session to "fading" and blends it out; `None` replaces the
@@ -124,7 +125,7 @@ pub(crate) enum RtCmd {
     Unqueue(u64),
     #[cfg(test)]
     DropAll,
-    SetEqualizer(EqualizerSettings),
+    SetEqualizer(crate::eq::PreparedEq),
     SetChannelMode(ChannelMode),
 }
 
@@ -489,7 +490,7 @@ impl RtState {
                     self.fade = None;
                     self.overlay = None;
                 }
-                RtCmd::SetEqualizer(settings) => self.eq.set_settings(settings),
+                RtCmd::SetEqualizer(prepared) => self.eq.apply_prepared(prepared),
                 RtCmd::SetChannelMode(mode) => self.channel_mode = mode,
             }
         }

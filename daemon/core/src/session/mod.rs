@@ -557,7 +557,14 @@ impl SessionHandle {
         let volume = services.volume.clamp(0.0, 1.0);
         player.set_volume(if services.muted { 0.0 } else { volume });
         player.set_channel_mode(services.settings.playback.channel_mode);
-        player.set_equalizer(services.settings.playback.equalizer.clone());
+        let initial_route = player.output_route();
+        player.set_equalizer(
+            services
+                .settings
+                .playback
+                .equalizer
+                .resolved_for_device(initial_route.as_ref().map(|r| r.id.as_str())),
+        );
         player.set_replay_gain(services.settings.playback.replay_gain);
         player.set_device_change_behavior(services.settings.playback.device_change_behavior);
         player.set_sample_rate_mode(services.settings.playback.sample_rate_mode);
@@ -2996,9 +3003,14 @@ impl Session {
         let mut crossfade_changed = false;
         for key in changed {
             match key {
-                SettingKey::Playback(PlaybackKey::Equalizer) => self
-                    .player
-                    .set_equalizer(settings.playback.equalizer.clone()),
+                SettingKey::Playback(PlaybackKey::Equalizer) => {
+                    let route = self.player.output_route();
+                    let effective = settings
+                        .playback
+                        .equalizer
+                        .resolved_for_device(route.as_ref().map(|r| r.id.as_str()));
+                    self.player.set_equalizer(effective);
+                }
                 SettingKey::Playback(PlaybackKey::ReplayGain) => {
                     self.player.set_replay_gain(settings.playback.replay_gain)
                 }

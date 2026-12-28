@@ -256,6 +256,15 @@ impl Session {
                 player::systemint::notify_seeked(position.as_secs_f64());
             }
             EngineEvent::OutputChanged => {
+                if !self.settings.playback.equalizer.device_profiles.is_empty() {
+                    let route = self.player.output_route();
+                    self.player.set_equalizer(
+                        self.settings
+                            .playback
+                            .equalizer
+                            .resolved_for_device(route.as_ref().map(|r| r.id.as_str())),
+                    );
+                }
                 self.publish(state_tx, false);
             }
             // A live stream starts over on the new output, unless a pause got in

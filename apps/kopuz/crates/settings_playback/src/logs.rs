@@ -68,7 +68,7 @@ fn open_folder(cx: &mut App) {
 }
 
 /// Where the save dialog starts; the log folder itself is a cache nobody browses to.
-fn export_dir() -> PathBuf {
+pub(crate) fn export_dir() -> PathBuf {
     directories::UserDirs::new()
         .map(|dirs| dirs.download_dir().unwrap_or(dirs.home_dir()).to_path_buf())
         .unwrap_or_default()

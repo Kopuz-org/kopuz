@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod apo;
 mod edit;
 pub mod flavor;
 mod source;
@@ -387,6 +388,110 @@ where
     Ok(out)
 }
 
+pub const EQ_MAX_PARAMETRIC_BANDS: usize = 20;
+pub const EQ_GRAPHIC_FREQUENCIES: [f32; 10] = [
+    32.0, 64.0, 125.0, 250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0,
+];
+pub const EQ_GRAPHIC_Q: [f32; 10] = [0.8, 0.9, 1.0, 1.2, 1.4, 1.4, 1.4, 1.2, 1.0, 0.8];
+pub const EQ_DEVICE_FALLBACK_KEY: &str = "*";
+
+/// Filter shape of a parametric equalizer band.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum EqFilterKind {
+    #[default]
+    Peak,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+    Notch,
+    BandPass,
+    AllPass,
+}
+
+impl EqFilterKind {
+    pub const ALL: &'static [Self] = &[
+        Self::Peak,
+        Self::LowShelf,
+        Self::HighShelf,
+        Self::LowPass,
+        Self::HighPass,
+        Self::Notch,
+        Self::BandPass,
+        Self::AllPass,
+    ];
+
+    pub const fn uses_gain(self) -> bool {
+        matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
+    }
+}
+
+fn default_parametric_freq() -> f32 {
+    1_000.0
+}
+
+fn default_parametric_q() -> f32 {
+    1.41
+}
+
+/// One band of the 20-band parametric equalizer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
+pub struct ParametricBand {
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub enabled: bool,
+    #[serde(default)]
+    #[garde(skip)]
+    pub kind: EqFilterKind,
+    #[serde(default = "default_parametric_freq")]
+    #[garde(custom(finite), range(min = 10.0, max = 24_000.0))]
+    pub frequency: f32,
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -24.0, max = 24.0))]
+    pub gain_db: f32,
+    #[serde(default = "default_parametric_q")]
+    #[garde(custom(finite), range(min = 0.1, max = 24.0))]
+    pub q: f32,
+}
+
+impl Default for ParametricBand {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            kind: EqFilterKind::Peak,
+            frequency: default_parametric_freq(),
+            gain_db: 0.0,
+            q: default_parametric_q(),
+        }
+    }
+}
+
+/// A saved named parametric equalizer profile (importable from Equalizer APO).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
+pub struct EqProfile {
+    #[serde(default)]
+    #[garde(length(min = 1, max = 80))]
+    pub name: String,
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -24.0, max = 24.0))]
+    pub preamp_db: f32,
+    #[serde(default)]
+    #[garde(dive, length(max = 20))]
+    pub bands: Vec<ParametricBand>,
+    /// Off for an imported file, whose preamp already is the headroom its curve needs.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub auto_preamp: bool,
+    /// The bass shelf the curve was saved with; `None`, as older profiles have it, leaves the one in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(inner(custom(finite), range(min = -12.0, max = 12.0)))]
+    pub bass_db: Option<f32>,
+    /// The treble shelf, held like `bass_db`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[garde(inner(custom(finite), range(min = -12.0, max = 12.0)))]
+    pub treble_db: Option<f32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, garde::Validate)]
 pub struct EqualizerSettings {
     #[serde(default)]
@@ -402,8 +507,41 @@ pub struct EqualizerSettings {
     #[garde(inner(custom(finite), range(min = -12.0, max = 12.0)))]
     pub bands: [f32; 10],
     #[serde(default)]
-    #[garde(custom(finite), range(min = -12.0, max = 6.0))]
+    #[garde(custom(finite), range(min = -24.0, max = 24.0))]
     pub preamp_db: f32,
+    /// When true, process `parametric_bands` (up to 20 bands, 8 filter shapes) instead of the 10 graphic bands.
+    #[serde(default)]
+    #[garde(skip)]
+    pub parametric_mode: bool,
+    #[serde(default)]
+    #[garde(dive, length(max = 20))]
+    pub parametric_bands: Vec<ParametricBand>,
+    /// Automatically subtract the curve's peak positive gain to preserve headroom.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub auto_preamp: bool,
+    /// Turn the output down around peaks that a boost without headroom would clip.
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub limiter: bool,
+    /// Quick low-shelf tone adjustment layered on top of the active curve (-12..+12 dB).
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -12.0, max = 12.0))]
+    pub bass_db: f32,
+    /// Quick high-shelf tone adjustment layered on top of the active curve (-12..+12 dB).
+    #[serde(default)]
+    #[garde(custom(finite), range(min = -12.0, max = 12.0))]
+    pub treble_db: f32,
+    #[serde(default)]
+    #[garde(dive, length(max = 64))]
+    pub profiles: Vec<EqProfile>,
+    #[serde(default)]
+    #[garde(inner(length(min = 1, max = 80)))]
+    pub active_profile: Option<String>,
+    /// Map of output device ID (or `"*"` fallback) to a saved profile name.
+    #[serde(default)]
+    #[garde(skip)]
+    pub device_profiles: HashMap<String, String>,
 }
 
 /// `range` lets NaN through, since every comparison with it is false.
@@ -422,6 +560,102 @@ impl EqualizerSettings {
             self.preset.gains()
         }
     }
+
+    /// The curve as parametric bands, whichever mode it is in.
+    pub fn curve_bands(&self) -> Vec<ParametricBand> {
+        if self.parametric_mode {
+            return self.parametric_bands.clone();
+        }
+        EQ_GRAPHIC_FREQUENCIES
+            .iter()
+            .zip(&EQ_GRAPHIC_Q)
+            .zip(self.resolved_bands())
+            .map(|((&frequency, &q), gain_db)| ParametricBand {
+                enabled: true,
+                kind: EqFilterKind::Peak,
+                frequency,
+                gain_db,
+                q,
+            })
+            .collect()
+    }
+
+    /// The profile the per-output-device rules play on `device_id`: that of its
+    /// own rule, or of the wildcard `"*"` rule when it has none.
+    pub fn rule_profile(&self, device_id: Option<&str>) -> Option<&EqProfile> {
+        let name = device_id
+            .and_then(|id| self.device_profiles.get(id))
+            .or_else(|| self.device_profiles.get(EQ_DEVICE_FALLBACK_KEY))?;
+        self.profiles.iter().find(|profile| profile.name == *name)
+    }
+
+    /// What plays on `device_id`: its rule's profile, or these settings as they are.
+    pub fn resolved_for_device(&self, device_id: Option<&str>) -> Self {
+        let mut resolved = self.clone();
+        if let Some(profile) = self.rule_profile(device_id) {
+            resolved.apply_profile(profile);
+        }
+        resolved
+    }
+
+    /// The settings to store after `edited`, a changed [`Self::resolved_for_device`].
+    /// Where a rule plays, its profile takes the new curve and the user's own
+    /// curve stays; another profile picked there becomes the device's rule.
+    pub fn keep_edit(&self, mut edited: Self, device_id: Option<&str>) -> Self {
+        let Some(ruling) = self.rule_profile(device_id) else {
+            return edited;
+        };
+        let mut shelves_ruled = (ruling.bass_db.is_some(), ruling.treble_db.is_some());
+        let picked = edited
+            .profiles
+            .iter_mut()
+            .find(|profile| edited.active_profile.as_ref() == Some(&profile.name));
+        if let Some(profile) = picked {
+            profile.preamp_db = edited.preamp_db;
+            profile.auto_preamp = edited.auto_preamp;
+            profile.bands = edited.parametric_bands;
+            if let Some(bass_db) = &mut profile.bass_db {
+                *bass_db = edited.bass_db;
+                shelves_ruled.0 = true;
+            }
+            if let Some(treble_db) = &mut profile.treble_db {
+                *treble_db = edited.treble_db;
+                shelves_ruled.1 = true;
+            }
+            if profile.name != ruling.name {
+                let device = device_id.unwrap_or(EQ_DEVICE_FALLBACK_KEY).to_string();
+                edited.device_profiles.insert(device, profile.name.clone());
+            }
+        }
+        edited.preset = self.preset;
+        edited.bands = self.bands;
+        edited.preamp_db = self.preamp_db;
+        edited.auto_preamp = self.auto_preamp;
+        edited.parametric_mode = self.parametric_mode;
+        edited.parametric_bands = self.parametric_bands.clone();
+        if shelves_ruled.0 {
+            edited.bass_db = self.bass_db;
+        }
+        if shelves_ruled.1 {
+            edited.treble_db = self.treble_db;
+        }
+        edited.active_profile = self
+            .active_profile
+            .clone()
+            .filter(|name| edited.profiles.iter().any(|profile| profile.name == *name));
+        edited
+    }
+
+    /// Play `profile`'s curve; the limiter and the shelves it does not hold stay as they are.
+    pub fn apply_profile(&mut self, profile: &EqProfile) {
+        self.parametric_mode = true;
+        self.preamp_db = profile.preamp_db;
+        self.auto_preamp = profile.auto_preamp;
+        self.parametric_bands = profile.bands.clone();
+        self.bass_db = profile.bass_db.unwrap_or(self.bass_db);
+        self.treble_db = profile.treble_db.unwrap_or(self.treble_db);
+        self.active_profile = Some(profile.name.clone());
+    }
 }
 
 impl Default for EqualizerSettings {
@@ -431,6 +665,15 @@ impl Default for EqualizerSettings {
             preset: EqPreset::Flat,
             bands: default_eq_bands(),
             preamp_db: 0.0,
+            parametric_mode: false,
+            parametric_bands: Vec::new(),
+            auto_preamp: true,
+            limiter: true,
+            bass_db: 0.0,
+            treble_db: 0.0,
+            profiles: Vec::new(),
+            active_profile: None,
+            device_profiles: HashMap::new(),
         }
     }
 }
@@ -2276,5 +2519,113 @@ mod tests {
         assert_eq!(reloaded.system.log_collection_enabled, Some(true));
         assert!(reloaded.system.log_collection_active());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn ruled_equalizer() -> EqualizerSettings {
+        let profile = |name: &str, preamp_db| super::EqProfile {
+            name: name.into(),
+            preamp_db,
+            bands: Vec::new(),
+            auto_preamp: false,
+            bass_db: None,
+            treble_db: None,
+        };
+        EqualizerSettings {
+            enabled: true,
+            preamp_db: 3.0,
+            profiles: vec![profile("a", -1.0), profile("b", -2.0)],
+            device_profiles: [("dac".to_string(), "a".to_string())].into(),
+            ..Default::default()
+        }
+    }
+
+    fn edited_view(kept: &EqualizerSettings, edited: &EqualizerSettings) -> EqualizerSettings {
+        EqualizerSettings {
+            profiles: kept.profiles.clone(),
+            ..edited.clone()
+        }
+    }
+
+    #[test]
+    fn an_edit_under_a_device_rule_changes_its_profile_and_not_the_manual_curve() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        assert_eq!(edited.preamp_db, -1.0);
+        edited.preamp_db = -6.0;
+        edited.limiter = false;
+
+        let kept = stored.keep_edit(edited.clone(), Some("dac"));
+        assert_eq!(
+            kept.resolved_for_device(Some("dac")),
+            edited_view(&kept, &edited)
+        );
+        assert_eq!(kept.preamp_db, 3.0);
+        assert!(!kept.limiter);
+        assert_eq!(kept.profiles[0].preamp_db, -6.0);
+        assert_eq!(kept.device_profiles, stored.device_profiles);
+        assert_eq!(kept.resolved_for_device(Some("phones")).preamp_db, 3.0);
+    }
+
+    #[test]
+    fn a_profile_plays_the_shelves_it_holds_and_leaves_the_others() {
+        let mut stored = ruled_equalizer();
+        stored.bass_db = 5.0;
+        stored.treble_db = 4.0;
+        stored.profiles[0].bass_db = Some(2.0);
+
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        assert_eq!((edited.bass_db, edited.treble_db), (2.0, 4.0));
+        edited.bass_db = 3.0;
+        edited.treble_db = 1.0;
+        let kept = stored.keep_edit(edited, Some("dac"));
+        assert_eq!(kept.profiles[0].bass_db, Some(3.0));
+        assert_eq!(kept.profiles[0].treble_db, None);
+        assert_eq!((kept.bass_db, kept.treble_db), (5.0, 1.0));
+
+        let mut other = kept.resolved_for_device(Some("dac"));
+        let plain = other.profiles[1].clone();
+        other.apply_profile(&plain);
+        let kept = kept.keep_edit(other, Some("dac"));
+        assert_eq!(kept.device_profiles["dac"], "b");
+        assert_eq!(kept.bass_db, 5.0);
+    }
+
+    #[test]
+    fn a_profile_saved_before_it_held_shelves_still_loads() {
+        let old = r#"{"name":"a","preamp_db":-1.0,"bands":[],"auto_preamp":false}"#;
+        let profile: super::EqProfile = serde_json::from_str(old).expect("an old profile");
+        assert_eq!((profile.bass_db, profile.treble_db), (None, None));
+        assert_eq!(serde_json::to_string(&profile).expect("json"), old);
+    }
+
+    #[test]
+    fn a_profile_picked_under_a_device_rule_becomes_the_rule() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        edited.apply_profile(&stored.profiles[1]);
+        let kept = stored.keep_edit(edited, Some("dac"));
+        assert_eq!(kept.device_profiles["dac"], "b");
+        assert_eq!(kept.profiles, stored.profiles);
+        assert_eq!(kept.preamp_db, 3.0);
+    }
+
+    #[test]
+    fn deleting_the_ruling_profile_returns_to_the_manual_curve() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("dac"));
+        edited.profiles.remove(0);
+        edited.device_profiles.clear();
+        edited.active_profile = None;
+        let kept = stored.keep_edit(edited, Some("dac"));
+        assert_eq!(kept.resolved_for_device(Some("dac")).preamp_db, 3.0);
+        assert_eq!(kept.active_profile, None);
+    }
+
+    #[test]
+    fn without_a_rule_an_edit_is_the_manual_curve() {
+        let stored = ruled_equalizer();
+        let mut edited = stored.resolved_for_device(Some("phones"));
+        edited.preamp_db = 1.0;
+        assert_eq!(stored.keep_edit(edited.clone(), Some("phones")), edited);
     }
 }
