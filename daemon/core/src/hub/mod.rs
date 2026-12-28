@@ -1263,7 +1263,7 @@ async fn accept_sso_callback(listener: TcpListener) -> Result<(String, String), 
         } else if code.is_some() {
             (
                 "HTTP/1.1 200 OK",
-                "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Signed in to Kopuz</h2><p>You can close this tab and return to Kopuz.</p></body></html>".to_string(),
+                "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Return to Kopuz</h2><p>Sign-in finishes there. You can close this tab.</p></body></html>".to_string(),
             )
         } else {
             (
