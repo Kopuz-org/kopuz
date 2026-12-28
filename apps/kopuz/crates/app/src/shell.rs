@@ -274,6 +274,18 @@ impl Shell {
                 cx.notify();
             }),
             cx.observe(&chrome, |_, _, cx| cx.notify()),
+            #[cfg(not(target_os = "android"))]
+            cx.observe_in(&chrome, window, |_, _, window, cx| {
+                crate::inhibit::sync_window(window, cx)
+            }),
+            #[cfg(not(target_os = "android"))]
+            cx.observe_window_bounds(window, |_, window, cx| {
+                crate::inhibit::sync_window(window, cx)
+            }),
+            #[cfg(not(target_os = "android"))]
+            cx.observe_window_activation(window, |_, window, cx| {
+                crate::inhibit::sync_window(window, cx)
+            }),
             // System colors and the backdrop follow the cover; the player ticks constantly, so only a new cover redraws.
             cx.observe(&PlayerModel::global(cx), |this, player, cx| {
                 this.follow_phone_bar(cx);

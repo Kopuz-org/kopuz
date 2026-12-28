@@ -28,6 +28,8 @@ pub static CATEGORIES: &[Entry] = &[
 pub static ROWS: &[Entry] = &[
     entry("auto_check_updates", "general"),
     entry("minimize_to_tray", "general"),
+    entry("stay_awake", "general"),
+    entry("launch_at_login", "general"),
     entry("back_behavior", "general"),
     entry("language", "appearance"),
     entry("appearance", "appearance"),

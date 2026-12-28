@@ -174,6 +174,8 @@ pub enum SystemEdit {
     ListenAddress(String),
     LogCollectionEnabled(Option<bool>),
     LogCollectionUrl(String),
+    StayAwake(bool),
+    LaunchAtLogin(bool),
 }
 
 /// One change to one setting.
@@ -587,6 +589,8 @@ impl System {
             SystemEdit::ListenAddress(value) => self.listen_address = value,
             SystemEdit::LogCollectionEnabled(value) => self.log_collection_enabled = value,
             SystemEdit::LogCollectionUrl(value) => self.log_collection_url = value,
+            SystemEdit::StayAwake(value) => self.stay_awake = value,
+            SystemEdit::LaunchAtLogin(value) => self.launch_at_login = value,
         }
     }
 }
@@ -746,6 +750,8 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::System(SystemEdit::LogCollectionUrl(
             "https://logs.example.org".into(),
         )),
+        SettingsEdit::System(SystemEdit::StayAwake(true)),
+        SettingsEdit::System(SystemEdit::LaunchAtLogin(true)),
     ]
 }
 
