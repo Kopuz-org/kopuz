@@ -111,6 +111,7 @@ service Kopuz {
   rpc Follow(FollowRequest) returns (Unit);
   rpc Save(SaveRequest) returns (Unit);
   rpc RemoveFromHistory(RemoveFromHistoryRequest) returns (Unit);
+  rpc GetTrackTags(TrackRef) returns (TrackTags);
   rpc UpdateTrackMetadata(TrackMetadataPatch) returns (TrackInfo);
   rpc DeleteTracks(DeleteTracksRequest) returns (Unit);
   rpc DeleteAlbum(DeleteAlbumRequest) returns (Unit);
@@ -1582,6 +1583,28 @@ message TrackMetadataPatch {
   bool clear_disc_number = 8;
   optional ArtworkChange cover = 9;
   bool replace_artist = 10;
+  optional string album_artist = 11;
+  optional uint32 track_total = 12;
+  bool drop_track_total = 13;
+  optional uint32 disc_total = 14;
+  bool drop_disc_total = 15;
+  optional string composer = 16;
+  optional string publisher = 17;
+  optional string isrc = 18;
+  optional string comment = 19;
+  optional string release_date = 20;
+  bool keep_dates = 21;
+}
+
+message TrackTags {
+  string album_artist = 1;
+  optional uint32 track_total = 2;
+  optional uint32 disc_total = 3;
+  string composer = 4;
+  string publisher = 5;
+  string isrc = 6;
+  string comment = 7;
+  string release_date = 8;
 }
 
 message DeleteTracksRequest {

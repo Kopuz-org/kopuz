@@ -2588,10 +2588,10 @@ mod tests {
         reader::write_tags(
             &audio_a,
             &reader::TrackEdits {
-                title: "Track A".to_string(),
-                artist: "Artist".to_string(),
+                title: Some("Track A".to_string()),
+                artist: Some("Artist".to_string()),
                 artists: Vec::new(),
-                album: String::new(),
+                album: Some(String::new()),
                 track_number: None,
                 disc_number: None,
                 cover: reader::CoverChange::Set(tiny_png([255, 0, 0])),

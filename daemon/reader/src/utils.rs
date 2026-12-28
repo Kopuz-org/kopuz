@@ -143,15 +143,19 @@ fn is_safe_fallback_cover(stem: &str) -> bool {
     )
 }
 
+const IMAGE_FORMATS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+pub(crate) fn image_format(path: &Path) -> Option<usize> {
+    let extension = path.extension()?;
+    IMAGE_FORMATS
+        .iter()
+        .position(|format| extension.eq_ignore_ascii_case(format))
+}
+
 pub fn is_artist_image_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            matches!(
-                name.to_ascii_lowercase().as_str(),
-                "artist.jpg" | "artist.jpeg" | "artist.png" | "artist.webp"
-            )
-        })
+    path.file_stem()
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("artist"))
+        && image_format(path).is_some()
 }
 
 /// Whether `path` is a folder-level portrait candidate (`folder.*` or `cover.*`) usable on an
@@ -172,6 +176,95 @@ pub fn is_artist_folder_cover_file(path: &Path) -> bool {
                     | "cover.webp"
             )
         })
+}
+
+/// Parse `(disc, track)` from common audio filenames when tags omit track numbers.
+pub fn filename_disc_and_track(path: &Path) -> (Option<u32>, Option<u32>) {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return (None, None);
+    };
+    let trimmed = stem.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in ["cd", "disc", "disk"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let rest = rest.trim_start_matches([' ', '-', '_', '.']);
+            let disc_digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            if let Ok(disc) = disc_digits.parse::<u32>()
+                && (1..=99).contains(&disc)
+            {
+                let after_disc = &rest[disc_digits.len()..];
+                if after_disc.starts_with(['-', '_', '.', ' ']) {
+                    let after_sep = after_disc.trim_start_matches(['-', '_', '.', ' ']);
+                    let track_digits: String =
+                        after_sep.chars().take_while(char::is_ascii_digit).collect();
+                    if (1..=3).contains(&track_digits.len())
+                        && let Ok(track) = track_digits.parse::<u32>()
+                        && (1..=999).contains(&track)
+                    {
+                        let tail = &after_sep[track_digits.len()..];
+                        if tail.is_empty() || tail.starts_with([' ', '-', '_', '.', ')']) {
+                            return (Some(disc), Some(track));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let first_digits: String = trimmed.chars().take_while(char::is_ascii_digit).collect();
+    if first_digits.is_empty() || first_digits.len() > 3 {
+        return (None, None);
+    }
+    let Ok(first) = first_digits.parse::<u32>() else {
+        return (None, None);
+    };
+    if first == 0 {
+        return (None, None);
+    }
+    let rest = &trimmed[first_digits.len()..];
+    if (rest.starts_with('-') || rest.starts_with('.')) && first <= 99 {
+        let after_delim = &rest[1..];
+        let second_digits: String = after_delim
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if (2..=3).contains(&second_digits.len())
+            && let Ok(track) = second_digits.parse::<u32>()
+            && (1..=999).contains(&track)
+        {
+            let tail = &after_delim[second_digits.len()..];
+            let looks_like_date = tail
+                .strip_prefix(['-', '.'])
+                .is_some_and(|s| s.chars().next().is_some_and(|c| c.is_ascii_digit()));
+            if !looks_like_date && (tail.is_empty() || tail.starts_with([' ', '-', '_', '.', ')']))
+            {
+                return (Some(first), Some(track));
+            }
+        }
+    }
+    if rest.starts_with(['-', '.']) && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        return (None, None);
+    }
+    if rest.starts_with(['-', '_', '.', ')'])
+        || (rest.starts_with(' ')
+            && (first_digits.starts_with('0') || rest.trim_start().starts_with(['-', '–', '—'])))
+        || (rest.is_empty() && first_digits.len() == 2)
+    {
+        return (None, Some(first));
+    }
+    (None, None)
+}
+
+pub fn filename_track_number(path: &Path) -> Option<u32> {
+    filename_disc_and_track(path).1
+}
+
+pub fn filename_disc_number(path: &Path) -> Option<u32> {
+    filename_disc_and_track(path).0
 }
 
 /// Disc number from a "Disc 2", "CD2 - Live", "Disc 1 of 2" or "[CD1]" directory name; past 99 it is a year, not a disc.
@@ -317,5 +410,62 @@ mod tests {
         assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
         assert_eq!(std::fs::read(&saved).unwrap(), b"\x89PNG\r\n\x1a\n1234");
         let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+
+    #[test]
+    fn filename_track_and_disc_fallback_and_year_guard() {
+        assert_eq!(
+            filename_track_number(Path::new("/m/11 - Title.flac")),
+            Some(11)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/01. Intro.mp3")),
+            Some(1)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/04_Interlude.wav")),
+            Some(4)
+        );
+        assert_eq!(
+            filename_disc_number(Path::new("/m/2-03 Song.flac")),
+            Some(2)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/2-03 Song.flac")),
+            Some(3)
+        );
+        assert_eq!(
+            filename_disc_number(Path::new("/m/CD1-05 Track.mp3")),
+            Some(1)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/CD1-05 Track.mp3")),
+            Some(5)
+        );
+        assert_eq!(
+            filename_track_number(Path::new("/m/1999 - Live.flac")),
+            None
+        );
+        assert_eq!(filename_track_number(Path::new("/m/NoNumber.flac")), None);
+        for title in [
+            "24-7 Love",
+            "3.5 Inches",
+            "9-5",
+            "1-800-273-8255",
+            "12-25-2024 Live",
+        ] {
+            let path = format!("/m/{title}.flac");
+            assert_eq!(filename_track_number(Path::new(&path)), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn an_artist_folder_with_several_images_has_one_favorite() {
+        let mut images = ["artist.webp", "artist.png", "Artist.JPG", "artist.jpeg"];
+        images.sort_by_key(|name| image_format(Path::new(name)));
+        assert_eq!(
+            images,
+            ["Artist.JPG", "artist.jpeg", "artist.png", "artist.webp"]
+        );
     }
 }

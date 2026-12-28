@@ -455,6 +455,17 @@ pub fn track_patch_to_proto(value: &api::TrackMetadataPatch) -> TrackMetadataPat
         clear_disc_number: value.clear_disc_number,
         cover: artwork_change_to_proto(&value.cover),
         replace_artist: value.replace_artist,
+        album_artist: value.album_artist.clone(),
+        track_total: value.track_total,
+        drop_track_total: value.clear_track_total,
+        disc_total: value.disc_total,
+        drop_disc_total: value.clear_disc_total,
+        composer: value.composer.clone(),
+        publisher: value.publisher.clone(),
+        isrc: value.isrc.clone(),
+        comment: value.comment.clone(),
+        release_date: value.release_date.clone(),
+        keep_dates: value.keep_dates,
     }
 }
 
@@ -470,6 +481,43 @@ pub fn track_patch_from_proto(value: &TrackMetadataPatch) -> api::TrackMetadataP
         clear_disc_number: value.clear_disc_number,
         cover: artwork_change_from_proto(value.cover.as_ref()),
         replace_artist: value.replace_artist,
+        album_artist: value.album_artist.clone(),
+        track_total: value.track_total,
+        clear_track_total: value.drop_track_total,
+        disc_total: value.disc_total,
+        clear_disc_total: value.drop_disc_total,
+        composer: value.composer.clone(),
+        publisher: value.publisher.clone(),
+        isrc: value.isrc.clone(),
+        comment: value.comment.clone(),
+        release_date: value.release_date.clone(),
+        keep_dates: value.keep_dates,
+    }
+}
+
+pub fn track_tags_to_proto(value: api::TrackTags) -> TrackTags {
+    TrackTags {
+        album_artist: value.album_artist,
+        track_total: value.track_total,
+        disc_total: value.disc_total,
+        composer: value.composer,
+        publisher: value.publisher,
+        isrc: value.isrc,
+        comment: value.comment,
+        release_date: value.release_date,
+    }
+}
+
+pub fn track_tags_from_proto(value: TrackTags) -> api::TrackTags {
+    api::TrackTags {
+        album_artist: value.album_artist,
+        track_total: value.track_total,
+        disc_total: value.disc_total,
+        composer: value.composer,
+        publisher: value.publisher,
+        isrc: value.isrc,
+        comment: value.comment,
+        release_date: value.release_date,
     }
 }
 

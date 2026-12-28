@@ -3,7 +3,7 @@ use super::metadata::{
     read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
-use super::utils::{disc_of, is_artist_folder_cover_file, is_artist_image_file};
+use super::utils::{disc_of, image_format, is_artist_folder_cover_file, is_artist_image_file};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -199,6 +199,7 @@ fn assign_local_artist_images(library: &mut Library, candidates: &[ArtistImageCa
         right
             .explicit
             .cmp(&left.explicit)
+            .then_with(|| image_format(&left.path).cmp(&image_format(&right.path)))
             .then_with(|| left.path.cmp(&right.path))
     });
     for candidate in ordered {
