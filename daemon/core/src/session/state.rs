@@ -195,6 +195,7 @@ impl Session {
     }
 
     pub(super) fn build_state(&self) -> PlayerState {
+        self.audible.store(self.visible_token(), Ordering::Release);
         let shown = self.shown_track();
         let track = shown.map(|track| crate::wire::track_info(track, &self.offline));
         let fading = self.pending_transition.as_ref().and_then(|pending| {

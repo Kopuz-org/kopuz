@@ -10,6 +10,7 @@ pub mod offline_cache;
 mod reauth;
 mod registries;
 mod schedule;
+mod scrobbling;
 mod source_tools;
 mod sources;
 pub mod ui;
@@ -45,10 +46,17 @@ pub struct SourceSettings {
     integrations: Entity<Integrations>,
     offline_cache: Entity<OfflineCache>,
     section: Option<SharedString>,
+    _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
 impl SourceSettings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let sources_model = store::SourcesModel::global(cx);
+        let config = store::ConfigModel::global(cx);
+        let subscriptions = vec![
+            cx.observe(&sources_model, |_, _, cx| cx.notify()),
+            cx.observe(&config, |_, _, cx| cx.notify()),
+        ];
         Self {
             sources: cx.new(|cx| Sources::new(window, cx)),
             registries: cx.new(|cx| RadioRegistries::new(window, cx)),
@@ -56,6 +64,7 @@ impl SourceSettings {
             integrations: cx.new(|cx| Integrations::new(window, cx)),
             offline_cache: cx.new(|cx| OfflineCache::new(window, cx)),
             section: None,
+            _subscriptions: subscriptions,
         }
     }
 }
@@ -97,6 +106,9 @@ impl Render for SourceSettings {
             })
             .when(self.shows("connectivity"), |panel| {
                 panel.child(self.integrations.clone())
+            })
+            .when(self.shows("connectivity"), |panel| {
+                panel.child(scrobbling::settings(cx))
             })
     }
 }

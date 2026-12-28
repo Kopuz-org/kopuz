@@ -471,6 +471,11 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         hub_sync_enabled: Some(hub.hub_sync_enabled),
         hub_remote_control_enabled: Some(hub.hub_remote_control_enabled),
         hub_public_remote_control_enabled: Some(hub.hub_public_remote_control_enabled),
+        scrobble_threshold_percent: Some(u32::from(integrations.scrobble_threshold_percent)),
+        scrobble_four_minute_rule: Some(integrations.scrobble_four_minute_rule),
+        scrobble_skip_providers: Some(StringList {
+            values: integrations.scrobble_skip_providers.clone(),
+        }),
     }
 }
 
@@ -555,6 +560,16 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
                 .iter()
                 .map(registry_entry_from_proto)
                 .collect(),
+            scrobble_threshold_percent: value
+                .scrobble_threshold_percent
+                .map(|v| v.min(u32::from(u8::MAX)) as u8)
+                .unwrap_or(config::DEFAULT_SCROBBLE_THRESHOLD_PERCENT),
+            scrobble_four_minute_rule: value.scrobble_four_minute_rule.unwrap_or(true),
+            scrobble_skip_providers: value
+                .scrobble_skip_providers
+                .as_ref()
+                .map(|list| list.values.clone())
+                .unwrap_or_default(),
         },
         downloads: config::Downloads {
             downloader_output_dir: value.downloader_output_dir.clone(),

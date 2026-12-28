@@ -77,6 +77,9 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             IntegrationsKey::DiscordPresenceUploadCover => SettingKey::DiscordPresenceUploadCover,
             IntegrationsKey::DiscordPresenceListenButton => SettingKey::DiscordPresenceListenButton,
             IntegrationsKey::RadioRegistries => SettingKey::RadioRegistries,
+            IntegrationsKey::ScrobbleThresholdPercent => SettingKey::ScrobbleThresholdPercent,
+            IntegrationsKey::ScrobbleFourMinuteRule => SettingKey::ScrobbleFourMinuteRule,
+            IntegrationsKey::ScrobbleSkipProviders => SettingKey::ScrobbleSkipProviders,
         },
         K::Downloads(key) => match key {
             DownloadsKey::DownloaderOutputDir => SettingKey::DownloaderOutputDir,
@@ -166,6 +169,15 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
             K::Integrations(IntegrationsKey::DiscordPresenceUploadCover)
         }
         SettingKey::RadioRegistries => K::Integrations(IntegrationsKey::RadioRegistries),
+        SettingKey::ScrobbleThresholdPercent => {
+            K::Integrations(IntegrationsKey::ScrobbleThresholdPercent)
+        }
+        SettingKey::ScrobbleFourMinuteRule => {
+            K::Integrations(IntegrationsKey::ScrobbleFourMinuteRule)
+        }
+        SettingKey::ScrobbleSkipProviders => {
+            K::Integrations(IntegrationsKey::ScrobbleSkipProviders)
+        }
         SettingKey::DownloaderOutputDir => K::Downloads(DownloadsKey::DownloaderOutputDir),
         SettingKey::DownloaderOptions => K::Downloads(DownloadsKey::DownloaderOptions),
         SettingKey::SpotifyBrowser => K::Spotify(SpotifyKey::SpotifyBrowser),
@@ -285,6 +297,9 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
                     }
                 }),
             }),
+            In::ScrobbleThresholdPercent(value) => Edit::ScrobbleThresholdPercent(u32::from(value)),
+            In::ScrobbleFourMinuteRule(value) => Edit::ScrobbleFourMinuteRule(value),
+            In::ScrobbleSkipProviders(values) => Edit::ScrobbleSkipProviders(StringList { values }),
         },
         Se::Downloads(edit) => match edit {
             Dl::DownloaderOutputDir(value) => Edit::DownloaderOutputDir(value),
@@ -416,6 +431,13 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
             radio_registry_op::Op::Put(entry) => RegistryOp::Put(registry_entry_from_proto(&entry)),
             radio_registry_op::Op::Remove(remove) => RegistryOp::Remove { url: remove.url },
         })),
+        Edit::ScrobbleThresholdPercent(value) => {
+            Se::Integrations(In::ScrobbleThresholdPercent(byte(value)))
+        }
+        Edit::ScrobbleFourMinuteRule(value) => Se::Integrations(In::ScrobbleFourMinuteRule(value)),
+        Edit::ScrobbleSkipProviders(list) => {
+            Se::Integrations(In::ScrobbleSkipProviders(list.values))
+        }
         Edit::DownloaderOutputDir(value) => Se::Downloads(Dl::DownloaderOutputDir(value)),
         Edit::DownloaderOptions(value) => Se::Downloads(Dl::DownloaderOptions(
             downloader_options_from_proto(Some(&value)),
