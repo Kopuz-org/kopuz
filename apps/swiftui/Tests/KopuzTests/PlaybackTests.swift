@@ -250,45 +250,23 @@ import SwiftUI
     #expect(shelfSpacing(width: 480, tile: 170) == 18)
 }
 
-@Test @MainActor func homeBannerFollowsPlaybackWithoutWaitingForHistory() throws {
-    let old = Album.with {
-        $0.id = "old"
-        $0.artwork.target.album = $0.id
-    }
-    let feed = HomePage.Feed(jumpBackIn: [old])
-    var track = Track.with {
-        $0.key = "new"
-        $0.albumID = "new-album"
-        $0.artwork.target.track = $0.key
-    }
-    #expect(feed.banner(for: nil)?.artwork == old.artwork)
-    #expect(feed.banner(for: track)?.artwork == track.artwork)
-    #expect(HomePage.Feed().banner(for: track)?.artwork == track.artwork)
-    track.key = "next"
-    track.artwork.target.track = track.key
-    let banner = try #require(feed.banner(for: track))
-    #expect(banner.artwork == track.artwork)
-    #expect(banner.albumID == track.albumID)
-    guard case .song(let row, _) = banner else {
-        Issue.record("The current song should take precedence over listening history")
-        return
-    }
-    #expect(row.key == "next")
-    #expect(HomePage.Feed().banner(for: nil) == nil)
-}
+@Test @MainActor func gridMetricsComputeConcreteTileWidths() {
+    let desktop = GridMetrics.layout(in: 760, min: 150, max: 210, spacing: 18, margin: 28)
+    #expect(desktop.count == 4)
+    #expect(desktop.columns.count == 4)
+    #expect(desktop.tileWidth == 162)
 
-@Test @MainActor func homeBannerNeverSubstitutesUnrelatedAlbumArtwork() {
-    let album = Album.with {
-        $0.id = "matching"
-        $0.artwork.target.album = $0.id
+    let narrow = GridMetrics.layout(in: 200, min: 150, max: 210, spacing: 18, margin: 28)
+    #expect(narrow.count == 1)
+    #expect(narrow.tileWidth == 150)
+
+    for width in stride(from: CGFloat(240), through: 1800, by: 95) {
+        let layout = GridMetrics.layout(in: width, min: 150, max: 210, spacing: 18, margin: 28)
+        #expect(layout.count >= 1)
+        #expect(layout.columns.count == layout.count)
+        #expect(layout.tileWidth >= 150)
+        #expect(layout.tileWidth <= 210)
     }
-    let feed = HomePage.Feed(jumpBackIn: [.with { $0.id = "other" }, album])
-    var track = Track.with { $0.key = "stream" }
-    #expect(feed.banner(for: track)?.artwork == nil)
-    track.albumID = album.id
-    #expect(feed.banner(for: track)?.artwork == album.artwork)
-    track.artwork.target.track = track.key
-    #expect(feed.banner(for: track)?.artwork == track.artwork)
 }
 
 @Test @MainActor func lyricScrollFitsBetweenRapidLines() {

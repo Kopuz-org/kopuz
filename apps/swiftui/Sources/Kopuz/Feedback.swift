@@ -32,6 +32,9 @@ final class Playback {
         let id = UUID()
         let target: PlayTarget
         let shuffle: Bool
+        let startQueueRevision: UInt64
+        let startPlayerRev: UInt64
+        var started = false
     }
 
     /// The click the daemon has not answered yet, or has answered but not started sound for.
@@ -39,6 +42,7 @@ final class Playback {
     /// The last plain list this app started, with its songs, so its page still knows it is playing.
     private var list: (target: PlayTarget, keys: Set<String>)?
     @ObservationIgnored private var continuationTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingTimeout: Task<Void, Never>?
     private var daemon: Daemon { .shared }
 
     func isCurrent(_ target: PlayTarget) -> Bool {
@@ -46,8 +50,7 @@ final class Playback {
         switch target {
         case .album(let id):
             if case .album(let album)? = context { return album.id == id }
-            guard let track = daemon.track, !id.isEmpty else { return false }
-            return track.albumID == id
+            return false
         case .playlist(let id):
             if case .playlist(let playlist)? = context { return playlist.id == id }
             return false
@@ -96,6 +99,25 @@ final class Playback {
         }
     }
 
+    /// Called by `Daemon` whenever any caller replaces the queue directly so stale catalog
+    /// continuations never append into a new queue.
+    func notifyQueueReplaced(by requestID: UUID? = nil) {
+        guard requestID == nil || pending?.id != requestID else { return }
+        continuationTask?.cancel()
+        continuationTask = nil
+        list = nil
+        if pending != nil {
+            pending = nil
+            pendingTimeout?.cancel()
+            pendingTimeout = nil
+        }
+    }
+
+    /// Event-driven wakeup from `Daemon.show(_:)` / `.queueChanged`, replacing polling.
+    func notifyDaemonStateChanged() {
+        reconcilePending()
+    }
+
     /// Play an album, playlist, artist or genre from the top.
     func play(_ target: PlayTarget, shuffle: Bool = false) {
         let context: Kopuz_V1_QueueContext
@@ -111,8 +133,8 @@ final class Playback {
     }
 
     func play(_ target: PlayTarget, _ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool = false) {
-        run(target, shuffle: shuffle) { [daemon] in
-            guard await daemon.start(context, at: index, shuffle: shuffle ? true : nil) else { return nil }
+        run(target, shuffle: shuffle) { [daemon] requestID in
+            guard await daemon.start(context, at: index, shuffle: shuffle ? true : nil, playbackRequestID: requestID) else { return nil }
             if case .tracks(let tracks) = context.kind { return tracks.keys }
             return []
         }
@@ -120,8 +142,8 @@ final class Playback {
 
     /// A Shuffle button that plays a mix the source shuffles itself, so the queue is not shuffled again.
     func shuffle(_ target: PlayTarget, _ context: Kopuz_V1_QueueContext) {
-        run(target, shuffle: true) { [daemon] in
-            await daemon.start(context) ? [] : nil
+        run(target, shuffle: true) { [daemon] requestID in
+            await daemon.start(context, playbackRequestID: requestID) ? [] : nil
         }
     }
 
@@ -130,8 +152,8 @@ final class Playback {
     /// With no `index` the daemon picks the row: the first, or a random one while shuffle is on.
     func play(_ target: PlayTarget, tracks: [Track], at index: Int? = nil, shuffle: Bool = false, list: PlayTarget? = nil) {
         let keys = tracks.map(\.key)
-        run(target, shuffle: shuffle, list: list) { [daemon] in
-            await daemon.start(.tracks(tracks), at: index, shuffle: shuffle ? true : nil) ? keys : nil
+        run(target, shuffle: shuffle, list: list) { [daemon] requestID in
+            await daemon.start(.tracks(tracks), at: index, shuffle: shuffle ? true : nil, playbackRequestID: requestID) ? keys : nil
         }
     }
 
@@ -141,14 +163,14 @@ final class Playback {
     func play(row index: Int, of tracks: [Track], in list: PlayTarget) {
         guard tracks.indices.contains(index) else { return }
         let keys = tracks.map(\.key)
-        run(.track(tracks[index].key), shuffle: false, list: list) { [daemon] in
+        run(.track(tracks[index].key), shuffle: false, list: list) { [daemon] requestID in
             if let queue = try? await daemon.api?.getQueueSnapshot(.init()), queue.holds(keys) {
                 let done = await daemon.perform { try await $0.editQueue(.with {
                     $0.jumpPhysical = .with { $0.index = UInt32(index) }
                 }) }
                 return done == nil ? nil : keys
             }
-            return await daemon.start(.tracks(tracks), at: index) ? keys : nil
+            return await daemon.start(.tracks(tracks), at: index, playbackRequestID: requestID) ? keys : nil
         }
     }
 
@@ -163,8 +185,8 @@ final class Playback {
     func playSong(_ track: Track, radio: Bool) {
         let target = PlayTarget.track(track.key)
         press(target) {
-            run(target, shuffle: false) { [daemon] in
-                await daemon.start(radio ? .trackRadio(track.key) : .tracks([track]), at: 0) ? [] : nil
+            run(target, shuffle: false) { [daemon] requestID in
+                await daemon.start(radio ? .trackRadio(track.key) : .tracks([track]), at: 0, playbackRequestID: requestID) ? [] : nil
             }
         }
     }
@@ -176,7 +198,7 @@ final class Playback {
             play(.track(tracks[index].key), context, at: position ?? index)
             return
         }
-        run(.track(tracks[index].key), shuffle: false) { [daemon] in
+        run(.track(tracks[index].key), shuffle: false) { [daemon] requestID in
             if daemon.context == context,
                let queue = try? await daemon.api?.getQueueSnapshot(.init()),
                queue.matches(context, tracks: tracks) {
@@ -185,7 +207,7 @@ final class Playback {
                 }) }
                 return done == nil ? nil : []
             }
-            return await daemon.start(context, at: position ?? index) ? [] : nil
+            return await daemon.start(context, at: position ?? index, playbackRequestID: requestID) ? [] : nil
         }
     }
 
@@ -193,7 +215,8 @@ final class Playback {
     func playCatalog(kind: Kopuz_V1_CatalogItemKind, id: String, shuffle: Bool = false) {
         let target = PlayTarget.catalog(kind, id)
         continuationTask?.cancel()
-        run(target, shuffle: shuffle) { [weak self, daemon] in
+        continuationTask = nil
+        run(target, shuffle: shuffle) { [weak self, daemon] requestID in
             guard let detail = await daemon.perform({ try await $0.getCatalogDetail(.with {
                 $0.kind = kind
                 $0.id = id
@@ -202,7 +225,7 @@ final class Playback {
                 daemon.raise(Notice(level: .error, text: String(localized: "Nothing to Play")))
                 return nil
             }
-            guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil) else { return nil }
+            guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil, playbackRequestID: requestID) else { return nil }
             let keys = detail.tracks.map(\.key)
             self?.list = (target, Set(keys))
             // The rest of a long album or playlist follows in the background while page 1 plays.
@@ -235,30 +258,67 @@ final class Playback {
         }
     }
 
-    /// Show `target` loading from the click until the daemon plays it, refuses it, or gives up.
-    /// `start` answers the keys of a plain list it queued, or nil when the daemon refused.
-    private func run(_ target: PlayTarget, shuffle: Bool, list: PlayTarget? = nil, _ start: @escaping @MainActor () async -> [String]?) {
+    /// Show `target` loading from the click until the daemon emits the updated player state,
+    /// refuses it, or times out.
+    private func run(
+        _ target: PlayTarget,
+        shuffle: Bool,
+        list: PlayTarget? = nil,
+        _ start: @escaping @MainActor (UUID) async -> [String]?
+    ) {
         continuationTask?.cancel()
-        let request = Request(target: target, shuffle: shuffle)
-        let revision = daemon.queueRevision
+        continuationTask = nil
+        pendingTimeout?.cancel()
+        pendingTimeout = nil
+        let request = Request(
+            target: target,
+            shuffle: shuffle,
+            startQueueRevision: daemon.queueRevision,
+            startPlayerRev: daemon.state.rev
+        )
         pending = request
+        let listTarget = list ?? target
         Task {
-            let keys = await start()
-            guard pending == request else { return }
+            let keys = await start(request.id)
+            guard pending?.id == request.id else { return }
             guard let keys else {
                 pending = nil
                 return
             }
             if !keys.isEmpty {
-                self.list = (list ?? target, Set(keys))
+                if self.list?.target == listTarget {
+                    self.list?.keys.formUnion(keys)
+                } else {
+                    self.list = (listTarget, Set(keys))
+                }
+            } else {
+                self.list = nil
             }
-            // The answer to SetQueue can land before the player state that shows the new queue.
-            let deadline = ContinuousClock.now + .seconds(20)
-            while pending == request, ContinuousClock.now < deadline {
-                if daemon.queueRevision != revision || isCurrent(target), !daemon.loading { break }
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-            if pending == request { pending = nil }
+            pending?.started = true
+            reconcilePending()
+            guard pending?.id == request.id else { return }
+            armTimeout(for: request.id)
+        }
+    }
+
+    private func armTimeout(for requestID: UUID) {
+        pendingTimeout?.cancel()
+        pendingTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, !Task.isCancelled, self.pending?.id == requestID else { return }
+            self.pending = nil
+            self.pendingTimeout = nil
+        }
+    }
+
+    private func reconcilePending() {
+        guard let request = pending, request.started else { return }
+        let advanced = daemon.state.rev > request.startPlayerRev
+        let queueMoved = daemon.queueRevision != request.startQueueRevision
+        if (advanced || isCurrent(request.target) || (queueMoved && daemon.track != nil)) && !daemon.loading {
+            pending = nil
+            pendingTimeout?.cancel()
+            pendingTimeout = nil
         }
     }
 }
@@ -275,7 +335,7 @@ struct PlayGlyph: View {
                 .accessibilityLabel("Loading")
         } else {
             Image(systemName: state == .playing ? "pause.fill" : "play.fill")
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
     }
 

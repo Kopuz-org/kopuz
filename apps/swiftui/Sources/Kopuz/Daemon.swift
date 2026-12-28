@@ -4,6 +4,7 @@ import GRPCCore
 import GRPCNIOTransportHTTP2
 import KopuzProto
 import Observation
+import QuartzCore
 import SwiftUI
 
 typealias KopuzClient = Kopuz_V1_Kopuz.Client<HTTP2ClientTransport.Posix>
@@ -21,7 +22,17 @@ typealias Source = Kopuz_V1_SourceInfo
 final class Daemon {
     static let shared = Daemon()
 
+    enum ConnectionPhase: Equatable {
+        case starting
+        case reconnecting
+        case protocolMismatch(daemon: UInt32, app: UInt32)
+        case failed
+    }
+
     private(set) var connected = false
+    private(set) var connectionPhase: ConnectionPhase = .starting
+    private(set) var sourcesLoaded = false
+    private(set) var sourcesError: String?
     private(set) var status = ""
     /// The daemon's last player state. Views read the fields below instead, which change only
     /// when their own value does, so a volume step does not redraw every song row.
@@ -69,6 +80,19 @@ final class Daemon {
     @ObservationIgnored private var favoritesLoads = 0
     @ObservationIgnored private var sourcesLoads = 0
     @ObservationIgnored private var playlistsLoads = 0
+    @ObservationIgnored private var lastSleepState: Kopuz_V1_SleepTimer?
+    @ObservationIgnored private var launchAttempts = 0
+    @ObservationIgnored private var backoffMs = 100
+    @ObservationIgnored private var everConnected = false
+    @ObservationIgnored private var retrySleepTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingJobProgress: [String: Kopuz_V1_JobProgress] = [:]
+    @ObservationIgnored private var jobFlushTask: Task<Void, Never>?
+    @ObservationIgnored private var lastJobFlush: TimeInterval = 0
+    @ObservationIgnored private var noticeDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeHovering = false
+    private enum ReloadKind: Hashable { case sources, favorites, playlists, plugins, pins }
+    @ObservationIgnored private var reloadTasks: [ReloadKind: Task<Void, Never>] = [:]
+    @ObservationIgnored private var dirtyReloads: Set<ReloadKind> = []
     private(set) var anchor = Kopuz_V1_PositionAnchor()
     @ObservationIgnored private var clockOffset: Double = 0
     @ObservationIgnored private(set) var api: KopuzClient?
@@ -77,9 +101,11 @@ final class Daemon {
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
     /// Seconds of the song per second of playback.
     private(set) var speed: Double = 1
+    /// Downstream output latency in milliseconds (e.g. AirPlay/Bluetooth), observable for synced lyrics.
+    private(set) var outputLatencyMs: UInt64 = 0
     private(set) var sleepTimer = SleepTimer(.init())
     private(set) var stoppingJobs: Set<String> = []
-    var runningJobs: [Kopuz_V1_JobProgress] { jobs.values.sorted { $0.id < $1.id } }
+    private(set) var runningJobs: [Kopuz_V1_JobProgress] = []
     var duration: TimeInterval {
         guard let track, track.hasDurationMs else { return 0 }
         return Double(track.durationMs) / 1000
@@ -155,20 +181,51 @@ final class Daemon {
         return options
     }
 
+    private static var readOptions: CallOptions {
+        var options = CallOptions.defaults
+        options.timeout = .seconds(10)
+        return options
+    }
+
+    /// Reset launch backoff and retry connecting to (or launching) `kopuzd` immediately.
+    func retryConnection() {
+        launchAttempts = 0
+        backoffMs = 100
+        status = ""
+        connectionPhase = everConnected ? .reconnecting : .starting
+        retrySleepTask?.cancel()
+    }
+
+    /// Retry loading the source list after a transient failure.
+    func retryLoadSources() {
+        sourcesError = nil
+        coalesce(.sources) { await self.loadSources() }
+    }
+
+    private func waitBackoff(milliseconds: Int) async {
+        let sleep = Task<Void, Never> { _ = try? await Task.sleep(for: .milliseconds(milliseconds)) }
+        retrySleepTask = sleep
+        await sleep.value
+        if retrySleepTask == sleep { retrySleepTask = nil }
+    }
+
     private func follow(_ service: KopuzClient, socket: String, launchIfNeeded: Bool) async {
         var child: Process?
-        var starts = 0
+        launchAttempts = 0
+        backoffMs = 100
         while !Task.isCancelled {
             do {
                 let info = try await service.getStatus(.init(), options: Self.probe)
                 guard info.protoRevision == Contract.wireRevision else {
+                    connectionPhase = .protocolMismatch(daemon: info.protoRevision, app: Contract.wireRevision)
                     status = "kopuzd uses protocol \(info.protoRevision). This app needs \(Contract.wireRevision). Quit the other Kopuz apps and restart with a matching daemon."
-                    try await Task.sleep(for: .seconds(2))
+                    await waitBackoff(milliseconds: 2000)
                     continue
                 }
                 status = ""
                 api = service
-                starts = 0
+                launchAttempts = 0
+                backoffMs = 100
                 // Subscribe registers the listener before sending its initial Resync.
                 try await service.subscribe(.init()) { response in
                     for try await envelope in response.messages {
@@ -176,18 +233,77 @@ final class Daemon {
                     }
                 }
                 status = String(localized: "kopuzd closed the connection")
+                connectionPhase = .reconnecting
+                backoffMs = 200
             } catch {
                 status = Self.describe(error)
-                if !Task.isCancelled, api == nil, launchIfNeeded, starts < 3,
+                if !Task.isCancelled, api == nil, launchIfNeeded,
                    child?.isRunning != true, !Self.socketTaken(socket) {
-                    starts += 1
-                    do { child = try Self.startDaemon(socket: socket) }
-                    catch { status = error.localizedDescription }
+                    if launchAttempts < 3 {
+                        launchAttempts += 1
+                        backoffMs = 100
+                        connectionPhase = everConnected ? .reconnecting : .starting
+                        do {
+                            child = try Self.startDaemon(socket: socket)
+                        } catch {
+                            status = error.localizedDescription
+                            if launchAttempts >= 3 { connectionPhase = .failed }
+                        }
+                    } else {
+                        connectionPhase = .failed
+                    }
+                } else if !Task.isCancelled {
+                    connectionPhase = everConnected ? .reconnecting : .starting
                 }
             }
             api = nil
             connected = false
-            try? await Task.sleep(for: .seconds(2))
+            Playback.shared.notifyQueueReplaced()
+            await waitBackoff(milliseconds: backoffMs)
+            backoffMs = min(backoffMs * 2, 2000)
+        }
+    }
+
+    private func coalesce(_ kind: ReloadKind, _ work: @escaping @MainActor () async -> Void) {
+        dirtyReloads.insert(kind)
+        guard reloadTasks[kind] == nil else { return }
+        reloadTasks[kind] = Task { [weak self] in
+            defer { self?.reloadTasks[kind] = nil }
+            while let self, !Task.isCancelled, self.dirtyReloads.remove(kind) != nil {
+                await work()
+            }
+        }
+    }
+
+    private func syncRunningJobs() {
+        runningJobs = jobs.values.sorted { $0.id < $1.id }
+    }
+
+    private func bufferJobProgress(_ progress: Kopuz_V1_JobProgress) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let existing = jobs[progress.id]
+        // Apply brand-new jobs or phase transitions immediately; throttle steady ticks to ~4 Hz.
+        if existing == nil || existing?.phase != progress.phase || now - lastJobFlush >= 0.25 {
+            pendingJobProgress.removeValue(forKey: progress.id)
+            jobs[progress.id] = progress
+            syncRunningJobs()
+            lastJobFlush = now
+            return
+        }
+        pendingJobProgress[progress.id] = progress
+        guard jobFlushTask == nil else { return }
+        let wait = max(0.05, 0.25 - (now - lastJobFlush))
+        jobFlushTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, !Task.isCancelled else { return }
+            self.jobFlushTask = nil
+            guard !self.pendingJobProgress.isEmpty else { return }
+            for (id, item) in self.pendingJobProgress {
+                self.jobs[id] = item
+            }
+            self.pendingJobProgress.removeAll()
+            self.syncRunningJobs()
+            self.lastJobFlush = ProcessInfo.processInfo.systemUptime
         }
     }
 
@@ -218,27 +334,30 @@ final class Daemon {
                 queueRevision = change.rev
                 queueIndex = change.hasIndex ? change.index : nil
                 queueLength = change.length
+                Playback.shared.notifyDaemonStateChanged()
             }
         case .libraryInvalidated(let invalidated):
             generations[invalidated.table, default: 0] += 1
             switch invalidated.table {
             case .hub: Hub.shared.refresh()
-            case .servers: await loadSources()
-            case .plugins: await Plugins.shared.load()
-            case .favorites: await loadFavorites()
-            case .playlists, .folders: await loadPlaylists()
+            case .servers: coalesce(.sources) { await self.loadSources() }
+            case .plugins: coalesce(.plugins) { await Plugins.shared.load() }
+            case .favorites: coalesce(.favorites) { await self.loadFavorites() }
+            case .playlists, .folders: coalesce(.playlists) { await self.loadPlaylists() }
             default: break
             }
         case .sourceStatus:
-            await loadSources()
+            coalesce(.sources) { await self.loadSources() }
         case .configChanged:
             configRevision += 1
-            await loadSources()
+            coalesce(.sources) { await self.loadSources() }
         case .jobProgress(let progress):
-            jobs[progress.id] = progress
+            bufferJobProgress(progress)
         case .jobFinished(let finished):
+            pendingJobProgress.removeValue(forKey: finished.id)
             jobs[finished.id] = nil
             stoppingJobs.remove(finished.id)
+            syncRunningJobs()
             if !finished.ok, !finished.automatic {
                 let failed = fluent("job_failed", ["job": finished.kind.title])
                 raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.displayMessage)" : failed))
@@ -254,7 +373,7 @@ final class Daemon {
             receiveUpdate(status)
         case .frontendPrefsChanged(let changed):
             if changed.frontend == Pins.frontend, changed.keys.isEmpty || changed.keys.contains(Pins.key) {
-                await Pins.shared.load()
+                coalesce(.pins) { await Pins.shared.load() }
             }
         case .resync:
             guard let api else { return }
@@ -263,11 +382,14 @@ final class Daemon {
             queueRevision = snapshotState.queue.rev
             show(snapshotState)
             if let snapshot = try? await api.getJobs(.init(), options: Self.probe) {
+                pendingJobProgress.removeAll()
                 jobs = Self.runningJobs(in: snapshot)
                 stoppingJobs.formIntersection(jobs.keys)
+                syncRunningJobs()
             }
             await reloadEverything()
-            await Pins.shared.load()
+            coalesce(.pins) { await Pins.shared.load() }
+            everConnected = true
             connected = true
         default:
             break
@@ -296,12 +418,18 @@ final class Daemon {
         self.state = state
         let speed = state.speed > 0 ? Double(state.speed) : 1
         if speed != self.speed { self.speed = speed }
+        let latency = state.hasOutputLatencyMs ? state.outputLatencyMs : 0
+        if latency != self.outputLatencyMs { self.outputLatencyMs = latency }
         clockOffset = Double(state.nowMs) - ProcessInfo.processInfo.systemUptime * 1000
         let anchor = state.hasPosition ? state.position : .init()
         if anchor != self.anchor { self.anchor = anchor }
         let track = state.hasFading ? state.fading.row : (state.hasRow ? state.row : nil)
         if track != self.track { self.track = track }
-        sleepTimer = SleepTimer(state)
+        let incomingSleep = state.hasSleep ? state.sleep : nil
+        if incomingSleep != lastSleepState {
+            lastSleepState = incomingSleep
+            sleepTimer = SleepTimer(state)
+        }
         var loading = false
         // Preloading the next song also counts as loading while the current one still sounds.
         if case .loading = state.intent.kind { loading = !(state.phase == .playing && state.position.playing) }
@@ -312,15 +440,17 @@ final class Daemon {
             if state.volume != volume { volume = state.volume }
             if state.muted != muted { muted = state.muted }
         }
-        guard state.queue.rev >= queueRevision else { return }
-        let context = state.queue.hasContext ? state.queue.context : nil
-        if context != self.context { self.context = context }
-        if state.queue.shuffle != shuffle { shuffle = state.queue.shuffle }
-        if state.queue.loop != loop { loop = state.queue.loop }
-        let index = state.queue.hasIndex ? state.queue.index : nil
-        if index != queueIndex { queueIndex = index }
-        if state.queue.length != queueLength { queueLength = state.queue.length }
-        if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
+        if state.queue.rev >= queueRevision {
+            let context = state.queue.hasContext ? state.queue.context : nil
+            if context != self.context { self.context = context }
+            if state.queue.shuffle != shuffle { shuffle = state.queue.shuffle }
+            if state.queue.loop != loop { loop = state.queue.loop }
+            let index = state.queue.hasIndex ? state.queue.index : nil
+            if index != queueIndex { queueIndex = index }
+            if state.queue.length != queueLength { queueLength = state.queue.length }
+            if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
+        }
+        Playback.shared.notifyDaemonStateChanged()
     }
 
     private func reloadEverything() async {
@@ -329,8 +459,8 @@ final class Daemon {
         async let playlists: Void = loadPlaylists()
         _ = await (favorites, sources, playlists)
         if let api {
-            network = (try? await api.getNetworkStatus(.init())) ?? network
-            if let status = try? await api.getUpdateStatus(.init()) { receiveUpdate(status) }
+            network = (try? await api.getNetworkStatus(.init(), options: Self.readOptions)) ?? network
+            if let status = try? await api.getUpdateStatus(.init(), options: Self.readOptions) { receiveUpdate(status) }
         }
         configRevision += 1
         for table in Kopuz_V1_Table.allCases {
@@ -362,17 +492,45 @@ final class Daemon {
     private func loadFavorites() async {
         favoritesLoads += 1
         let load = favoritesLoads
-        guard let api, let answer = try? await api.getFavorites(.init()), load == favoritesLoads else { return }
+        guard let api, let answer = try? await api.getFavorites(.init(), options: Self.readOptions), load == favoritesLoads else { return }
         favorites = Set(answer.refs)
     }
 
-    /// Show `notice`, and clear it after a few seconds unless a newer one replaced it.
+    /// Show `notice`, and clear it after a few seconds unless hovered or replaced.
     func raise(_ notice: Notice) {
         self.notice = notice
         AccessibilityNotification.Announcement(notice.text).post()
-        Task {
-            try? await Task.sleep(for: .seconds(notice.level == .error || notice.undo != nil ? 8 : 4))
-            if self.notice?.id == notice.id { self.notice = nil }
+        noticeDismissTask?.cancel()
+        noticeDismissTask = nil
+        if !noticeHovering {
+            scheduleNoticeDismiss(for: notice, delay: notice.level == .error || notice.undo != nil ? 8 : 4)
+        }
+    }
+
+    /// Dismiss the active toast immediately, clearing timers and hover-pause state.
+    func dismissNotice() {
+        noticeDismissTask?.cancel()
+        noticeDismissTask = nil
+        noticeHovering = false
+        notice = nil
+    }
+
+    /// Pause auto-dismissal while the pointer hovers over the active toast.
+    func setNoticeHovering(_ hovering: Bool) {
+        noticeHovering = hovering
+        noticeDismissTask?.cancel()
+        noticeDismissTask = nil
+        if !hovering, let current = notice {
+            scheduleNoticeDismiss(for: current, delay: current.level == .error || current.undo != nil ? 4 : 2)
+        }
+    }
+
+    private func scheduleNoticeDismiss(for target: Notice, delay: TimeInterval) {
+        noticeDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            if self.notice?.id == target.id { self.notice = nil }
+            self.noticeDismissTask = nil
         }
     }
 
@@ -404,14 +562,25 @@ final class Daemon {
     func loadSources() async {
         sourcesLoads += 1
         let load = sourcesLoads
-        guard let api, let answer = try? await api.getSources(.init()), load == sourcesLoads else { return }
-        sources = answer.sources
+        guard let api else { return }
+        do {
+            let answer = try await api.getSources(.init(), options: Self.readOptions)
+            guard load == sourcesLoads else { return }
+            sources = answer.sources
+            sourcesLoaded = true
+            sourcesError = nil
+        } catch {
+            guard load == sourcesLoads, !Task.isCancelled, !Self.cancelled(error) else { return }
+            if !sourcesLoaded {
+                sourcesError = Self.describe(error)
+            }
+        }
     }
 
     func loadPlaylists() async {
         playlistsLoads += 1
         let load = playlistsLoads
-        guard let api, let answer = try? await api.getPlaylists(.init()), load == playlistsLoads else { return }
+        guard let api, let answer = try? await api.getPlaylists(.init(), options: Self.readOptions), load == playlistsLoads else { return }
         playlists = answer.playlists
         folders = answer.folders
     }
@@ -574,6 +743,14 @@ final class Daemon {
 
     func isFavorite(_ key: String) -> Bool { favorites.contains(key) }
 
+    func applyFavoritesOptimistic(_ keys: [String], _ favorite: Bool) {
+        if favorite { favorites.formUnion(keys) } else { favorites.subtract(keys) }
+    }
+
+    func reloadFavorites() async {
+        await loadFavorites()
+    }
+
     func setFavorite(_ key: String, _ favorite: Bool) {
         if favorite { favorites.insert(key) } else { favorites.remove(key) }
         Task {
@@ -600,7 +777,13 @@ final class Daemon {
 
     /// Replace the queue and say whether the daemon took it; a refusal is shown as a notice.
     @discardableResult
-    func start(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) async -> Bool {
+    func start(
+        _ context: Kopuz_V1_QueueContext,
+        at index: Int? = nil,
+        shuffle: Bool? = nil,
+        playbackRequestID: UUID? = nil
+    ) async -> Bool {
+        Playback.shared.notifyQueueReplaced(by: playbackRequestID)
         let mix = context.isMix
         if mix { raise(Notice(level: .info, text: String(localized: "Starting Station…"))) }
         let replaced = track != nil
@@ -639,8 +822,13 @@ final class Daemon {
     func selectSource(_ id: String) {
         Task {
             guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return }
-            Shell.shared.select(.home)
             await reloadEverything()
+            let shell = Shell.shared
+            if shell.section != .home || !shell.path.isEmpty || shell.canGoForward || shell.searching {
+                let playerOpen = shell.fullPlayer
+                shell.select(.home)
+                shell.fullPlayer = playerOpen
+            }
         }
     }
 
@@ -861,12 +1049,23 @@ struct PlayheadFill: NSViewRepresentable {
     let dark: Bool
     @Environment(\.artworkAccent) private var accent
     @Environment(\.themeColors) private var colors
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func makeNSView(context: Context) -> FillView { FillView() }
 
     func updateNSView(_ view: FillView, context: Context) {
-        let color = (accent ?? colors["progress"]).flatMap { NSColor($0).usingColorSpace(.sRGB)?.withAlphaComponent(opacity).cgColor }
-        view.update(value: value, rate: rate, color: color ?? CGColor(gray: dark ? 1 : 0, alpha: opacity))
+        let resolved: CGColor
+        if contrast == .increased {
+            resolved = CGColor(gray: dark ? 1 : 0, alpha: max(opacity, 0.95))
+        } else if let candidate = accent ?? colors["progress"] {
+            let backdrop = colors["bg"] ?? (dark ? .black : .white)
+            let legible = ThemeColors.ensureContrast(candidate, against: backdrop, minimum: 3.0)
+            resolved = NSColor(legible).usingColorSpace(.sRGB)?.withAlphaComponent(opacity).cgColor
+                ?? CGColor(gray: dark ? 1 : 0, alpha: opacity)
+        } else {
+            resolved = CGColor(gray: dark ? 1 : 0, alpha: opacity)
+        }
+        view.update(value: value, rate: rate, color: resolved)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FillView, context: Context) -> CGSize? {
@@ -875,8 +1074,10 @@ struct PlayheadFill: NSViewRepresentable {
 
     final class FillView: NSView {
         private let fill = CALayer()
-        private var value = 0.0
+        private var baseValue = 0.0
         private var rate = 0.0
+        private var startedAt: CFTimeInterval = 0
+        private var initialized = false
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -890,33 +1091,59 @@ struct PlayheadFill: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                fill.removeAnimation(forKey: "advance")
+            } else if initialized {
+                restart(from: currentFraction())
+            }
+        }
+
         override func layout() {
             super.layout()
-            restart()
+            restart(from: currentFraction())
         }
 
         func update(value: Double, rate: Double, color: CGColor) {
-            self.value = value
-            self.rate = rate
+            let clamped = min(max(value, 0), 1)
+            let current = currentFraction()
+            let tolerance = rate > 0 ? max(1e-4, rate * 0.15) : 1e-6
+            let motionChanged = !initialized || abs(clamped - current) > tolerance || abs(rate - self.rate) > 1e-9
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             fill.backgroundColor = color
-            restart()
+            CATransaction.commit()
+            guard motionChanged else { return }
+            initialized = true
+            baseValue = clamped
+            self.rate = rate
+            startedAt = CACurrentMediaTime()
+            restart(from: clamped)
         }
 
-        private func restart() {
+        private func currentFraction(at now: CFTimeInterval = CACurrentMediaTime()) -> Double {
+            guard initialized else { return 0 }
+            let elapsed = rate > 0 ? max(0, now - startedAt) : 0
+            return min(max(baseValue + elapsed * rate, 0), 1)
+        }
+
+        private func restart(from start: Double) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             let size = bounds.size
-            let start = min(max(value, 0), 1)
+            let clamped = min(max(start, 0), 1)
             layer?.cornerRadius = size.height / 2
             fill.cornerRadius = size.height / 2
             fill.bounds = CGRect(origin: .zero, size: size)
-            fill.position = CGPoint(x: -size.width * (1 - start), y: 0)
+            fill.position = CGPoint(x: -size.width * (1 - clamped), y: 0)
             fill.removeAnimation(forKey: "advance")
-            if rate > 0, start < 1, size.width > 0 {
+            if window != nil, rate > 0, clamped < 1, size.width > 0 {
                 let advance = CABasicAnimation(keyPath: "position.x")
-                advance.fromValue = -size.width * (1 - start)
+                advance.fromValue = -size.width * (1 - clamped)
                 advance.toValue = 0
-                advance.duration = (1 - start) / rate
+                advance.duration = (1 - clamped) / rate
+                advance.timingFunction = CAMediaTimingFunction(name: .linear)
                 advance.fillMode = .forwards
                 advance.isRemovedOnCompletion = false
                 fill.add(advance, forKey: "advance")

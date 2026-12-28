@@ -55,8 +55,7 @@ final class Pins {
     }
 
     /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and
-    /// goes back to the stored list when the daemon refuses it; the write's own
-    /// FrontendPrefsChanged event then reloads the list, as it does for a pin made elsewhere.
+    /// reloads the stored list on any failure so concurrent toggles never corrupt optimistic state.
     func toggle(_ pin: Pin) {
         let adding = !isPinned(pin.kind, pin.rawID)
         if adding {
@@ -68,8 +67,7 @@ final class Pins {
         writeTask = Task {
             await previous?.value
             guard var panel = await readPanel() else {
-                pins.removeAll { $0.id == pin.id }
-                if !adding { pins.append(pin) }
+                await load()
                 return
             }
             var stored = panel["pins"] as? [[String: Any]] ?? []
@@ -132,38 +130,97 @@ struct PinItem: View {
 /// The sidebar's pinned items, above the playlists, as the GPUI app shows them.
 struct PinnedSection: View {
     private var pins: Pins { .shared }
-    private var daemon: Daemon { .shared }
-    private var shell: Shell { .shared }
     @AppStorage("sidebar.pinned") private var expanded = true
 
+    @ViewBuilder
     var body: some View {
-        Group {
-            if pins.shown, !pins.pins.isEmpty {
-                Section("Pinned", isExpanded: $expanded) {
-                    ForEach(pins.pins) { pin in
-                        row(pin)
-                    }
+        if pins.shown, !pins.pins.isEmpty {
+            Section(fluent("pinned"), isExpanded: $expanded) {
+                ForEach(pins.pins) { pin in
+                    PinnedRow(pin: pin)
                 }
             }
         }
-        .task(id: "\(daemon.connected)-\(daemon.activeSource?.id ?? "")") { await pins.load() }
+    }
+}
+
+private struct PinnedRow: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    @Environment(\.backgroundProminence) private var prominence
+    @State private var hovering = false
+    let pin: Pins.Pin
+
+    private var isActive: Bool {
+        guard !shell.searching else { return false }
+        switch pin.kind {
+        case .playlist:
+            return shell.section == .playlist(pin.rawID) && shell.path.isEmpty
+        case .folder:
+            return shell.section == .playlistFolder(pin.rawID) && shell.path.isEmpty
+        case .album:
+            if case .album(let id, _) = shell.path.last { return id == pin.rawID }
+            return false
+        case .artist:
+            if case .artist(let key, _) = shell.path.last { return key == pin.rawID }
+            return false
+        }
     }
 
-    @ViewBuilder
-    private func row(_ pin: Pins.Pin) -> some View {
+    private var isPlaying: Bool {
+        switch pin.kind {
+        case .playlist: Playback.shared.isCurrent(.playlist(pin.rawID))
+        case .album: Playback.shared.isCurrent(.album(pin.rawID))
+        case .artist: Playback.shared.isCurrent(.artist(pin.rawID))
+        case .folder: false
+        }
+    }
+
+    var body: some View {
+        let indicatorStyle: AnyShapeStyle = (isActive || prominence == .increased)
+            ? AnyShapeStyle(.primary)
+            : AnyShapeStyle(.secondary)
         let label = Label {
-            Text(pin.name).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(pin.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if isPlaying {
+                    Spacer(minLength: 0)
+                    Image(systemName: daemon.playing ? "waveform" : "pause.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(indicatorStyle)
+                        .accessibilityLabel(daemon.playing ? "Playing" : "Paused")
+                }
+            }
         } icon: {
-            Artwork(ref: artwork(pin), symbol: pin.symbol)
-                .cover(18, radius: pin.kind == .artist ? 9 : 4)
+            if pin.kind == .folder {
+                SidebarIcon(symbol: "folder", active: isActive)
+            } else {
+                Artwork(ref: artwork, symbol: pin.symbol)
+                    .cover(18, radius: 4, circle: pin.kind == .artist)
+                    .frame(width: 20, height: 18)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
-        .help(pin.name)
+
+        rowButton(label)
+            .buttonStyle(.plain)
+            .help(pin.name)
+            .onHover { hovering = $0 }
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isActive ? Color.primary.opacity(0.10) : hovering ? Color.primary.opacity(0.05) : .clear)
+                    .padding(.horizontal, 10)
+            )
+    }
+
+    @ViewBuilder
+    private func rowButton<RowLabel: View>(_ label: RowLabel) -> some View {
         switch pin.kind {
         case .playlist:
             Button { shell.select(.playlist(pin.rawID)) } label: { label }
-                .buttonStyle(.plain)
                 .contextMenu {
                     if let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) {
                         PlaylistActions(playlist: playlist)
@@ -171,17 +228,28 @@ struct PinnedSection: View {
                         PinItem(pin: pin)
                     }
                 }
+                .dropDestination(for: String.self) { keys, _ in
+                    guard daemon.capabilities.playlists != .none,
+                          let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) else { return false }
+                    let clean = keys.filter { !$0.isEmpty && !$0.contains("\n") && !$0.contains("\r") }
+                    guard !clean.isEmpty else { return false }
+                    Task {
+                        guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = clean }) }) else { return }
+                        let tracks = (!found.items.isEmpty || daemon.capabilities.scanFolders)
+                            ? found.items
+                            : clean.filter { $0.contains(":") && !$0.contains(" ") }.map { key in Track.with { $0.key = key } }
+                        if !tracks.isEmpty { daemon.add(tracks, to: playlist) }
+                    }
+                    return true
+                }
         case .album:
-            Button { shell.open(.album(id: pin.rawID, title: pin.name)) } label: { label }
-                .buttonStyle(.plain)
+            Button { shell.openFromLink(.album(id: pin.rawID, title: pin.name)) } label: { label }
                 .contextMenu { AlbumMenu(id: pin.rawID, title: pin.name) }
         case .artist:
-            Button { shell.open(.artist(key: pin.rawID, name: pin.name)) } label: { label }
-                .buttonStyle(.plain)
+            Button { shell.openFromLink(.artist(key: pin.rawID, name: pin.name)) } label: { label }
                 .contextMenu { ArtistMenu(key: pin.rawID, name: pin.name) }
         case .folder:
-            Button { shell.open(.playlistFolder(pin.rawID)) } label: { label }
-                .buttonStyle(.plain)
+            Button { shell.select(.playlistFolder(pin.rawID)) } label: { label }
                 .contextMenu {
                     if let folder = daemon.folders.first(where: { $0.id == pin.rawID }) {
                         FolderMenu(folder: folder)
@@ -192,12 +260,19 @@ struct PinnedSection: View {
         }
     }
 
-    private func artwork(_ pin: Pins.Pin) -> Kopuz_V1_ArtworkRef? {
+    private var artwork: Kopuz_V1_ArtworkRef? {
         switch pin.kind {
-        case .album: .with { $0.target.album = pin.rawID }
-        case .artist: .with { $0.target.artistKey = pin.rawID }
-        case .playlist: daemon.playlists.first { $0.id == pin.rawID }.flatMap { $0.hasArtwork ? $0.artwork : nil }
-        case .folder: nil
+        case .album:
+            return .with { $0.target.album = pin.rawID }
+        case .artist:
+            return .with { $0.target.artistKey = pin.rawID }
+        case .playlist:
+            guard let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) else { return nil }
+            if playlist.hasArtwork { return playlist.artwork }
+            guard let first = playlist.trackKeys.first else { return nil }
+            return .with { $0.target = .with { $0.track = first } }
+        case .folder:
+            return nil
         }
     }
 }
@@ -217,11 +292,10 @@ struct PictureItems: View {
 }
 
 extension View {
-    /// `menu`, ending in the picture items, on a cover; the row or tile around it keeps its own.
-    func pictureMenu<Menu: View>(_ ref: Kopuz_V1_ArtworkRef?, name: String, @ViewBuilder menu: () -> Menu) -> some View {
-        let items = menu()
-        return contextMenu {
-            items
+    /// `menu`, ending in the picture items, on a cover; evaluated lazily when opened.
+    func pictureMenu<Menu: View>(_ ref: Kopuz_V1_ArtworkRef?, name: String, @ViewBuilder menu: @escaping () -> Menu) -> some View {
+        contextMenu {
+            menu()
             if let ref { PictureItems(ref: ref, name: name) }
         }
     }
@@ -252,14 +326,22 @@ enum Pictures {
                 daemon.raise(Notice(level: .error, text: fluent("image_save_failed", ["error": String(localized: "No picture")])))
                 return
             }
-            let ext = UTType(mimeType: type)?.preferredFilenameExtension ?? "jpg"
+            let contentType = UTType(mimeType: type) ?? .jpeg
+            let ext = contentType.preferredFilenameExtension ?? "jpg"
             let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|")
             let stem = name.unicodeScalars.map { unsafe.contains($0) ? "_" : String($0) }.joined()
                 .trimmingCharacters(in: .whitespaces)
             let panel = NSSavePanel()
+            panel.allowedContentTypes = [contentType]
             panel.nameFieldStringValue = (stem.isEmpty ? "artwork" : stem) + "." + ext
             panel.directoryURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+            let response: NSApplication.ModalResponse
+            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                response = await panel.beginSheetModal(for: window)
+            } else {
+                response = await panel.begin()
+            }
+            guard response == .OK, let url = panel.url else { return }
             do {
                 try data.write(to: url)
                 daemon.raise(Notice(level: .info, text: fluent("image_saved")))

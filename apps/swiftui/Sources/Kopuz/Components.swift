@@ -2,31 +2,499 @@ import AppKit
 import KopuzProto
 import SwiftUI
 import Synchronization
+import UniformTypeIdentifiers
 
-/// A list of tracks as rows: cover or number, title and artist, album, favorite and length.
-/// Double-click or Return plays from the row; the context menu queues, favorites and navigates.
-struct TrackRows: View {
-    private var daemon: Daemon { .shared }
-    private var shell: Shell { .shared }
-    let tracks: [Track]
-    var playlistID: String?
-    @State private var queuedRow: Int?
+// MARK: - Shared Confirmation Presenter & Modal Chrome
 
-    private struct QueueKey: Equatable {
-        let playlist: String
-        let revision: UInt64
-        let index: UInt32?
-        let epoch: Int
-        let context: Kopuz_V1_QueueContext?
-        let keys: [String]
+enum ConfirmScope: Hashable {
+    case main
+    case settings
+}
+
+struct ConfirmRequest: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String?
+    let confirmTitle: String
+    let destructive: Bool
+    let action: @MainActor () -> Void
+
+    init(
+        _ title: String,
+        message: String? = nil,
+        confirmTitle: String,
+        destructive: Bool = true,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.title = title
+        self.message = message
+        self.confirmTitle = confirmTitle
+        self.destructive = destructive
+        self.action = action
+    }
+}
+
+/// Window-scoped confirmation presenter for context menus and actions whose origin view tears down
+/// immediately upon click. Uses SwiftUI `.confirmationDialog` (`role: .destructive`) so Return
+/// never triggers permanent deletion.
+@MainActor
+@Observable
+final class ConfirmCenter {
+    static let shared = ConfirmCenter()
+    private var pending: [ConfirmScope: ConfirmRequest] = [:]
+
+    func ask(
+        _ title: String,
+        message: String? = nil,
+        confirmTitle: String,
+        destructive: Bool = true,
+        in scope: ConfirmScope? = nil,
+        action: @escaping @MainActor () -> Void
+    ) {
+        let target = scope ?? Self.activeScope()
+        pending[target] = ConfirmRequest(
+            title,
+            message: message,
+            confirmTitle: confirmTitle,
+            destructive: destructive,
+            action: action
+        )
     }
 
-    private var queueKey: QueueKey? {
-        playlistID.map {
-            QueueKey(playlist: $0, revision: daemon.queueRevision, index: daemon.queueIndex,
-                     epoch: daemon.queueEpoch, context: daemon.context, keys: tracks.map(\.key))
+    func request(for scope: ConfirmScope) -> ConfirmRequest? {
+        pending[scope]
+    }
+
+    func clear(_ scope: ConfirmScope) {
+        pending[scope] = nil
+    }
+
+    private static func activeScope() -> ConfirmScope {
+        if let window = NSApp.keyWindow,
+           window.identifier?.rawValue.localizedCaseInsensitiveContains("settings") == true
+           || window.title.localizedCaseInsensitiveContains("settings") {
+            return .settings
+        }
+        return .main
+    }
+}
+
+extension View {
+    /// Hosts window-attached confirmation dialogs posted to `ConfirmCenter.shared` for `scope`.
+    func confirmHost(_ scope: ConfirmScope) -> some View {
+        modifier(ConfirmHostModifier(scope: scope))
+    }
+
+    /// Presents a local SwiftUI `.confirmationDialog` from a `ConfirmRequest?` binding.
+    func confirmDialog(_ request: Binding<ConfirmRequest?>) -> some View {
+        modifier(ConfirmDialogModifier(request: request))
+    }
+}
+
+private struct ConfirmHostModifier: ViewModifier {
+    let scope: ConfirmScope
+    private var center: ConfirmCenter { .shared }
+
+    func body(content: Content) -> some View {
+        content.confirmDialog(Binding(
+            get: { center.request(for: scope) },
+            set: { if $0 == nil { center.clear(scope) } }
+        ))
+    }
+}
+
+private struct ConfirmDialogModifier: ViewModifier {
+    @Binding var request: ConfirmRequest?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            request?.title ?? "",
+            isPresented: Binding(
+                get: { request != nil },
+                set: { if !$0 { request = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: request
+        ) { item in
+            Button(item.confirmTitle, role: item.destructive ? .destructive : nil) {
+                request = nil
+                item.action()
+            }
+            Button("Cancel", role: .cancel) {
+                request = nil
+            }
+        } message: { item in
+            if let message = item.message, !message.isEmpty {
+                Text(message)
+            }
         }
     }
+}
+
+/// Shared native macOS modal sheet frame with consistent header, divider, inline error, and footer actions.
+struct SheetScaffold<Content: View, Actions: View>: View {
+    let title: Text
+    var subtitle: String?
+    var error: String?
+    var busy = false
+    var width: CGFloat = 460
+    var height: CGFloat?
+    var minHeight: CGFloat?
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var actions: () -> Actions
+
+    init(
+        title: LocalizedStringKey,
+        subtitle: String? = nil,
+        error: String? = nil,
+        busy: Bool = false,
+        width: CGFloat = 460,
+        height: CGFloat? = nil,
+        minHeight: CGFloat? = nil,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder actions: @escaping () -> Actions
+    ) {
+        self.title = Text(title)
+        self.subtitle = subtitle
+        self.error = error
+        self.busy = busy
+        self.width = width
+        self.height = height
+        self.minHeight = minHeight
+        self.content = content
+        self.actions = actions
+    }
+
+    init(
+        verbatim title: String,
+        subtitle: String? = nil,
+        error: String? = nil,
+        busy: Bool = false,
+        width: CGFloat = 460,
+        height: CGFloat? = nil,
+        minHeight: CGFloat? = nil,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder actions: @escaping () -> Actions
+    ) {
+        self.title = Text(verbatim: title)
+        self.subtitle = subtitle
+        self.error = error
+        self.busy = busy
+        self.width = width
+        self.height = height
+        self.minHeight = minHeight
+        self.content = content
+        self.actions = actions
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                title
+                    .font(.headline)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            content()
+                .disabled(busy)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                if let error, !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                actions()
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .frame(width: width)
+        .frame(minHeight: minHeight, idealHeight: height, maxHeight: height)
+        .interactiveDismissDisabled(busy)
+    }
+}
+
+// MARK: - Non-Blocking Native File Pickers
+
+@MainActor
+func pickFiles(types: [UTType], multiple: Bool = false, prompt: String? = nil) async -> [URL] {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = types
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = multiple
+    if let prompt { panel.prompt = prompt }
+    return await presentOpenPanel(panel)
+}
+
+@MainActor
+func pickFolders(multiple: Bool = false, prompt: String? = nil) async -> [URL] {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = multiple
+    panel.prompt = prompt ?? String(localized: "Choose")
+    return await presentOpenPanel(panel)
+}
+
+@MainActor
+func pickSaveLocation(types: [UTType], suggestedName: String) async -> URL? {
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = types
+    panel.nameFieldStringValue = suggestedName
+    return await withCheckedContinuation { continuation in
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            continuation.resume(returning: response == .OK ? panel.url : nil)
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+    }
+}
+
+@MainActor
+private func presentOpenPanel(_ panel: NSOpenPanel) async -> [URL] {
+    await withCheckedContinuation { continuation in
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            continuation.resume(returning: response == .OK ? panel.urls : [])
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+    }
+}
+
+// MARK: - Unified Native Buttons & Content Cards
+
+enum ActionMetrics {
+    static let height: CGFloat = 32
+    static let spacing: CGFloat = 10
+}
+
+extension View {
+    /// Unified native macOS button chrome: Liquid Glass (`.glass` / `.glassProminent`) on macOS 26
+    /// and standard bordered buttons on macOS 15, preserving accent contrast across themes.
+    func chromeButton(prominent: Bool = false, circle: Bool = false) -> some View {
+        modifier(ChromeButtonModifier(prominent: prominent, circle: circle))
+    }
+
+    /// Flat translucent surface for content cards inside scrolling pages (no Liquid Glass overdraw).
+    func contentCard(radius: CGFloat = 12, hovered: Bool = false) -> some View {
+        modifier(ContentCardModifier(radius: radius, hovered: hovered))
+    }
+}
+
+private struct ChromeButtonModifier: ViewModifier {
+    let prominent: Bool
+    let circle: Bool
+    @Environment(\.themeColors) private var colors
+    @Environment(\.appearsActive) private var active
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                if active, let accent = colors["accent"] {
+                    content
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(circle ? .circle : .capsule)
+                        .foregroundStyle(ThemeColors.scheme(accent) == .light ? Color.black : Color.white)
+                } else {
+                    content
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(circle ? .circle : .capsule)
+                }
+            } else {
+                content
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(circle ? .circle : .capsule)
+            }
+        } else {
+            if prominent {
+                content
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(circle ? .circle : .capsule)
+            } else {
+                content
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(circle ? .circle : .capsule)
+            }
+        }
+    }
+}
+
+private struct ContentCardModifier: ViewModifier {
+    let radius: CGFloat
+    let hovered: Bool
+    @Environment(\.themeColors) private var colors
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let fill: AnyShapeStyle = if let raised = colors["raised"] {
+            AnyShapeStyle(raised.opacity(hovered ? 1 : 0.72))
+        } else if hovered {
+            AnyShapeStyle(.quaternary)
+        } else {
+            AnyShapeStyle(.quaternary.opacity(0.55))
+        }
+        content
+            .background(fill, in: shape)
+            .overlay {
+                shape.strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
+            }
+            .contentShape(shape)
+    }
+}
+
+// MARK: - Track Lists & Rows
+
+/// Container-level hover, keyboard selection, and right-click coordinator for `TrackRows`.
+@MainActor
+@Observable
+final class TrackListHover {
+    private(set) var hoveredIndex: Int?
+    var selectedIndex: Int?
+    @ObservationIgnored let containerHighlight: Bool
+    @ObservationIgnored private var lastIndex: Int?
+    @ObservationIgnored private var pending: (y: CGFloat, count: Int)?
+
+    init(containerHighlight: Bool = false) {
+        self.containerHighlight = containerHighlight
+    }
+
+    static func hitIndex(y: CGFloat, count: Int) -> Int? {
+        guard y >= 0, count > 0 else { return nil }
+        let index = Int(y / TrackRow.rowHeight)
+        return index >= 0 && index < count ? index : nil
+    }
+
+    func update(y: CGFloat, count: Int) {
+        let hit = Self.hitIndex(y: y, count: count)
+        lastIndex = hit
+        if ScrollActivity.active {
+            if hoveredIndex != nil { hoveredIndex = nil }
+            pending = (y, count)
+            ScrollActivity.whenIdle(for: self) { [weak self] in self?.flushPending() }
+            return
+        }
+        pending = nil
+        if hoveredIndex != hit { hoveredIndex = hit }
+    }
+
+    func end() {
+        pending = nil
+        if hoveredIndex != nil { hoveredIndex = nil }
+    }
+
+    func clamp(count: Int) {
+        if let hovered = hoveredIndex, hovered >= count { hoveredIndex = nil }
+        if let last = lastIndex, last >= count { lastIndex = nil }
+        if let selected = selectedIndex, selected >= count {
+            selectedIndex = count > 0 ? count - 1 : nil
+        }
+    }
+
+    func contextIndex(count: Int) -> Int? {
+        if let hovered = hoveredIndex, hovered >= 0, hovered < count { return hovered }
+        if let last = lastIndex, last >= 0, last < count { return last }
+        if let selected = selectedIndex, selected >= 0, selected < count { return selected }
+        return nil
+    }
+
+    private func flushPending() {
+        guard let pending, !ScrollActivity.active else { return }
+        self.pending = nil
+        let next = Self.hitIndex(y: pending.y, count: pending.count)
+        lastIndex = next
+        if hoveredIndex != next { hoveredIndex = next }
+    }
+}
+
+/// Single container-positioned highlight layer for `TrackRows`, eliminating per-row hover
+/// background subscriptions across every visible row.
+struct TrackListHighlights: View {
+    let hover: TrackListHover
+    let count: Int
+    @Environment(\.themeColors) private var colors
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if let hovered = hover.hoveredIndex, hovered >= 0, hovered < count, hovered != hover.selectedIndex {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary))
+                    .frame(height: TrackRow.rowHeight)
+                    .offset(y: CGFloat(hovered) * TrackRow.rowHeight)
+            }
+            if let selected = hover.selectedIndex, selected >= 0, selected < count {
+                let isHovered = hover.hoveredIndex == selected
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.tint.opacity(isHovered ? 0.22 : 0.16))
+                    .frame(height: TrackRow.rowHeight)
+                    .offset(y: CGFloat(selected) * TrackRow.rowHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Memoizes stable per-track row IDs across `TrackRows.body` evaluations without allocating a
+/// dictionary or array on unchanged renders.
+@MainActor
+private final class IdentifiedRowCache {
+    struct Entry: Identifiable {
+        let id: String
+        let index: Int
+        let track: Track
+    }
+
+    private var entries: [Entry] = []
+
+    func resolve(_ tracks: [Track]) -> [Entry] {
+        if entries.count == tracks.count && tracks.elementsEqual(entries, by: { $0 == $1.track }) {
+            return entries
+        }
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(tracks.count)
+        let built = tracks.enumerated().map { index, track in
+            let seen = counts[track.key, default: 0]
+            counts[track.key] = seen + 1
+            let id = seen == 0 ? track.key : "\(track.key)#\(seen)"
+            return Entry(id: id, index: index, track: track)
+        }
+        entries = built
+        return built
+    }
+}
+
+/// A list of tracks as rows: cover or number, title and artist, album, favorite and length.
+/// Double-click or Return plays the selected row; hover, highlights, and context menus are
+/// coordinated once at the container level so scrolling pays zero per-row responder overhead.
+struct TrackRows: View {
+    private var daemon: Daemon { .shared }
+    let tracks: [Track]
+    var playlistID: String?
     var numbered = false
     var showsAlbum = true
     /// Hairlines between rows, inset from the number or cover column, as Music draws album lists.
@@ -40,22 +508,100 @@ struct TrackRows: View {
     var oneClick = false
     var play: (Int) -> Void
 
+    @State private var queuedRow: Int?
+    @State private var listHover = TrackListHover(containerHighlight: true)
+    @State private var rowCache = IdentifiedRowCache()
+    @FocusState private var listFocused: Bool
+
+    private struct QueueKey: Equatable {
+        let playlist: String
+        let revision: UInt64
+        let index: UInt32?
+        let epoch: Int
+        let context: Kopuz_V1_QueueContext?
+        let count: Int
+        let firstKey: String?
+        let lastKey: String?
+    }
+
+    private var queueKey: QueueKey? {
+        playlistID.map {
+            QueueKey(
+                playlist: $0,
+                revision: daemon.queueRevision,
+                index: daemon.queueIndex,
+                epoch: daemon.queueEpoch,
+                context: daemon.context,
+                count: tracks.count,
+                firstKey: tracks.first?.key,
+                lastKey: tracks.last?.key
+            )
+        }
+    }
+
     var body: some View {
+        let rows = rowCache.resolve(tracks)
         LazyVStack(spacing: 0) {
-            ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+            ForEach(rows) { entry in
                 TrackRow(
-                    track: track,
-                    index: index,
-                    inPlayingList: playlistID == nil || queuedRow == index,
+                    track: entry.track,
+                    index: entry.index,
+                    inPlayingList: playlistID == nil || queuedRow == entry.index,
                     numbered: numbered,
                     showsAlbum: showsAlbum,
-                    separator: separators && index < tracks.count - 1,
-                    edits: edits(index),
-                    oneClick: oneClick
+                    separator: separators && entry.index < tracks.count - 1,
+                    edits: edits(entry.index),
+                    oneClick: oneClick,
+                    listHover: listHover,
+                    onSelect: { listFocused = true }
                 ) {
-                    play(index)
+                    play(entry.index)
                 }
             }
+        }
+        .background(alignment: .top) {
+            TrackListHighlights(hover: listHover, count: tracks.count)
+        }
+        .contentShape(.rect)
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let point):
+                listHover.update(y: point.y, count: tracks.count)
+            case .ended:
+                listHover.end()
+            }
+        }
+        .onDisappear { listHover.end() }
+        .onChange(of: tracks.count) { _, newCount in
+            listHover.clamp(count: newCount)
+        }
+        .contextMenu {
+            TrackRowsContextMenu(
+                hover: listHover,
+                tracks: tracks,
+                edits: edits,
+                play: play
+            )
+        }
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.downArrow) {
+            guard !tracks.isEmpty else { return .ignored }
+            let next = listHover.selectedIndex.map { min($0 + 1, tracks.count - 1) } ?? 0
+            listHover.selectedIndex = next
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            guard !tracks.isEmpty else { return .ignored }
+            let next = listHover.selectedIndex.map { max($0 - 1, 0) } ?? 0
+            listHover.selectedIndex = next
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard let index = listHover.selectedIndex, tracks.indices.contains(index) else { return .ignored }
+            play(index)
+            return .handled
         }
         .task(id: queueKey) {
             guard let playlistID else { return }
@@ -78,9 +624,27 @@ struct TrackRows: View {
     }
 }
 
+private struct TrackRowsContextMenu: View {
+    let hover: TrackListHover
+    let tracks: [Track]
+    let edits: (Int) -> RowEdits
+    let play: (Int) -> Void
+
+    var body: some View {
+        if let index = hover.contextIndex(count: tracks.count), tracks.indices.contains(index) {
+            let track = tracks[index]
+            TrackMenu(track: track, play: { play(index) }, edits: edits(index))
+            if track.hasArtwork {
+                PictureItems(ref: track.artwork, name: "\(track.artist) - \(track.title)")
+            }
+        }
+    }
+}
+
 struct TrackRow: View {
-    private var daemon: Daemon { .shared }
-    private var shell: Shell { .shared }
+    static let leadingWidth: CGFloat = 36
+    static let rowHeight: CGFloat = 48
+
     let track: Track
     let index: Int
     var inPlayingList = true
@@ -92,31 +656,111 @@ struct TrackRow: View {
     var catalog: CatalogItem?
     /// Play on one click, for a row that stands alone on a shelf rather than in a list to pick from.
     var oneClick = false
+    /// Shared coordinator from `TrackRows` (or `ReorderablePlaylistTracks`). Nil when standalone.
+    var listHover: TrackListHover? = nil
+    var onSelect: (@MainActor () -> Void)? = nil
     var play: () -> Void
-    @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
+    @State private var localHover = false
     @Environment(\.themeColors) private var colors
-    private var current: Bool { inPlayingList && daemon.track?.key == track.key }
-    private var favorite: Bool { daemon.isFavorite(track.key) }
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
-    /// The number column and the cover share one width so both kinds of list line up.
-    private static let leadingWidth: CGFloat = 36
 
     var body: some View {
-        HStack(spacing: 12) {
-            leading
-                .frame(width: Self.leadingWidth, height: Self.leadingWidth)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(track.title)
-                    .foregroundStyle(current ? colors["accent-soft"] ?? .accentColor : colors["text"] ?? .primary)
-                    .lineLimit(1)
-                Text(track.artist)
-                    .font(.callout)
-                    .foregroundStyle(colors["text-muted"] ?? .secondary)
-                    .lineLimit(1)
+        let usesContainerHighlight = listHover?.containerHighlight == true
+        let base = rowContent
+            .frame(height: Self.rowHeight)
+            .background {
+                if !usesContainerHighlight {
+                    TrackRowHighlight(
+                        index: index,
+                        listHover: listHover,
+                        localHover: localHover,
+                        separator: separator
+                    )
+                }
             }
+            .overlay(alignment: .bottom) {
+                if usesContainerHighlight && separator {
+                    TrackRowSeparator(index: index, listHover: listHover)
+                }
+            }
+            .contentShape(.rect)
+            .modifier(TrackRowTapModifier(
+                oneClick: oneClick,
+                index: index,
+                listHover: listHover,
+                onSelect: onSelect,
+                play: play
+            ))
+            .accessibilityElement(children: .combine)
+            .accessibilityAction { play() }
+            .accessibilityAction(named: "Play", play)
+            .accessibilityAction(named: "Play Next") {
+                Daemon.shared.enqueue([track], next: true)
+            }
+            .accessibilityAction(named: "Add to Queue") {
+                Daemon.shared.enqueue([track], next: false)
+            }
+            .accessibilityAction(named: "Toggle Favorite") {
+                let fav = Daemon.shared.isFavorite(track.key)
+                Daemon.shared.setFavorite(track.key, !fav)
+            }
+            .modifier(TrackRowRemoveA11y(remove: edits.remove))
+
+        if listHover != nil {
+            base
+        } else {
+            base
+                .scrollQuietHover($localHover)
+                .onDisappear { localHover = false }
+                .draggable(track.key)
+                .contextMenu {
+                    TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+                    if track.hasArtwork {
+                        PictureItems(ref: track.artwork, name: "\(track.artist) - \(track.title)")
+                    }
+                }
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: 12) {
+            // Decouple Artwork from hover/playback state so hovering or track changes never
+            // re-evaluate Artwork on visible rows.
+            Group {
+                if numbered {
+                    TrackRowNumberLeading(
+                        track: track,
+                        index: index,
+                        inPlayingList: inPlayingList,
+                        listHover: listHover,
+                        localHover: localHover,
+                        play: play
+                    )
+                } else {
+                    Artwork(ref: track.hasArtwork ? track.artwork : nil, size: Self.leadingWidth)
+                        .cover(Self.leadingWidth, radius: 5)
+                        .overlay {
+                            TrackRowCoverOverlay(
+                                trackKey: track.key,
+                                index: index,
+                                inPlayingList: inPlayingList,
+                                listHover: listHover,
+                                localHover: localHover,
+                                play: play
+                            )
+                        }
+                }
+            }
+            .frame(width: Self.leadingWidth, height: Self.leadingWidth)
+
+            TrackRowTitle(
+                trackKey: track.key,
+                title: track.title,
+                artist: track.artist,
+                inPlayingList: inPlayingList
+            )
             .frame(maxWidth: .infinity, alignment: .leading)
+
             if showsAlbum {
                 Text(track.album)
                     .font(.callout)
@@ -124,128 +768,308 @@ struct TrackRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // The button only under the pointer, as with the menu: a plain heart is all the other
-            // rows need, and a button with its tooltip in each stalls the scroll.
-            Group {
-                if hovering {
-                    FavoriteButton(key: track.key, favorite: favorite)
-                } else if favorite {
-                    Image(systemName: "heart.fill").foregroundStyle(colors["highlight"] ?? .pink)
-                }
-            }
-            .frame(minWidth: 22, minHeight: 22)
+
+            TrackRowFavorite(
+                trackKey: track.key,
+                index: index,
+                listHover: listHover,
+                localHover: localHover
+            )
+            .frame(width: 28, height: 28)
+
             Text(track.durationText)
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(colors["text-muted"] ?? .secondary)
                 .frame(minWidth: 40, alignment: .trailing)
-            // Built only under the pointer: a Menu is an AppKit popup button holding the whole
-            // TrackMenu, and making one for every row that scrolls in stalls the scroll.
-            Group {
-                if hovering {
-                    Menu {
-                        TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(colors["text-muted"] ?? .secondary)
-                            .frame(width: 22, height: 22)
-                            .contentShape(.rect)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("More")
-                    .accessibilityLabel("More")
-                }
-            }
-            .frame(width: 22, height: 22)
+
+            TrackRowMore(
+                track: track,
+                index: index,
+                edits: edits,
+                catalog: catalog,
+                listHover: listHover,
+                localHover: localHover,
+                play: play
+            )
+            .frame(width: 28, height: 28)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hovering ? colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
-        }
-        .overlay(alignment: .bottom) {
-            if separator && !hovering {
-                Rectangle()
-                    .fill(colors["surface"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.separator))
-                    .frame(height: 0.5)
-                    .padding(.leading, 10 + Self.leadingWidth + 12)
-                    .padding(.trailing, 10)
+    }
+}
+
+private struct TrackRowTapModifier: ViewModifier {
+    let oneClick: Bool
+    let index: Int
+    let listHover: TrackListHover?
+    let onSelect: (@MainActor () -> Void)?
+    let play: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if oneClick {
+            content.onTapGesture {
+                listHover?.selectedIndex = index
+                onSelect?()
+                play()
             }
-        }
-        .contentShape(.rect)
-        .scrollQuietHover($hovering)
-        .onDisappear { hovering = false }
-        .onTapGesture(count: oneClick ? 1 : 2, perform: play)
-        .draggable(track.key)
-        .contextMenu {
-            TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
-            if track.hasArtwork {
-                PictureItems(ref: track.artwork, name: "\(track.artist) - \(track.title)")
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction { play() }
-        .accessibilityAction(named: "Play", play)
-        .accessibilityAction(named: favorite ? "Remove from Favorites" : "Add to Favorites") {
-            daemon.setFavorite(track.key, !favorite)
+        } else if let listHover {
+            content
+                .onTapGesture(count: 2) {
+                    listHover.selectedIndex = index
+                    onSelect?()
+                    play()
+                }
+                .onTapGesture {
+                    listHover.selectedIndex = index
+                    onSelect?()
+                }
+        } else {
+            content.onTapGesture(count: 2, perform: play)
         }
     }
+}
 
-    private var playingNow: Bool { current && daemon.playing }
-    private var loading: Bool { Playback.shared.state(of: .track(track.key)) == .loading }
+private struct TrackRowSeparator: View {
+    let index: Int
+    let listHover: TrackListHover?
+    @Environment(\.themeColors) private var colors
 
-    /// Bars while this song plays, still bars while it is paused, a play or pause button on hover,
-    /// and a spinner from the click until the song starts.
-    @ViewBuilder
-    private func indicator(onCover: Bool) -> some View {
+    var body: some View {
+        let hidden = listHover.map {
+            $0.hoveredIndex == index
+                || $0.hoveredIndex == index + 1
+                || $0.selectedIndex == index
+                || $0.selectedIndex == index + 1
+        } ?? false
+        if !hidden {
+            let lineColor: AnyShapeStyle = colors["surface"].map { AnyShapeStyle($0.opacity(0.35)) }
+                ?? AnyShapeStyle(.separator)
+            Rectangle()
+                .fill(lineColor)
+                .frame(height: 0.5)
+                .padding(.leading, 10 + TrackRow.leadingWidth + 12)
+                .padding(.trailing, 10)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct TrackRowRemoveA11y: ViewModifier {
+    let remove: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let remove {
+            content.accessibilityAction(named: "Remove from Playlist", remove)
+        } else {
+            content
+        }
+    }
+}
+
+private struct TrackRowHighlight: View {
+    let index: Int
+    let listHover: TrackListHover?
+    let localHover: Bool
+    let separator: Bool
+    @Environment(\.themeColors) private var colors
+
+    var body: some View {
+        let hovering = listHover.map { $0.hoveredIndex == index } ?? localHover
+        let selected = listHover?.selectedIndex == index
+        let adjacentActive = listHover.map {
+            $0.hoveredIndex == index + 1 || $0.selectedIndex == index + 1
+        } ?? false
+        let fill: AnyShapeStyle = if selected {
+            AnyShapeStyle(.tint.opacity(hovering ? 0.22 : 0.16))
+        } else if hovering {
+            colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary)
+        } else {
+            AnyShapeStyle(.clear)
+        }
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(fill)
+            .overlay(alignment: .bottom) {
+                if separator && !hovering && !selected && !adjacentActive {
+                    let lineColor: AnyShapeStyle = colors["surface"].map { AnyShapeStyle($0.opacity(0.35)) }
+                        ?? AnyShapeStyle(.separator)
+                    Rectangle()
+                        .fill(lineColor)
+                        .frame(height: 0.5)
+                        .padding(.leading, 10 + TrackRow.leadingWidth + 12)
+                        .padding(.trailing, 10)
+                }
+            }
+    }
+}
+
+private struct TrackRowTitle: View {
+    let trackKey: String
+    let title: String
+    let artist: String
+    let inPlayingList: Bool
+    @Environment(\.themeColors) private var colors
+
+    var body: some View {
+        let current = inPlayingList && Daemon.shared.track?.key == trackKey
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .foregroundStyle(current ? colors["accent-soft"] ?? .accentColor : colors["text"] ?? .primary)
+                .lineLimit(1)
+            if !artist.isEmpty {
+                Text(artist)
+                    .font(.callout)
+                    .foregroundStyle(colors["text-muted"] ?? .secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+private struct TrackRowFavorite: View {
+    let trackKey: String
+    let index: Int
+    let listHover: TrackListHover?
+    let localHover: Bool
+    @Environment(\.themeColors) private var colors
+
+    var body: some View {
+        let hovering = listHover.map { $0.hoveredIndex == index || $0.selectedIndex == index } ?? localHover
+        let favorite = Daemon.shared.isFavorite(trackKey)
+        if hovering {
+            FavoriteButton(key: trackKey, favorite: favorite, size: 28)
+        } else if favorite {
+            Image(systemName: "heart.fill")
+                .foregroundStyle(colors["highlight"] ?? .pink)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct TrackRowMore: View {
+    let track: Track
+    let index: Int
+    let edits: RowEdits
+    let catalog: CatalogItem?
+    let listHover: TrackListHover?
+    let localHover: Bool
+    let play: () -> Void
+    @Environment(\.themeColors) private var colors
+
+    var body: some View {
+        let active = listHover.map { $0.hoveredIndex == index || $0.selectedIndex == index } ?? localHover
+        if active {
+            Menu {
+                TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(colors["text-muted"] ?? .secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(.rect)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
+            .accessibilityLabel("More")
+        }
+    }
+}
+
+/// Sibling overlay over `TrackRow`'s static `Artwork`, isolating hover and playback observation.
+private struct TrackRowCoverOverlay: View {
+    let trackKey: String
+    let index: Int
+    let inPlayingList: Bool
+    let listHover: TrackListHover?
+    let localHover: Bool
+    let play: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+
+    var body: some View {
+        let hovering = listHover.map { $0.hoveredIndex == index } ?? localHover
+        let current = inPlayingList && Daemon.shared.track?.key == trackKey
+        let playingNow = current && Daemon.shared.playing
+        let loading = Playback.shared.state(of: .track(trackKey)) == .loading
+
+        if hovering || current || loading {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.black.opacity(0.42))
+                if loading {
+                    PlayGlyph(state: .loading)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                } else if hovering {
+                    Button {
+                        if current { Daemon.shared.toggle() } else { play() }
+                    } label: {
+                        Image(systemName: playingNow ? "pause.fill" : "play.fill")
+                            .font(.callout)
+                            .foregroundStyle(.white)
+                            .frame(width: TrackRow.leadingWidth, height: TrackRow.leadingWidth)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .help(playingNow ? "Pause" : "Play")
+                } else if current {
+                    Image(systemName: "waveform")
+                        .font(.caption.weight(.semibold))
+                        .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, isActive: playingNow && !reduceMotion)
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+    }
+}
+
+private struct TrackRowNumberLeading: View {
+    let track: Track
+    let index: Int
+    let inPlayingList: Bool
+    let listHover: TrackListHover?
+    let localHover: Bool
+    let play: () -> Void
+    @Environment(\.themeColors) private var colors
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+
+    var body: some View {
+        let hovering = listHover.map { $0.hoveredIndex == index } ?? localHover
+        let current = inPlayingList && Daemon.shared.track?.key == track.key
+        let playingNow = current && Daemon.shared.playing
+        let loading = Playback.shared.state(of: .track(track.key)) == .loading
+
         if loading {
             PlayGlyph(state: .loading)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(onCover ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(colors["accent-soft"] ?? .accentColor)
         } else if hovering {
             Button {
-                if current { daemon.toggle() } else { play() }
+                if current { Daemon.shared.toggle() } else { play() }
             } label: {
                 Image(systemName: playingNow ? "pause.fill" : "play.fill")
-                    .font(.system(size: onCover ? 14 : 13))
-                    .foregroundStyle(onCover ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                    .frame(width: Self.leadingWidth, height: Self.leadingWidth)
+                    .font(.callout)
+                    .foregroundStyle(colors["text"] ?? .primary)
+                    .frame(width: TrackRow.leadingWidth, height: TrackRow.leadingWidth)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .help(playingNow ? "Pause" : "Play")
         } else if current {
             Image(systemName: "waveform")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, isActive: playingNow && !reduceMotion)
-                .foregroundStyle(onCover ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
-        }
-    }
-
-    @ViewBuilder
-    private var leading: some View {
-        if numbered {
-            if hovering || current || loading {
-                indicator(onCover: false)
-            } else {
-                Text(track.hasTrackNumber ? "\(track.trackNumber)" : "\(index + 1)")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
+                .foregroundStyle(colors["accent-soft"] ?? .accentColor)
         } else {
-            Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                .overlay {
-                    if hovering || current || loading {
-                        Color.black.opacity(0.35)
-                    }
-                }
-                .cover(Self.leadingWidth, radius: 5)
-                .overlay { indicator(onCover: true) }
+            Text(track.hasTrackNumber && track.trackNumber > 0 ? "\(track.trackNumber)" : "\(index + 1)")
+                .font(.callout)
+                .foregroundStyle(colors["text-muted"] ?? .secondary)
+                .monospacedDigit()
         }
     }
 }
@@ -269,7 +1093,11 @@ struct FavoriteButton: View {
             daemon.setFavorite(key, !favorite)
         } label: {
             Image(systemName: favorite ? "heart.fill" : "heart")
-                .foregroundStyle(favorite ? AnyShapeStyle(colors["highlight"] ?? .pink) : AnyShapeStyle(.secondary))
+                .foregroundStyle(
+                    favorite
+                        ? AnyShapeStyle(colors["highlight"] ?? .pink)
+                        : AnyShapeStyle(colors["text-muted"] ?? .secondary)
+                )
                 .contentTransition(.symbolEffect(.replace))
                 .frame(minWidth: size, minHeight: size)
                 .modifier(FavoriteButtonBacking(circle: circle))
@@ -293,45 +1121,419 @@ private struct FavoriteButtonBacking: ViewModifier {
     }
 }
 
-/// Tracks which tile in a horizontal shelf is under the pointer using a single hover observer on
-/// the shelf instead of one tracking area and HoverResponder per tile.
-@MainActor @Observable
+// MARK: - Shelf & Grid Hover + Tiles
+
+/// Tracks which tile in a horizontal shelf or 2D grid is under the pointer using a single
+/// container hover observer instead of per-tile tracking areas and context menus.
+@MainActor
+@Observable
 final class ShelfHover {
     private(set) var index: Int?
-    @ObservationIgnored private var pending: (x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int)?
+    @ObservationIgnored private var lastIndex: Int?
+    @ObservationIgnored private var pendingShelf: (x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int, rtl: Bool)?
+    @ObservationIgnored private var pendingGrid: (
+        point: CGPoint, columns: Int, itemWidth: CGFloat, itemHeight: CGFloat,
+        spacing: CGFloat, rowSpacing: CGFloat, count: Int, leadingOffset: CGFloat, rtl: Bool
+    )?
 
-    static func hitIndex(x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int) -> Int? {
-        guard x >= 0, stride > 0 else { return nil }
-        let i = Int(x / stride)
-        return i >= 0 && i < count && (x - CGFloat(i) * stride) <= tileWidth ? i : nil
+    static func hitIndex(
+        x: CGFloat,
+        stride: CGFloat,
+        tileWidth: CGFloat,
+        count: Int,
+        layoutDirection: LayoutDirection = .leftToRight
+    ) -> Int? {
+        guard count > 0, stride > 0 else { return nil }
+        let totalWidth = CGFloat(count - 1) * stride + tileWidth
+        let effectiveX = layoutDirection == .rightToLeft ? (totalWidth - x) : x
+        guard effectiveX >= 0, effectiveX <= totalWidth else { return nil }
+        let i = effectiveX == totalWidth ? count - 1 : Int(effectiveX / stride)
+        return i >= 0 && i < count && (effectiveX - CGFloat(i) * stride) <= tileWidth ? i : nil
     }
 
-    func update(x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int) {
+    static func gridHitIndex(
+        point: CGPoint,
+        columns: Int,
+        itemWidth: CGFloat,
+        itemHeight: CGFloat,
+        spacing: CGFloat,
+        rowSpacing: CGFloat,
+        count: Int,
+        leadingOffset: CGFloat = 0,
+        layoutDirection: LayoutDirection = .leftToRight
+    ) -> Int? {
+        guard count > 0, columns > 0, itemWidth > 0, itemHeight > 0 else { return nil }
+        let colStride = itemWidth + spacing
+        let rowStride = itemHeight + rowSpacing
+        guard colStride > 0, rowStride > 0 else { return nil }
+        let gridWidth = CGFloat(columns - 1) * colStride + itemWidth
+        let localX = point.x - leadingOffset
+        let effectiveX = layoutDirection == .rightToLeft ? (gridWidth - localX) : localX
+        guard effectiveX >= 0, effectiveX <= gridWidth, point.y >= 0 else { return nil }
+        let col = effectiveX == gridWidth ? columns - 1 : Int(effectiveX / colStride)
+        let row = Int(point.y / rowStride)
+        guard col >= 0, col < columns,
+              (effectiveX - CGFloat(col) * colStride) <= itemWidth,
+              (point.y - CGFloat(row) * rowStride) <= itemHeight else { return nil }
+        let i = row * columns + col
+        return i >= 0 && i < count ? i : nil
+    }
+
+    func update(x: CGFloat, stride: CGFloat, tileWidth: CGFloat, count: Int, layoutDirection: LayoutDirection) {
+        let hit = Self.hitIndex(x: x, stride: stride, tileWidth: tileWidth, count: count, layoutDirection: layoutDirection)
+        lastIndex = hit
+        let rtl = layoutDirection == .rightToLeft
         if ScrollActivity.active {
             if index != nil { index = nil }
-            pending = (x, stride, tileWidth, count)
-            ScrollActivity.whenIdle { [weak self] in self?.flushPending() }
+            pendingGrid = nil
+            pendingShelf = (x, stride, tileWidth, count, rtl)
+            ScrollActivity.whenIdle(for: self) { [weak self] in self?.flushPending() }
             return
         }
-        pending = nil
-        let next = Self.hitIndex(x: x, stride: stride, tileWidth: tileWidth, count: count)
-        if index != next { index = next }
+        pendingShelf = nil
+        pendingGrid = nil
+        if index != hit { index = hit }
+    }
+
+    func updateGrid(
+        point: CGPoint,
+        columns: Int,
+        itemWidth: CGFloat,
+        itemHeight: CGFloat,
+        spacing: CGFloat,
+        rowSpacing: CGFloat,
+        count: Int,
+        leadingOffset: CGFloat = 0,
+        layoutDirection: LayoutDirection
+    ) {
+        let hit = Self.gridHitIndex(
+            point: point, columns: columns, itemWidth: itemWidth, itemHeight: itemHeight,
+            spacing: spacing, rowSpacing: rowSpacing, count: count,
+            leadingOffset: leadingOffset, layoutDirection: layoutDirection
+        )
+        lastIndex = hit
+        let rtl = layoutDirection == .rightToLeft
+        if ScrollActivity.active {
+            if index != nil { index = nil }
+            pendingShelf = nil
+            pendingGrid = (point, columns, itemWidth, itemHeight, spacing, rowSpacing, count, leadingOffset, rtl)
+            ScrollActivity.whenIdle(for: self) { [weak self] in self?.flushPending() }
+            return
+        }
+        pendingShelf = nil
+        pendingGrid = nil
+        if index != hit { index = hit }
+    }
+
+    func clamp(count: Int) {
+        if let index, index >= count { self.index = nil }
+        if let last = lastIndex, last >= count { lastIndex = nil }
+    }
+
+    func contextIndex(count: Int) -> Int? {
+        if let index, index >= 0, index < count { return index }
+        if let last = lastIndex, last >= 0, last < count { return last }
+        return nil
     }
 
     func end() {
-        pending = nil
+        pendingShelf = nil
+        pendingGrid = nil
         if index != nil { index = nil }
     }
 
     private func flushPending() {
-        guard let pending, !ScrollActivity.active else { return }
-        self.pending = nil
-        let next = Self.hitIndex(x: pending.x, stride: pending.stride, tileWidth: pending.tileWidth, count: pending.count)
-        if index != next { index = next }
+        guard !ScrollActivity.active else { return }
+        if let pending = pendingShelf {
+            pendingShelf = nil
+            let dir: LayoutDirection = pending.rtl ? .rightToLeft : .leftToRight
+            let next = Self.hitIndex(
+                x: pending.x, stride: pending.stride, tileWidth: pending.tileWidth,
+                count: pending.count, layoutDirection: dir
+            )
+            lastIndex = next
+            if index != next { index = next }
+        } else if let pending = pendingGrid {
+            pendingGrid = nil
+            let dir: LayoutDirection = pending.rtl ? .rightToLeft : .leftToRight
+            let next = Self.gridHitIndex(
+                point: pending.point, columns: pending.columns, itemWidth: pending.itemWidth,
+                itemHeight: pending.itemHeight, spacing: pending.spacing, rowSpacing: pending.rowSpacing,
+                count: pending.count, leadingOffset: pending.leadingOffset, layoutDirection: dir
+            )
+            lastIndex = next
+            if index != next { index = next }
+        }
+    }
+}
+
+/// Non-observed layout cache shared between `.gridHover` and tile #0 so grid hit-testing tracks
+/// actual rendered row height and horizontal column alignment without per-tile observers or drift.
+@MainActor
+private final class GridLayoutTracker {
+    let spaceID = UUID()
+    private(set) var containerSize: CGSize = .zero
+    private(set) var firstTileFrame: CGRect?
+    private(set) var detectedAlignment: HorizontalAlignment = .center
+    private var lastColumns = 0
+    private var lastItemWidth: CGFloat = 0
+    private var lastSpacing: CGFloat = 0
+
+    func recordContainer(
+        _ size: CGSize,
+        columns: Int,
+        itemWidth: CGFloat,
+        spacing: CGFloat,
+        layoutDirection: LayoutDirection
+    ) {
+        containerSize = size
+        lastColumns = columns
+        lastItemWidth = itemWidth
+        lastSpacing = spacing
+        recomputeAlignment(columns: columns, itemWidth: itemWidth, spacing: spacing, layoutDirection: layoutDirection)
+    }
+
+    func recordFirstTile(_ frame: CGRect, layoutDirection: LayoutDirection) {
+        firstTileFrame = frame
+        guard lastColumns > 0, lastItemWidth > 0 else { return }
+        recomputeAlignment(
+            columns: lastColumns,
+            itemWidth: lastItemWidth,
+            spacing: lastSpacing,
+            layoutDirection: layoutDirection
+        )
+    }
+
+    func recomputeAlignment(
+        columns: Int,
+        itemWidth: CGFloat,
+        spacing: CGFloat,
+        layoutDirection: LayoutDirection
+    ) {
+        lastColumns = columns
+        lastItemWidth = itemWidth
+        lastSpacing = spacing
+        guard let frame = firstTileFrame, columns > 0, itemWidth > 0, containerSize.width > 0 else { return }
+        let gridWidth = CGFloat(columns - 1) * (itemWidth + spacing) + itemWidth
+        let extra = containerSize.width - gridWidth
+        guard extra > 2 else { return }
+        let leadingGap = layoutDirection == .rightToLeft ? (containerSize.width - frame.maxX) : frame.minX
+        if leadingGap < 2 {
+            detectedAlignment = .leading
+        } else if abs(leadingGap - extra * 0.5) < 2 {
+            detectedAlignment = .center
+        } else if abs(leadingGap - extra) < 2 {
+            detectedAlignment = .trailing
+        }
+    }
+
+    func leadingOffset(
+        columns: Int,
+        itemWidth: CGFloat,
+        spacing: CGFloat,
+        layoutDirection: LayoutDirection
+    ) -> CGFloat {
+        guard columns > 0, itemWidth > 0, containerSize.width > 0 else { return 0 }
+        let gridWidth = CGFloat(columns - 1) * (itemWidth + spacing) + itemWidth
+        let extra = max(0, containerSize.width - gridWidth)
+        guard extra > 0.5 else { return 0 }
+        if detectedAlignment == .leading {
+            return layoutDirection == .rightToLeft ? extra : 0
+        }
+        if detectedAlignment == .trailing {
+            return layoutDirection == .rightToLeft ? 0 : extra
+        }
+        return extra * 0.5
+    }
+
+    func resolvedItemHeight(
+        columns: Int,
+        itemWidth: CGFloat,
+        fallbackHeight: CGFloat,
+        rowSpacing: CGFloat,
+        count: Int
+    ) -> CGFloat {
+        let minValid = min(itemWidth, fallbackHeight) * 0.5
+        let maxValid = max(itemWidth, fallbackHeight) + 160
+        let rows = count > 0 && columns > 0 ? (count + columns - 1) / columns : 0
+        if rows > 0, containerSize.height > 0 {
+            let derived = (containerSize.height - CGFloat(rows - 1) * rowSpacing) / CGFloat(rows)
+            if derived >= minValid, derived <= maxValid { return derived }
+        }
+        if let height = firstTileFrame?.height, height >= minValid, height <= maxValid {
+            return height
+        }
+        return fallbackHeight
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var gridLayoutTracker: GridLayoutTracker? = nil
+}
+
+extension View {
+    /// Container-level hover, tap, and context-menu coordinator for `LazyVGrid` tile grids,
+    /// eliminating per-tile `onContinuousHover` tracking areas and `.contextMenu` responders.
+    func gridHover(
+        _ hover: ShelfHover,
+        columns: Int,
+        itemWidth: CGFloat,
+        itemHeight: CGFloat,
+        spacing: CGFloat,
+        rowSpacing: CGFloat = 24,
+        count: Int,
+        onTap: ((Int) -> Void)? = nil,
+        menu: @escaping (Int) -> AnyView
+    ) -> some View {
+        modifier(GridHoverModifier(
+            hover: hover,
+            columns: columns,
+            itemWidth: itemWidth,
+            itemHeight: itemHeight,
+            spacing: spacing,
+            rowSpacing: rowSpacing,
+            count: count,
+            onTap: onTap,
+            menu: menu
+        ))
+    }
+}
+
+private struct GridHoverModifier: ViewModifier {
+    let hover: ShelfHover
+    let columns: Int
+    let itemWidth: CGFloat
+    let itemHeight: CGFloat
+    let spacing: CGFloat
+    let rowSpacing: CGFloat
+    let count: Int
+    let onTap: ((Int) -> Void)?
+    let menu: (Int) -> AnyView
+    @State private var tracker = GridLayoutTracker()
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: tracker.spaceID)
+            .environment(\.gridLayoutTracker, tracker)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                tracker.recordContainer(
+                    size,
+                    columns: columns,
+                    itemWidth: itemWidth,
+                    spacing: spacing,
+                    layoutDirection: layoutDirection
+                )
+            }
+            .onChange(of: count) { _, newCount in
+                hover.clamp(count: newCount)
+            }
+            .onChange(of: columns) {
+                tracker.recomputeAlignment(
+                    columns: columns,
+                    itemWidth: itemWidth,
+                    spacing: spacing,
+                    layoutDirection: layoutDirection
+                )
+            }
+            .onChange(of: itemWidth) {
+                tracker.recomputeAlignment(
+                    columns: columns,
+                    itemWidth: itemWidth,
+                    spacing: spacing,
+                    layoutDirection: layoutDirection
+                )
+            }
+            .onChange(of: layoutDirection) {
+                tracker.recomputeAlignment(
+                    columns: columns,
+                    itemWidth: itemWidth,
+                    spacing: spacing,
+                    layoutDirection: layoutDirection
+                )
+            }
+            .contentShape(.rect)
+            .onTapGesture(coordinateSpace: .local) { point in
+                let resolvedLeading = tracker.leadingOffset(
+                    columns: columns,
+                    itemWidth: itemWidth,
+                    spacing: spacing,
+                    layoutDirection: layoutDirection
+                )
+                let resolvedHeight = tracker.resolvedItemHeight(
+                    columns: columns,
+                    itemWidth: itemWidth,
+                    fallbackHeight: itemHeight,
+                    rowSpacing: rowSpacing,
+                    count: count
+                )
+                if let onTap,
+                   let index = ShelfHover.gridHitIndex(
+                       point: point,
+                       columns: columns,
+                       itemWidth: itemWidth,
+                       itemHeight: resolvedHeight,
+                       spacing: spacing,
+                       rowSpacing: rowSpacing,
+                       count: count,
+                       leadingOffset: resolvedLeading,
+                       layoutDirection: layoutDirection
+                   ) {
+                    onTap(index)
+                }
+            }
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let point):
+                    let resolvedLeading = tracker.leadingOffset(
+                        columns: columns,
+                        itemWidth: itemWidth,
+                        spacing: spacing,
+                        layoutDirection: layoutDirection
+                    )
+                    let resolvedHeight = tracker.resolvedItemHeight(
+                        columns: columns,
+                        itemWidth: itemWidth,
+                        fallbackHeight: itemHeight,
+                        rowSpacing: rowSpacing,
+                        count: count
+                    )
+                    hover.updateGrid(
+                        point: point,
+                        columns: columns,
+                        itemWidth: itemWidth,
+                        itemHeight: resolvedHeight,
+                        spacing: spacing,
+                        rowSpacing: rowSpacing,
+                        count: count,
+                        leadingOffset: resolvedLeading,
+                        layoutDirection: layoutDirection
+                    )
+                case .ended:
+                    hover.end()
+                }
+            }
+            .contextMenu {
+                GridContextMenu(hover: hover, count: count, build: menu)
+            }
+            .onDisappear { hover.end() }
+    }
+}
+
+private struct GridContextMenu: View {
+    let hover: ShelfHover
+    let count: Int
+    let build: (Int) -> AnyView
+
+    var body: some View {
+        if let index = hover.contextIndex(count: count) {
+            build(index)
+        }
     }
 }
 
 /// A cover with a title and a subtitle under it, for grids and shelves.
+/// Always builds context menus lazily so scrolling past tiles never boxes menu view trees.
 struct Tile: View {
     let title: String
     let subtitle: String
@@ -342,22 +1544,77 @@ struct Tile: View {
     var target: PlayTarget?
     var play: (() -> Void)?
     let open: () -> Void
-    /// The tile's width where the caller fixes it, so its cover needs no measuring.
+    /// Concrete tile width so `Artwork` renders directly without a `GeometryReader` layout pass.
     var width: CGFloat?
-    /// Shared hover tracker from an enclosing horizontal shelf, avoiding per-tile hover, tap, and
-    /// context-menu responders.
+    /// Shared hover tracker from an enclosing horizontal shelf or `.gridHover` grid.
     var shelfHover: ShelfHover?
     var shelfIndex: Int?
-    /// Items for the hover "more" button and the context menu.
-    var menu: AnyView?
-    /// Lazy menu builder used by shelf tiles so menus are never boxed while scrolling past.
+    /// Lazy menu builder evaluated only when hovered or right-clicked.
     var lazyMenu: (() -> AnyView)?
 
     @Environment(\.themeColors) private var colors
+    @Environment(\.gridLayoutTracker) private var gridTracker
+
+    init(
+        title: String,
+        subtitle: String,
+        artwork: Kopuz_V1_ArtworkRef?,
+        symbol: String = "square.stack",
+        round: Bool = false,
+        target: PlayTarget? = nil,
+        play: (() -> Void)? = nil,
+        open: @escaping () -> Void,
+        width: CGFloat? = nil,
+        shelfHover: ShelfHover? = nil,
+        shelfIndex: Int? = nil,
+        lazyMenu: (() -> AnyView)? = nil
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.artwork = artwork
+        self.symbol = symbol
+        self.round = round
+        self.target = target
+        self.play = play
+        self.open = open
+        self.width = width
+        self.shelfHover = shelfHover
+        self.shelfIndex = shelfIndex
+        self.lazyMenu = lazyMenu
+    }
+
+    init<MenuContent: View>(
+        title: String,
+        subtitle: String,
+        artwork: Kopuz_V1_ArtworkRef?,
+        symbol: String = "square.stack",
+        round: Bool = false,
+        target: PlayTarget? = nil,
+        play: (() -> Void)? = nil,
+        open: @escaping () -> Void,
+        width: CGFloat? = nil,
+        shelfHover: ShelfHover? = nil,
+        shelfIndex: Int? = nil,
+        @ViewBuilder menu: @escaping () -> MenuContent
+    ) {
+        self.init(
+            title: title,
+            subtitle: subtitle,
+            artwork: artwork,
+            symbol: symbol,
+            round: round,
+            target: target,
+            play: play,
+            open: open,
+            width: width,
+            shelfHover: shelfHover,
+            shelfIndex: shelfIndex,
+            lazyMenu: { AnyView(menu()) }
+        )
+    }
 
     var body: some View {
-        // One view, not a group: a lazy grid opens each tile it passes to count what is in it
-        // unless the tile's root is known to be a single view.
+        // One view at the root so lazy grids never open each tile just to count children.
         if let shelfHover, let shelfIndex {
             shelfBody(hover: shelfHover, index: shelfIndex)
         } else {
@@ -369,18 +1626,19 @@ struct Tile: View {
                 play: play,
                 open: open,
                 width: width,
-                menu: menu ?? lazyMenu?(),
+                lazyMenu: lazyMenu,
                 card: card
             )
         }
     }
 
-    /// Lightweight shelf tile: hover, tap, and context menu live once on the enclosing shelf,
-    /// leaving zero gesture/hover/menu responders or preference keys per tile during scroll.
+    /// Lightweight coordinated tile: hover, tap, and context menu live once on the enclosing
+    /// shelf or grid, leaving zero per-tile gesture, hover, focus, or menu responders during scroll.
     private func shelfBody(hover: ShelfHover, index: Int) -> some View {
         card
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { open() }
+            .modifier(TilePlayA11y(target: target, play: play))
             .overlay(alignment: .top) {
                 TileShelfControls(
                     hover: hover,
@@ -390,25 +1648,25 @@ struct Tile: View {
                     width: width,
                     target: target,
                     play: play,
-                    menu: menu,
                     lazyMenu: lazyMenu
                 )
             }
             .frame(width: width)
+            .modifier(GridTileMeasure(index: index, tracker: gridTracker))
     }
 
     private var card: some View {
         VStack(alignment: round ? .center : .leading, spacing: 2) {
             Artwork(ref: artwork, symbol: symbol, size: width)
-                .cover(width, radius: round ? 1000 : 8)
+                .cover(width, radius: 8, circle: round)
                 .padding(.bottom, 6)
             Text(title)
-                .font(.system(size: 13))
+                .font(.callout)
                 .foregroundStyle(colors["text"] ?? .primary)
                 .lineLimit(1)
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 13))
+                    .font(.callout)
                     .foregroundStyle(colors["text-muted"] ?? .secondary)
                     .lineLimit(1)
             }
@@ -418,8 +1676,43 @@ struct Tile: View {
     }
 }
 
-/// Hover overlay + controls for a tile inside a horizontal shelf. Isolated in its own view so
-/// neither playback updates nor pointer motion rebuild `Tile` or `Artwork`.
+private struct GridTileMeasure: ViewModifier {
+    let index: Int
+    let tracker: GridLayoutTracker?
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if index == 0, let tracker {
+            let spaceID = tracker.spaceID
+            content.onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(spaceID))
+            } action: { frame in
+                tracker.recordFirstTile(frame, layoutDirection: layoutDirection)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct TilePlayA11y: ViewModifier {
+    let target: PlayTarget?
+    let play: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let play {
+            content.accessibilityAction(named: "Play") {
+                if let target { Playback.shared.press(target, start: play) } else { play() }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Hover overlay + controls for a tile inside a horizontal shelf or coordinated grid. Isolated in
+/// its own view so neither playback updates nor pointer motion rebuild `Tile` or `Artwork`.
 private struct TileShelfControls: View {
     let hover: ShelfHover
     let index: Int
@@ -428,7 +1721,6 @@ private struct TileShelfControls: View {
     let width: CGFloat?
     let target: PlayTarget?
     let play: (() -> Void)?
-    let menu: AnyView?
     let lazyMenu: (() -> AnyView)?
 
     var body: some View {
@@ -444,13 +1736,13 @@ private struct TileShelfControls: View {
                 width: width,
                 target: target,
                 play: play,
-                menu: hovering ? (menu ?? lazyMenu?()) : nil
+                lazyMenu: hovering ? lazyMenu : nil
             )
         }
     }
 }
 
-/// Grid/standalone tile that manages its own hover state when not inside a horizontal shelf.
+/// Standalone tile that manages its own hover state when not inside a shelf or coordinated grid.
 private struct TileStandalone<Card: View>: View {
     let title: String
     let artwork: Kopuz_V1_ArtworkRef?
@@ -459,7 +1751,7 @@ private struct TileStandalone<Card: View>: View {
     let play: (() -> Void)?
     let open: () -> Void
     let width: CGFloat?
-    let menu: AnyView?
+    let lazyMenu: (() -> AnyView)?
     let card: Card
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -477,11 +1769,12 @@ private struct TileStandalone<Card: View>: View {
                     width: width,
                     target: target,
                     play: play,
-                    menu: menu
+                    lazyMenu: hovering ? lazyMenu : nil
                 )
             }
             .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
-            .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
+            .modifier(TileMenu(lazyMenu: lazyMenu, artwork: artwork, name: title))
+            .modifier(TilePlayA11y(target: target, play: play))
             .tileHelp(title, $hovering)
             .frame(width: width)
     }
@@ -494,7 +1787,7 @@ private struct TilePlaybackOverlay: View {
     let width: CGFloat?
     let target: PlayTarget?
     let play: (() -> Void)?
-    let menu: AnyView?
+    let lazyMenu: (() -> AnyView)?
 
     var body: some View {
         let state = target.map { Playback.shared.state(of: $0) } ?? .idle
@@ -508,7 +1801,7 @@ private struct TilePlaybackOverlay: View {
                 width: width,
                 target: target,
                 play: play,
-                menu: menu
+                lazyMenu: lazyMenu
             )
         }
     }
@@ -523,7 +1816,7 @@ private struct TileCoverOverlay: View {
     let width: CGFloat?
     let target: PlayTarget?
     let play: (() -> Void)?
-    let menu: AnyView?
+    let lazyMenu: (() -> AnyView)?
 
     var body: some View {
         coverArea
@@ -538,8 +1831,8 @@ private struct TileCoverOverlay: View {
                     }
                 }
             }
-            .overlay(alignment: .bottomLeading) {
-                if !round, let play {
+            .overlay(alignment: round ? .center : .bottomLeading) {
+                if let play {
                     Button {
                         if let target { Playback.shared.press(target, start: play) } else { play() }
                     } label: {
@@ -548,12 +1841,12 @@ private struct TileCoverOverlay: View {
                     .buttonStyle(CoverGlyphStyle())
                     .help(state.help)
                     .accessibilityLabel(state.help)
-                    .padding(8)
+                    .padding(round ? 0 : 8)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if !round, let menu, hovering {
-                    Menu { menu } label: { CoverGlyph { Image(systemName: "ellipsis") } }
+                if !round, let lazyMenu, hovering {
+                    Menu { lazyMenu() } label: { CoverGlyph { Image(systemName: "ellipsis") } }
                         .menuStyle(.button)
                         .buttonStyle(.plain)
                         .menuIndicator(.hidden)
@@ -587,7 +1880,7 @@ struct RowCard: View {
     let target: PlayTarget
     let play: () -> Void
     let open: () -> Void
-    var menu: AnyView?
+    var lazyMenu: (() -> AnyView)?
     /// The song key a drag carries, for a card that stands for one song.
     var drag: String?
     @State private var hovering = false
@@ -597,40 +1890,88 @@ struct RowCard: View {
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
     private static let glyph: CGFloat = 30
 
+    init(
+        title: String,
+        subtitle: String,
+        artwork: Kopuz_V1_ArtworkRef?,
+        symbol: String = "square.stack",
+        coverSize: CGFloat = 44,
+        target: PlayTarget,
+        play: @escaping () -> Void,
+        open: @escaping () -> Void,
+        lazyMenu: (() -> AnyView)? = nil,
+        drag: String? = nil
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.artwork = artwork
+        self.symbol = symbol
+        self.coverSize = coverSize
+        self.target = target
+        self.play = play
+        self.open = open
+        self.lazyMenu = lazyMenu
+        self.drag = drag
+    }
+
+    init<MenuContent: View>(
+        title: String,
+        subtitle: String,
+        artwork: Kopuz_V1_ArtworkRef?,
+        symbol: String = "square.stack",
+        coverSize: CGFloat = 44,
+        target: PlayTarget,
+        play: @escaping () -> Void,
+        open: @escaping () -> Void,
+        drag: String? = nil,
+        @ViewBuilder menu: @escaping () -> MenuContent
+    ) {
+        self.init(
+            title: title,
+            subtitle: subtitle,
+            artwork: artwork,
+            symbol: symbol,
+            coverSize: coverSize,
+            target: target,
+            play: play,
+            open: open,
+            lazyMenu: { AnyView(menu()) },
+            drag: drag
+        )
+    }
+
     var body: some View {
         let state = Playback.shared.state(of: target)
         let current = state == .playing || state == .paused
+        let showAction = hovering || state == .loading || state == .playing
         Button(action: open) {
             HStack(spacing: 12) {
-                Artwork(ref: artwork, symbol: symbol)
-                    .cover(coverSize, radius: 5)
+                Artwork(ref: artwork, symbol: symbol, size: coverSize)
+                    .cover(coverSize, radius: 6)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(current ? colors["accent-soft"] ?? .accentColor : colors["text"] ?? .primary)
                     if !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundStyle(colors["text-muted"] ?? .secondary)
                     }
                 }
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // Room for the play button, so the title does not reflow when it appears.
+                // Always reserve trailing room so titles never jump horizontally on hover.
                 Color.clear.frame(width: Self.glyph, height: Self.glyph)
             }
             .padding(4)
             .padding(.trailing, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quaternary.opacity(0.5)))
-            }
-            .contentShape(.rect(cornerRadius: 10, style: .continuous))
+            .contentCard(radius: 10, hovered: hovering)
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(TilePressStyle())
         .overlay(alignment: .trailing) {
-            if hovering || state == .loading || state == .playing {
+            if showAction {
                 Button {
                     Playback.shared.press(target, start: play)
                 } label: {
@@ -643,7 +1984,7 @@ struct RowCard: View {
             }
         }
         .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
-        .modifier(TileMenu(menu: menu, artwork: artwork, name: title))
+        .modifier(TileMenu(lazyMenu: lazyMenu, artwork: artwork, name: title))
         .modifier(SongDrag(key: drag))
         .accessibilityAction(named: "Play") { Playback.shared.press(target, start: play) }
         .tileHelp(title, $hovering)
@@ -667,9 +2008,14 @@ struct SectionHeader<Trailing: View>: View {
     let title: Text
     var seeAll: (() -> Void)?
     @ViewBuilder var trailing: Trailing
+    @Environment(\.themeColors) private var colors
 
     init(title: LocalizedStringKey, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.init(title: Text(title), seeAll: seeAll, trailing: trailing)
+    }
+
+    init(verbatim title: String, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.init(title: Text(verbatim: title), seeAll: seeAll, trailing: trailing)
     }
 
     init(title: Text, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
@@ -682,6 +2028,7 @@ struct SectionHeader<Trailing: View>: View {
         HStack(alignment: .center, spacing: 12) {
             title
                 .font(.title3.weight(.semibold))
+                .foregroundStyle(colors["text"] ?? .primary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
@@ -691,10 +2038,11 @@ struct SectionHeader<Trailing: View>: View {
                     HStack(spacing: 3) {
                         Text("See All")
                         Image(systemName: "chevron.forward")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                     }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                    .foregroundStyle(colors["text-muted"] ?? .secondary)
+                    .padding(.vertical, 4)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -708,21 +2056,29 @@ extension SectionHeader where Trailing == EmptyView {
         self.init(title: title, seeAll: seeAll) { EmptyView() }
     }
 
+    init(verbatim title: String, seeAll: (() -> Void)? = nil) {
+        self.init(verbatim: title, seeAll: seeAll) { EmptyView() }
+    }
+
     init(title: Text, seeAll: (() -> Void)? = nil) {
         self.init(title: title, seeAll: seeAll) { EmptyView() }
     }
 }
 
-/// A white glyph on a dark translucent disc, legible over any cover.
+/// A white glyph on a dark translucent disc, guaranteed legible over bright or dark artwork in
+/// both Light and Dark Mode.
 private struct CoverGlyph<Glyph: View>: View {
     @ViewBuilder var glyph: Glyph
 
     var body: some View {
         glyph
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(.primary)
+            .font(.callout.weight(.bold))
+            .foregroundStyle(.white)
             .frame(width: 30, height: 30)
-            .glassCircle()
+            .background(Color.black.opacity(0.62), in: .circle)
+            .overlay {
+                Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+            }
             .contentShape(.circle)
     }
 }
@@ -758,25 +2114,21 @@ private struct CoverGlyphStyle: ButtonStyle {
 }
 
 private struct TileMenu: ViewModifier {
-    let menu: AnyView?
+    let lazyMenu: (() -> AnyView)?
     var artwork: Kopuz_V1_ArtworkRef?
     var name = ""
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            if let menu { menu }
+            if let lazyMenu { lazyMenu() }
             if let artwork { PictureItems(ref: artwork, name: name) }
         }
     }
 }
 
 extension View {
-    /// Let a horizontal scroll view run on under the floating sidebar and inspector, the way
-    /// Music's shelves slide beneath the glass, while at rest its content starts `margin` inside
-    /// the column. Apply it to the ScrollView itself; it sets the horizontal content margins.
-    /// The scroll view stays inside the column and only stops clipping: extending it into the
-    /// side safe areas makes the page as wide as the window, and opening the inspector then
-    /// pushes the split view past the window's edges.
+    /// Insets a horizontal scroll view's resting content to `margin` while letting content scroll
+    /// edge-to-edge cleanly within the detail column without bleeding past column boundaries.
     func shelfOverflow(margin: CGFloat = 28) -> some View {
         modifier(ShelfMargins(margin: margin))
     }
@@ -787,28 +2139,20 @@ private struct ShelfMargins: ViewModifier {
     let margin: CGFloat
 
     func body(content: Content) -> some View {
-        // In full screen the gutter belongs outside the scroll view, even halfway through a row.
         content.contentMargins(.horizontal, fullScreen ? 0 : margin, for: .scrollContent)
-            .scrollClipDisabled(overflow)
             .padding(.horizontal, fullScreen ? margin : 0)
-            .onAppear { ShelfSwipes.start() }
-    }
-
-    private var overflow: Bool {
-        if #available(macOS 26.0, *) { return !fullScreen }
-        return false
     }
 }
 
-/// A titled, horizontally scrolling row of content, the way Music lays out its shelves. The
-/// header carries the paging arrows while the row overflows, and a "See All" link.
+/// A titled, horizontally scrolling row of content with smooth free-scrolling, paging arrows,
+/// optional strapline, and an optional "See All" link.
 struct Shelf<Content: View>: View {
-    let title: LocalizedStringKey
+    let title: Text
+    var strapline: String? = nil
     var tileWidth: CGFloat = 170
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
-    /// When set, the shelf owns hover, tap, and context menu handling via one observer instead of
-    /// one per tile.
+    /// Container-level hover, tap, and context-menu coordinator.
     var hover: ShelfHover?
     var itemCount = 0
     var onTap: ((Int) -> Void)?
@@ -817,21 +2161,74 @@ struct Shelf<Content: View>: View {
     @State private var position = ScrollPosition(edge: .leading)
     @State private var scroll = ShelfScroll()
     @Environment(\.windowIsFullScreen) private var fullScreen
+    @Environment(\.themeColors) private var colors
 
     private static var margin: CGFloat { 28 }
+
+    init(
+        title: LocalizedStringKey,
+        strapline: String? = nil,
+        tileWidth: CGFloat = 170,
+        seeAll: (() -> Void)? = nil,
+        hover: ShelfHover? = nil,
+        itemCount: Int = 0,
+        onTap: ((Int) -> Void)? = nil,
+        contextMenu: ((Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String))? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = Text(title)
+        self.strapline = strapline
+        self.tileWidth = tileWidth
+        self.seeAll = seeAll
+        self.hover = hover
+        self.itemCount = itemCount
+        self.onTap = onTap
+        self.contextMenu = contextMenu
+        self.content = content()
+    }
+
+    init(
+        verbatim title: String,
+        strapline: String? = nil,
+        tileWidth: CGFloat = 170,
+        seeAll: (() -> Void)? = nil,
+        hover: ShelfHover? = nil,
+        itemCount: Int = 0,
+        onTap: ((Int) -> Void)? = nil,
+        contextMenu: ((Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String))? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = Text(verbatim: title)
+        self.strapline = strapline
+        self.tileWidth = tileWidth
+        self.seeAll = seeAll
+        self.hover = hover
+        self.itemCount = itemCount
+        self.onTap = onTap
+        self.contextMenu = contextMenu
+        self.content = content()
+    }
 
     var body: some View {
         let spacing: CGFloat = fullScreen ? shelfSpacing(width: scroll.visible, tile: tileWidth) : 18
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, seeAll: seeAll) {
-                ShelfPager(scroll: scroll, position: $position)
+            VStack(alignment: .leading, spacing: 2) {
+                if let strapline, !strapline.isEmpty {
+                    Text(strapline)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(colors["text-muted"] ?? .secondary)
+                        .textCase(.uppercase)
+                        .lineLimit(1)
+                }
+                SectionHeader(title: title, seeAll: seeAll) {
+                    ShelfPager(scroll: scroll, position: $position)
+                }
             }
             .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: spacing) {
                     content
                 }
-                .scrollTargetLayout()
                 .padding(.bottom, 6)
                 .modifier(ShelfInteraction(
                     hover: hover,
@@ -844,16 +2241,20 @@ struct Shelf<Content: View>: View {
             }
             .scrollIndicators(.never)
             .scrollPosition($position)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
-            .onScrollGeometryChange(for: ShelfScroll.Extent.self) { ShelfScroll.Extent($0) } action: { _, extent in
-                scroll.update(extent)
+            .onScrollGeometryChange(for: ShelfScroll.Snapshot.self) { ShelfScroll.Snapshot($0) } action: { _, next in
+                scroll.update(next)
+            }
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .idle {
+                    scroll.updateExtent(context.geometry)
+                }
             }
             .shelfOverflow()
         }
     }
 }
 
-/// Attaches a single hover observer, tap handler, and context menu to a shelf's horizontal stack.
+/// Attaches a single RTL-aware hover observer, tap handler, and context menu to a shelf's horizontal stack.
 struct ShelfInteraction: ViewModifier {
     let hover: ShelfHover?
     let stride: CGFloat
@@ -861,6 +2262,7 @@ struct ShelfInteraction: ViewModifier {
     let count: Int
     var onTap: ((Int) -> Void)?
     var contextMenu: ((Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String))?
+    @Environment(\.layoutDirection) private var layoutDirection
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -868,14 +2270,27 @@ struct ShelfInteraction: ViewModifier {
             content
                 .contentShape(.rect)
                 .onTapGesture(coordinateSpace: .local) { point in
-                    if let onTap, let index = ShelfHover.hitIndex(x: point.x, stride: stride, tileWidth: tileWidth, count: count) {
+                    if let onTap,
+                       let index = ShelfHover.hitIndex(
+                           x: point.x,
+                           stride: stride,
+                           tileWidth: tileWidth,
+                           count: count,
+                           layoutDirection: layoutDirection
+                       ) {
                         onTap(index)
                     }
                 }
-                .onContinuousHover { phase in
+                .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let point):
-                        hover.update(x: point.x, stride: stride, tileWidth: tileWidth, count: count)
+                        hover.update(
+                            x: point.x,
+                            stride: stride,
+                            tileWidth: tileWidth,
+                            count: count,
+                            layoutDirection: layoutDirection
+                        )
                     case .ended:
                         hover.end()
                     }
@@ -892,14 +2307,13 @@ struct ShelfInteraction: ViewModifier {
     }
 }
 
-/// Isolated view so only the context menu updates when the pointer moves between shelf tiles.
 private struct ShelfContextMenu: View {
     let hover: ShelfHover
     let count: Int
     let build: (Int) -> (menu: AnyView?, artwork: Kopuz_V1_ArtworkRef?, name: String)
 
     var body: some View {
-        if let index = hover.index, index >= 0, index < count {
+        if let index = hover.contextIndex(count: count) {
             let entry = build(index)
             if let menu = entry.menu { menu }
             if let artwork = entry.artwork { PictureItems(ref: artwork, name: entry.name) }
@@ -907,17 +2321,16 @@ private struct ShelfContextMenu: View {
     }
 }
 
-/// Where a shelf has scrolled to. Its tiles do not depend on it, so only the pager redraws, and
-/// only when an arrow turns on or off.
-@MainActor @Observable
+/// Quantized shelf scroll state: `Snapshot` drops raw `offset` so `.onScrollGeometryChange`
+/// never fires MainActor callbacks during smooth horizontal scrolling except at boundary flips.
+@MainActor
+@Observable
 private final class ShelfScroll {
-    /// The sideways part of the scroll geometry, which stays equal while the page scrolls past.
-    nonisolated struct Extent: Equatable {
+    nonisolated struct Extent {
         var visible: CGFloat = 0
         var content: CGFloat = 0
         var leading: CGFloat = 0
         var trailing: CGFloat = 0
-        /// Counted from the resting position, so 0 is the first tile at the page margin.
         var offset: CGFloat = 0
         var maxOffset: CGFloat { max(0, content + leading + trailing - visible) }
 
@@ -932,35 +2345,75 @@ private final class ShelfScroll {
         }
     }
 
+    nonisolated struct Snapshot: Equatable {
+        let visibleBucket: Int
+        let overflows: Bool
+        let back: Bool
+        let forward: Bool
+        let contentBucket: Int
+        let leadingBucket: Int
+        let trailingBucket: Int
+
+        init(_ geometry: ScrollGeometry) {
+            let visible = geometry.containerSize.width
+            let content = geometry.contentSize.width
+            let leading = geometry.contentInsets.leading
+            let trailing = geometry.contentInsets.trailing
+            let offset = geometry.contentOffset.x + leading
+            let maxOffset = max(0, content + leading + trailing - visible)
+            self.visibleBucket = Int(visible.rounded())
+            self.overflows = maxOffset > 1
+            self.back = offset > 1
+            self.forward = offset < maxOffset - 1
+            self.contentBucket = Int(content.rounded())
+            self.leadingBucket = Int(leading.rounded())
+            self.trailingBucket = Int(trailing.rounded())
+        }
+    }
+
     private(set) var visible: CGFloat = 0
     private(set) var overflows = false
     private(set) var back = false
     private(set) var forward = false
     @ObservationIgnored private(set) var extent = Extent()
 
-    func update(_ next: Extent) {
-        extent = next
-        if visible != next.visible { visible = next.visible }
-        if overflows != (next.maxOffset > 1) { overflows.toggle() }
-        if back != (next.offset > 1) { back.toggle() }
-        if forward != (next.offset < next.maxOffset - 1) { forward.toggle() }
+    func update(_ next: Snapshot) {
+        let nextVisible = CGFloat(next.visibleBucket)
+        if visible != nextVisible { visible = nextVisible }
+        if overflows != next.overflows { overflows = next.overflows }
+        if back != next.back { back = next.back }
+        if forward != next.forward { forward = next.forward }
+        extent.visible = nextVisible
+        extent.content = CGFloat(next.contentBucket)
+        extent.leading = CGFloat(next.leadingBucket)
+        extent.trailing = CGFloat(next.trailingBucket)
+        if !next.back {
+            extent.offset = 0
+        } else if !next.forward {
+            extent.offset = extent.maxOffset
+        }
+    }
+
+    func updateExtent(_ geometry: ScrollGeometry) {
+        extent = Extent(geometry)
+    }
+
+    func recordPagedOffset(_ target: CGFloat) {
+        extent.offset = target
     }
 }
 
 private struct ShelfPager: View {
     let scroll: ShelfScroll
     @Binding var position: ScrollPosition
+    @Environment(\.themeColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
-        // The room is kept even without arrows: they appear once the row is measured, and a
-        // header growing then would lay out the whole page again.
-        Color.clear.frame(width: 46, height: 22).overlay {
-            if scroll.overflows {
-                HStack(spacing: 2) {
-                    pageButton("chevron.backward", label: "Previous Page", enabled: scroll.back) { page(by: -1) }
-                    pageButton("chevron.forward", label: "Next Page", enabled: scroll.forward) { page(by: 1) }
-                }
+        if scroll.overflows {
+            HStack(spacing: 2) {
+                pageButton("chevron.backward", label: "Previous Page", enabled: scroll.back) { page(by: -1) }
+                pageButton("chevron.forward", label: "Next Page", enabled: scroll.forward) { page(by: 1) }
             }
         }
     }
@@ -970,14 +2423,14 @@ private struct ShelfPager: View {
     private func pageButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(colors["text-muted"] ?? .secondary)
+                .frame(width: 24, height: 24)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
+        .opacity(enabled ? 1 : 0.35)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -986,6 +2439,7 @@ private struct ShelfPager: View {
         let extent = scroll.extent
         let step = max(120, extent.visible - extent.leading - extent.trailing)
         let target = min(extent.maxOffset, max(0, extent.offset + direction * step))
+        scroll.recordPagedOffset(target)
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
             position.scrollTo(x: target - extent.leading)
         }
@@ -1004,6 +2458,7 @@ func shelfSpacing(width: CGFloat, tile: CGFloat) -> CGFloat {
 struct PageHeader<Trailing: View>: View {
     let title: Text
     @ViewBuilder var trailing: Trailing
+    @Environment(\.themeColors) private var colors
 
     init(title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing) {
         self.title = Text(title)
@@ -1018,7 +2473,8 @@ struct PageHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             title
-                .font(.system(size: 24, weight: .bold))
+                .font(.title2.bold())
+                .foregroundStyle(colors["text"] ?? .primary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
@@ -1039,100 +2495,29 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
-struct ActionButtonStyle: ButtonStyle {
-    static let height: CGFloat = 32
-    static let spacing: CGFloat = 10
-    var prominent = false
-    /// An icon-only button: a circle of the row's height.
-    var circle = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        ActionButtonBody(configuration: configuration, prominent: prominent, circle: circle)
-    }
-}
-
-private struct ActionButtonBody: View {
-    @Environment(\.playerAccent) private var accent
-
-    private var labelColor: Color {
-        if #available(macOS 26.0, *) { return accent ?? .accentColor }
-        guard let accent else { return .white }
-        return ThemeColors.scheme(accent) == .light ? .black : .white
-    }
-
-    let configuration: ButtonStyleConfiguration
-    let prominent: Bool
-    let circle: Bool
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        configuration.label
-            .labelStyle(ActionLabelStyle(iconOnly: circle))
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(prominent ? AnyShapeStyle(labelColor) : AnyShapeStyle(.primary))
-            .padding(.horizontal, circle ? 0 : 16)
-            .frame(width: circle ? ActionButtonStyle.height : nil, height: ActionButtonStyle.height)
-            .modifier(ActionButtonBacking(prominent: prominent))
-            .brightness(prominent && hovering && enabled && !configuration.isPressed ? 0.06 : 0)
-            .contentShape(.capsule)
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-            .scrollQuietHover($hovering)
-    }
-}
-
-private struct ActionLabelStyle: LabelStyle {
-    let iconOnly: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon
-            if !iconOnly { configuration.title }
-        }
-    }
-}
-
-private struct ActionButtonBacking: ViewModifier {
-    @Environment(\.playerAccent) private var accent
-    let prominent: Bool
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.modifier(ThemedGlass(glass: .regular.interactive(), shape: .capsule))
-        } else if prominent {
-            content.background(accent ?? Color.accentColor, in: .capsule)
-        } else {
-            content.background(.quaternary, in: .capsule)
-        }
-    }
-}
-
-/// The trailing circle of a page's action row, holding the actions used less than the buttons.
+/// The trailing circle of a page's action row, holding secondary actions.
 struct MoreActionsMenu<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         Menu(content: content) {
             Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: ActionButtonStyle.height, height: ActionButtonStyle.height)
-                .modifier(ActionButtonBacking(prominent: false))
-                .contentShape(.circle)
+                .font(.callout.weight(.semibold))
+                .frame(width: 18, height: 18)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .chromeButton(circle: true)
         .fixedSize()
         .help("More")
         .accessibilityLabel("More")
     }
 }
 
-/// Subscribed artists and saved albums and playlists as this session changed them, over what the
-/// listings said, so a page and a menu showing the same item agree until the source is read again.
-/// Refs belong to the source that issued them, so each mark is kept under that source.
-@MainActor @Observable
+// MARK: - Catalog Marks, Sonic Path & Downloads
+
+@MainActor
+@Observable
 final class CatalogMarks {
     enum Mark: Sendable { case follow, save }
 
@@ -1152,7 +2537,6 @@ final class CatalogMarks {
         "\(daemon.activeSource?.id ?? "")\u{1F}\(mark == .follow ? "f" : "s")\u{1F}\(ref)"
     }
 
-    /// Whether the source lets `actions`' item take `mark`.
     func offers(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions) -> Bool {
         ref(mark, actions) != nil
     }
@@ -1166,7 +2550,6 @@ final class CatalogMarks {
         set(mark, actions, on: !isOn(mark, actions))
     }
 
-    /// Show the mark at once, and put it back with the daemon's notice when the source refuses.
     func set(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions, on: Bool) {
         guard let ref = ref(mark, actions) else { return }
         let slot = slot(mark, ref)
@@ -1193,8 +2576,8 @@ final class CatalogMarks {
     }
 }
 
-/// The song a sonic path starts from, held between "Start Sonic Path Here" and "Sonic Path to Here".
-@MainActor @Observable
+@MainActor
+@Observable
 final class SonicPathStart {
     static let shared = SonicPathStart()
     private(set) var from: String?
@@ -1236,29 +2619,44 @@ struct CatalogMarkButton: View {
         }
     }
 
+    @ViewBuilder
     private func button(on: Bool, compact: Bool) -> some View {
+        let title = labelTitle(on: on)
+        let helpText = helpTitle(on: on)
         Button { marks.toggle(mark, actions) } label: {
             Label(title, systemImage: on ? "checkmark" : "plus")
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(ActionButtonStyle(circle: compact))
-        .accessibilityLabel(help)
-        .help(help)
+        .modifier(CompactLabelModifier(compact: compact))
+        .chromeButton(circle: compact)
+        .accessibilityLabel(helpText)
+        .help(helpText)
     }
 
-    private var title: LocalizedStringKey {
-        let on = marks.isOn(mark, actions)
-        return switch mark {
+    private func labelTitle(on: Bool) -> LocalizedStringKey {
+        switch mark {
         case .follow: on ? "Subscribed" : "Subscribe"
         case .save: on ? "Saved" : "Save"
         }
     }
 
-    private var help: LocalizedStringKey {
-        let on = marks.isOn(mark, actions)
-        return switch mark {
+    private func helpTitle(on: Bool) -> LocalizedStringKey {
+        switch mark {
         case .follow: on ? "Unsubscribe" : "Subscribe"
         case .save: on ? "Remove from Library" : "Save to Library"
+        }
+    }
+}
+
+private struct CompactLabelModifier: ViewModifier {
+    let compact: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if compact {
+            content.labelStyle(.iconOnly)
+        } else {
+            content.labelStyle(.titleAndIcon)
         }
     }
 }
@@ -1318,7 +2716,6 @@ extension Daemon {
         raise(Notice(level: .info, text: String(localized: "Link Copied")))
     }
 
-    /// Copy the source's page for a library album, or for its first song when the album has none.
     func copyAlbumLink(_ id: String, firstSong: String?) {
         Task {
             if let page = await perform({ try await $0.getAlbumWebUrl(.with { $0.id = id }) }), page.hasURL {
@@ -1333,6 +2730,8 @@ extension Daemon {
         }
     }
 }
+
+// MARK: - Loadable, Paging & Formatting
 
 /// Loading, failed and empty states shared by every page.
 struct Loadable<Value, Content: View>: View {
@@ -1373,9 +2772,6 @@ struct Loadable<Value, Content: View>: View {
     }
 }
 
-/// Fill what is left of the page around a state. A scroll view gives no height to fill, so the
-/// minimum keeps the state near the middle of the visible area above the player bar. Measuring
-/// the container instead (`containerRelativeFrame`) crashes AppKit layout around the Songs table.
 private struct FillsVisibleArea: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -1403,141 +2799,85 @@ func readAll<Item>(
     }
 }
 
-/// "1 song", "12 songs": the count with its noun inflected for the user's language.
-/// Inflecting takes about a millisecond, which a grid of tiles pays on every redraw, so each
-/// phrase is made once.
+/// "1 song", "12 songs": cached by language and count, bounded so long sessions don't grow forever.
 func counted(_ count: some BinaryInteger, _ noun: String) -> String {
     let n = Int(count)
-    let key = "\(n) \(noun)"
+    let key = "\(Strings.selected)|\(n)|\(noun)"
     if let phrase = countedPhrases.withLock({ $0[key] }) { return phrase }
     let phrase = String(AttributedString(localized: "^[\(n) \(noun)](inflect: true)").characters)
-    countedPhrases.withLock { $0[key] = phrase }
+    countedPhrases.withLock { store in
+        if store.count >= 2048 { store.removeAll(keepingCapacity: true) }
+        store[key] = phrase
+    }
     return phrase
 }
 
 private let countedPhrases = Mutex<[String: String]>([:])
 
 extension View {
-    /// Let a header wash run under the toolbar and on under a floating sidebar and inspector. The
-    /// wash itself is drawn into those safe areas, so the strip above the sidebar shows the same
-    /// colours as the page rather than a mirrored copy.
     func extendedBehindChrome() -> some View {
         ignoresSafeArea(.container, edges: [.top, .horizontal])
     }
 }
 
-/// Whether the pointer is over a page that is scrolling, judged by how recently a scroll-wheel or
-/// trackpad event arrived. Momentum scrolling keeps sending events, so this holds until it stops.
+// MARK: - Scroll Activity & Quiet Hover
+
+/// Tracks whether a scroll gesture or momentum scroll is active using one timestamp update per
+/// wheel event, deduplicated `ObjectIdentifier` idle listeners, and a single timer per scroll burst.
 @MainActor
 enum ScrollActivity {
+    private static let activeWindow: TimeInterval = 0.12
+    private static let defaultOwner = NSObject()
     private static var last: TimeInterval = 0
     private static var monitor: Any?
-    private static var idleWork: DispatchWorkItem?
-    private static var onIdle: (() -> Void)?
+    private static var idleScheduled = false
+    private static var idleListeners: [ObjectIdentifier: () -> Void] = [:]
 
     static func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             last = event.timestamp
-            if onIdle != nil { scheduleIdle() }
+            if !idleListeners.isEmpty && !idleScheduled { scheduleIdle(after: 0.14) }
             return event
         }
     }
 
-    static var active: Bool { ProcessInfo.processInfo.systemUptime - last < 0.12 }
+    static var active: Bool { ProcessInfo.processInfo.systemUptime - last < activeWindow }
+
+    static func whenIdle(for owner: AnyObject, _ action: @escaping () -> Void) {
+        idleListeners[ObjectIdentifier(owner)] = action
+        if !idleScheduled { scheduleIdle(after: 0.14) }
+    }
 
     static func whenIdle(_ action: @escaping () -> Void) {
-        onIdle = action
-        scheduleIdle()
+        whenIdle(for: defaultOwner, action)
     }
 
-    private static func scheduleIdle() {
-        idleWork?.cancel()
-        let work = DispatchWorkItem {
+    private static func scheduleIdle(after delay: TimeInterval) {
+        idleScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             MainActor.assumeIsolated {
-                guard !active else {
-                    scheduleIdle()
+                let elapsed = ProcessInfo.processInfo.systemUptime - last
+                if elapsed < activeWindow {
+                    scheduleIdle(after: max(0.02, 0.14 - elapsed))
                     return
                 }
-                let action = onIdle
-                onIdle = nil
-                action?()
+                idleScheduled = false
+                let callbacks = idleListeners
+                idleListeners.removeAll(keepingCapacity: true)
+                for callback in callbacks.values { callback() }
             }
         }
-        idleWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
-    }
-}
-
-/// AppKit picks a nested scroll view's axis from the first event of a trackpad swipe, which
-/// carries almost no movement and can be level or lean vertical: over a shelf that hands a
-/// sideways swipe to the page, which then scrolls vertically. A swipe that starts over a
-/// sideways-only scroll view inside another one holds its first event back until the fingers
-/// have moved a few points, then sends it on carrying that movement, so the axis follows it.
-@MainActor
-enum ShelfSwipes {
-    private static var monitor: Any?
-    private static var held: CGEvent?
-    private static var moved = CGVector.zero
-    private static let decisive: CGFloat = 4
-
-    static func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            filter(event)
-        }
-    }
-
-    private static func filter(_ event: NSEvent) -> NSEvent? {
-        if event.phase == .began {
-            held = nil
-            guard event.hasPreciseScrollingDeltas, !isDecisive(event.scrollingDeltaX, event.scrollingDeltaY),
-                  overSideways(event), let copy = event.cgEvent?.copy() else { return event }
-            held = copy
-            moved = CGVector(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY)
-            return nil
-        }
-        guard let began = held else { return event }
-        guard event.phase == .changed else {
-            held = nil
-            return event
-        }
-        moved.dx += event.scrollingDeltaX
-        moved.dy += event.scrollingDeltaY
-        guard isDecisive(moved.dx, moved.dy) else { return nil }
-        held = nil
-        began.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: moved.dy)
-        began.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: moved.dx)
-        began.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(moved.dy.rounded()))
-        began.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(moved.dx.rounded()))
-        return NSEvent(cgEvent: began) ?? event
-    }
-
-    /// Far enough, and leaning one way; a swipe that stays diagonal goes on once it is far enough
-    /// that holding it back would show.
-    private static func isDecisive(_ dx: CGFloat, _ dy: CGFloat) -> Bool {
-        let far = max(abs(dx), abs(dy))
-        return far >= decisive * 3 || (far >= decisive && abs(abs(dx) - abs(dy)) >= decisive / 2)
-    }
-
-    private static func overSideways(_ event: NSEvent) -> Bool {
-        var hit = event.window?.contentView?.superview?.hitTest(event.locationInWindow)
-        while let view = hit, !(view is NSScrollView) { hit = view.superview }
-        guard let scroll = hit as? NSScrollView, scroll.enclosingScrollView != nil,
-              let document = scroll.documentView else { return false }
-        let visible = scroll.contentView.bounds.size
-        return document.frame.width > visible.width && document.frame.height <= visible.height + 1
     }
 }
 
 extension View {
-    /// A tooltip that exists only under the pointer. `help` backs its view with an AppKit one of
-    /// its own, and one per row or tile is most of what a list costs to scroll.
+    /// A tooltip that exists only under the pointer so scrolled rows don't build AppKit tooltip views.
     func hoverHelp(_ text: String, _ hovering: Bool) -> some View {
         background { if hovering { Color.clear.help(text) } }
     }
 
-    /// `hoverHelp` that also clears the hover when a lazy stack drops the tile under the pointer.
+    /// `hoverHelp` that also clears hover state if a lazy container removes the view under the pointer.
     func tileHelp(_ text: String, _ hovering: Binding<Bool>) -> some View {
         background {
             if hovering.wrappedValue {
@@ -1545,13 +2885,8 @@ extension View {
             }
         }
     }
-}
 
-extension View {
-    /// Hover for views inside a scrolling page. Content sliding under a still pointer does not
-    /// light up: on a fast scroll that would restyle, rebuild and animate every row it crosses on
-    /// each frame. Leaving always clears, and the first pointer move after the scroll lights the
-    /// view under it.
+    /// Hover for views inside a scrolling page: ignores content sliding under a stationary pointer.
     func scrollQuietHover(_ hovering: Binding<Bool>, animation: Animation? = nil) -> some View {
         onContinuousHover { phase in
             switch phase {
