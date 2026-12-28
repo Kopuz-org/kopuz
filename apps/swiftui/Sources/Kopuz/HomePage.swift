@@ -1,14 +1,50 @@
 import KopuzProto
 import SwiftUI
 
+/// What Home last showed for a source. Leaving a page discards its state, and loading Home again
+/// on every visit rebuilds it shelf by shelf under the pointer.
+@MainActor
+final class HomeCache {
+    static let shared = HomeCache()
+
+    struct Catalog {
+        let shelves: [CatalogShelf]
+        let continuation: String?
+        let loaded: Date
+    }
+
+    private(set) var sourceID = ""
+    var feed: HomePage.Feed?
+    var topGenre: String?
+    var forYou: [Track] = []
+    var catalog: Catalog?
+
+    /// The entry for `source`, emptied first when it held another one's.
+    func entry(for source: String) -> HomeCache {
+        if sourceID != source {
+            sourceID = source
+            feed = nil
+            topGenre = nil
+            forYou = []
+            catalog = nil
+        }
+        return self
+    }
+
+    static var current: HomeCache { shared.entry(for: Daemon.shared.activeSource?.id ?? "") }
+}
+
 struct HomePage: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @Environment(\.windowIsFullScreen) private var fullScreen
-    @State private var feed: Feed?
+    @State private var feed = HomeCache.current.feed
     @State private var error: String?
-    @State private var topGenre: String?
-    @State private var forYou: [Track] = []
+    @State private var topGenre = HomeCache.current.topGenre
+    @State private var forYou = HomeCache.current.forYou
+    /// How many of the sections below the fold are built. One joins per frame, so opening the
+    /// page never holds up a single one.
+    @State private var built = 0
     @State private var attempt = 0
     @State private var addedHover = ShelfHover()
     @State private var forYouHover = ShelfHover()
@@ -67,6 +103,10 @@ struct HomePage: View {
             }
             .task(id: "\(daemon.activeSource?.id ?? "")|\(daemon.generation(.recents))|\(daemon.generation(.albums))|\(attempt)") {
                 await load()
+            }
+            .task(id: feed != nil || error != nil) {
+                guard feed != nil || error != nil else { return }
+                while built < 4, (try? await Task.sleep(for: .milliseconds(16))) != nil { built += 1 }
             }
     }
 
@@ -153,7 +193,7 @@ struct HomePage: View {
             }
 
             let recents = Array(feed.recentSongs.prefix(cardColumns * 2))
-            if !recents.isEmpty {
+            if built >= 1, !recents.isEmpty {
                 CardSection(title: "Recently Played") {
                     ForEach(recents, id: \.key) { track in
                         songCard(track)
@@ -161,7 +201,7 @@ struct HomePage: View {
                 }
             }
 
-            if let topGenre {
+            if built >= 1, let topGenre {
                 Button {
                     shell.open(.genre(topGenre))
                 } label: {
@@ -172,7 +212,7 @@ struct HomePage: View {
                 .padding(.horizontal, 28)
             }
 
-            if !forYou.isEmpty {
+            if built >= 2, !forYou.isEmpty {
                 Shelf(
                     title: "For You",
                     tileWidth: 150,
@@ -207,7 +247,7 @@ struct HomePage: View {
                 }
             }
 
-            if !daemon.playlists.isEmpty {
+            if built >= 3, !daemon.playlists.isEmpty {
                 Shelf(
                     verbatim: fluent("playlists"),
                     tileWidth: 150,
@@ -242,7 +282,7 @@ struct HomePage: View {
                 }
             }
 
-            if hasCatalogFeed {
+            if built >= 4, hasCatalogFeed {
                 CatalogFeed()
             }
         }
@@ -279,6 +319,7 @@ struct HomePage: View {
 
     private func load() async {
         guard let api = daemon.api else { return }
+        let source = daemon.activeSource?.id ?? ""
         async let suggestions = try? api.getForYou(.init()).outcome
         async let top = try? api.getTopGenre(.init())
         do {
@@ -304,6 +345,7 @@ struct HomePage: View {
                 added: recentAdditions
             )
             if feed != fresh { feed = fresh }
+            HomeCache.shared.entry(for: source).feed = fresh
             error = nil
         } catch {
             if !Task.isCancelled, !Daemon.cancelled(error), feed == nil {
@@ -312,11 +354,14 @@ struct HomePage: View {
         }
         let genre = await top
         guard !Task.isCancelled else { return }
-        topGenre = genre?.hasGenre == true ? genre?.genre : nil
+        let name = genre?.hasGenre == true ? genre?.genre : nil
+        if topGenre != name { topGenre = name }
+        HomeCache.shared.entry(for: source).topGenre = name
         let outcome = await suggestions
         guard !Task.isCancelled else { return }
         let songs: [Track] = if case .mix(let mix)? = outcome { mix.items } else { [] }
         if forYou != songs { forYou = songs }
+        HomeCache.shared.entry(for: source).forYou = songs
     }
 }
 

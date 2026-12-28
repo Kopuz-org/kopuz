@@ -1260,9 +1260,12 @@ struct PlaylistDetailsSheet: View {
 
 /// The source's home feed, one shelf after another. The first dozen shelves load at once and stay
 /// built: opening a shelf takes several frames, which a lazy stack would spend while scrolling.
+/// They are built one at a time, between scrolls unless the end is in sight.
 struct CatalogFeed: View {
     private var daemon: Daemon { .shared }
     @State private var shelves: [CatalogShelf] = []
+    @State private var built = 0
+    @State private var endVisible = false
     @State private var continuation: String?
     @State private var phase = Phase.loading
     @State private var error: String?
@@ -1273,13 +1276,21 @@ struct CatalogFeed: View {
 
     private enum Phase { case loading, loaded, failed }
     private static let readAhead = 12
+    private static let keep: TimeInterval = 15 * 60
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
+            ForEach(Array(shelves.prefix(built).enumerated()), id: \.offset) { _, shelf in
                 CatalogShelfView(shelf: shelf)
             }
-            if let continuation {
+            if built < shelves.count {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .onScrollVisibilityChange(threshold: 0.01) { endVisible = $0 }
+                    .onDisappear { endVisible = false }
+            } else if let continuation {
                 if moreFailed {
                     Button("Try Again") {
                         moreFailed = false
@@ -1315,8 +1326,21 @@ struct CatalogFeed: View {
                 .frame(maxWidth: .infinity, minHeight: 360)
             }
         }
+        .task(id: shelves.count) {
+            while built < shelves.count, !Task.isCancelled {
+                if built < 2 || endVisible || !ScrollActivity.active { built += 1 }
+                try? await Task.sleep(for: .milliseconds(24))
+            }
+        }
         .task(id: "\(daemon.activeSource?.id ?? "")|\(attempt)") {
+            if shelves.isEmpty, let kept = HomeCache.current.catalog, -kept.loaded.timeIntervalSinceNow < Self.keep {
+                shelves = kept.shelves
+                continuation = kept.continuation
+                phase = .loaded
+                return
+            }
             shelves = []
+            built = 0
             continuation = nil
             error = nil
             loadingMore = false
@@ -1339,6 +1363,7 @@ struct CatalogFeed: View {
         defer {
             if token != nil { loadingMore = false }
         }
+        let source = daemon.activeSource?.id ?? ""
         let request = Kopuz_V1_CatalogRequest.with { if let token { $0.continuation = token } }
         do {
             let page = try await api.getCatalog(request)
@@ -1356,6 +1381,11 @@ struct CatalogFeed: View {
                 continuation = nil
             }
             phase = .loaded
+            if !shelves.isEmpty {
+                HomeCache.shared.entry(for: source).catalog = .init(
+                    shelves: shelves, continuation: continuation, loaded: .now
+                )
+            }
         } catch {
             guard !Task.isCancelled, !Daemon.cancelled(error), token == continuation else { return }
             let message = Daemon.describe(error)

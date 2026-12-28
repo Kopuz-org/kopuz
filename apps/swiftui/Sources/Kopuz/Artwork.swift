@@ -12,9 +12,11 @@ final class ArtworkStore {
 
     /// The daemon's thumbnail edge; a cover drawn larger than this asks for the original.
     static let thumbnailPixels: CGFloat = 400
-    /// Small thumbnails (`<= 48pt`) bake rounded corners + hairline into the decoded CGImage and
+    /// Row and shelf covers bake rounded corners + hairline into the decoded CGImage and
     /// skip fade animations to eliminate per-row vector clipping and animation churn.
-    static let bakedThumbnailMaxPoints: CGFloat = 48
+    static let bakedThumbnailMaxPoints: CGFloat = 150
+    /// Covers this small appear without a fade.
+    static let rowThumbnailMaxPoints: CGFloat = 48
 
     private static let missingTTL: Duration = .seconds(120)
     private static let maxMissingEntries = 512
@@ -808,7 +810,7 @@ struct Artwork: View {
     }
 
     private var isSmallThumbnail: Bool {
-        size.map { $0 <= ArtworkStore.bakedThumbnailMaxPoints } ?? false
+        size.map { $0 <= ArtworkStore.rowThumbnailMaxPoints } ?? false
     }
 
     var body: some View {
