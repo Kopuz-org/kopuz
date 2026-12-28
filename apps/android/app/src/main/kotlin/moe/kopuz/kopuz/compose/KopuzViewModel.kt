@@ -314,15 +314,19 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val savingHubUrl: StateFlow<Boolean> = _savingHubUrl
     val hubUrlError: StateFlow<String?> = _hubUrlError
 
+    /** Bumped when the typed address is dropped, so a late refusal is not shown against another one. */
+    private var hubUrlDraft = 0
+
     /** Held here, not by the page, so leaving it does not forget that a save is running. */
     fun saveHubUrl(url: String) {
         if (_savingHubUrl.value) return
         _savingHubUrl.value = true
         _hubUrlError.value = null
+        val draft = hubUrlDraft
         viewModelScope.launch {
             submitConfigEdit(ConfigEdit.newBuilder().setHubUrl(url).build())
                 .onSuccess { outcome ->
-                    if (outcome.outcomeCase == kopuz.v1.KopuzOuterClass.EditOutcome.OutcomeCase.INVALID) {
+                    if (draft == hubUrlDraft && outcome.outcomeCase == kopuz.v1.KopuzOuterClass.EditOutcome.OutcomeCase.INVALID) {
                         _hubUrlError.value = outcome.invalid.reason.ifBlank { I18n.t("invalid_server_url") }
                     }
                 }
@@ -332,6 +336,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearHubUrlError() {
+        hubUrlDraft++
         _hubUrlError.value = null
     }
 
