@@ -1164,10 +1164,10 @@ async fn read_http_head(
     const MAX_HEADER_BYTES: usize = 16 * 1024;
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
+    // One deadline for the whole request, so a client cannot hold the listener a byte at a time.
+    let head_deadline = (tokio::time::Instant::now() + Duration::from_secs(5)).min(deadline);
     while buf.len() < MAX_HEADER_BYTES {
-        let per_read_deadline =
-            (tokio::time::Instant::now() + Duration::from_secs(5)).min(deadline);
-        let n = tokio::time::timeout_at(per_read_deadline, stream.read(&mut chunk))
+        let n = tokio::time::timeout_at(head_deadline, stream.read(&mut chunk))
             .await
             .map_err(|_| {
                 std::io::Error::new(std::io::ErrorKind::TimedOut, "header read timeout")
@@ -1730,7 +1730,15 @@ mod tests {
         stray.read_to_string(&mut stray_resp).await.unwrap();
         assert!(stray_resp.starts_with("HTTP/1.1 400"), "{stray_resp}");
 
-        // 4. Split write of callback with XSS payload in `error`.
+        // 4. A request that trickles in is dropped instead of holding up the callback.
+        let mut slow = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let trickle = tokio::spawn(async move {
+            while slow.write_all(b"x").await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+
+        // 5. Split write of callback with XSS payload in `error`.
         let mut cb = tokio::net::TcpStream::connect(addr).await.unwrap();
         cb.write_all(
             b"GET /callback?error=%3Cscript%3Ealert(1)%3C/script%3E&state=st-1 HTTP/1.1\r\n",
@@ -1740,7 +1748,11 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(10)).await;
         cb.write_all(b"Host: 127.0.0.1\r\n\r\n").await.unwrap();
         let mut cb_resp = String::new();
-        cb.read_to_string(&mut cb_resp).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), cb.read_to_string(&mut cb_resp))
+            .await
+            .expect("the trickling request held up the callback")
+            .unwrap();
+        trickle.abort();
         assert!(
             cb_resp.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
             "{cb_resp}"
