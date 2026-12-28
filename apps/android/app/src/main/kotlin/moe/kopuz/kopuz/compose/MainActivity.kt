@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity(), AppHost {
     override fun onResume() {
         super.onResume()
         resumed = true
+        viewModel.onForeground()
         if (batteryExemptionPending) askBatteryExemption()
     }
 

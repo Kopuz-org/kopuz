@@ -124,6 +124,9 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     /** This device's monotonic clock minus the daemon's, from the last player state. */
     private var clockOffset = 0L
 
+    /** Conflated triggers so heavy reloads never block the event stream or pile up. */
+    private val refreshers = RefreshKind.entries.associateWith { Channel<Unit>(Channel.CONFLATED) }
+
     /** Sized in bytes, an eighth of the heap: a count lets a page of full-size covers exhaust memory. */
     private val covers = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
@@ -138,27 +141,59 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                 Log.e(TAG, "core start failed", error)
                 _library.update { it.copy(loading = false, error = error.message) }
             }
-            daemon = started.getOrNull() ?: return@launch
+            val live = started.getOrNull() ?: return@launch
+            daemon = live
+            startRefreshers(live)
             launch { followEvents() }
             launch { followSponsors() }
-            refresh()
+            scheduleRefresh()
         }
     }
 
-    private suspend fun refresh() {
-        val daemon = daemon ?: return
-        runCatching { applyPlayerState(daemon.playerState()) }
-            .onFailure { Log.w(TAG, "player state", it) }
-        loadLibrary(daemon)
-        loadQueue(daemon)
-        runCatching { _favorites.value = daemon.favorites() }
-        loadConfig(daemon)
-        loadSources(daemon)
-        runCatching { _network.value = daemon.network() }
+    private fun startRefreshers(daemon: Daemon) {
+        fun loop(kind: RefreshKind, block: suspend () -> Unit) {
+            viewModelScope.launch {
+                for (ignored in refreshers.getValue(kind)) block()
+            }
+        }
+        loop(RefreshKind.Player) {
+            catching { daemon.playerState() }
+                .onSuccess { state ->
+                    val current = _player.value
+                    if (current == null || state.rev >= current.rev) applyPlayerState(state)
+                }
+                .onFailure { Log.w(TAG, "player state", it) }
+        }
+        loop(RefreshKind.Library) { loadLibrary(daemon) }
+        loop(RefreshKind.Favorites) {
+            catching { daemon.favorites() }
+                .onSuccess { _favorites.value = it }
+                .onFailure { Log.w(TAG, "favorites", it) }
+        }
+        loop(RefreshKind.Queue) { loadQueue(daemon) }
+        loop(RefreshKind.Config) { loadConfig(daemon) }
+        loop(RefreshKind.Sources) { loadSources(daemon) }
+        loop(RefreshKind.Network) {
+            catching { daemon.network() }
+                .onSuccess { _network.value = it }
+                .onFailure { Log.w(TAG, "network", it) }
+        }
+    }
+
+    private fun schedule(vararg kinds: RefreshKind) {
+        if (daemon == null) return
+        for (kind in kinds) refreshers.getValue(kind).trySend(Unit)
+    }
+
+    private fun scheduleRefresh() = schedule(*RefreshKind.entries.toTypedArray())
+
+    /** Reconcile playback and queue state when returning to the foreground. */
+    fun onForeground() {
+        schedule(RefreshKind.Player, RefreshKind.Queue)
     }
 
     private suspend fun loadConfig(daemon: Daemon) {
-        runCatching { daemon.config() }
+        catching { daemon.config() }
             .onSuccess { view ->
                 if (view.config.language != _config.value?.config?.language) I18n.load(getApplication(), view.config.language)
                 _config.value = view
@@ -167,7 +202,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadSources(daemon: Daemon) {
-        runCatching {
+        catching {
             _sources.value = daemon.sources()
             _services.value = daemon.services()
         }.onFailure { Log.w(TAG, "sources", it) }
@@ -175,13 +210,14 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun loadLibrary(daemon: Daemon) = withContext(Dispatchers.Default) {
         val result = catching {
+            val catalog = daemon.playlistCatalog()
             LibraryState(
                 loading = false,
                 tracks = daemon.tracks(),
                 albums = daemon.albums(),
                 artists = daemon.artists(),
-                playlists = daemon.playlists(),
-                folders = daemon.playlistCatalog().foldersList,
+                playlists = catalog.playlistsList,
+                folders = catalog.foldersList,
             )
         }
         _library.update { state ->
@@ -204,18 +240,18 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         val daemon = daemon ?: return
         while (true) {
             try {
-                daemon.events().collect(::onEvent)
+                daemon.events().collect { onEvent(it) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
                 Log.w(TAG, "event stream dropped", error)
             }
             delay(RETRY_MS)
-            refresh()
+            scheduleRefresh()
         }
     }
 
-    private suspend fun onEvent(event: Event) {
+    private fun onEvent(event: Event) {
         when (event.kindCase) {
             Event.KindCase.PLAYER_STATE -> applyPlayerState(event.playerState)
             Event.KindCase.POSITION -> event.position.let { position ->
@@ -226,19 +262,13 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                     speed = _player.value?.speed?.takeIf { it > 0f } ?: 1f,
                 )
             }
-            Event.KindCase.LIBRARY_INVALIDATED -> daemon?.let {
-                when (event.libraryInvalidated.table) {
-                    Table.TABLE_SERVERS, Table.TABLE_PLUGINS -> loadSources(it)
-                    else -> {
-                        loadLibrary(it)
-                        runCatching { _favorites.value = it.favorites() }
-                    }
-                }
+            Event.KindCase.LIBRARY_INVALIDATED -> {
+                for (kind in refreshForTable(event.libraryInvalidated.table)) schedule(kind)
             }
-            Event.KindCase.QUEUE_CHANGED -> daemon?.let { loadQueue(it) }
-            Event.KindCase.RESYNC -> refresh()
-            Event.KindCase.CONFIG_CHANGED -> daemon?.let { loadConfig(it) }
-            Event.KindCase.SOURCE_STATUS -> daemon?.let { loadSources(it) }
+            Event.KindCase.QUEUE_CHANGED -> schedule(RefreshKind.Queue)
+            Event.KindCase.RESYNC -> scheduleRefresh()
+            Event.KindCase.CONFIG_CHANGED -> schedule(RefreshKind.Config)
+            Event.KindCase.SOURCE_STATUS -> schedule(RefreshKind.Sources)
             Event.KindCase.NETWORK_STATUS -> _network.value = event.networkStatus
             Event.KindCase.NOTICE -> event.notice.let { notice ->
                 if (notice.level != NoticeLevel.NOTICE_LEVEL_INFO || notice.hasMessage()) {
@@ -600,4 +630,16 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 sealed interface Sleep {
     data class At(val deadline: Long) : Sleep
     data object EndOfTrack : Sleep
+}
+
+internal enum class RefreshKind { Player, Library, Favorites, Queue, Config, Sources, Network }
+
+/** Which cached slices need re-reading when the daemon invalidates [table]. */
+internal fun refreshForTable(table: Table): Set<RefreshKind> = when (table) {
+    Table.TABLE_SERVERS, Table.TABLE_PLUGINS -> setOf(RefreshKind.Sources)
+    Table.TABLE_FAVORITES -> setOf(RefreshKind.Favorites)
+    Table.TABLE_RECENTS, Table.TABLE_STATIONS, Table.TABLE_HUB -> emptySet()
+    Table.TABLE_TRACKS, Table.TABLE_UNSPECIFIED -> setOf(RefreshKind.Library, RefreshKind.Favorites)
+    Table.TABLE_ALBUMS, Table.TABLE_PLAYLISTS, Table.TABLE_FOLDERS, Table.TABLE_ARTISTS -> setOf(RefreshKind.Library)
+    else -> setOf(RefreshKind.Library, RefreshKind.Favorites)
 }

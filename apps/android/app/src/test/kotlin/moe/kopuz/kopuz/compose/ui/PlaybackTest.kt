@@ -5,7 +5,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import com.materialkolor.hct.Hct
 import kopuz.v1.KopuzOuterClass as K
+import moe.kopuz.kopuz.compose.RefreshKind
 import moe.kopuz.kopuz.compose.markedGenerated
+import moe.kopuz.kopuz.compose.refreshForTable
 import moe.kopuz.kopuz.compose.shouldSkip
 import org.junit.Assert.*
 import org.junit.Test
@@ -81,5 +83,16 @@ class PlaybackTest {
         assertTrue(markedGenerated("made with Suno"))
         assertFalse(markedGenerated("Ai Otsuka"))
         assertFalse(markedGenerated("Hawaii cover"))
+    }
+
+    @Test fun invalidationRefreshesOnlyAffectedSlices() {
+        assertEquals(emptySet<RefreshKind>(), refreshForTable(K.Table.TABLE_RECENTS))
+        assertEquals(emptySet<RefreshKind>(), refreshForTable(K.Table.TABLE_STATIONS))
+        assertEquals(emptySet<RefreshKind>(), refreshForTable(K.Table.TABLE_HUB))
+        assertEquals(setOf(RefreshKind.Favorites), refreshForTable(K.Table.TABLE_FAVORITES))
+        assertEquals(setOf(RefreshKind.Sources), refreshForTable(K.Table.TABLE_SERVERS))
+        assertEquals(setOf(RefreshKind.Sources), refreshForTable(K.Table.TABLE_PLUGINS))
+        assertEquals(setOf(RefreshKind.Library), refreshForTable(K.Table.TABLE_ARTISTS))
+        assertEquals(setOf(RefreshKind.Library, RefreshKind.Favorites), refreshForTable(K.Table.TABLE_TRACKS))
     }
 }
