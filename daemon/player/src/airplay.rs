@@ -298,10 +298,7 @@ impl AudioSink for AirPlaySink {
         if sample_rate == 0 || i32::try_from(sample_rate).is_err() {
             return Err(format!("invalid AirPlay sample rate {sample_rate}"));
         }
-        Ok(SinkConfig {
-            channels: CHANNELS,
-            sample_rate,
-        })
+        Ok(SinkConfig::basic(CHANNELS, sample_rate))
     }
 
     fn open(
@@ -1216,10 +1213,7 @@ mod tests {
             id: "untouched".into(),
         });
         let (events, _receiver) = std::sync::mpsc::channel();
-        let config = SinkConfig {
-            sample_rate: 48_000,
-            channels: CHANNELS,
-        };
+        let config = SinkConfig::basic(CHANNELS, 48_000);
         let stop = Arc::new(AtomicBool::new(false));
         let pump_stop = stop.clone();
         let join = std::thread::spawn(move || {

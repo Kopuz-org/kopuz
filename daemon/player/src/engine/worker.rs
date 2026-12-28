@@ -82,6 +82,9 @@ pub(crate) enum WorkerMsg {
     Ready {
         token: u64,
         source_sample_rate: Option<u32>,
+        source_codec: String,
+        source_bit_depth: Option<u32>,
+        source_channels: Option<u32>,
         seekable: bool,
         /// Read off the probed container, so a service that transcodes and
         /// drops the tags reports no gain rather than a stale one.
@@ -376,6 +379,7 @@ fn run(
     };
 
     let mut fallback_replay_gain = config::ReplayGainInfo::default();
+    let mut via_ffmpeg = false;
     let opened = match probe_and_open(probe_source, &hint) {
         Ok(opened) => opened,
         Err(primary_err) => {
@@ -387,7 +391,6 @@ fn run(
             let Some(original_source) = reclaimed else {
                 return fail(Failure::from(primary_err.message));
             };
-            // A discarded load drops the command sender; stop converting then.
             let cancelled = || {
                 matches!(
                     cmd_rx.try_recv(),
@@ -399,6 +402,7 @@ fn run(
                     hint = wav_hint;
                     match probe_and_open(wav_source, &hint) {
                         Ok(opened) => {
+                            via_ffmpeg = true;
                             tracing::info!(token, "decoded unsupported format via ffmpeg fallback");
                             opened
                         }
@@ -443,6 +447,12 @@ fn run(
         }
     };
     let seek_policy = SeekPolicy::from_parts(time_base, track_duration, &audio_params, kind);
+    let (source_codec, source_bit_depth) = if via_ffmpeg {
+        ("Audio".to_string(), None)
+    } else {
+        (codec_label(audio_params.codec), sample_depth(&audio_params))
+    };
+    let source_channels = audio_params.channels.as_ref().map(|c| c.count() as u32);
 
     let probed_rg = replaygain::from_format(format.as_mut());
     let replay_gain = if has_replay_gain(&probed_rg) {
@@ -454,6 +464,9 @@ fn run(
     send(WorkerMsg::Ready {
         token,
         source_sample_rate,
+        source_codec,
+        source_bit_depth,
+        source_channels,
         seekable,
         replay_gain,
     });
@@ -1527,6 +1540,58 @@ pub(crate) fn audio_params_for_track(track: &Track) -> Option<AudioCodecParamete
     Some(audio_params)
 }
 
+/// The depth of the source's samples. An ALAC track in an MP4 gives it only in
+/// its magic cookie, and one in a CAF says 0.
+fn sample_depth(params: &AudioCodecParameters) -> Option<u32> {
+    use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
+    let cookie = params
+        .extra_data
+        .as_deref()
+        .filter(|cookie| params.codec == CODEC_ID_ALAC && matches!(cookie.len(), 24 | 48));
+    params
+        .bits_per_sample
+        .filter(|&bits| bits > 0)
+        .or_else(|| cookie.map(|cookie| u32::from(cookie[5])))
+}
+
+fn codec_label(codec: symphonia::core::codecs::audio::AudioCodecId) -> String {
+    use symphonia::core::codecs::audio::well_known as wk;
+    if codec == wk::CODEC_ID_FLAC {
+        "FLAC".to_string()
+    } else if codec == wk::CODEC_ID_ALAC {
+        "ALAC".to_string()
+    } else if codec == wk::CODEC_ID_OPUS {
+        "Opus".to_string()
+    } else if codec == wk::CODEC_ID_AAC {
+        "AAC".to_string()
+    } else if codec == wk::CODEC_ID_MP3 {
+        "MP3".to_string()
+    } else if codec == wk::CODEC_ID_VORBIS {
+        "Vorbis".to_string()
+    } else if matches!(
+        codec,
+        wk::CODEC_ID_PCM_S16LE
+            | wk::CODEC_ID_PCM_S16BE
+            | wk::CODEC_ID_PCM_S24LE
+            | wk::CODEC_ID_PCM_S24BE
+            | wk::CODEC_ID_PCM_S32LE
+            | wk::CODEC_ID_PCM_S32BE
+            | wk::CODEC_ID_PCM_U8
+    ) {
+        "PCM".to_string()
+    } else if matches!(
+        codec,
+        wk::CODEC_ID_PCM_F32LE
+            | wk::CODEC_ID_PCM_F32BE
+            | wk::CODEC_ID_PCM_F64LE
+            | wk::CODEC_ID_PCM_F64BE
+    ) {
+        "PCM float".to_string()
+    } else {
+        "Audio".to_string()
+    }
+}
+
 fn audio_buf_to_f32_interleaved<'a>(
     buf: &GenericAudioBufferRef,
     target_channels: usize,
@@ -1986,6 +2051,57 @@ mod tests {
                 .expect("packet after seek")
                 .expect("some");
             assert!(pkt.pts.get() >= 0);
+        }
+    }
+
+    #[test]
+    fn alac_takes_its_depth_from_the_magic_cookie() {
+        use super::sample_depth;
+        use symphonia::core::codecs::audio::AudioCodecParameters;
+        use symphonia::core::codecs::audio::well_known::CODEC_ID_ALAC;
+
+        let mut cookie = vec![0; 24];
+        cookie[5] = 24;
+        let mut alac = AudioCodecParameters::new();
+        alac.for_codec(CODEC_ID_ALAC);
+        assert_eq!(sample_depth(&alac), None);
+        alac.with_extra_data(cookie.into_boxed_slice());
+        assert_eq!(sample_depth(&alac), Some(24));
+        alac.with_bits_per_sample(0);
+        assert_eq!(sample_depth(&alac), Some(24));
+        alac.with_extra_data(vec![1; 48 + 12].into_boxed_slice());
+        assert_eq!(sample_depth(&alac), None);
+    }
+
+    #[test]
+    fn a_float_wav_is_told_apart_from_an_integer_one() {
+        const FLOAT_GUID: [u8; 16] = [
+            3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+        ];
+        let mut float = b"RIFF\x4C\0\0\0WAVEfmt \x28\0\0\0".to_vec();
+        for field in [0xFFFE_u16, 2] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        for field in [48_000_u32, 48_000 * 8] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        for field in [8_u16, 32, 22, 32, 3, 0] {
+            float.extend_from_slice(&field.to_le_bytes());
+        }
+        float.extend_from_slice(&FLOAT_GUID);
+        float.extend_from_slice(b"data\x10\0\0\0");
+        float.extend_from_slice(&[0; 16]);
+
+        for (wav, label, depth) in [
+            (float, "PCM float", 32),
+            (super::super::tests::wav_bytes(100, 48_000, 2), "PCM", 16),
+        ] {
+            let (source, hint) = crate::decoder::from_stream(std::io::Cursor::new(wav));
+            let params = super::probe_and_open(source, &hint)
+                .expect("probe wav")
+                .audio_params;
+            assert_eq!(super::codec_label(params.codec), label);
+            assert_eq!(super::sample_depth(&params), Some(depth));
         }
     }
 }

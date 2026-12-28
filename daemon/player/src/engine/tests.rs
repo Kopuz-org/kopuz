@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 use super::sink::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
 use super::*;
 
-const TEST_CONFIG: SinkConfig = SinkConfig {
-    channels: 2,
-    sample_rate: 44_100,
-};
+const TEST_CONFIG: SinkConfig = SinkConfig::basic(2, 44_100);
 
 struct FakeShared {
     callback: Option<DataCallback>,
@@ -120,10 +117,10 @@ struct FakeSink(FakeSinkHandle);
 
 impl AudioSink for FakeSink {
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        Ok(SinkConfig {
-            channels: TEST_CONFIG.channels,
-            sample_rate: desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
-        })
+        Ok(SinkConfig::basic(
+            TEST_CONFIG.channels,
+            desired_sample_rate.unwrap_or(TEST_CONFIG.sample_rate),
+        ))
     }
 
     fn open(
@@ -283,7 +280,7 @@ fn spawn_engine_with_tx() -> (
 }
 
 /// Minimal 16-bit PCM WAV with a deterministic non-zero pattern.
-fn wav_bytes(frames: usize, sample_rate: u32, channels: u16) -> Vec<u8> {
+pub(super) fn wav_bytes(frames: usize, sample_rate: u32, channels: u16) -> Vec<u8> {
     let data_len = frames * channels as usize * 2;
     let mut v = Vec::with_capacity(44 + data_len);
     v.extend_from_slice(b"RIFF");
@@ -1956,10 +1953,10 @@ fn device_rebuild_to_new_rate_retargets_the_decode() {
     let position_before = engine.status().position();
     let opens_before = sink.open_calls();
 
-    sink.set_device_config(SinkConfig {
-        channels: TEST_CONFIG.channels,
-        sample_rate: TEST_CONFIG.sample_rate / 2,
-    });
+    sink.set_device_config(SinkConfig::basic(
+        TEST_CONFIG.channels,
+        TEST_CONFIG.sample_rate / 2,
+    ));
     let _ = actor_tx.send(super::actor::ActorMsg::DeviceError { device_lost: true });
     wait_until("stream rebuilt", || sink.open_calls() > opens_before);
 
@@ -4060,6 +4057,51 @@ fn moving_a_live_stream_asks_for_a_reload_instead_of_failing() {
 }
 
 #[test]
+fn an_output_setting_reloads_a_live_stream_instead_of_failing() {
+    reloads_a_live_stream(vec![
+        Command::SetAudioBufferFrames(256),
+        Command::SetAudioBufferFrames(512),
+    ]);
+    reloads_a_live_stream(vec![Command::SetSampleRateMode(
+        config::SampleRateMode::Fixed,
+    )]);
+}
+
+fn reloads_a_live_stream(settings: Vec<Command>) {
+    let (_local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let frames = TEST_CONFIG.sample_rate as usize * 10;
+    let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "wav",
+        ))
+    });
+    load(&engine, 1, factory, Duration::from_secs(u64::MAX / 2));
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    for setting in settings {
+        engine.send(setting);
+    }
+    let mut seen = Vec::new();
+    wait_until("the reload is asked for", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Interrupted {
+            token: 1,
+            resume: true,
+        })
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "a changed setting is no playback error: {seen:?}"
+    );
+    engine.shutdown();
+}
+
+#[test]
 fn losing_a_target_holds_paused_when_device_changes_pause() {
     let (local, engine) = spawn_engine();
     engine.send(Command::SetDeviceChangeBehavior(
@@ -4917,6 +4959,7 @@ fn source_mode_resume_reopen_failure_emits_paused_and_allows_retry() {
     wait_until("phase Paused with closed stream", || {
         engine.status().phase == Phase::Paused && sink.0.lock().unwrap().opened.is_none()
     });
+    assert!(engine.status().signal_path().is_none());
     while event_rx.try_recv().is_ok() {}
 
     sink.0.lock().unwrap().fail_reopen = true;
@@ -4944,6 +4987,7 @@ fn source_mode_resume_reopen_failure_emits_paused_and_allows_retry() {
     wait_until("resume succeeds after device recovers", || {
         engine.status().phase == Phase::Playing
     });
+    assert!(engine.status().signal_path().is_some());
     wait_until("audio flows after retry", || {
         sink.pull(4096).iter().any(|s| *s != 0.0)
     });

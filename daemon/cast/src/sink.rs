@@ -194,8 +194,9 @@ fn run_feed(
 impl AudioSink for CastSink {
     fn probe_config(&mut self, _desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
         Ok(SinkConfig {
-            channels: usize::from(CHANNELS),
-            sample_rate: RATE,
+            bit_depth: Some(16),
+            sample_format: "S16",
+            ..SinkConfig::basic(usize::from(CHANNELS), RATE)
         })
     }
 

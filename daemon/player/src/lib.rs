@@ -13,4 +13,5 @@ pub mod player;
 pub(crate) mod replaygain;
 pub mod systemint;
 
-pub use output::{OutputDevice, OutputKind, OutputRoute, output_devices};
+pub use engine::SignalPath;
+pub use output::{OutputDevice, OutputKind, OutputMode, OutputRoute, output_devices};
