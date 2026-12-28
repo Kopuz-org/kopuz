@@ -137,7 +137,9 @@ impl SchemaForm {
             let placeholder = spec.placeholder.as_ref().map(text).unwrap_or_default();
             let secret = matches!(spec.kind, FieldKind::Secret);
             let state = cx.new(|cx| {
-                let state = InputState::new(window, cx).placeholder(placeholder);
+                let state = InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .masked(secret);
                 // A secret is write-only, so its stored value never comes back to prefill.
                 match secret {
                     true => state,

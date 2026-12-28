@@ -1849,3 +1849,7 @@ customize_panels_description = Réorganiser la navigation, la recherche, les sou
 panel_slot_navigation = Navigation
 panel_slot_controls = Commandes
 copy_kopuz_link = Copier le lien Kopuz
+service_summary_plex = La musique de votre propre serveur Plex
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Coller plutôt un X-Plex-Token
+plex_token_required = Saisissez votre X-Plex-Token, ou connectez-vous via le navigateur.

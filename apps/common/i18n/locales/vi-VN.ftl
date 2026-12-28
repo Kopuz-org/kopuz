@@ -1792,3 +1792,7 @@ customize_panels_description = Sắp xếp lại điều hướng, tìm kiếm, 
 panel_slot_navigation = Điều hướng
 panel_slot_controls = Điều khiển
 copy_kopuz_link = Sao chép liên kết Kopuz
+service_summary_plex = Nhạc từ máy chủ Plex của riêng bạn
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Dán X-Plex-Token thay thế
+plex_token_required = Nhập X-Plex-Token của bạn, hoặc đăng nhập bằng trình duyệt.

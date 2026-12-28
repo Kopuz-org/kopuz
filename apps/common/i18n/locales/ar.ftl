@@ -1866,3 +1866,7 @@ customize_panels_description = إعادة ترتيب التنقل والبحث �
 panel_slot_navigation = التنقل
 panel_slot_controls = عناصر التحكم
 copy_kopuz_link = نسخ رابط Kopuz
+service_summary_plex = موسيقى من خادم Plex الخاص بك
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = لصق X-Plex-Token بدلًا من ذلك
+plex_token_required = أدخل رمز X-Plex-Token الخاص بك، أو استخدم تسجيل الدخول عبر المتصفح.

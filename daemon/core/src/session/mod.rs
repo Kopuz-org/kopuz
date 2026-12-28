@@ -434,10 +434,9 @@ enum SessionCmd {
         covers: std::collections::HashMap<String, String>,
         preserved_tracks: std::collections::HashSet<String>,
     },
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ArtworkFetched {
         token: u64,
-        meta: Box<NowPlayingMeta>,
+        path: String,
     },
     CounterpartFound {
         uid: String,
@@ -1839,6 +1838,8 @@ impl Session {
                     }
                     let visible = self.visible_token();
                     if let Some(track) = self.model.current_track() {
+                        let cover =
+                            load::NowPlayingCover::of_track(self.sources.server.as_ref(), track);
                         self.player.update_metadata(
                             visible,
                             NowPlayingMeta {
@@ -1846,16 +1847,15 @@ impl Session {
                                 artist: track.artist.clone(),
                                 album: track.album.clone(),
                                 duration: Duration::from_secs(track.duration),
-                                artwork: load::now_playing_artwork(
-                                    self.sources.server.as_ref(),
-                                    track,
-                                ),
+                                artwork: self.now_playing_artwork(visible, cover),
                             },
                         );
                     }
                     if let Some(pending) = &self.pending_transition
                         && let Some(track) = self.model.track_at(pending.to_position)
                     {
+                        let cover =
+                            load::NowPlayingCover::of_track(self.sources.server.as_ref(), track);
                         self.player.update_metadata(
                             pending.to_token,
                             NowPlayingMeta {
@@ -1863,10 +1863,7 @@ impl Session {
                                 artist: track.artist.clone(),
                                 album: track.album.clone(),
                                 duration: Duration::from_secs(track.duration),
-                                artwork: load::now_playing_artwork(
-                                    self.sources.server.as_ref(),
-                                    track,
-                                ),
+                                artwork: self.now_playing_artwork(pending.to_token, cover),
                             },
                         );
                     }
@@ -1878,11 +1875,7 @@ impl Session {
                 covers,
                 preserved_tracks,
             } => self.apply_album_covers(source, covers, preserved_tracks, state_tx),
-            SessionCmd::ArtworkFetched { token, meta } => {
-                if self.intent.token() == token || self.is_outgoing(token) {
-                    self.player.update_metadata(token, *meta);
-                }
-            }
+            SessionCmd::ArtworkFetched { token, path } => self.show_fetched_artwork(token, path),
             SessionCmd::CounterpartFound { uid, counterpart } => {
                 self.cache_counterpart(uid.clone(), Some(counterpart.as_ref().clone()));
                 if self.learn_counterpart(&uid, *counterpart) {
@@ -2289,12 +2282,13 @@ impl Session {
         if let Some(artist) = artist.filter(|artist| !artist.trim().is_empty()) {
             track.artist = artist;
         }
+        let cover = load::NowPlayingCover::of_track(self.sources.server.as_ref(), track);
         let meta = NowPlayingMeta {
             title: track.title.clone(),
             artist: track.artist.clone(),
             album: track.album.clone(),
             duration: Duration::from_secs(track.duration),
-            artwork: load::now_playing_artwork(self.sources.server.as_ref(), track),
+            artwork: self.now_playing_artwork(token, cover),
         };
         self.player.update_metadata(token, meta);
         self.publish(state_tx, false);
@@ -3179,13 +3173,16 @@ impl Session {
         };
         let tx = self.cmd_tx.clone();
         let token = self.current_token;
-        let reach = self
-            .sources
-            .server
+        let server = self.sources.server.as_ref();
+        let named = self
+            .external
             .as_ref()
-            .and_then(server::plugins::Reach::of_installed);
+            .and_then(|external| external.track.as_ref())
+            .map_or(reader::CoverRef::None, reader::CoverRef::for_track);
+        let cover = load::NowPlayingCover::remote(server, &named, url);
+        let reach = server.and_then(server::plugins::Reach::of_installed);
         tokio::spawn(async move {
-            if let Some(path) = load::fetch_cover_to_temp(&url, &url, reach.as_ref()).await {
+            if let Some(path) = cover.fetch(reach.as_ref()).await {
                 let _ = tx.send(SessionCmd::ExternalArtworkFetched { token, path });
             }
         });

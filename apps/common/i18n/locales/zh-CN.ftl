@@ -1798,3 +1798,7 @@ customize_panels_description = 调整顶栏中导航、搜索、来源和控件�
 panel_slot_navigation = 导航
 panel_slot_controls = 控件
 copy_kopuz_link = 复制 Kopuz 链接
+service_summary_plex = 来自你自己的 Plex 服务器的音乐
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = 改为粘贴 X-Plex-Token
+plex_token_required = 请输入 X-Plex-Token，或改用浏览器登录。

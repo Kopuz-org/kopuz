@@ -1792,3 +1792,7 @@ customize_panels_description = Atur ulang urutan navigasi, pencarian, sumber, da
 panel_slot_navigation = Navigasi
 panel_slot_controls = Kontrol
 copy_kopuz_link = Salin tautan Kopuz
+service_summary_plex = Musik dari server Plex Anda sendiri
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Tempel X-Plex-Token saja
+plex_token_required = Masukkan X-Plex-Token anda, atau masuk lewat peramban.

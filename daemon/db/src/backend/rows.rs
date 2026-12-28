@@ -225,6 +225,7 @@ pub(crate) fn service_str(s: config::MusicService) -> &'static str {
         config::MusicService::SoundCloud => "SoundCloud",
         config::MusicService::AppleMusic => "AppleMusic",
         config::MusicService::Spotify => "Spotify",
+        config::MusicService::Plex => "Plex",
         config::MusicService::Nextcloud => "Nextcloud",
         config::MusicService::Clippsly => "Clippsly",
         config::MusicService::Smb => "Smb",
@@ -244,6 +245,7 @@ pub fn parse_service(s: &str) -> config::MusicService {
         "SoundCloud" => config::MusicService::SoundCloud,
         "AppleMusic" => config::MusicService::AppleMusic,
         "Spotify" => config::MusicService::Spotify,
+        "Plex" => config::MusicService::Plex,
         "Nextcloud" => config::MusicService::Nextcloud,
         "Clippsly" => config::MusicService::Clippsly,
         "Smb" => config::MusicService::Smb,
@@ -262,7 +264,7 @@ mod tests {
         use config::MusicService::*;
 
         for service in [
-            Jellyfin, Subsonic, Custom, YtMusic, AppleMusic, SoundCloud, Spotify, Nextcloud,
+            Jellyfin, Subsonic, Custom, YtMusic, AppleMusic, SoundCloud, Spotify, Plex, Nextcloud,
             Clippsly, Smb, AudioCd, Plugin,
         ] {
             let stored = service_str(service);

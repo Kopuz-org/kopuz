@@ -388,6 +388,14 @@ pub(crate) fn source_error_code(error: &server::source::SourceError) -> ErrorCod
     }
 }
 
+/// Who a Plex token signs in as, which is the server itself; an error when the server refuses it.
+async fn plex_user(url: &str, token: &str) -> Result<String, ApiError> {
+    server::plex::PlexClient::new(url, token)
+        .ping()
+        .await
+        .map_err(source_error)
+}
+
 impl SourceService {
     pub async fn storage_quota(&self, id: &str) -> Result<api::StorageQuota, ApiError> {
         let (_, source) = self.resolve(id).await?;
@@ -751,6 +759,14 @@ impl SourceService {
                     .access_token
                     .as_deref()
                     .is_some_and(|t| !t.is_empty());
+                if signed_in
+                    && let Some(field) = info
+                        .settings
+                        .iter_mut()
+                        .find(|field| field.key == crate::services::TOKEN)
+                {
+                    field.placeholder = Some(api::schema::Text::key("secret_saved"));
+                }
                 if info.active
                     && signed_in
                     && !server.yt_anonymous
@@ -1143,6 +1159,12 @@ impl SourceService {
         } else {
             None
         };
+        let user_id = match &secret {
+            Some(token) if service == config::MusicService::Plex => {
+                plex_user(&saved.url, token).await?
+            }
+            _ => "me".to_string(),
+        };
         self.mutate(move |sources| {
             match sources
                 .servers
@@ -1229,7 +1251,7 @@ impl SourceService {
                 .provision_credentials(api::CredentialProvision {
                     server_id: id,
                     secret,
-                    user_id: Some("me".to_string()),
+                    user_id: Some(user_id),
                     browser: None,
                 })
                 .await;
@@ -1266,6 +1288,19 @@ impl SourceService {
             );
         }
         self.config.ensure_unlocked(&config_keys).await?;
+        if service == config::MusicService::Plex
+            && let Some(token) = api::schema::value_of(&values, crate::services::TOKEN)
+            && !token.trim().is_empty()
+        {
+            let token = token.trim();
+            self.provision_credentials(CredentialProvision {
+                server_id: id.to_string(),
+                secret: token.to_string(),
+                user_id: Some(plex_user(&existing.url, token).await?),
+                browser: None,
+            })
+            .await?;
+        }
         if service == config::MusicService::Spotify
             && let Some(key) = api::schema::value_of(&values, crate::services::SOLOIST_KEY)
             && !key.trim().is_empty()
@@ -1387,8 +1422,17 @@ impl SourceService {
     /// comes back out of this service contains it.
     pub async fn provision_credentials(
         &self,
-        provision: CredentialProvision,
+        mut provision: CredentialProvision,
     ) -> Result<SourceInfo, ApiError> {
+        if provision.user_id.is_none()
+            && let Some(server) = self
+                .snapshot()
+                .await
+                .find_saved_server(&provision.server_id)
+                .filter(|server| server.service == config::MusicService::Plex)
+        {
+            provision.user_id = Some(plex_user(&server.url, &provision.secret).await?);
+        }
         self.store_credentials(provision, None).await
     }
 
@@ -1612,9 +1656,14 @@ impl SourceService {
         }
         #[cfg(target_os = "android")]
         {
-            let (secret, user_id) = crate::android_signin::sign_in(server.service, server.url)
-                .await
-                .map_err(ApiError::internal)?;
+            let device_id = self.snapshot().await.device_id.clone();
+            let (secret, mut user_id) =
+                crate::android_signin::sign_in(server.service, server.url.clone(), &device_id)
+                    .await
+                    .map_err(ApiError::internal)?;
+            if server.service == config::MusicService::Plex {
+                user_id = Some(plex_user(&server.url, &secret).await?);
+            }
             self.provision_credentials(CredentialProvision {
                 server_id: id.to_string(),
                 secret,
@@ -1678,6 +1727,17 @@ impl SourceService {
                         server::spotify::auth::pack_token(&auth.access_token, &auth.refresh_token),
                         auth.user_id,
                     )
+                }
+                config::MusicService::Plex => {
+                    let secret = server::plex::signin::launch_signin_and_extract(
+                        &server.url,
+                        &self.snapshot().await.device_id,
+                        SIGNIN_TIMEOUT,
+                    )
+                    .await
+                    .map_err(ApiError::internal)?;
+                    let user = plex_user(&server.url, &secret).await?;
+                    (secret, user)
                 }
                 _ => {
                     return Err(ApiError::unsupported(
@@ -2984,6 +3044,77 @@ mod tests {
                     .and_then(|server| server.access_token))
             })
             .await
+    }
+
+    /// A Plex server that takes only the token "good".
+    async fn plex_server() -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0u8; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).to_lowercase();
+                let (status, body) = match request.contains("x-plex-token: good\r\n") {
+                    true => (200, r#"{"MediaContainer":{"machineIdentifier":"abc"}}"#),
+                    false => (401, ""),
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn a_plex_token_is_checked_before_it_is_stored() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+        let sources = fixture.sources;
+        let url = plex_server().await;
+        let token = |token: &str| api::FieldValue::new(crate::services::TOKEN, token);
+        let draft = |secret: &str| api::SourceDraft {
+            name: "Plex".into(),
+            service: "plex".into(),
+            values: vec![
+                api::FieldValue::new(crate::services::URL, url.clone()),
+                api::FieldValue::new(crate::services::AUTH_METHOD, "manual"),
+            ],
+            secrets: vec![token(secret)],
+            ..Default::default()
+        };
+        let before = sources.snapshot().await.servers.len();
+        let refused = sources.upsert_source(draft("bad")).await.expect_err("bad");
+        assert_eq!(refused.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(sources.snapshot().await.servers.len(), before);
+
+        let id = sources.upsert_source(draft("good")).await.expect("good").id;
+        let stored = async || {
+            let server = fixture.db.load_server(&id).await.unwrap().unwrap();
+            (server.access_token, server.user_id)
+        };
+        let good = (Some("good".to_string()), Some("abc".to_string()));
+        assert_eq!(stored().await, good);
+
+        assert!(
+            sources
+                .set_source_settings(&id, vec![token("bad")])
+                .await
+                .is_err()
+        );
+        assert_eq!(stored().await, good);
+        sources.clear_credentials(&id).await.unwrap();
+        let info = sources
+            .set_source_settings(&id, vec![token(" good ")])
+            .await
+            .unwrap();
+        assert!(info.authenticated);
+        assert_eq!(stored().await, good);
     }
 
     #[tokio::test]

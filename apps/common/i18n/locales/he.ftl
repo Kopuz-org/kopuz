@@ -1847,3 +1847,7 @@ customize_panels_description = שינוי הסדר של הניווט, החיפו
 panel_slot_navigation = ניווט
 panel_slot_controls = פקדים
 copy_kopuz_link = העתקת קישור Kopuz
+service_summary_plex = מוזיקה משרת ה-Plex שלך
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = הדבקת X-Plex-Token במקום זאת
+plex_token_required = הזן את ה-X-Plex-Token שלך, או התחבר דרך הדפדפן.

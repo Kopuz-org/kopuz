@@ -469,9 +469,9 @@ impl Reach {
         let keep = match reader::CoverRef::parse(&raw) {
             reader::CoverRef::Local(_) => false,
             reader::CoverRef::EmbeddedUrl(url) => self.allows(&url),
-            reader::CoverRef::JellyfinItem { .. } | reader::CoverRef::SubsonicItem { .. } => {
-                self.trusted
-            }
+            reader::CoverRef::JellyfinItem { .. }
+            | reader::CoverRef::SubsonicItem { .. }
+            | reader::CoverRef::PlexThumb { .. } => self.trusted,
             reader::CoverRef::None => self.trusted || raw == reader::CoverRef::NO_COVER,
         };
         keep.then_some(raw)

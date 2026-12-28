@@ -799,6 +799,7 @@ fn every_built_in_service_has_a_plugin() {
                 | MusicService::YtMusic
                 | MusicService::AppleMusic
                 | MusicService::Spotify
+                | MusicService::Plex
                 | MusicService::Nextcloud
                 | MusicService::Smb
                 | MusicService::AudioCd
