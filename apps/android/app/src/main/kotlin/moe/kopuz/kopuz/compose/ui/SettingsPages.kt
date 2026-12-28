@@ -484,7 +484,8 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
             if (tries < 9) kotlinx.coroutines.delay(300)
         }
     }
-    var server by remember(config?.hubUrl) { mutableStateOf(config?.hubUrl.orEmpty()) }
+    // A managed setting that appears drops the typed draft, which could not be saved any more.
+    var server by remember(config?.hubUrl, urlLock != null) { mutableStateOf(config?.hubUrl.orEmpty()) }
     val serverError by viewModel.hubUrlError.collectAsStateWithLifecycle()
     LaunchedEffect(config?.hubUrl) { viewModel.clearHubUrlError() }
     val savingServer by viewModel.savingHubUrl.collectAsStateWithLifecycle()
@@ -539,7 +540,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                         server, { server = it; viewModel.clearHubUrlError() },
                         label = { Text(t("hub_server_url")) },
                         supportingText = { Text(urlLock?.let(::lockText) ?: serverError ?: t("hub_server_url_description")) },
-                        isError = serverError != null, enabled = urlLock == null, singleLine = true,
+                        isError = serverError != null, enabled = urlLock == null && !savingServer, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         modifier = Modifier.fillMaxWidth(),
                     )
