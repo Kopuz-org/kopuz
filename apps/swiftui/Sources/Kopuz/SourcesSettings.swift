@@ -317,6 +317,17 @@ private struct SourceDetail: View {
                                 Text("Browser unavailable")
                             }
                         }
+                        if !signedIn && signInKind == .browser {
+                            BrowserSessionRows(service: source.service.id, busy: authenticating) { session in
+                                _ = await daemon.perform { [id = source.id] in
+                                    try await $0.importBrowserSession(.with {
+                                        $0.id = id
+                                        $0.session = session.id
+                                    })
+                                }
+                                await daemon.loadSources()
+                            }
+                        }
                     }
                 }
                 if source.capabilities.storageQuota || source.capabilities.uploads {
@@ -612,7 +623,7 @@ struct AddSourceSheet: View {
                 .disabled(busy)
             if service != nil {
                 let willSignIn = (signIn == .browser && browserAvailable) || signIn == .password
-                Button(willSignIn ? "Add and Sign In" : "Add") { submit() }
+                Button(willSignIn ? "Add and Sign In" : "Add") { Task { await submit() } }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy || (touched && !problems.isEmpty))
@@ -698,6 +709,11 @@ struct AddSourceSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if signIn == .browser {
+                Section(fluent("browser_sessions_heading")) {
+                    BrowserSessionRows(service: service.id, busy: busy) { await submit(session: $0.id) }
+                }
+            }
             if probeable {
                 DraftTest(draft: draft).disabled(!problems.isEmpty)
             }
@@ -752,42 +768,50 @@ struct AddSourceSheet: View {
         error = nil
     }
 
-    private func submit() {
+    /// Adds the source and signs in to it, with the browser session `session` when one was picked.
+    /// The sheet closes once the source is added, as signing in with a browser can take minutes.
+    private func submit(session: String? = nil) async {
         touched = true
         busy = true
         error = nil
         let draft = draft
-        Task {
-            defer { busy = false }
-            guard let api = daemon.api else {
-                error = fluent("daemon_unreachable")
+        defer { busy = false }
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
+        }
+        do {
+            let check = try await api.checkSourceDraft(draft)
+            problems = check.problems
+            signIn = check.signIn
+            if let problem = check.problems.first {
+                error = problem.label.string
                 return
             }
-            do {
-                let check = try await api.checkSourceDraft(draft)
-                problems = check.problems
-                signIn = check.signIn
-                if let problem = check.problems.first {
-                    error = problem.label.string
-                    return
+            let source = try await api.upsertSource(draft)
+            await daemon.loadSources()
+            if offer == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }
+            added(source.id)
+            if let session {
+                dismiss()
+                _ = await daemon.perform {
+                    try await $0.importBrowserSession(.with {
+                        $0.id = source.id
+                        $0.session = session
+                    })
                 }
-                let source = try await api.upsertSource(draft)
                 await daemon.loadSources()
-                if offer == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }
-                added(source.id)
-                if check.signIn == .browser, browserAvailable {
-                    // The source is added, and the browser can take minutes: don't hold the sheet open for it.
-                    dismiss()
-                    _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
-                    await daemon.loadSources()
-                } else if check.signIn == .password {
-                    passwordSource = source
-                } else {
-                    dismiss()
-                }
-            } catch {
-                self.error = Daemon.describe(error)
+            } else if check.signIn == .browser, browserAvailable {
+                dismiss()
+                _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
+                await daemon.loadSources()
+            } else if check.signIn == .password {
+                passwordSource = source
+            } else {
+                dismiss()
             }
+        } catch {
+            self.error = Daemon.describe(error)
         }
     }
 }
@@ -805,14 +829,8 @@ private struct ServiceCardButton: View {
                     ServiceIcon(icon: service.icon, id: service.id, size: 22)
                         .foregroundStyle(Color.legibleServiceAccent(service.accent, scheme: scheme))
                     Spacer()
-                    if service.experimental {
-                        Text("Beta")
-                            .font(.caption2.bold())
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.quaternary, in: .capsule)
-                    }
+                    if service.sponsored { tag(fluent("sponsored")) }
+                    if service.experimental { tag(String(localized: "Beta")) }
                 }
                 Text(service.name.string)
                     .font(.headline)
@@ -834,6 +852,16 @@ private struct ServiceCardButton: View {
         .buttonStyle(TilePressStyle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
+    }
+
+    private func tag(_ title: String) -> some View {
+        Text(verbatim: title)
+            .font(.caption2.bold())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: .capsule)
     }
 }
 
