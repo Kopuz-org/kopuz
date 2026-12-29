@@ -10,7 +10,9 @@ pub mod measure;
 pub mod motion;
 pub mod scroll;
 pub mod skin;
+pub mod spinner;
 pub mod style;
 
 pub use focus::{Axis, Roving, Step};
 pub use format::{duration, t, t_with, text, total_duration};
+pub use spinner::Spinner;

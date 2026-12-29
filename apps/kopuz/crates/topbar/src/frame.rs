@@ -178,8 +178,61 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
     ) {
         return None;
     }
-    let (left, right) = titlebar_buttons(cx.button_layout(), window.window_controls());
+    let use_traffic_lights =
+        store::layout(cx).interface.traffic_lights == store::layout::TrafficLights::MacOs;
     let maximized = window.is_maximized();
+    let (zoom_glyph, zoom_label) = match maximized {
+        true => (icons::WINDOW_RESTORE, t("restore_window")),
+        false => (icons::WINDOW_MAXIMIZE, t("maximize")),
+    };
+    let traffic_dots = use_traffic_lights.then(|| {
+        let dot = |id: &'static str, bg: gpui_kit::Rgba, label: SharedString| {
+            div()
+                .id(id)
+                .size(px(12.))
+                .rounded_full()
+                .bg(bg)
+                .cursor_pointer()
+                .hover(|d| d.opacity(0.8))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                })
+        };
+        h_flex()
+            .h_full()
+            .items_center()
+            .gap_2()
+            .pl_3()
+            .pr_2()
+            .child(
+                dot("traffic-close", gpui_kit::rgb(0xFF5F56), t("close"))
+                    .window_control_area(WindowControlArea::Close)
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.remove_window();
+                    }),
+            )
+            .child(
+                dot("traffic-minimize", gpui_kit::rgb(0xFFBD2E), t("minimize"))
+                    .window_control_area(WindowControlArea::Min)
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.minimize_window();
+                    }),
+            )
+            .child(
+                dot("traffic-zoom", gpui_kit::rgb(0x27C93F), zoom_label.clone())
+                    .window_control_area(WindowControlArea::Max)
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        window.zoom_window();
+                    }),
+            )
+    });
+    let (left, right) = match use_traffic_lights {
+        true => (Vec::new(), Vec::new()),
+        false => titlebar_buttons(cx.button_layout(), window.window_controls()),
+    };
     let render_button = |button: WindowButton| match button {
         WindowButton::Minimize => window_button(
             "titlebar-minimize",
@@ -190,21 +243,15 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
         )
         .window_control_area(WindowControlArea::Min)
         .on_click(|_, window, _| window.minimize_window()),
-        WindowButton::Maximize => {
-            let (zoom_glyph, zoom_label) = match maximized {
-                true => (icons::WINDOW_RESTORE, t("restore_window")),
-                false => (icons::WINDOW_MAXIMIZE, t("maximize")),
-            };
-            window_button(
-                "titlebar-zoom",
-                zoom_glyph,
-                zoom_label,
-                style::white(style::RAISED, cx),
-                cx,
-            )
-            .window_control_area(WindowControlArea::Max)
-            .on_click(|_, window, _| window.zoom_window())
-        }
+        WindowButton::Maximize => window_button(
+            "titlebar-zoom",
+            zoom_glyph,
+            zoom_label.clone(),
+            style::white(style::RAISED, cx),
+            cx,
+        )
+        .window_control_area(WindowControlArea::Max)
+        .on_click(|_, window, _| window.zoom_window()),
         WindowButton::Close => window_button(
             "titlebar-close",
             icons::CLOSE,
@@ -234,6 +281,7 @@ pub fn titlebar(window: &Window, cx: &App) -> Option<AnyElement> {
             .bg(style::black(STRIP_SCRIM, cx))
             .border_b_1()
             .border_color(style::white(style::BORDER_SOFT, cx))
+            .children(traffic_dots)
             .child(
                 div()
                     .absolute()

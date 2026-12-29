@@ -1848,3 +1848,34 @@ cached = В кэше
 song_credits = Указанные артисты
 in_playlists = В плейлистах
 start_track_radio = Запустить радио по треку
+
+removed_from_queue_many =
+    { $count ->
+        [one] Из очереди удалён { $count } трек
+        [few] Из очереди удалено { $count } трека
+       *[other] Из очереди удалено { $count } треков
+    }
+interface_window_backdrop = Фон окна
+interface_window_backdrop_description = Насколько прозрачно окно и размыт ли рабочий стол за ним.
+window_backdrop_opaque = Непрозрачный
+window_backdrop_blurred = Размытый
+window_backdrop_transparent = Прозрачный
+interface_window_corners = Window corners
+interface_window_corners_description = Corner rounding for client-decorated windows
+window_corners_default = Default
+window_corners_rounded = Rounded
+window_corners_square = Square
+interface_traffic_lights = Кнопки окна
+interface_traffic_lights_description = Стиль кнопок окна, которые рисует Kopuz.
+traffic_lights_macos = Стиль macOS
+interface_frame_cap = Ограничение частоты кадров
+interface_frame_cap_description = Сколько кадров в секунду могут рисовать анимации и анимированные фоны.
+frame_cap_unlimited = Без ограничений
+interface_battery_saver = Экономия заряда
+interface_battery_saver_description = Меньше анимаций, когда Kopuz в фоне или на паузе.
+interface_compact_folding = Сворачиваемые заголовки
+interface_compact_folding_description = Уменьшать заголовки альбомов, артистов и плейлистов при прокрутке.
+customize_panels = Настроить верхнюю панель
+customize_panels_description = Изменить порядок навигации, поиска, источников и управления на верхней панели.
+panel_slot_navigation = Навигация
+panel_slot_controls = Управление

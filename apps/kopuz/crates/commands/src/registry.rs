@@ -11,14 +11,14 @@ use crate::catalog;
 use crate::ops;
 use crate::{Binding, Command, Group, Section};
 
-const TRACKS: &[Kind] = &[Kind::Tracks, Kind::QueueItem];
+const TRACKS: &[Kind] = &[Kind::Tracks, Kind::QueueItems];
 const ONLY_TRACKS: &[Kind] = &[Kind::Tracks];
 const ALBUM: &[Kind] = &[Kind::Album];
 const ARTIST: &[Kind] = &[Kind::Artist];
 const PLAYLIST: &[Kind] = &[Kind::Playlist];
 const FOLDER: &[Kind] = &[Kind::Folder];
 const PINNABLE: &[Kind] = &[Kind::Album, Kind::Artist, Kind::Playlist, Kind::Folder];
-const QUEUE_ITEM: &[Kind] = &[Kind::QueueItem];
+const QUEUE_ITEM: &[Kind] = &[Kind::QueueItems];
 const NOTHING: &[Kind] = &[Kind::None];
 const CATALOG: &[Kind] = &[Kind::Catalog, Kind::Tracks];
 const CATALOG_PAGE: &[Kind] = &[Kind::Catalog];
@@ -986,7 +986,7 @@ static COMMANDS: &[Command] = &[
         keys: NO_KEYS,
         danger: false,
         applies: QUEUE_ITEM,
-        available: yes,
+        available: |target, _| ops::queue_index(target).is_some(),
         run: |target, _, cx| ops::queue_jump(&target, cx),
         action: None,
     },

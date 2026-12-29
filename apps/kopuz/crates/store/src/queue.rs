@@ -22,6 +22,27 @@ pub struct QueuePlace {
     at: usize,
 }
 
+/// Rows taken out of the queue in one go, with what it held before, for an undo.
+#[derive(Debug, Clone)]
+pub struct Removal {
+    before: Vec<String>,
+    rows: Vec<(usize, TrackInfo)>,
+}
+
+impl Removal {
+    pub fn count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The track removed, when it was just the one.
+    pub fn only(&self) -> Option<&TrackInfo> {
+        match self.rows.as_slice() {
+            [(_, track)] => Some(track),
+            _ => None,
+        }
+    }
+}
+
 /// An edit on its way to the daemon, and who waits to hear how many rows it added.
 struct Unsent {
     edit: QueueEdit,
@@ -50,7 +71,6 @@ impl QueueModel {
         let subscription = cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| match event {
             _ if this.sending => {}
             ApiEvent::QueueChanged { rev, .. } if *rev != this.snapshot.rev => this.refetch(cx),
-            // The rows are still right, only the playhead moved: take it without a round trip.
             ApiEvent::PlayerState(state)
                 if state.queue.rev == this.snapshot.rev
                     && state.queue.index != this.snapshot.position =>
@@ -176,14 +196,12 @@ impl QueueModel {
             self.resummarize();
             crate::notify(cx);
         }
-        self.commit(QueueEdit::JumpPhysical { index }, cx);
+        self.commit(vec![QueueEdit::JumpPhysical { index }], cx);
     }
 
     pub fn jump(&mut self, index: u32, cx: &mut Context<Self>) {
         self.snapshot.position = Some(index);
-        self.resummarize();
-        crate::notify(cx);
-        self.commit(QueueEdit::Jump { index }, cx);
+        self.settle(vec![QueueEdit::Jump { index }], cx);
     }
 
     /// Move a row, locally first; a daemon that refuses puts the queue back where it was.
@@ -192,29 +210,55 @@ impl QueueModel {
         if from >= count || to >= count || from == to {
             return;
         }
-        let item = self.snapshot.items.remove(from as usize);
-        self.snapshot.items.insert(to as usize, item);
-        self.snapshot.position = self.snapshot.position.map(|at| reindex(at, from, to));
-        self.resummarize();
-        crate::notify(cx);
-        self.commit(QueueEdit::Move { from, to }, cx);
+        self.apply(vec![QueueEdit::Move { from, to }], cx);
     }
 
-    /// Drop a row, locally first; the removed track comes back so a caller can offer an undo.
-    pub fn remove(&mut self, index: u32, cx: &mut Context<Self>) -> Option<TrackInfo> {
-        let gone = self.snapshot.items.get(index as usize)?.clone();
-        self.snapshot.items.remove(index as usize);
-        self.snapshot.position = self.snapshot.position.and_then(|at| match at.cmp(&index) {
-            std::cmp::Ordering::Greater => Some(at - 1),
-            std::cmp::Ordering::Equal => {
-                Some(at).filter(|at| (*at as usize) < self.snapshot.items.len())
-            }
-            std::cmp::Ordering::Less => Some(at),
-        });
-        self.resummarize();
-        crate::notify(cx);
-        self.commit(QueueEdit::Remove { index }, cx);
-        Some(gone)
+    /// Move rows together, in queue order, to the insertion point `at`.
+    pub fn move_rows(&mut self, rows: &[u32], at: u32, cx: &mut Context<Self>) {
+        self.apply(move_edits(rows, at, self.len() as u32), cx);
+    }
+
+    /// Drop rows, locally first, and say which went; the daemon never lets go of the playing one.
+    pub fn remove_rows(&mut self, rows: &[u32], cx: &mut Context<Self>) -> Option<Removal> {
+        let playing = self.position();
+        let mut rows: Vec<u32> = rows
+            .iter()
+            .copied()
+            .filter(|&at| (at as usize) < self.len())
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        if let [only] = rows[..]
+            && Some(only) == playing
+        {
+            self.commit(vec![QueueEdit::Remove { index: only }], cx);
+            return None;
+        }
+        rows.retain(|&at| Some(at) != playing);
+        if rows.is_empty() {
+            return None;
+        }
+        let removal = Removal {
+            before: self.uids(),
+            rows: rows
+                .iter()
+                .map(|&at| (at as usize, self.snapshot.items[at as usize].clone()))
+                .collect(),
+        };
+        let edits = rows
+            .iter()
+            .rev()
+            .map(|&index| QueueEdit::Remove { index })
+            .collect();
+        self.apply(edits, cx);
+        Some(removal)
+    }
+
+    /// Put removed rows back beside the neighbours they had, wherever those are now.
+    pub fn restore(&mut self, removal: &Removal, cx: &mut Context<Self>) {
+        for (index, tracks) in restore_runs(removal, self.uids()) {
+            self.insert_tracks(index, tracks, None, cx);
+        }
     }
 
     /// Remember the insertion point `at`, for tracks that are not ready to go in yet.
@@ -290,9 +334,7 @@ impl QueueModel {
         }
         let first = self.snapshot.position.map_or(0, |at| at as usize + 1);
         self.snapshot.items.truncate(first);
-        self.resummarize();
-        crate::notify(cx);
-        self.commit(QueueEdit::ClearUpcoming, cx);
+        self.settle(vec![QueueEdit::ClearUpcoming], cx);
     }
 
     /// Replace everything after the current row with `keys`, in one daemon edit; empty clears it.
@@ -301,7 +343,6 @@ impl QueueModel {
             self.clear_upcoming(cx);
             return;
         }
-        // Rows not already held arrive with the daemon's snapshot; the ones held move now.
         let first = self.snapshot.position.map_or(0, |at| at as usize + 1);
         let held: Vec<TrackInfo> = self.snapshot.items.drain(first.min(self.len())..).collect();
         for key in &keys {
@@ -309,9 +350,7 @@ impl QueueModel {
                 self.snapshot.items.push(track.clone());
             }
         }
-        self.resummarize();
-        crate::notify(cx);
-        self.commit(QueueEdit::ReplaceUpcoming { keys }, cx);
+        self.settle(vec![QueueEdit::ReplaceUpcoming { keys }], cx);
     }
 
     /// Randomise what plays after the current row; the daemon draws the order.
@@ -319,17 +358,30 @@ impl QueueModel {
         if self.upcoming().len() < 2 {
             return;
         }
-        self.commit(QueueEdit::ShuffleUpcoming, cx);
+        self.commit(vec![QueueEdit::ShuffleUpcoming], cx);
     }
 
-    fn commit(&mut self, change: QueueEdit, cx: &mut Context<Self>) {
-        self.send(
-            [Unsent {
-                edit: change,
-                added: None,
-            }],
-            cx,
-        );
+    /// Take moves and removals into the snapshot, then send them.
+    fn apply(&mut self, edits: Vec<QueueEdit>, cx: &mut Context<Self>) {
+        if edits.is_empty() {
+            return;
+        }
+        for edit in &edits {
+            apply_edit(&mut self.snapshot, edit);
+        }
+        self.settle(edits, cx);
+    }
+
+    /// Show a changed snapshot and send the edits that made it.
+    fn settle(&mut self, edits: Vec<QueueEdit>, cx: &mut Context<Self>) {
+        self.resummarize();
+        crate::notify(cx);
+        self.commit(edits, cx);
+    }
+
+    fn commit(&mut self, edits: Vec<QueueEdit>, cx: &mut Context<Self>) {
+        let unsent = |edit| Unsent { edit, added: None };
+        self.send(edits.into_iter().map(unsent), cx);
     }
 
     /// Queue edits the snapshot has already taken; an index counts on every edit before it, so they go one at a time.
@@ -374,6 +426,38 @@ impl QueueModel {
     }
 }
 
+/// Moves that gather `rows` at the insertion point `at`, each index counted after the moves before it.
+fn move_edits(rows: &[u32], at: u32, count: u32) -> Vec<QueueEdit> {
+    if at > count {
+        return Vec::new();
+    }
+    let mut rows: Vec<u32> = rows.iter().copied().filter(|&row| row < count).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    let (above, below): (Vec<u32>, Vec<u32>) = rows.into_iter().partition(|&row| row < at);
+    let down = above.iter().rev().zip((0..at).rev());
+    down.chain(below.iter().zip(at..))
+        .filter(|(from, to)| **from != *to)
+        .map(|(&from, to)| QueueEdit::Move { from, to })
+        .collect()
+}
+
+/// What a move or a removal does to the queue; the daemon does the same.
+fn apply_edit(snapshot: &mut QueueSnapshot, edit: &QueueEdit) {
+    match *edit {
+        QueueEdit::Move { from, to } => {
+            let item = snapshot.items.remove(from as usize);
+            snapshot.items.insert(to as usize, item);
+            snapshot.position = snapshot.position.map(|at| reindex(at, from, to));
+        }
+        QueueEdit::Remove { index } => {
+            snapshot.items.remove(index as usize);
+            snapshot.position = snapshot.position.map(|at| at - u32::from(index < at));
+        }
+        _ => {}
+    }
+}
+
 fn insert_rows(snapshot: &mut QueueSnapshot, index: usize, tracks: Vec<TrackInfo>) {
     let count = tracks.len() as u32;
     let was_empty = snapshot.items.is_empty();
@@ -401,6 +485,32 @@ fn find_place(then: &[String], above: usize, below: usize, now: &[String]) -> us
         Some(at) => nearest(&then[at], at),
         None => above.min(now.len()),
     }
+}
+
+/// Runs of neighbouring rows to insert, in order, that put `removal` back into the queue `now`.
+fn restore_runs(removal: &Removal, mut now: Vec<String>) -> Vec<(u32, Vec<TrackInfo>)> {
+    let copies = |uids: &[String], uid: &String| uids.iter().filter(|held| *held == uid).count();
+    let mut runs: Vec<(usize, Vec<TrackInfo>)> = Vec::new();
+    let mut last = None;
+    for (row, track) in &removal.rows {
+        if copies(&now, &track.uid) >= copies(&removal.before, &track.uid) {
+            continue;
+        }
+        let follows = last.replace(*row).is_some_and(|last| last + 1 == *row);
+        match runs.last_mut().filter(|_| follows) {
+            Some((at, run)) => {
+                now.insert(*at + run.len(), track.uid.clone());
+                run.push(track.clone());
+            }
+            None => {
+                let at = find_place(&removal.before, *row, *row + 1, &now);
+                now.insert(at, track.uid.clone());
+                runs.push((at, vec![track.clone()]));
+            }
+        }
+    }
+    let run = |(at, run)| (at as u32, run);
+    runs.into_iter().map(run).collect()
 }
 
 /// Where the current row lands once the row at `from` has been moved to `to`.
@@ -456,8 +566,8 @@ mod tests {
     use api::{QueueContext, TrackFilter};
 
     use super::{
-        QueueSnapshot, TrackInfo, built_from, find_place, holds_by, insert_rows, physical_key,
-        reindex,
+        QueueSnapshot, Removal, TrackInfo, apply_edit, built_from, find_place, holds_by,
+        insert_rows, move_edits, physical_key, reindex, restore_runs,
     };
 
     fn snapshot(keys: &[&str], shuffle_order: Vec<u32>) -> QueueSnapshot {
@@ -488,7 +598,6 @@ mod tests {
 
     #[test]
     fn a_shuffled_queue_still_holds_its_listing() {
-        // Play order c, a, b: positions map back to unshuffled indices 2, 0, 1.
         let queue = snapshot(&["c", "a", "b"], vec![2, 0, 1]);
         assert!(holds(&queue, &["a", "b", "c"]));
         assert!(!holds(&queue, &["c", "a", "b"]));
@@ -498,7 +607,6 @@ mod tests {
     fn a_physical_index_names_the_row_jump_physical_plays() {
         let straight = snapshot(&["a", "b", "c"], Vec::new());
         assert_eq!(physical_key(&straight, 1), Some("b"));
-        // Play order c, a, b: unshuffled index 0 is a, which plays second.
         let shuffled = snapshot(&["c", "a", "b"], vec![2, 0, 1]);
         assert_eq!(physical_key(&shuffled, 0), Some("a"));
         assert_eq!(physical_key(&shuffled, 2), Some("c"));
@@ -524,7 +632,6 @@ mod tests {
 
     #[test]
     fn a_reordered_queue_no_longer_names_the_listing_row() {
-        // The listing has a, b, c; dragging c to the top leaves the same context and length.
         let reordered = snapshot(&["c", "a", "b"], Vec::new());
         assert_eq!(physical_key(&reordered, 0), Some("c"));
         assert_ne!(physical_key(&reordered, 0), Some("a"));
@@ -577,6 +684,69 @@ mod tests {
 
     fn rows(queue: &QueueSnapshot) -> String {
         queue.items.iter().map(|item| item.uid.as_str()).collect()
+    }
+
+    /// The queue after the rows are moved, and the uid still playing.
+    fn moved(from: &[u32], at: u32) -> (String, String) {
+        let mut queue = queue("abcdefgh", 2);
+        for edit in move_edits(from, at, 8) {
+            apply_edit(&mut queue, &edit);
+        }
+        let playing = queue.items[queue.position.unwrap() as usize].uid.clone();
+        (rows(&queue), playing)
+    }
+
+    #[test]
+    fn rows_moved_together_land_in_queue_order_at_the_insertion_point() {
+        let playing = String::from("c");
+        assert_eq!(moved(&[5, 7], 1), ("afhbcdeg".into(), playing.clone()));
+        assert_eq!(moved(&[0, 2], 6), ("bdefacgh".into(), playing.clone()));
+        assert_eq!(moved(&[1, 6, 3], 4), ("acbdgefh".into(), playing.clone()));
+        assert_eq!(moved(&[0, 1], 8), ("cdefghab".into(), playing.clone()));
+        assert_eq!(moved(&[3, 4], 4), ("abcdefgh".into(), playing));
+    }
+
+    fn removal(before: &str, gone: &[usize]) -> Removal {
+        let held: Vec<char> = before.chars().collect();
+        Removal {
+            before: uids(before),
+            rows: gone.iter().map(|&at| (at, track(held[at]))).collect(),
+        }
+    }
+
+    fn restored(removal: &Removal, now: &str) -> String {
+        let mut queue = queue(now, 0);
+        for (at, tracks) in restore_runs(removal, uids(now)) {
+            insert_rows(&mut queue, at as usize, tracks);
+        }
+        rows(&queue)
+    }
+
+    #[test]
+    fn an_undo_puts_removed_rows_back_where_they_were() {
+        assert_eq!(
+            restored(&removal("abcdefgh", &[1, 3, 5, 7]), "aceg"),
+            "abcdefgh"
+        );
+        assert_eq!(
+            restored(&removal("abcdefgh", &[0, 1, 2]), "defgh"),
+            "abcdefgh"
+        );
+        assert_eq!(restored(&removal("abab", &[2]), "abb"), "abab");
+    }
+
+    #[test]
+    fn an_undo_follows_the_neighbours_when_the_queue_has_moved_on() {
+        let gone = removal("abcdefgh", &[5, 6]);
+        assert_eq!(restored(&gone, "adeh"), "adefgh");
+        assert_eq!(restored(&gone, "abcdehxyz"), "abcdefghxyz");
+        assert_eq!(restored(&gone, "xy"), "xyfg");
+        assert_eq!(restored(&gone, ""), "fg");
+    }
+
+    #[test]
+    fn an_undo_does_not_double_a_row_that_never_left() {
+        assert_eq!(restored(&removal("abcd", &[1, 2]), "abd"), "abcd");
     }
 
     #[test]

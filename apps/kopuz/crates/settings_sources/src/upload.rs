@@ -8,10 +8,9 @@ use api::{JobKind, Table, UploadTargets};
 use components::dialogs::{ConfirmKind, DialogSize, FormDialog, confirm};
 use components::format::{t, t_with};
 use components::settings::Choice;
-use components::{IconButton, LabeledInput, ProgressBar, StatusRow, icons, style};
+use components::{IconButton, LabeledInput, ProgressBar, Spinner, StatusRow, icons, style};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };

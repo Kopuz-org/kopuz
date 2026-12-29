@@ -125,8 +125,8 @@ pub enum Target {
         id: SharedString,
         name: SharedString,
     },
-    /// A row of the queue, by position, since a queue may hold one track twice.
-    QueueItem { index: u32, key: SharedString },
+    /// Rows of the queue, each by position beside its key, since a queue may hold one track twice.
+    QueueItems(Vec<(u32, SharedString)>),
     Source {
         id: SharedString,
         name: SharedString,
@@ -144,7 +144,7 @@ pub enum Kind {
     Artist,
     Playlist,
     Folder,
-    QueueItem,
+    QueueItems,
     Source,
     Catalog,
 }
@@ -230,7 +230,7 @@ impl Target {
             Target::Artist { .. } => Kind::Artist,
             Target::Playlist { .. } => Kind::Playlist,
             Target::Folder { .. } => Kind::Folder,
-            Target::QueueItem { .. } => Kind::QueueItem,
+            Target::QueueItems(_) => Kind::QueueItems,
             Target::Source { .. } => Kind::Source,
             Target::Catalog(_) => Kind::Catalog,
         }
@@ -245,6 +245,7 @@ impl Target {
         match self {
             Target::None => 0,
             Target::Tracks { keys, .. } => keys.len(),
+            Target::QueueItems(rows) => rows.len(),
             _ => 1,
         }
     }
@@ -266,7 +267,9 @@ impl Target {
             Target::Artist { name, .. } => name.clone(),
             Target::Playlist { name, .. } => name.clone(),
             Target::Folder { name, .. } => name.clone(),
-            Target::QueueItem { key, .. } => key.clone(),
+            Target::QueueItems(rows) => {
+                rows.first().map(|(_, key)| key.clone()).unwrap_or_default()
+            }
             Target::Source { name, .. } => name.clone(),
             Target::Catalog(entry) => entry.title.clone(),
         }

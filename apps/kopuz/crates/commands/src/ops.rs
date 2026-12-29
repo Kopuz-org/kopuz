@@ -20,7 +20,7 @@ pub fn caps(cx: &App) -> SourceCapabilities {
 pub fn track_keys(target: &Target) -> Vec<String> {
     match target {
         Target::Tracks { keys, .. } => keys.iter().map(|key| key.to_string()).collect(),
-        Target::QueueItem { key, .. } => vec![key.to_string()],
+        Target::QueueItems(rows) => rows.iter().map(|(_, key)| key.to_string()).collect(),
         _ => Vec::new(),
     }
 }
@@ -50,9 +50,13 @@ pub fn folder_id(target: &Target) -> Option<String> {
     }
 }
 
+/// The queue row a target stands for, when it is only the one.
 pub fn queue_index(target: &Target) -> Option<u32> {
     match target {
-        Target::QueueItem { index, .. } => Some(*index),
+        Target::QueueItems(rows) => match rows.as_slice() {
+            [(index, _)] => Some(*index),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -344,10 +348,10 @@ pub fn queue_move(target: &Target, step: i64, cx: &mut App) {
 }
 
 pub fn queue_remove(target: &Target, cx: &mut App) {
-    let Some(index) = queue_index(target) else {
-        return;
-    };
-    store::actions::queue_remove(index, cx);
+    if let Target::QueueItems(rows) = target {
+        let rows: Vec<u32> = rows.iter().map(|(index, _)| *index).collect();
+        actions::queue_remove_rows(&rows, cx);
+    }
 }
 
 pub fn seek(step_ms: i64, cx: &mut App) {

@@ -1,5 +1,6 @@
 //! One artist: the tracks showcase, or their albums.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
@@ -70,6 +71,7 @@ pub struct ArtistDetail {
     _similar: Option<Task<()>>,
     /// A phone's header folds into a slim bar once the rows scroll, so it stops covering them.
     collapsed: bool,
+    header_height: Rc<Cell<Pixels>>,
     /// Whether the track list is narrow enough to draw two-line rows, which have no column header.
     stacked: bool,
     _subscriptions: Vec<Subscription>,
@@ -147,7 +149,12 @@ impl ArtistDetail {
             cx.observe(&list, |this, list, cx| {
                 let list = list.read(cx);
                 let (collapsed, stacked) = (
-                    components::phone::folds(this.collapsed, list.scrolled()),
+                    components::phone::folds(
+                        this.collapsed,
+                        list.scrolled(),
+                        list.scroll_room(),
+                        this.header_height.get(),
+                    ),
                     list.stacked(),
                 );
                 if (collapsed, stacked) != (this.collapsed, this.stacked) {
@@ -193,6 +200,7 @@ impl ArtistDetail {
             asked_similar: None,
             _similar: None,
             collapsed: false,
+            header_height: Rc::default(),
             stacked: false,
             _subscriptions: subscriptions,
         }
@@ -563,21 +571,23 @@ impl ArtistDetail {
                 (false, true) => view.gap_6(),
                 (false, false) => view.gap_12(),
             })
-            .child(match self.collapsed {
-                true => {
-                    let keys = self.keys.clone();
-                    let artwork = self.artwork(cx);
-                    components::phone::slim_header(
-                        "artist-slim",
-                        self.name(cx),
-                        artwork.as_ref(),
-                        true,
-                        move |_, cx| commands::play_all(&keys, cx),
-                        cx,
-                    )
-                }
-                false => self.hero(cx),
-            })
+            .child(
+                match self.collapsed && store::layout(cx).interface.compact_folding_headers {
+                    true => {
+                        let keys = self.keys.clone();
+                        let artwork = self.artwork(cx);
+                        components::phone::slim_header(
+                            "artist-slim",
+                            self.name(cx),
+                            artwork.as_ref(),
+                            true,
+                            move |_, cx| commands::play_all(&keys, cx),
+                            cx,
+                        )
+                    }
+                    false => components::phone::foldable(self.hero(cx), &self.header_height),
+                },
+            )
             .children(self.plugin_section(cx))
             .child(
                 v_flex()

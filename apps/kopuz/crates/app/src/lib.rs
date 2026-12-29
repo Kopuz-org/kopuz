@@ -42,6 +42,7 @@ const MAIN_WINDOW_MIN_SIZE: gpui_kit::Size<gpui_kit::Pixels> = size(px(720.), px
 
 /// The bindings whose handlers live here or on the list; `commands::keymap` binds the registry's.
 fn keymap(cx: &mut App) {
+    components::focus::watch_tab(cx);
     cx.bind_keys([
         KeyBinding::new("space", TogglePlayback, Some("Shell")),
         KeyBinding::new("cmd-k", QuickSearch, Some("Shell")),
@@ -80,6 +81,11 @@ fn keymap(cx: &mut App) {
             "escape",
             components::track_list::ClearSelection,
             Some("TrackList"),
+        ),
+        KeyBinding::new(
+            "escape",
+            now_playing::ClearQueueSelection,
+            Some("QueueList"),
         ),
     ]);
 }
@@ -386,7 +392,7 @@ pub(crate) fn open_main_window(
                 }),
         ),
         window_min_size: Some(MAIN_WINDOW_MIN_SIZE),
-        window_background: gpui_kit::WindowBackgroundAppearance::Opaque,
+        window_background: store::layout(cx).interface.window_backdrop.appearance(),
         app_id: Some(config::flavor::Flavor::current().name().into()),
         ..Default::default()
     };
@@ -396,7 +402,12 @@ pub(crate) fn open_main_window(
         #[cfg(not(target_os = "android"))]
         taskbar::attach(window, cx);
         let shell = cx.new(|cx| Shell::new(started, mode, window, cx));
-        cx.new(|cx| Root::new(shell, window, cx))
+        cx.new(|cx| {
+            let mut root = Root::new(shell, window, cx);
+            gpui_kit::Styled::style(&mut root).background =
+                Some(gpui_kit::transparent_black().into());
+            root
+        })
     }) {
         Ok(handle) => {
             cx.set_global(MainWindow(handle));

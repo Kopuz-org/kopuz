@@ -368,6 +368,16 @@ impl NowPlaying {
                         // The hero cover is drawn by the flying layer; this only says where it lands.
                         div()
                             .id("sheet-hero-slot")
+                            .on_prepaint(move |bounds, _, cx| {
+                                owner
+                                    .update(cx, |this, cx| {
+                                        if this.sheet_focus.open && this.hero != Some(bounds) {
+                                            this.hero = Some(bounds);
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                            })
                             .map(|slot| match video {
                                 Some(video) => {
                                     let (max_w, max_h) =
@@ -391,17 +401,6 @@ impl NowPlaying {
                                         slot.w(width).max_h(max).flex_1().min_h_0()
                                     }
                                 },
-                            })
-                            .on_prepaint(move |bounds, _, cx| {
-                                owner
-                                    .update(cx, |this, cx| {
-                                        // A closing sheet's cover is headed for the bar, not back to this slot.
-                                        if this.sheet_focus.open && this.hero != Some(bounds) {
-                                            this.hero = Some(bounds);
-                                            cx.notify();
-                                        }
-                                    })
-                                    .ok();
                             }),
                     )
                     .on_prepaint(move |bounds, window, cx| {
@@ -646,7 +645,9 @@ impl NowPlaying {
                         .into_any_element(),
                 )
             }
-            Backdrop::Artwork => components::backdrop::layer(artwork, SHEET_DARKENING, window, cx),
+            Backdrop::Artwork => {
+                components::backdrop::layer(artwork, SHEET_DARKENING, 1., window, cx)
+            }
         }
     }
 }

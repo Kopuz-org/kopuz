@@ -10,7 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 profile = { path = "../profile" }
 tracing = { workspace = true }
 api = { workspace = true }
@@ -26,3 +26,6 @@ percent-encoding = { workspace = true }
 gpui-kit = { workspace = true }
 futures = { workspace = true }
 anyhow = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

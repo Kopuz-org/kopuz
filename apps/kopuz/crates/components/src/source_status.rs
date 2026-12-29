@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -13,7 +12,7 @@ use gpui_kit::{
 use store::{SignInWait, SourceStatus};
 
 use crate::format::t;
-use crate::{motion, style};
+use crate::{Spinner, motion, style};
 
 const DOT: Pixels = px(6.);
 

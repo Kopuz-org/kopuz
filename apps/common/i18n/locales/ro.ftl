@@ -1831,3 +1831,34 @@ cached = În cache
 song_credits = Artiști creditați
 in_playlists = În liste de redare
 start_track_radio = Pornește radioul piesei
+
+removed_from_queue_many =
+    { $count ->
+        [one] { $count } piesă eliminată din coadă
+        [few] { $count } piese eliminate din coadă
+       *[other] { $count } de piese eliminate din coadă
+    }
+interface_window_backdrop = Fundalul ferestrei
+interface_window_backdrop_description = Cât de transparentă este fereastra și dacă desktopul din spatele ei este estompat.
+window_backdrop_opaque = Opac
+window_backdrop_blurred = Estompat
+window_backdrop_transparent = Transparent
+interface_window_corners = Window corners
+interface_window_corners_description = Corner rounding for client-decorated windows
+window_corners_default = Default
+window_corners_rounded = Rounded
+window_corners_square = Square
+interface_traffic_lights = Butoanele ferestrei
+interface_traffic_lights_description = Stilul butoanelor de fereastră desenate de Kopuz.
+traffic_lights_macos = Stil macOS
+interface_frame_cap = Limită de cadre
+interface_frame_cap_description = Câte cadre pe secundă pot desena cel mult animațiile și fundalurile animate.
+frame_cap_unlimited = Nelimitat
+interface_battery_saver = Economisirea bateriei
+interface_battery_saver_description = Mai puține animații cât timp Kopuz este în fundal sau în pauză.
+interface_compact_folding = Antete care se micșorează
+interface_compact_folding_description = Micșorează antetele albumelor, artiștilor și listelor de redare la derulare.
+customize_panels = Personalizează bara de sus
+customize_panels_description = Schimbă ordinea navigării, căutării, surselor și comenzilor din bara de sus.
+panel_slot_navigation = Navigare
+panel_slot_controls = Comenzi

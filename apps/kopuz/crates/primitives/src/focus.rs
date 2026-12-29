@@ -172,6 +172,21 @@ fn drive(keyboard: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Tab drives focus in every window. The toolkit binds it, so [`watch`]'s own key listener never hears it.
+pub fn watch_tab(cx: &mut App) {
+    cx.intercept_keystrokes(|event, _, cx| {
+        if event.keystroke.key == "tab" {
+            drive(true, cx);
+        }
+    })
+    .detach();
+}
+
+/// A bound key moved a cursor, which [`watch`]'s key listener does not hear either.
+pub fn moved_by_key(cx: &mut App) {
+    drive(true, cx);
+}
+
 /// Watch a root for what is driving focus. Every ring in the window follows it.
 pub fn watch(root: Div) -> Div {
     root.capture_any_mouse_down(|_, _, cx| drive(false, cx))
@@ -197,6 +212,11 @@ pub fn ring(radius: Rems, cx: &App) -> AnyElement {
 /// Whether a `focused` element should wear its ring: only while the keyboard is driving focus.
 pub fn visible(focused: bool, cx: &App) -> bool {
     focused && keyboard(cx)
+}
+
+/// Whether the keyboard is on `handle` or a control inside it: a control built only for that must outlive Tab reaching it.
+pub fn within(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    handle.is_focused(window) || (keyboard(cx) && handle.contains_focused(window, cx))
 }
 
 /// The one way a `RenderOnce` component holds a roving group, kept across frames by `key`.
@@ -336,6 +356,33 @@ mod tests {
     #[test]
     fn a_radio_group_activates_on_space() {
         assert_eq!(step(Axis::Column, 1, 3, "space", true), Step::Activate(1));
+    }
+
+    struct Watched(FocusHandle);
+
+    impl Render for Watched {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            watch(div())
+                .size_full()
+                .child(div().id("stop").size(px(40.)).track_focus(&self.0))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn tab_shows_the_rings_until_the_pointer_is_pressed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            watch_tab(cx);
+        });
+        let view = cx.update(|cx| cx.new(|cx| Watched(stop_handle(cx))));
+        let root = cx.add_window(|window, cx| Root::new(view, window, cx));
+        let mut cx = gpui_kit::VisualTestContext::from_window(root.into(), cx);
+        for keys in ["tab", "shift-tab"] {
+            cx.simulate_click(gpui_kit::point(px(10.), px(10.)), Default::default());
+            assert!(!cx.update(|_, cx| keyboard(cx)));
+            cx.simulate_keystrokes(keys);
+            assert!(cx.update(|_, cx| keyboard(cx)), "{keys}");
+        }
     }
 
     struct Fixture {
