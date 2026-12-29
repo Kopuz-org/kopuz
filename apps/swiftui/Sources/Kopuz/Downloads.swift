@@ -422,9 +422,11 @@ struct DownloadsPage: View {
             history = historyList.entries.reversed()
         }
         let wanted = nextKeys + nextItems.map(\.key)
-        var found = true
+        var found = downloadList != nil
         if !wanted.isEmpty {
-            if let answer = try? await api.getTracksByKeys(.with { $0.keys = wanted }), !Task.isCancelled {
+            let answer = try? await api.getTracksByKeys(.with { $0.keys = wanted })
+            guard !Task.isCancelled else { return }
+            if let answer {
                 let byKey = Dictionary(answer.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
                 activeTracks = byKey
                 if downloadList != nil {

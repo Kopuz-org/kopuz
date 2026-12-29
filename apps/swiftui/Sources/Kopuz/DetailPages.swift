@@ -794,6 +794,8 @@ struct PlaylistPage: View {
     @State private var settledEdits = 0
     /// An edit was refused, so the rows no longer match the playlist until it is read again.
     @State private var stale = false
+    /// The playlist was edited since `daemon.playlists` was last read.
+    @State private var unread = false
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
@@ -807,10 +809,19 @@ struct PlaylistPage: View {
         editChain = Task {
             await previous?.value
             if !stale, await !work() { stale = true }
-            if pendingEdits == 1 { await daemon.loadPlaylists() }
+            unread = true
             pendingEdits -= 1
             if pendingEdits == 0 { settledEdits += 1 }
         }
+    }
+
+    /// Reads the playlists again when another read, such as the one an edit sets off, takes over.
+    private func readPlaylists() async -> Bool {
+        for _ in 0..<3 {
+            if await daemon.loadPlaylists() { return true }
+            if Task.isCancelled { break }
+        }
+        return false
     }
 
     private func remove(at row: Int) {
@@ -978,6 +989,17 @@ struct PlaylistPage: View {
         .task(id: [AnyHashable(playlist), AnyHashable(daemon.generation(.tracks)), AnyHashable(daemon.sourcesLoaded), AnyHashable(attempt), AnyHashable(settledEdits)]) {
             guard pendingEdits == 0, let api = daemon.api else { return }
             let settled = settledEdits
+            if unread {
+                let read = await readPlaylists()
+                guard pendingEdits == 0, settled == settledEdits else { return }
+                if read { unread = false }
+                guard !Task.isCancelled else { return }
+                guard read else {
+                    tracks = nil
+                    error = fluent("daemon_unreachable")
+                    return
+                }
+            }
             guard let playlist else {
                 if daemon.sourcesLoaded {
                     stale = false

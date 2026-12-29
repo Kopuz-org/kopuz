@@ -115,3 +115,20 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     #expect(try !festive(12, 26))
     #expect(try !festive(11, 25))
 }
+
+@Test @MainActor func aPinAndUnpinThatBothFailLeaveNothingBehind() {
+    let pin = Pins.Pin(kind: .album, id: "1", name: "A")
+    let other = Pins.Pin(kind: .album, id: "1", name: "A", source: "other")
+    let add = Pins.Change(pin: pin, source: "mine", adding: true)
+    let remove = Pins.Change(pin: pin, source: "mine", adding: false)
+    let added = add.applied(to: [other])
+    #expect(added.map(\.source) == ["other", "mine"])
+    #expect(add.applied(to: added) == added)
+    #expect(remove.applied(to: added) == [other])
+    #expect(remove.applied(to: [other]) == [other])
+}
+
+@Test func pluginPermissionsAreNotShownAsHosts() {
+    let added = ["api.example.com", "$library:read", "$server", "$playback:control"]
+    #expect(PluginGrant.hosts(in: added) == ["api.example.com", "$server"])
+}

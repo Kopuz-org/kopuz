@@ -91,7 +91,7 @@ struct ContentView: View {
             async let hub: Void = Hub.shared.load()
             _ = await (plugins, hub)
             Shell.shared.validatePanels(available: !Plugins.shared.panels(for: .nowPlaying).isEmpty)
-            Shell.shared.validateJam(available: Hub.shared.signedIn || Hub.shared.room != nil)
+            Shell.shared.validateJam(available: Hub.shared.canUseJam)
         }
         .onChange(of: daemon.configRevision) {
             guard daemon.connected else { return }

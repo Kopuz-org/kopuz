@@ -770,7 +770,7 @@ private struct ImportAccountKeySheet: View {
             GroupedSettingsForm {
                 Section {
                     SecureField("Recovery code", text: $code, prompt: Text("Paste recovery code"))
-                        .onSubmit { if canSubmit { submit() } }
+                        .onSubmit { if canSubmit, !replacingExisting { submit() } }
                 }
                 if replacingExisting {
                     Section {
@@ -790,7 +790,7 @@ private struct ImportAccountKeySheet: View {
                 submit()
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(replacingExisting ? nil : KeyboardShortcut.defaultAction)
             .disabled(!canSubmit)
         }
     }

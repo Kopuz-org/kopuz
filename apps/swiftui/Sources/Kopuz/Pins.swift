@@ -44,6 +44,24 @@ final class Pins {
     nonisolated static let frontend = "gpui"
     nonisolated static let key = "panel"
 
+    /// One pin or unpin on its way to the daemon.
+    struct Change {
+        let id = UUID()
+        let pin: Pin
+        let source: String?
+        let adding: Bool
+
+        func applied(to pins: [Pin]) -> [Pin] {
+            var pins = pins.filter { $0.kind != pin.kind || $0.rawID != pin.rawID || !$0.belongs(to: source) }
+            if adding { pins.append(Pin(kind: pin.kind, id: pin.rawID, name: pin.name, source: source)) }
+            return pins
+        }
+    }
+
+    /// The pins as the daemon last had them; `stored` adds the changes still being saved.
+    @ObservationIgnored private var confirmed: [Pin] = []
+    @ObservationIgnored private var changes: [Change] = []
+    @ObservationIgnored private var saves = 0
     private var stored: [Pin] = []
     /// The pins of the active source.
     var pins: [Pin] { stored.filter { $0.belongs(to: daemon.activeSource?.id) } }
@@ -56,54 +74,57 @@ final class Pins {
         pins.contains { $0.kind == kind && $0.rawID == id }
     }
 
-    @discardableResult
-    func load() async -> Bool {
-        guard let panel = await readPanel() else { return false }
+    /// Reads again when a save finished meanwhile, as the answer may predate it.
+    func load() async {
+        var seen: Int
+        var panel: [String: Any]
+        repeat {
+            seen = saves
+            guard let answer = await readPanel() else { return }
+            panel = answer
+        } while seen != saves
         apply(panel)
-        return true
     }
 
-    /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once; if
-    /// saving fails it reloads the stored list, or takes the change back when that fails too.
+    /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and takes
+    /// it back if saving fails.
     func toggle(_ pin: Pin) {
-        let adding = !isPinned(pin.kind, pin.rawID)
-        let source = daemon.activeSource?.id
-        if adding {
-            var pin = pin
-            pin.source = source
-            stored.append(pin)
-        }
-        let matches = { (held: Pin) in held.kind == pin.kind && held.rawID == pin.rawID && held.belongs(to: source) }
-        let removed = adding ? [] : stored.filter(matches)
-        if !adding { stored.removeAll(where: matches) }
-        let recover = { @MainActor [self] in
-            guard await !load() else { return }
-            if adding { stored.removeAll(where: matches) } else { stored += removed }
-        }
+        let change = Change(pin: pin, source: daemon.activeSource?.id, adding: !isPinned(pin.kind, pin.rawID))
+        changes.append(change)
+        show()
         let previous = writeTask
         writeTask = Task {
             await previous?.value
-            guard var panel = await readPanel() else {
-                await recover()
-                return
+            let saved = await save(change)
+            if saved {
+                saves += 1
+                confirmed = change.applied(to: confirmed)
             }
-            panel["pins"] = Self.changed(panel["pins"] as? [[String: Any]] ?? [], pin: pin, source: source, adding: adding)
-            guard let data = try? JSONSerialization.data(withJSONObject: panel),
-                  let json = String(data: data, encoding: .utf8) else {
-                await recover()
-                return
-            }
-            let saved = await daemon.perform { try await $0.setFrontendPrefs(.with {
-                $0.frontend = Self.frontend
-                $0.entries = [.with {
-                    $0.key = Self.key
-                    $0.value = json
-                }]
-            }) }
-            if saved == nil {
-                await recover()
-            }
+            changes.removeAll { $0.id == change.id }
+            show()
+            if !saved { await load() }
         }
+    }
+
+    private func save(_ change: Change) async -> Bool {
+        guard var panel = await readPanel() else { return false }
+        panel["pins"] = Self.changed(
+            panel["pins"] as? [[String: Any]] ?? [], pin: change.pin, source: change.source, adding: change.adding
+        )
+        guard let data = try? JSONSerialization.data(withJSONObject: panel),
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return await daemon.perform { try await $0.setFrontendPrefs(.with {
+            $0.frontend = Self.frontend
+            $0.entries = [.with {
+                $0.key = Self.key
+                $0.value = json
+            }]
+        }) } != nil
+    }
+
+    private func show() {
+        let pins = changes.reduce(confirmed) { $1.applied(to: $0) }
+        if pins != stored { stored = pins }
     }
 
     /// The stored list with `pin` added to or removed from `source`; every other source keeps its own.
@@ -122,8 +143,8 @@ final class Pins {
     }
 
     private func apply(_ panel: [String: Any]) {
-        let pins = Self.pins(in: panel)
-        if pins != stored { stored = pins }
+        confirmed = Self.pins(in: panel)
+        show()
         let shown = panel["show_pins"] as? Bool ?? true
         if shown != self.shown { self.shown = shown }
     }

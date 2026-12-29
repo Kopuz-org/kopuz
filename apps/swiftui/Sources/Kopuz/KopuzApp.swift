@@ -139,7 +139,7 @@ struct KopuzApp: App {
                     .disabled(!ready)
                 mainItem(.lyrics)
                     .disabled(!ready)
-                if hub.signedIn || hub.room != nil {
+                if hub.canUseJam {
                     Button("Show Jam") { inMain { shell.show(.jam) } }
                         .disabled(!ready)
                 }

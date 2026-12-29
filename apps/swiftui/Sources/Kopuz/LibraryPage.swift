@@ -1777,6 +1777,7 @@ private struct AlbumsBrowser: View {
     @State private var loads = 0
     @State private var error: String?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
+    @State private var jumping: Task<Void, Never>?
     @State private var gridWidth: CGFloat = 760
     @State private var tileTextHeight: CGFloat = 40
     @State private var gridHover = ShelfHover()
@@ -1833,7 +1834,8 @@ private struct AlbumsBrowser: View {
                             if let albums, !albums.isEmpty {
                                 GridStrip(count: counted(max(total, UInt32(albums.count)), "album"), loading: loadingInitial || loadingMore) {
                                     LetterMenu(letters: letters) { index in
-                                        Task { await jump(to: index, proxy: proxy) }
+                                        jumping?.cancel()
+                                        jumping = Task { await jump(to: index, proxy: proxy) }
                                     }
                                     Picker("Sort By", selection: $sort) {
                                         ForEach(AlbumSort.allCases) { option in
@@ -2021,7 +2023,7 @@ private struct AlbumsBrowser: View {
                 break
             }
         }
-        guard let loaded = albums, loaded.indices.contains(index) else { return }
+        guard !Task.isCancelled, let loaded = albums, loaded.indices.contains(index) else { return }
         proxy.scrollTo(loaded[index].id, anchor: .top)
     }
 }
@@ -2039,6 +2041,7 @@ private struct ArtistsBrowser: View {
     @State private var loads = 0
     @State private var error: String?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
+    @State private var jumping: Task<Void, Never>?
     @State private var gridWidth: CGFloat = 760
     @State private var tileTextHeight: CGFloat = 40
     @State private var gridHover = ShelfHover()
@@ -2091,7 +2094,8 @@ private struct ArtistsBrowser: View {
                             if let artists, !artists.isEmpty {
                                 GridStrip(count: counted(max(total, UInt32(artists.count)), "artist"), loading: loadingInitial || loadingMore) {
                                     LetterMenu(letters: letters) { index in
-                                        Task { await jump(to: index, proxy: proxy) }
+                                        jumping?.cancel()
+                                        jumping = Task { await jump(to: index, proxy: proxy) }
                                     }
                                     Picker("Sort By", selection: $sort) {
                                         ForEach(ArtistSort.allCases) { option in
@@ -2281,7 +2285,7 @@ private struct ArtistsBrowser: View {
                 break
             }
         }
-        guard let loaded = artists, loaded.indices.contains(index) else { return }
+        guard !Task.isCancelled, let loaded = artists, loaded.indices.contains(index) else { return }
         proxy.scrollTo(loaded[index].key, anchor: .top)
     }
 }

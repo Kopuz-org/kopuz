@@ -40,6 +40,7 @@ final class Playback {
     /// The click the daemon has not answered yet, or has answered but not started sound for.
     private var pending: Request?
     /// The last plain list this app started, with its songs, so its page still knows it is playing.
+    @ObservationIgnored private var replacements = 0
     private(set) var list: (target: PlayTarget, keys: Set<String>)?
     @ObservationIgnored private var continuationTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTimeout: Task<Void, Never>?
@@ -100,8 +101,12 @@ final class Playback {
     }
 
     /// Something else replaced the queue, so a catalog page still loading must not add to it.
-    func notifyQueueReplaced(by requestID: UUID? = nil) {
-        guard requestID == nil || pending?.id != requestID else { return }
+    /// Returns which replacement this is, for `restore`.
+    @discardableResult
+    func notifyQueueReplaced(by requestID: UUID? = nil) -> Int {
+        replacements += 1
+        let replacement = replacements
+        guard requestID == nil || pending?.id != requestID else { return replacement }
         continuationTask?.cancel()
         continuationTask = nil
         list = nil
@@ -110,12 +115,17 @@ final class Playback {
             pendingTimeout?.cancel()
             pendingTimeout = nil
         }
+        return replacement
     }
 
-    /// The daemon refused the new queue, so the page behind the old one is still the one playing.
-    func restore(_ list: (target: PlayTarget, keys: Set<String>)?) {
-        if self.list == nil, pending == nil { self.list = list }
+    /// The daemon refused `replacement`, so the page behind the old queue is still the one playing,
+    /// unless something was started since.
+    func restore(_ list: (target: PlayTarget, keys: Set<String>)?, after replacement: Int) {
+        if replacements == replacement, self.list == nil, pending == nil { self.list = list }
     }
+
+    /// Whether nothing else was started while `requestID` was loading what it plays.
+    private func isLatest(_ requestID: UUID) -> Bool { pending?.id == requestID }
 
     func notifyDaemonStateChanged() {
         reconcilePending()
@@ -165,25 +175,28 @@ final class Playback {
     /// instead of the queue starting over.
     func play(row index: Int, of tracks: [Track], in list: PlayTarget) {
         guard tracks.indices.contains(index) else { return }
-        play(list, from: tracks[index].key) { tracks }
+        play(list, from: (index, tracks[index].key)) { tracks }
     }
 
     /// Play every song `load` reads for `list`, for a page that shows only the first of them: from
-    /// the song `key` names, or from the top.
+    /// `row`, or from the top.
     func play(
         _ list: PlayTarget,
-        from key: String? = nil,
+        from row: (index: Int, key: String)? = nil,
         shuffle: Bool = false,
         load: @escaping @MainActor () async -> [Track]?
     ) {
-        run(key.map { .track($0) } ?? list, shuffle: shuffle, list: list) { [daemon] requestID in
-            guard let tracks = await load(), !tracks.isEmpty else { return nil }
+        run(row.map { .track($0.key) } ?? list, shuffle: shuffle, list: list) { [weak self, daemon] requestID in
+            guard let tracks = await load(), !tracks.isEmpty, self?.isLatest(requestID) == true else { return nil }
             let keys = tracks.map(\.key)
-            guard let key else {
+            guard let row else {
                 return await daemon.start(.tracks(tracks), shuffle: shuffle ? true : nil, playbackRequestID: requestID) ? keys : nil
             }
-            guard let index = keys.firstIndex(of: key) else { return nil }
-            if let queue = try? await daemon.api?.getQueueSnapshot(.init()), queue.holds(keys) {
+            let same = keys.indices.contains(row.index) && keys[row.index] == row.key
+            guard let index = same ? row.index : keys.firstIndex(of: row.key) else { return nil }
+            let queue = try? await daemon.api?.getQueueSnapshot(.init())
+            guard self?.isLatest(requestID) == true else { return nil }
+            if let queue, queue.holds(keys) {
                 let done = await daemon.perform { try await $0.editQueue(.with {
                     $0.jumpPhysical = .with { $0.index = UInt32(index) }
                 }) }
@@ -217,10 +230,10 @@ final class Playback {
             play(.track(tracks[index].key), context, at: position ?? index)
             return
         }
-        run(.track(tracks[index].key), shuffle: false) { [daemon] requestID in
-            if daemon.context == context,
-               let queue = try? await daemon.api?.getQueueSnapshot(.init()),
-               queue.matches(context, tracks: tracks) {
+        run(.track(tracks[index].key), shuffle: false) { [weak self, daemon] requestID in
+            let queue = daemon.context == context ? try? await daemon.api?.getQueueSnapshot(.init()) : nil
+            guard self?.isLatest(requestID) == true else { return nil }
+            if let queue, queue.matches(context, tracks: tracks) {
                 let done = await daemon.perform { try await $0.editQueue(.with {
                     $0.jumpPhysical = .with { $0.index = UInt32(index) }
                 }) }
@@ -239,12 +252,13 @@ final class Playback {
             guard let detail = await daemon.perform({ try await $0.getCatalogDetail(.with {
                 $0.kind = kind
                 $0.id = id
-            }) }) else { return nil }
+            }) }), self?.isLatest(requestID) == true else { return nil }
             guard !detail.tracks.isEmpty else {
                 daemon.raise(Notice(level: .error, text: String(localized: "Nothing to Play")))
                 return nil
             }
             guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil, playbackRequestID: requestID) else { return nil }
+            guard self?.isLatest(requestID) == true else { return nil }
             let keys = detail.tracks.map(\.key)
             self?.list = (target, Set(keys))
             // The rest of a long album or playlist follows in the background while page 1 plays.
@@ -295,6 +309,7 @@ final class Playback {
             startPlayerRev: daemon.state.rev
         )
         pending = request
+        replacements += 1
         let listTarget = list ?? target
         Task {
             let keys = await start(request.id)

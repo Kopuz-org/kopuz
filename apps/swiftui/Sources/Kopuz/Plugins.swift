@@ -277,6 +277,7 @@ private struct PendingPluginInstall: Identifiable {
     let id = UUID()
     let plugin: Kopuz_V1_PluginInfo
     let network: [String]
+    /// New hosts, and the grants below for what more the plugin may do.
     let addedHosts: [String]
     let isUpdate: Bool
 }
@@ -514,6 +515,19 @@ struct PluginsSettings: View {
     }
 }
 
+/// What an update newly asks to do. The daemon lists these among its new hosts.
+enum PluginGrant: String, CaseIterable {
+    case playback = "$playback:control"
+    case library = "$library:read"
+    case audio = "$audio:read"
+    case storage = "$storage:own"
+    case folders = "$folders:read"
+
+    static func hosts(in added: [String]) -> [String] {
+        added.filter { PluginGrant(rawValue: $0) == nil }
+    }
+}
+
 private struct PluginConsentSheet: View {
     let request: PendingPluginInstall
     let onAllow: () -> Void
@@ -521,12 +535,14 @@ private struct PluginConsentSheet: View {
 
     var body: some View {
         let plugin = request.plugin
-        let hasPermissions = !request.addedHosts.isEmpty
-            || plugin.readsFolders
-            || plugin.readsAudio
-            || plugin.readsLibrary
-            || plugin.controlsPlayback
-            || plugin.keepsStorage
+        let hosts = PluginGrant.hosts(in: request.addedHosts)
+        let asks = { (grant: PluginGrant) in request.addedHosts.contains(grant.rawValue) }
+        let readsFolders = plugin.readsFolders || asks(.folders)
+        let readsAudio = plugin.readsAudio || asks(.audio)
+        let readsLibrary = plugin.readsLibrary || asks(.library)
+        let controlsPlayback = plugin.controlsPlayback || asks(.playback)
+        let keepsStorage = plugin.keepsStorage || asks(.storage)
+        let hasPermissions = !hosts.isEmpty || readsFolders || readsAudio || readsLibrary || controlsPlayback || keepsStorage
         SheetScaffold(
             verbatim: request.isUpdate
                 ? String(localized: "Update \(plugin.name)?")
@@ -556,7 +572,7 @@ private struct PluginConsentSheet: View {
                 }
                 if hasPermissions {
                     Section("Permissions") {
-                        if !request.addedHosts.isEmpty {
+                        if !hosts.isEmpty {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "network")
                                     .foregroundStyle(.secondary)
@@ -564,30 +580,30 @@ private struct PluginConsentSheet: View {
                                     .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(request.isUpdate ? "New network hosts" : "Network access")
-                                    Text(request.addedHosts.joined(separator: ", "))
+                                    Text(hosts.joined(separator: ", "))
                                         .font(.callout)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
-                        if plugin.readsFolders {
+                        if readsFolders {
                             Label("Reads files in your selected music folders", systemImage: "folder")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if plugin.readsAudio {
+                        if readsAudio {
                             Label("Reads decoded audio from library tracks", systemImage: "waveform")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if plugin.readsLibrary {
+                        if readsLibrary {
                             Label("Reads your library tracks, playlists, and favorites", systemImage: "music.note.list")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if plugin.controlsPlayback {
+                        if controlsPlayback {
                             Label("Controls playback and modifies your queue", systemImage: "play.circle")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if plugin.keepsStorage {
+                        if keepsStorage {
                             Label("Stores persistent plugin data locally", systemImage: "internaldrive")
                                 .fixedSize(horizontal: false, vertical: true)
                         }

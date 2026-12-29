@@ -21,7 +21,7 @@ struct NowPlayingView: View {
     var body: some View {
         @Bindable var shell = Shell.shared
         let hasPanels = !Plugins.shared.panels(for: .nowPlaying).isEmpty
-        let hasJam = hub.signedIn || hub.room != nil
+        let hasJam = hub.canUseJam
         let side: Pane? = switch shell.nowPlayingSide {
         case .panels where !hasPanels: nil
         case .jam where !hasJam: nil

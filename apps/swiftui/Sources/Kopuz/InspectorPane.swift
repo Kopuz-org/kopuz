@@ -14,7 +14,7 @@ struct InspectorPane: View {
     var body: some View {
         Group {
             if shell.inspector {
-                let hasJam = hub.signedIn || hub.room != nil
+                let hasJam = hub.canUseJam
                 let hasPanels = !Plugins.shared.panels(for: .nowPlaying).isEmpty
                 let activePane: Pane = switch shell.pane {
                 case .jam where !hasJam: .queue

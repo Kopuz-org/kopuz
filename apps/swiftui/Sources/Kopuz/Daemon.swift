@@ -468,7 +468,7 @@ final class Daemon {
     private func reloadEverything() async {
         async let favorites: Void = loadFavorites()
         async let sources: Void = loadSources()
-        async let playlists: Void = loadPlaylists()
+        async let playlists = loadPlaylists()
         _ = await (favorites, sources, playlists)
         if let api {
             network = (try? await api.getNetworkStatus(.init(), options: Self.readOptions)) ?? network
@@ -587,12 +587,15 @@ final class Daemon {
         }
     }
 
-    func loadPlaylists() async {
+    /// Whether the playlists were read, and not left to a later read.
+    @discardableResult
+    func loadPlaylists() async -> Bool {
         playlistsLoads += 1
         let load = playlistsLoads
-        guard let api, let answer = try? await api.getPlaylists(.init(), options: Self.readOptions), load == playlistsLoads else { return }
+        guard let api, let answer = try? await api.getPlaylists(.init(), options: Self.readOptions), load == playlistsLoads else { return false }
         playlists = answer.playlists
         folders = answer.folders
+        return true
     }
 
     nonisolated static func bundledDaemon(in directory: URL, nightly: Bool = Daemon.isNightly) -> URL? {
@@ -805,7 +808,7 @@ final class Daemon {
         playbackRequestID: UUID? = nil
     ) async -> Bool {
         let list = Playback.shared.list
-        Playback.shared.notifyQueueReplaced(by: playbackRequestID)
+        let replacement = Playback.shared.notifyQueueReplaced(by: playbackRequestID)
         let mix = context.isMix
         if mix { raise(Notice(level: .info, text: String(localized: "Starting Station…"))) }
         let replaced = track != nil
@@ -817,7 +820,7 @@ final class Daemon {
             if let index { $0.startIndex = UInt32(index) }
             if let shuffle { $0.shuffle = shuffle }
         }) }) else {
-            Playback.shared.restore(list)
+            Playback.shared.restore(list, after: replacement)
             return false
         }
         if replaced {

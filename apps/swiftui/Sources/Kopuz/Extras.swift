@@ -102,7 +102,7 @@ struct FoldersPage: View {
                                     separators: true,
                                     deletable: daemon.capabilities.deleteFromDisk
                                 ) {
-                                    Playback.shared.play(.songs("folder\u{1F}\(path)"), from: tracks[$0].key) {
+                                    Playback.shared.play(.songs("folder\u{1F}\(path)"), from: ($0, tracks[$0].key)) {
                                         await allTracks(in: path)
                                     }
                                 }

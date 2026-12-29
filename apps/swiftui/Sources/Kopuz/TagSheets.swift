@@ -332,7 +332,8 @@ struct BatchMetadataEditor: View {
     private var nextArtist: String? { editArtist ? artist.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
     private var nextAlbum: String? { editAlbum ? album.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
 
-    /// What still has to be written, leaving out songs an earlier try already gave these tags.
+    /// What still has to be written, leaving out songs an earlier try already gave these tags. A
+    /// cleared tag goes with every patch: the daemon fills in one that is left out.
     private var patches: [Kopuz_V1_TrackMetadataPatch] {
         tracks.compactMap { track in
             let held = written[track.key] ?? (track.artist, track.album)
@@ -341,11 +342,11 @@ struct BatchMetadataEditor: View {
             guard artistChanged || albumChanged else { return nil }
             return .with {
                 $0.key = track.key
-                if let nextArtist, artistChanged {
+                if let nextArtist, artistChanged || nextArtist.isEmpty {
                     $0.artist = nextArtist
                     $0.replaceArtist = true
                 }
-                if let nextAlbum, albumChanged {
+                if let nextAlbum, albumChanged || nextAlbum.isEmpty {
                     $0.album = nextAlbum
                 }
             }
