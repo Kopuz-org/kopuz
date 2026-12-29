@@ -1837,3 +1837,7 @@ customize_panels_description = De volgorde van navigatie, zoeken, bronnen en bed
 panel_slot_navigation = Navigatie
 panel_slot_controls = Bediening
 copy_kopuz_link = Kopuz-link kopiëren
+service_summary_plex = Muziek van je eigen Plex-server
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = In plaats daarvan een X-Plex-Token plakken
+plex_token_required = Voer je X-Plex-Token in, of meld je aan via de browser.

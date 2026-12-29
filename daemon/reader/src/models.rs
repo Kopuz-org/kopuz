@@ -48,6 +48,10 @@ pub enum CoverRef {
     SubsonicItem {
         item_id: String,
     },
+    /// A Plex server-relative artwork path, signed with `X-Plex-Token` only at fetch time.
+    PlexThumb {
+        path: String,
+    },
     EmbeddedUrl(String),
     None,
 }
@@ -336,6 +340,9 @@ impl CoverRef {
                     },
                 }
             }
+            "plex" if stored["plex:".len()..].starts_with('/') => Self::PlexThumb {
+                path: stored["plex:".len()..].to_string(),
+            },
             // YT Music, SoundCloud and Apple Music refs only carry
             // self-contained artwork — a URL, or an Apple artwork template.
             // Their item identity is irrelevant to cover resolution.
@@ -374,6 +381,7 @@ impl CoverRef {
             | MusicService::SoundCloud
             | MusicService::AppleMusic
             | MusicService::Spotify
+            | MusicService::Plex
             | MusicService::Nextcloud
             | MusicService::Clippsly
             | MusicService::Smb
@@ -429,6 +437,7 @@ impl CoverRef {
             MusicService::SoundCloud
             | MusicService::AppleMusic
             | MusicService::Spotify
+            | MusicService::Plex
             | MusicService::Nextcloud
             | MusicService::Clippsly
             | MusicService::Smb

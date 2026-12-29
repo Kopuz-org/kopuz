@@ -1109,6 +1109,7 @@ fn needs_upload(cover: &reader::CoverRef) -> bool {
         cover,
         reader::CoverRef::SubsonicItem { .. }
             | reader::CoverRef::JellyfinItem { .. }
+            | reader::CoverRef::PlexThumb { .. }
             | reader::CoverRef::Local(_)
     )
 }
@@ -3626,6 +3627,9 @@ mod tests {
         assert!(needs_upload(&CoverRef::JellyfinItem {
             item_id: "abc".into(),
             tag: None
+        }));
+        assert!(needs_upload(&CoverRef::PlexThumb {
+            path: "/library/metadata/1/thumb/2".into()
         }));
         assert!(needs_upload(&CoverRef::Local("/music/a.jpg".into())));
         assert!(!needs_upload(&CoverRef::EmbeddedUrl(

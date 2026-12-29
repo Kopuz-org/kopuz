@@ -1798,3 +1798,7 @@ customize_panels_description = 상단 바에서 탐색, 검색, 소스, 컨트�
 panel_slot_navigation = 탐색
 panel_slot_controls = 컨트롤
 copy_kopuz_link = Kopuz 링크 복사
+service_summary_plex = 내 Plex 서버의 음악
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = 대신 X-Plex-Token 붙여넣기
+plex_token_required = X-Plex-Token을 입력하거나 브라우저로 로그인하세요.

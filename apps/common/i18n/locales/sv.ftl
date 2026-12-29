@@ -1833,3 +1833,7 @@ customize_panels_description = Ändra ordningen på navigering, sök, källor oc
 panel_slot_navigation = Navigering
 panel_slot_controls = Kontroller
 copy_kopuz_link = Kopiera Kopuz-länk
+service_summary_plex = Musik från din egen Plex-server
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Klistra in en X-Plex-Token i stället
+plex_token_required = Ange din X-Plex-Token, eller logga in via webbläsaren

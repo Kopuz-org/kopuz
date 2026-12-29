@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 mod backend;
 pub mod legacy;
+mod private;
 
 pub use backend::{QueuedScrobbleRow, ScrobbleService};
 
@@ -1244,6 +1245,7 @@ pub async fn snapshot(from: &std::path::Path, to: &std::path::Path) -> Result<()
         .bind(to.to_string_lossy().into_owned())
         .execute(&mut connection)
         .await?;
+    private::restrict(to);
     Ok(())
 }
 

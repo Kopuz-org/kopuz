@@ -254,11 +254,19 @@ fn hash_name(input: &str) -> String {
 }
 
 /// What a proxied cover is cached under: its URL, unless signing salts that afresh on every request.
-fn remote_cache_name(server: Option<&config::MusicServer>, cover: &CoverRef, url: &str) -> String {
+pub(crate) fn remote_cache_name(
+    server: Option<&config::MusicServer>,
+    cover: &CoverRef,
+    url: &str,
+) -> String {
     match cover {
         CoverRef::SubsonicItem { item_id } => {
             let server = server.map_or("", |server| server.url.as_str());
             hash_name(&format!("subsonic|{server}|{item_id}"))
+        }
+        CoverRef::PlexThumb { path } => {
+            let server = server.map_or("", |server| server.url.as_str());
+            hash_name(&format!("plex|{server}|{path}"))
         }
         _ => hash_name(url),
     }

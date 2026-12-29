@@ -36,7 +36,8 @@ impl Drop for CloseOnDrop {
 #[cfg(target_os = "android")]
 pub async fn sign_in(
     service: MusicService,
-    client_id: String,
+    url: String,
+    device_id: &str,
 ) -> Result<(String, Option<String>), String> {
     let _lock = SIGNIN
         .try_lock()
@@ -51,7 +52,7 @@ pub async fn sign_in(
             wait_for_close().await
         };
         let auth = tokio::select! {
-            result = server::spotify::auth::authorize_with(client_id, move |url| {
+            result = server::spotify::auth::authorize_with(url, move |url| {
                 player::systemint::login_open(url)?;
                 mark.notify_one();
                 Ok(())
@@ -62,6 +63,14 @@ pub async fn sign_in(
             server::spotify::auth::pack_token(&auth.access_token, &auth.refresh_token),
             Some(auth.user_id),
         ));
+    }
+
+    if service == MusicService::Plex {
+        let token = tokio::select! {
+            result = server::plex::signin::authorize_with(&url, device_id, std::time::Duration::from_secs(300), player::systemint::login_open) => result?,
+            error = wait_for_close() => return Err(error),
+        };
+        return Ok((token, None));
     }
 
     let (sign_in_url, cookie_url) = match service {

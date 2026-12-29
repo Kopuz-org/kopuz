@@ -1788,3 +1788,7 @@ customize_panels_description = Üst çubuktaki gezinti, arama, kaynaklar ve dene
 panel_slot_navigation = Gezinti
 panel_slot_controls = Denetimler
 copy_kopuz_link = Kopuz bağlantısını kopyala
+service_summary_plex = Kendi Plex sunucunuzdaki müzikler
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Bunun yerine bir X-Plex-Token yapıştır
+plex_token_required = X-Plex-Token'ını gir ya da tarayıcıdan giriş yap.

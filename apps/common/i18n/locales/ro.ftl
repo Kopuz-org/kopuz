@@ -1863,3 +1863,7 @@ customize_panels_description = Schimbă ordinea navigării, căutării, surselor
 panel_slot_navigation = Navigare
 panel_slot_controls = Comenzi
 copy_kopuz_link = Copiază linkul Kopuz
+service_summary_plex = Muzică de pe propriul tău server Plex
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Lipește în schimb un X-Plex-Token
+plex_token_required = Introdu X-Plex-Token-ul tău sau conectează-te din browser.

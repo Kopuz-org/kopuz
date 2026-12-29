@@ -212,7 +212,7 @@ fn listenbrainz_service(
         S::AppleMusic => Some("music.apple.com"),
         S::SoundCloud => Some("soundcloud.com"),
         S::Custom => return Some((S::Subsonic.display_name(), None)),
-        S::Jellyfin | S::Subsonic | S::Nextcloud => None,
+        S::Plex | S::Jellyfin | S::Subsonic | S::Nextcloud => None,
         _ => return None,
     };
     Some((service.display_name(), domain))

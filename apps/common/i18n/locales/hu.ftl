@@ -1799,3 +1799,7 @@ customize_panels_description = A navigáció, a keresés, a források és a vez�
 panel_slot_navigation = Navigáció
 panel_slot_controls = Vezérlők
 copy_kopuz_link = Kopuz-hivatkozás másolása
+service_summary_plex = Zene a saját Plex-szerveredről
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Inkább X-Plex-Token beillesztése
+plex_token_required = Add meg az X-Plex-Tokened, vagy jelentkezz be böngészőben.

@@ -1839,3 +1839,7 @@ customize_panels_description = Αλλαγή σειράς πλοήγησης, α�
 panel_slot_navigation = Πλοήγηση
 panel_slot_controls = Χειριστήρια
 copy_kopuz_link = Αντιγραφή συνδέσμου Kopuz
+service_summary_plex = Μουσική από τον δικό σας διακομιστή Plex
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Επικόλληση X-Plex-Token αντ' αυτού
+plex_token_required = Δώσε το X-Plex-Token σου, ή σύνδεσου από τον browser.

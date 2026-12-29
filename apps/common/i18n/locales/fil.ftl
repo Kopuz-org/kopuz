@@ -1793,3 +1793,7 @@ customize_panels_description = Baguhin ang ayos ng navigation, paghahanap, mga s
 panel_slot_navigation = Navigation
 panel_slot_controls = Mga kontrol
 copy_kopuz_link = Kopyahin ang link ng Kopuz
+service_summary_plex = Musika mula sa sarili mong Plex server
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = Mag-paste na lang ng X-Plex-Token
+plex_token_required = Ilagay ang iyong X-Plex-Token, o mag-sign in sa browser.

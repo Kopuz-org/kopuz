@@ -1804,3 +1804,7 @@ customize_panels_description = トップバーのナビゲーション、検索�
 panel_slot_navigation = ナビゲーション
 panel_slot_controls = 操作ボタン
 copy_kopuz_link = Kopuz リンクをコピー
+service_summary_plex = 自分の Plex サーバーの音楽
+plex_url_placeholder = http://192.168.1.10:32400
+plex_paste_token = 代わりに X-Plex-Token を貼り付ける
+plex_token_required = X-Plex-Token を入力するか、ブラウザでサインインしてください。
