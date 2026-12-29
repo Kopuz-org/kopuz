@@ -1087,13 +1087,13 @@ private struct SongsTableView: NSViewRepresentable {
             let capabilities = daemon.capabilities
             let menu = NSMenu()
 
-            func addItem(_ title: String, symbol: String? = nil, action: @escaping @MainActor () -> Void) {
+            func addItem(_ title: String, symbol: String? = nil, to target: NSMenu? = nil, action: @escaping @MainActor () -> Void) {
                 let item = NSMenuItem(title: title, action: #selector(MenuActionBox.invoke), keyEquivalent: "")
                 if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
                 let box = MenuActionBox(action)
                 item.target = box
                 item.representedObject = box
-                menu.addItem(item)
+                (target ?? menu).addItem(item)
             }
 
             addItem(String(localized: "Play"), symbol: "play") { [weak self] in
@@ -1206,9 +1206,19 @@ private struct SongsTableView: NSViewRepresentable {
 
             if let one {
                 menu.addItem(.separator())
-                if one.credits.contains(where: { !$0.key.isEmpty }) {
+                let artists = ArtistLinks.routes(of: one)
+                if artists.count > 1 {
+                    let item = NSMenuItem(title: String(localized: "Go to Artist"), action: nil, keyEquivalent: "")
+                    item.image = NSImage(systemSymbolName: "music.microphone", accessibilityDescription: nil)
+                    let submenu = NSMenu()
+                    for artist in artists {
+                        addItem(artist.name, to: submenu) { shell.open(artist.route) }
+                    }
+                    item.submenu = submenu
+                    menu.addItem(item)
+                } else if let artist = artists.first {
                     addItem(String(localized: "Go to Artist"), symbol: "music.microphone") {
-                        shell.openArtist(of: one)
+                        shell.open(artist.route)
                     }
                 }
                 if !one.albumID.isEmpty {

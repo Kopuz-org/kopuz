@@ -87,11 +87,9 @@ struct TrackMenu: View {
             if let one {
                 let hasNav = one.credits.contains(where: { !$0.key.isEmpty }) || !one.albumID.isEmpty
                 Divider()
-                if one.credits.contains(where: { !$0.key.isEmpty }) {
-                    Button("Go to Artist", systemImage: "music.microphone") {
-                        openWindow(id: "main")
-                        shell.openArtist(of: one)
-                    }
+                GoToArtistItems(track: one) { route in
+                    openWindow(id: "main")
+                    shell.open(route)
                 }
                 if !one.albumID.isEmpty {
                     Button("Go to Album", systemImage: "square.stack") {

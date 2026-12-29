@@ -199,22 +199,13 @@ private struct PlayerColumn: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let track {
-                    let hasArtist = track.credits.contains(where: { !$0.key.isEmpty })
-                    if hasArtist {
-                        Button(track.artist) { navigate { shell.openArtist(of: track) } }
-                            .buttonStyle(.plain)
-                            .font(.system(size: cover >= 380 ? 17 : 15))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .help("Go to Artist")
-                    } else {
-                        Text(track.artist)
-                            .font(.system(size: cover >= 380 ? 17 : 15))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
+                    ArtistLinks(track: track) { route in navigate { shell.open(route) } }
+                        .font(.system(size: cover >= 380 ? 17 : 15))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .tint(.white.opacity(0.78))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(track.artist)
                     if !track.albumID.isEmpty, !track.album.isEmpty {
                         Button(track.album) { navigate { shell.openAlbum(of: track) } }
                             .buttonStyle(.plain)

@@ -165,7 +165,6 @@ private struct BarNowPlaying: View {
             BarCover(track: track)
             if showText {
                 if let track {
-                    let hasArtist = track.credits.contains(where: { !$0.key.isEmpty })
                     BarRows(alignment: .leading) {
                         HStack(spacing: 4) {
                             if track.albumID.isEmpty {
@@ -192,23 +191,14 @@ private struct BarNowPlaying: View {
                         }
                     } lower: {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            if hasArtist {
-                                Button(track.artist) { shell.openArtist(of: track) }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .layoutPriority(1)
-                                    .help("Go to Artist")
-                            } else {
-                                Text(track.artist)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .layoutPriority(1)
-                            }
+                            ArtistLinks(track: track) { shell.open($0) }
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .tint(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .layoutPriority(1)
+                                .help(track.artist)
                             if let external = daemon.external {
                                 Label(external.hasDevice ? external.device : external.kind, systemImage: "hifispeaker")
                                     .font(.caption)
