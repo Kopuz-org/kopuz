@@ -615,6 +615,7 @@ async fn cli_playback_and_search_work_over_each_transport() {
             api,
             ctl::Command::Play {
                 keys: vec![key.clone()],
+                search: None,
                 next: false,
                 append: false,
             },
@@ -654,6 +655,7 @@ async fn cli_playback_and_search_work_over_each_transport() {
             api,
             ctl::Command::Play {
                 keys: vec![key.clone()],
+                search: None,
                 next: true,
                 append: false,
             },

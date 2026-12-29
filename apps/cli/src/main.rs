@@ -1,4 +1,5 @@
 use std::io::{self, IsTerminal};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -6,16 +7,32 @@ use clap::Parser;
 use ctl::Cli;
 
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if let ctl::Command::Completions { shell } = cli.command {
+        let path = std::env::args_os().next().unwrap_or_default();
+        let bin = Path::new(&path).file_stem().and_then(|name| name.to_str());
+        match ctl::write_completions(shell, bin.unwrap_or("kopuzctl"), io::stdout().lock()) {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            result => return result.map_err(Into::into),
+        }
+    }
     let api = match cli.address {
         Some(address) => client::GrpcApi::connect_tcp(address)?,
         None => {
             let socket = cli
                 .socket
+                .or_else(|| std::env::var_os("KOPUZ_SOCKET").map(PathBuf::from))
+                .filter(|socket| !socket.as_os_str().is_empty())
                 .or_else(client::default_socket_path)
                 .ok_or("no default socket; supply --socket")?;
             client::GrpcApi::new(socket)?
         }
     };
+    if let ctl::Command::Watch { position } = cli.command {
+        let limit = Duration::from_secs(cli.timeout);
+        let out = io::stdout().lock();
+        ctl::run_watch(&api, position, limit, out, ctl::stdout_closed).await?;
+        return Ok(());
+    }
     let secret = match cli.command.secret_input() {
         None => None,
         Some(true) => Some(ctl::read_secret(io::stdin().lock())?),
