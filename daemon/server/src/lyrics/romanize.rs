@@ -15,40 +15,77 @@ use pinyin::ToPinyin as _;
 use unicode_script::{Script, UnicodeScript as _};
 use wana_kana::ConvertJapanese as _;
 
-/// A reading for each line, `None` where the line is already Latin or no
-/// trustworthy reading exists.
-pub fn romanize_lines<S: AsRef<str>>(lines: &[S]) -> Vec<Option<String>> {
+/// A reading for each line, `None` where the line is already Latin, its script
+/// is turned off, or no trustworthy reading exists.
+pub fn romanize_lines<S: AsRef<str>>(
+    lines: &[S],
+    scripts: config::RomanizeScripts,
+) -> Vec<Option<String>> {
     let japanese = lines.iter().any(|line| line.as_ref().chars().any(is_kana));
     lines
         .iter()
-        .map(|line| romanize_line(line.as_ref(), japanese))
+        .map(|line| romanize_line(line.as_ref(), japanese, scripts))
         .collect()
 }
 
-/// One line's reading; `japanese` says the song is Japanese, so kanji is not read as Chinese.
-fn romanize_line(text: &str, japanese: bool) -> Option<String> {
-    if !text.chars().any(needs_reading) {
+fn script_enabled(c: char, japanese_song: bool, scripts: config::RomanizeScripts) -> bool {
+    if is_kana(c) {
+        return scripts.japanese;
+    }
+    match c.script() {
+        Script::Latin | Script::Common | Script::Inherited | Script::Unknown => false,
+        Script::Han => {
+            if japanese_song {
+                scripts.japanese
+            } else {
+                scripts.chinese
+            }
+        }
+        Script::Hangul => scripts.korean,
+        Script::Cyrillic => scripts.cyrillic,
+        Script::Greek => scripts.greek,
+        Script::Arabic => scripts.arabic,
+        _ => scripts.other,
+    }
+}
+
+fn romanize_line(text: &str, japanese: bool, scripts: config::RomanizeScripts) -> Option<String> {
+    romanize_line_with(text, japanese, scripts, japanese::read)
+}
+
+fn romanize_line_with(
+    text: &str,
+    japanese: bool,
+    scripts: config::RomanizeScripts,
+    read: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if !text.chars().any(|c| script_enabled(c, japanese, scripts)) {
         return None;
     }
-    if japanese {
-        if let Some(out) = japanese::read(text) {
-            return (!out.is_empty() && out != text.trim()).then_some(out);
+    let out = if japanese && scripts.japanese && text.chars().any(|c| is_kana(c) || is_han(c)) {
+        match read(text) {
+            Some(read) => transliterate(&read, japanese, scripts),
+            None if text.chars().any(is_han) => return None,
+            None => transliterate(text, japanese, scripts),
         }
-        // A Chinese reading of Japanese kanji is worse than none.
-        if text.chars().any(is_han) {
-            return None;
-        }
-    }
+    } else {
+        transliterate(text, japanese, scripts)
+    };
+    let out = out.trim();
+    (!out.is_empty() && out != text.trim()).then(|| out.to_owned())
+}
 
+fn transliterate(text: &str, japanese: bool, scripts: config::RomanizeScripts) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len() * 2);
-    // Pinyin is one syllable per character, so a Latin word right after one needs a space of its own.
     let mut after_syllable = false;
     let mut carried_initial: Option<&'static str> = None;
     let mut index = 0;
     while index < chars.len() {
         let c = chars[index];
-        if let Some(syllable) = Syllable::of(c) {
+        if scripts.korean
+            && let Some(syllable) = Syllable::of(c)
+        {
             let next = chars.get(index + 1).copied().and_then(Syllable::of);
             let (coda, next_initial) = match next {
                 Some(next) => syllable.link(next),
@@ -60,7 +97,7 @@ fn romanize_line(text: &str, japanese: bool) -> Option<String> {
             carried_initial = next_initial;
             after_syllable = false;
             index += 1;
-        } else if is_kana(c) {
+        } else if scripts.japanese && is_kana(c) {
             let end = chars[index..]
                 .iter()
                 .position(|&c| !is_kana(c))
@@ -69,10 +106,9 @@ fn romanize_line(text: &str, japanese: bool) -> Option<String> {
             out.push_str(&run.as_str().to_romaji());
             after_syllable = false;
             index = end;
-        } else if is_han(c) {
+        } else if !japanese && scripts.chinese && is_han(c) {
             match c.to_pinyin() {
                 Some(reading) => {
-                    // Chinese punctuation carries its own spacing, which the ASCII stand-in does not.
                     if out
                         .chars()
                         .last()
@@ -90,7 +126,9 @@ fn romanize_line(text: &str, japanese: bool) -> Option<String> {
             if after_syllable && c.is_alphanumeric() {
                 out.push(' ');
             }
-            if needs_reading(c) || is_cjk_punctuation(c) {
+            if script_enabled(c, japanese, scripts)
+                || (is_cjk_punctuation(c) && (scripts.japanese || scripts.chinese))
+            {
                 out.push_str(any_ascii::any_ascii_char(c));
             } else {
                 out.push(c);
@@ -99,17 +137,7 @@ fn romanize_line(text: &str, japanese: bool) -> Option<String> {
             index += 1;
         }
     }
-
-    let out = out.trim();
-    (!out.is_empty() && out != text.trim()).then(|| out.to_owned())
-}
-
-/// A letter in a script other than Latin.
-fn needs_reading(c: char) -> bool {
-    !matches!(
-        c.script(),
-        Script::Latin | Script::Common | Script::Inherited | Script::Unknown
-    )
+    out
 }
 
 fn is_kana(c: char) -> bool {
@@ -269,7 +297,7 @@ mod tests {
     use super::*;
 
     fn one(text: &str) -> Option<String> {
-        romanize_lines(&[text]).remove(0)
+        romanize_lines(&[text], config::RomanizeScripts::all()).remove(0)
     }
 
     #[test]
@@ -309,9 +337,35 @@ mod tests {
 
     #[test]
     fn japanese_kanji_waits_for_the_dictionary() {
-        // No dictionary directory is set in tests, so nothing is fetched and kanji stays unread.
-        let song = romanize_lines(&["さよなら", "東京"]);
+        let song = romanize_lines(&["さよなら", "東京"], config::RomanizeScripts::all());
         assert_eq!(song, vec![Some("sayonara".to_owned()), None]);
+    }
+
+    #[test]
+    fn other_scripts_in_a_japanese_song_keep_their_reading() {
+        let read = |text: &str| {
+            Some(
+                text.replace("東京", "toukyou")
+                    .replace("ありがとう", "arigatou"),
+            )
+        };
+        let line = |text, scripts| romanize_line_with(text, true, scripts, read);
+        let mut scripts = config::RomanizeScripts::all();
+        assert_eq!(line("Привет мир", scripts).as_deref(), Some("Privet mir"));
+        assert_eq!(
+            line("사랑해 baby", scripts).as_deref(),
+            Some("saranghae baby")
+        );
+        assert_eq!(line("東京", scripts).as_deref(), Some("toukyou"));
+        assert_eq!(
+            line("ありがとう 사랑해 Ελλάδα", scripts).as_deref(),
+            Some("arigatou saranghae Ellada")
+        );
+        scripts.korean = false;
+        assert_eq!(
+            line("ありがとう 사랑해 Ελλάδα", scripts).as_deref(),
+            Some("arigatou 사랑해 Ellada")
+        );
     }
 
     #[test]
@@ -327,5 +381,28 @@ mod tests {
         assert_eq!(one("Привет мир").as_deref(), Some("Privet mir"));
         assert_eq!(one("Καλημέρα").as_deref(), Some("Kalimera"));
         assert_eq!(one("Ελλάδα").as_deref(), Some("Ellada"));
+    }
+
+    #[test]
+    fn per_script_toggles_gate_individual_scripts() {
+        let mut scripts = config::RomanizeScripts::all();
+        scripts.cyrillic = false;
+        assert_eq!(romanize_lines(&["Привет мир"], scripts), vec![None]);
+        assert_eq!(
+            romanize_lines(&["안녕하세요"], scripts),
+            vec![Some("annyeonghaseyo".to_owned())]
+        );
+
+        scripts.korean = false;
+        assert_eq!(romanize_lines(&["안녕하세요"], scripts), vec![None]);
+
+        scripts.japanese = false;
+        assert_eq!(romanize_lines(&["ありがとう"], scripts), vec![None]);
+
+        scripts.chinese = false;
+        assert_eq!(romanize_lines(&["我爱你"], scripts), vec![None]);
+
+        scripts.greek = false;
+        assert_eq!(romanize_lines(&["Ελλάδα"], scripts), vec![None]);
     }
 }

@@ -74,6 +74,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val sponsorBlock = PhoneOption(app, "skip_sponsors")
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    val lyricsRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val motionArtwork = PhoneOption(app, "motion_artwork")
     val christmasSnow = PhoneOption(app, "christmas_snow", default = true)
     internal val snowLaunch = moe.kopuz.kopuz.compose.ui.SnowLaunch()
@@ -263,7 +264,11 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             Event.KindCase.LIBRARY_INVALIDATED -> {
-                for (kind in refreshForTable(event.libraryInvalidated.table)) schedule(kind)
+                if (event.libraryInvalidated.table == Table.TABLE_LYRICS) {
+                    lyricsRevision.intValue++
+                } else {
+                    for (kind in refreshForTable(event.libraryInvalidated.table)) schedule(kind)
+                }
             }
             Event.KindCase.QUEUE_CHANGED -> schedule(RefreshKind.Queue)
             Event.KindCase.RESYNC -> scheduleRefresh()
@@ -638,7 +643,7 @@ internal enum class RefreshKind { Player, Library, Favorites, Queue, Config, Sou
 internal fun refreshForTable(table: Table): Set<RefreshKind> = when (table) {
     Table.TABLE_SERVERS, Table.TABLE_PLUGINS -> setOf(RefreshKind.Sources)
     Table.TABLE_FAVORITES -> setOf(RefreshKind.Favorites)
-    Table.TABLE_RECENTS, Table.TABLE_STATIONS, Table.TABLE_HUB -> emptySet()
+    Table.TABLE_RECENTS, Table.TABLE_STATIONS, Table.TABLE_HUB, Table.TABLE_LYRICS -> emptySet()
     Table.TABLE_TRACKS, Table.TABLE_UNSPECIFIED -> setOf(RefreshKind.Library, RefreshKind.Favorites)
     Table.TABLE_ALBUMS, Table.TABLE_PLAYLISTS, Table.TABLE_FOLDERS, Table.TABLE_ARTISTS -> setOf(RefreshKind.Library)
     else -> setOf(RefreshKind.Library, RefreshKind.Favorites)
