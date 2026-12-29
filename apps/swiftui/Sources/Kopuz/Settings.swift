@@ -566,6 +566,7 @@ private func settingLabel(
 
 private struct GeneralSettings: View {
     private static let intervals: [UInt32] = [0, 15, 30, 60, 360, 720, 1440, 10080]
+    @AppStorage(SnowOverlay.key) private var snows = true
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
 
@@ -660,6 +661,9 @@ private struct GeneralSettings: View {
                     settingLabel("Reduce animations", lock: motionLock)
                 }
                 .disabled(motionLock != nil)
+                Toggle(isOn: $snows) {
+                    settingLabel(verbatim: fluent("interface_snow"), subtitle: fluent("interface_snow_description"))
+                }
             }
         }
     }
@@ -874,6 +878,7 @@ private struct UpdateRow: View {
 }
 
 private struct PlaybackSettings: View {
+    @AppStorage(SponsorSkip.key) private var skipsSponsors = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var devices: [Kopuz_V1_OutputDevice] = []
@@ -1027,6 +1032,10 @@ private struct PlaybackSettings: View {
                     )
                 }
                 .disabled(autoplayLock != nil)
+                Toggle(isOn: $skipsSponsors) {
+                    settingLabel(verbatim: fluent("skip_sponsors"), subtitle: fluent("skip_sponsors_hint"))
+                }
+                .onChange(of: skipsSponsors) { SponsorSkip.shared.follow() }
                 if daemon.capabilities.explicitFlags {
                     Toggle(isOn: preferences.binding(\.skipExplicit) { .skipExplicit($0) }) {
                         settingLabel("Skip explicit songs", lock: explicitLock)

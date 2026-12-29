@@ -70,6 +70,7 @@ struct ContentView: View {
         .background { FullScreenToolbarFix() }
         .background { SearchFieldWidth(compact: shell.inspector) }
         .overlay { NowPlayingOverlay() }
+        .overlay { SnowOverlay() }
         .overlay { PaletteOverlay() }
         .overlay { StartupGateOverlay() }
         .overlay(alignment: .bottom) { NoticeOverlay() }
@@ -374,6 +375,33 @@ private struct ShellSheets: View {
                 MetadataEditor(track: track)
             }
             .sheet(item: Bindable(TagSheets.shared).sheet) { $0 }
+            .modifier(DiagnosticsQuestion())
+    }
+}
+
+/// Asks once whether to send diagnostics. The answer is saved either way, which ends the asking.
+private struct DiagnosticsQuestion: ViewModifier {
+    private var preferences: Preferences { .shared }
+    @State private var asking = false
+
+    private var unanswered: Bool {
+        Daemon.shared.connected && preferences.view != nil && !Daemon.shared.sources.isEmpty
+            && !preferences.config.hasLogCollectionEnabled && preferences.lock(.logCollectionEnabled) == nil
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: unanswered, initial: true) { asking = unanswered }
+            .alert(fluent("log_collection_prompt_title"), isPresented: $asking) {
+                Button(fluent("log_collection_enable")) { answer(true) }
+                Button(fluent("log_collection_keep_disabled"), role: .cancel) { answer(false) }
+            } message: {
+                Text(verbatim: fluent("log_collection_prompt_body"))
+            }
+    }
+
+    private func answer(_ on: Bool) {
+        preferences.edit(.logCollectionEnabled(.with { $0.value = on })) { $0.logCollectionEnabled = on }
     }
 }
 

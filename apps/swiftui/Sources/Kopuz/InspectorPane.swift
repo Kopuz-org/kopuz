@@ -478,6 +478,12 @@ struct QueuePane<Header: View>: View {
                 if daemon.track != nil, daemon.capabilities.playlists != .none {
                     queueActionButton(fluent("save_queue_as_playlist"), symbol: "text.badge.plus", action: save)
                 }
+                let autoplay = Preferences.shared.config.autoplayRadio
+                queueActionButton(fluent("autoplay_radio"), symbol: "infinity", lit: autoplay) {
+                    Preferences.shared.binding(\.autoplayRadio) { .autoplayRadio($0) }.wrappedValue = !autoplay
+                }
+                .disabled(Preferences.shared.lock(.autoplayRadio) != nil)
+                .accessibilityValue(autoplay ? "On" : "Off")
                 queueActionButton("Shuffle Up Next", symbol: "shuffle") {
                     daemon.editQueue(.shuffleUpcoming(.init()))
                 }
@@ -491,9 +497,9 @@ struct QueuePane<Header: View>: View {
         .frame(minHeight: 28)
     }
 
-    private func queueActionButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func queueActionButton(_ title: String, symbol: String, lit: Bool = false, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: symbol, action: action)
-            .buttonStyle(CircleGlyphButtonStyle(size: 22))
+            .buttonStyle(CircleGlyphButtonStyle(size: 22, lit: lit ? .accent : nil))
             .accessibilityLabel(title)
             .help(title)
     }
@@ -730,7 +736,7 @@ struct LyricsPane: View {
     }
 
     /// Seconds until the first line after `time` starts, or nil past the last one.
-    static func wait(at time: TimeInterval, in lines: [Kopuz_V1_LyricLine], speed: Double) -> TimeInterval? {
+    nonisolated static func wait(at time: TimeInterval, in lines: [Kopuz_V1_LyricLine], speed: Double) -> TimeInterval? {
         let now = UInt64(max(0, time) * 1000)
         guard let next = lines.first(where: { $0.startMs > now }) else { return nil }
         return max(0.002, (Double(next.startMs) / 1000 - time) / speed)
@@ -768,9 +774,7 @@ struct LyricsPane: View {
                     .id(daemon.track?.key)
             } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
                 ScrollView {
-                    Text(lyrics.plain)
-                        .font(LyricsType.font(large: large))
-                        .lineSpacing(large ? 12 : 8)
+                    PlainLyrics(lyrics: lyrics, large: large)
                         .foregroundStyle(.primary.opacity(0.92))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -840,9 +844,42 @@ private func lyricsInView(large: Bool) -> Bool {
     return large ? shell.onScreen : shell.inspector && shell.barInView
 }
 
+/// Plain lyrics as one block, or line by line when some have a reading to show under them.
+private struct PlainLyrics: View {
+    let lyrics: Kopuz_V1_Lyrics
+    let large: Bool
+
+    var body: some View {
+        if lyrics.plainRomanized.contains(where: { !$0.isEmpty }) {
+            let readings = lyrics.plainRomanized
+            VStack(alignment: .leading, spacing: large ? 12 : 8) {
+                ForEach(Array(lyrics.plain.components(separatedBy: "\n").enumerated()), id: \.offset) { index, line in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: line.isEmpty ? " " : line)
+                            .font(LyricsType.font(large: large))
+                        if readings.indices.contains(index), !readings[index].isEmpty {
+                            Text(verbatim: readings[index])
+                                .font(LyricsType.reading(large: large))
+                                .opacity(0.72)
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(lyrics.plain)
+                .font(LyricsType.font(large: large))
+                .lineSpacing(large ? 12 : 8)
+        }
+    }
+}
+
 private enum LyricsType {
-    static func font(large: Bool) -> Font {
-        .system(size: large ? 34 : 22, weight: .bold)
+    static func font(large: Bool, backing: Bool = false) -> Font {
+        .system(size: (large ? 34 : 22) * (backing ? 0.7 : 1), weight: .bold)
+    }
+
+    static func reading(large: Bool) -> Font {
+        large ? .title3.weight(.semibold) : .callout.weight(.semibold)
     }
 
     static func inset(large: Bool) -> CGFloat {
@@ -865,7 +902,43 @@ private extension View {
     }
 }
 
-/// Moves `active` to the line at the playhead, waking only when the next line starts.
+/// Which lines sound when: the main line everything follows, and the backing vocals sung over it.
+struct LyricCues: Equatable {
+    let lines: [Kopuz_V1_LyricLine]
+    /// The lines that can be the main one: all but the backing vocals, unless there is nothing else.
+    private let main: [Int]
+    private let backing: [(index: Int, end: UInt64)]
+
+    init(_ lines: [Kopuz_V1_LyricLine]) {
+        self.lines = lines
+        let main = lines.indices.filter { !lines[$0].background }
+        self.main = main.isEmpty ? Array(lines.indices) : main
+        backing = main.isEmpty ? [] : lines.indices.filter { lines[$0].background }.map { index in
+            let line = lines[index]
+            let next = main.first { lines[$0].startMs > line.startMs }.map { lines[$0].startMs }
+            return (index, line.hasEndMs ? line.endMs : next ?? .max)
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.lines == rhs.lines }
+
+    func active(at ms: UInt64) -> Int? { main.last { lines[$0].startMs <= ms } }
+
+    func backing(at ms: UInt64) -> Set<Int> {
+        Set(backing.lazy.filter { lines[$0.index].startMs <= ms && ms < $0.end }.map(\.index))
+    }
+
+    /// Seconds until a line starts or a backing vocal ends, or nil when nothing more changes.
+    func wait(at time: TimeInterval, speed: Double) -> TimeInterval? {
+        let start = LyricsPane.wait(at: time, in: lines, speed: speed)
+        let now = UInt64(max(0, time) * 1000)
+        let end = backing.filter { lines[$0.index].startMs <= now && $0.end > now && $0.end != .max }.map(\.end).min()
+            .map { max(0.002, (Double($0) / 1000 - time) / speed) }
+        return [start, end].compactMap(\.self).min()
+    }
+}
+
+/// Moves `active` and `backing` to the lines at the playhead, waking only when one changes.
 private struct LineClock: View {
     private struct Run: Equatable {
         let anchor: Kopuz_V1_PositionAnchor
@@ -875,11 +948,12 @@ private struct LineClock: View {
     }
 
     private var daemon: Daemon { .shared }
-    let lines: [Kopuz_V1_LyricLine]
+    let cues: LyricCues
     let delay: TimeInterval
     let inView: Bool
     let line: (TimeInterval) -> Int?
     @Binding var active: Int?
+    @Binding var backing: Set<Int>
 
     var body: some View {
         let run = Run(anchor: daemon.anchor, speed: daemon.speed, delay: delay, running: daemon.advancing && inView)
@@ -888,8 +962,10 @@ private struct LineClock: View {
                 let position = daemon.position()
                 let current = line(position)
                 if current != active { active = current }
+                let sung = cues.backing(at: UInt64(max(0, position - delay) * 1000))
+                if sung != backing { backing = sung }
                 guard run.running,
-                      let wait = LyricsPane.wait(at: position - delay, in: lines, speed: run.speed) else { return }
+                      let wait = cues.wait(at: position - delay, speed: run.speed) else { return }
                 try? await Task.sleep(for: .seconds(wait), tolerance: .milliseconds(5))
             }
         }
@@ -910,9 +986,11 @@ private struct CachedLyricLine {
 private struct SyncedLyrics: View {
     private var daemon: Daemon { .shared }
     let lines: [Kopuz_V1_LyricLine]
+    let cues: LyricCues
     let cachedLines: [CachedLyricLine]
     let large: Bool
     @State private var active: Int?
+    @State private var backing: Set<Int> = []
     /// Off until the column has measured its real height and scrolled to the current line.
     @State private var placed = false
     @State private var detached = false
@@ -944,6 +1022,8 @@ private struct SyncedLyrics: View {
 
     init(lines: [Kopuz_V1_LyricLine], large: Bool) {
         self.lines = lines
+        let cues = LyricCues(lines)
+        self.cues = cues
         self.cachedLines = lines.map(CachedLyricLine.init)
         self.large = large
         let config = Preferences.shared.config
@@ -952,12 +1032,12 @@ private struct SyncedLyrics: View {
             : Double(config.lyricsOffsetMs) / 1000
         let now = UInt64(max(0, Daemon.shared.position() - initialDelay) * 1000)
         let hasIntro = (lines.first?.startMs ?? 0) >= 3000
-        _active = State(initialValue: lines.lastIndex { $0.startMs <= now } ?? (hasIntro ? -1 : nil))
+        _active = State(initialValue: cues.active(at: now) ?? (hasIntro ? -1 : nil))
     }
 
     private func line(at position: TimeInterval) -> Int? {
         let now = UInt64(max(0, position - displayDelay) * 1000)
-        return lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
+        return cues.active(at: now) ?? (intro ? -1 : nil)
     }
 
     var body: some View {
@@ -995,7 +1075,7 @@ private struct SyncedLyrics: View {
                                 guard seekable else { return }
                                 detached = false
                                 browsing = false
-                                active = index
+                                active = cues.active(at: entry.line.startMs)
                                 daemon.seek(to: max(0, Double(entry.line.startMs) / 1000 + seekOffset))
                                 follow(proxy, animated: true)
                             }
@@ -1051,7 +1131,7 @@ private struct SyncedLyrics: View {
                 follow(proxy, animated: true)
             }
             .background {
-                LineClock(lines: lines, delay: displayDelay, inView: inView, line: line(at:), active: $active)
+                LineClock(cues: cues, delay: displayDelay, inView: inView, line: line(at:), active: $active, backing: $backing)
             }
             .onChange(of: active) { old, new in
                 guard !detached else { return }
@@ -1088,6 +1168,9 @@ private struct SyncedLyrics: View {
         }
         if index == active {
             return .init(current: true, opacity: 1, scale: 1)
+        }
+        if backing.contains(index) {
+            return .init(current: true, opacity: 0.8, scale: 1)
         }
         let distance = abs(index - active)
         let passed = index < active
@@ -1262,6 +1345,8 @@ private struct IsolatedSungLine: View {
     let opacity: Double
     let rightToLeft: Bool
     let colorScheme: ColorScheme
+    var backing = false
+    var opposite = false
 
     var body: some View {
         TimelineView(.animation(paused: !Daemon.shared.advancing || !lyricsInView(large: large))) { _ in
@@ -1271,11 +1356,11 @@ private struct IsolatedSungLine: View {
                     rightToLeft: rightToLeft,
                     opacity: opacity
                 ))
-                .font(LyricsType.font(large: large))
+                .font(LyricsType.font(large: large, backing: backing))
                 .lineSpacing(large ? 4 : 2)
-                .multilineTextAlignment(.leading)
+                .multilineTextAlignment(opposite ? .trailing : .leading)
                 .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: opposite ? .topTrailing : .topLeading)
         }
         .environment(\.colorScheme, colorScheme)
         .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
@@ -1328,19 +1413,22 @@ private struct LyricLineView: View {
     /// Sized by `sungText` itself, so the hosted line wraps the same way.
     var body: some View {
         let trimmedText = line?.text.trimmingCharacters(in: .whitespaces) ?? ""
+        let backing = line?.background == true
+        let opposite = line?.oppositeTurn == true
+        let corner: Alignment = opposite ? .topTrailing : .topLeading
         Button(action: seek) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: opposite ? .trailing : .leading, spacing: 4) {
                 if let line, !trimmedText.isEmpty {
                     Group {
                         if Preferences.shared.config.preferWordSyncedLyrics, let sungText, style.current {
                             sungText
-                                .font(LyricsType.font(large: large))
+                                .font(LyricsType.font(large: large, backing: backing))
                                 .lineSpacing(large ? 4 : 2)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                                .multilineTextAlignment(opposite ? .trailing : .leading)
+                                .frame(maxWidth: .infinity, alignment: corner)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .hidden()
-                                .overlay(alignment: .topLeading) {
+                                .overlay(alignment: corner) {
                                     IsolatedHost {
                                         IsolatedSungLine(
                                             sungText: sungText,
@@ -1348,30 +1436,33 @@ private struct LyricLineView: View {
                                             delay: delay,
                                             opacity: style.opacity,
                                             rightToLeft: layoutDirection == .rightToLeft,
-                                            colorScheme: colorScheme
+                                            colorScheme: colorScheme,
+                                            backing: backing,
+                                            opposite: opposite
                                         )
                                     }
                                 }
                         } else {
                             Text(line.text)
-                                .font(LyricsType.font(large: large))
+                                .font(LyricsType.font(large: large, backing: backing))
                                 .lineSpacing(large ? 4 : 2)
-                                .multilineTextAlignment(.leading)
+                                .multilineTextAlignment(opposite ? .trailing : .leading)
                                 .foregroundStyle(.primary.opacity(style.opacity))
                         }
                     }
                     if line.hasRomanized, !line.romanized.isEmpty {
                         Text(line.romanized)
                             .foregroundStyle(.primary.opacity(style.opacity * 0.72))
-                            .font(large ? .title3.weight(.semibold) : .callout.weight(.semibold))
+                            .font(LyricsType.reading(large: large))
+                            .multilineTextAlignment(opposite ? .trailing : .leading)
                     }
                 } else {
                     PulsingDots(large: large, active: style.current, opacity: style.opacity)
                 }
             }
-            .scaleEffect(reduceMotion ? 1 : style.scale, anchor: .leading)
+            .scaleEffect(reduceMotion ? 1 : style.scale, anchor: opposite ? .trailing : .leading)
             .animation(reduceMotion ? nil : .easeOut(duration: style.current ? 0.2 : 0.25), value: style)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: opposite ? .trailing : .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }

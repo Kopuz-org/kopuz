@@ -320,7 +320,7 @@ final class Daemon {
         case .playerState(let state):
             show(state)
         case .position(let position):
-            guard position.token == (state.hasFading ? state.fading.fromToken : token) else { return }
+            guard position.token == visibleToken else { return }
             let now = ProcessInfo.processInfo.systemUptime
             if let seekStarted, now - seekStarted < 2,
                position.atMs < anchor.atMs || abs(Double(position.positionMs) - Double(anchor.ms)) > 1500 {
@@ -404,6 +404,9 @@ final class Daemon {
         }
     }
 
+    /// The load `track` and the playhead belong to; during a crossfade, the one fading out.
+    var visibleToken: UInt64? { state.hasFading ? state.fading.fromToken : token }
+
     private var token: UInt64? {
         switch state.intent.kind {
         case .loading(let load): load.token
@@ -459,6 +462,7 @@ final class Daemon {
             if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
         }
         Playback.shared.notifyDaemonStateChanged()
+        SponsorSkip.shared.follow()
     }
 
     private func reloadEverything() async {
@@ -681,6 +685,15 @@ final class Daemon {
     func skip(by seconds: TimeInterval) {
         guard let track, track.seekable, duration > 0 else { return }
         seek(to: min(max(0, position() + seconds), duration))
+    }
+
+    /// Seek within the load `token` names, and nothing when another song took over meanwhile.
+    func seek(toMs position: UInt64, token: UInt64) async -> Bool {
+        guard let api else { return false }
+        return (try? await api.seek(.with {
+            $0.positionMs = position
+            $0.expectedToken = token
+        })) != nil
     }
 
     func setVersion(_ version: Kopuz_V1_TrackVersion) {
