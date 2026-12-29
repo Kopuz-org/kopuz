@@ -10,6 +10,7 @@ mod mini;
 mod output;
 mod panel;
 mod phone;
+mod queue_drop;
 mod queue_view;
 mod quick;
 mod seek;
@@ -32,6 +33,7 @@ use store::{Chrome, ConfigModel, FavoritesModel, HubModel, PlayerModel, QueueMod
 
 pub use bar::{bar_height, utility_metrics};
 pub use lyrics_view::LyricsView;
+pub use queue_drop::play_paths;
 pub use queue_view::QueueView;
 pub use settings::register as register_settings;
 pub use stage::{stage_is_open, toggle_stage};

@@ -31,7 +31,7 @@ use store::{
     Target, actions,
 };
 
-use crate::controls::{self, ViewModeKey};
+use crate::controls;
 
 mod about;
 /// The photo on a phone, where the header stacks into a column above the listing.
@@ -729,7 +729,7 @@ impl ArtistDetail {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let short = window.viewport_size().height < SHORT;
-        let mode = match controls::view_mode(ViewModeKey::ArtistAlbums, cx) {
+        let mode = match controls::view_mode(cx) {
             AlbumViewMode::Grid => GridMode::Tiles,
             AlbumViewMode::List => GridMode::Rows,
         };
@@ -792,7 +792,7 @@ impl ArtistDetail {
         let controls = h_flex()
             .gap_2()
             .items_center()
-            .child(controls::view_mode_toggle(ViewModeKey::ArtistAlbums, cx))
+            .child(controls::view_mode_toggle(cx))
             .child(controls::sort_control(
                 "artist-album-sort",
                 self.album_fields.clone(),

@@ -352,7 +352,7 @@ impl Equalizer {
             prompt: Some(t("eq_import_apo")),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Some(paths) = store::picked(picked, cx).await else {
                 return;
             };
             let Some(path) = paths.into_iter().next() else {
@@ -417,7 +417,7 @@ impl Equalizer {
             .unwrap_or_else(|| "kopuz-eq.txt".to_string());
         let chosen = cx.prompt_for_new_path(&crate::logs::export_dir(), Some(&default_name));
         cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
+            let Some(path) = store::picked(chosen, cx).await else {
                 return;
             };
             cx.update(|cx| match std::fs::write(&path, text) {

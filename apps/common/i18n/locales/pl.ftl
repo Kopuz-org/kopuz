@@ -147,7 +147,6 @@ play = Odtwórz
 tracks = Ścieżki
 albums = Albumy
 artists = Wykonawcy
-all_albums = Wszystkie Albumy
 your_library = Twoja Biblioteka
 listening_logs = Historia Odsłuchu
 browse_genres = Przeglądaj Gatunki
@@ -1558,7 +1557,6 @@ source_signed_out_discover = Zaloguj się do { $source }, aby przeglądać Disco
 server_playlist_detail = Playlista serwera · { $detail }
 cd_rip_hide = Ukryj
 cd_rip_runs_on = Zgrywanie działa dalej w tle.
-no_artists_found = W bibliotece nie ma jeszcze wykonawców
 playlist_tracks_unavailable = Tych utworów nie ma jeszcze w bibliotece
 playlist_tracks_unavailable_detail = Pojawią się po zsynchronizowaniu biblioteki.
 playlist_folder_empty = Ten folder jest pusty
@@ -1811,3 +1809,15 @@ launch_at_login = Uruchamiaj po zalogowaniu
 launch_at_login_description = Uruchamia Kopuz automatycznie po zalogowaniu na komputerze.
 launch_at_login_failed = Nie udało się zmienić uruchamiania Kopuz po zalogowaniu
 launch_at_login_foreign = Istnieje już wpis autostartu dla Kopuz, którego Kopuz nie utworzył, więc nie został zmieniony
+random_order = Losowa kolejność
+reshuffle = Potasuj ponownie
+dropped_tracks_queued =
+    { $count ->
+        [one] Dodano { $count } utwór do kolejki
+        [few] Dodano { $count } utwory do kolejki
+       *[other] Dodano { $count } utworów do kolejki
+    }
+dropped_files_skipped = Nie udało się dodać: { $count }
+dropped_nothing_found = W upuszczonych elementach nie ma nic do odtworzenia
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

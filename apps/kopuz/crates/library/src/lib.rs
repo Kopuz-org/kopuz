@@ -89,7 +89,6 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("escape", ClearSelection, Some("Library")),
         KeyBinding::new("ctrl-tab", NextFacet, Some("Library")),
         KeyBinding::new("ctrl-shift-tab", PreviousFacet, Some("Library")),
-        // The deeper Input context wins, so "/" typed into a filter box stays a character.
         KeyBinding::new("/", gpui_kit::NoAction, Some("Library > Input")),
         KeyBinding::new("down", gpui_kit::NoAction, Some("Library > Input")),
         KeyBinding::new("left", gpui_kit::NoAction, Some("Library > Input")),
@@ -219,10 +218,11 @@ pub struct Library {
     /// The Activity page: tracks only, in a layout of its own, and none of it written to the library's route.
     activity: bool,
     listening: Option<Entity<listening::ListeningPanel>>,
-    // What the route last said, so adopting a route change cannot fight the page's own edit.
     encoded: String,
     columns: Vec<Column>,
     sort: Sort,
+    /// Set while a grid is in random order; see [`store::layout::Facet::shuffle`].
+    shuffle: Option<u32>,
     group_by: Option<String>,
     mode: ViewMode,
     density: Density,
@@ -231,7 +231,6 @@ pub struct Library {
     search: Entity<InputState>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
-    // The tiles share the table's scroller, so a jump lands the same index in either.
     grid: components::TileGrid,
 
     tracks: Entity<Query<TrackPage>>,
@@ -241,43 +240,35 @@ pub struct Library {
     stats: Entity<Query<StatsView>>,
     counts: Entity<Query<Counts>>,
     years: Entity<Query<Option<(u16, u16)>>>,
-    // Where each jump letter starts in a paged catalog, asked only while the listing is not held whole.
     letters: Entity<Query<Vec<api::LetterOffset>>>,
     meta_asked: MetaAsks,
 
-    // Derived on change, never in render: a notify from the playhead would otherwise rebuild these.
     rows: Vec<TrackInfo>,
     lines: Vec<Line>,
     tiles: Vec<Tile>,
-    // The letters the tiles start with, only while every tile is held: a paged window cannot say.
     rail_letters: Option<std::collections::HashSet<char>>,
     albums_meta: HashMap<String, AlbumMeta>,
     plays: HashMap<String, u64>,
     ratings: HashMap<String, u8>,
     playlist_offline: HashMap<String, (Rc<[String]>, store::Offline)>,
-    // Artists already sent for a photo; the daemon remembers its misses, this saves the round trip.
     asked_artwork: HashSet<String>,
     playing: store::Playing,
     sounding: bool,
-    // The playing row lights only while the queue is this listing, judged as the Dioxus table did: by length.
     queued: bool,
     pager: Pager,
     window_request: Option<Range<usize>>,
     whole: bool,
-    // Where the viewport starts, for the pinned group heading.
     visible_from: usize,
 
     selection: components::selection::Selection,
     type_ahead: String,
     type_ahead_at: Option<Instant>,
 
-    // The last frame's reads of the queries and the source, which a frozen page keeps drawing.
     shared: Shared,
     frozen: bool,
 
     filter_delay: store::Debounce,
     _resolve: Option<Task<()>>,
-    // A selection verb is fetching its keys; a second press waits for it.
     resolving: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -422,7 +413,6 @@ impl Library {
             }),
             cx.observe(&years, |_, _, cx| cx.notify()),
             cx.observe(&letters, |_, _, cx| cx.notify()),
-            // A retag can move an album's genre; only the albums on screen are asked again.
             cx.subscribe(
                 &store::Invalidation::global(cx),
                 |this, _, event: &store::TablesChanged, cx| {
@@ -436,8 +426,17 @@ impl Library {
                 this.rekey_offline(cx);
                 this.rebuild(cx);
             }),
+            cx.observe(&store::FavoritesModel::global(cx), |this, _, cx| {
+                if !this.filters().favorites {
+                    return;
+                }
+                match this.filters().facet {
+                    Facet::Playlists => this.rebuild(cx),
+                    Facet::Albums => this.fetch_albums(store::all(), true, cx),
+                    _ => {}
+                }
+            }),
             cx.observe(&downloads, |this, _, cx| this.on_downloads(cx)),
-            // The playing mark sits on every row and tile, so it is derived here, not in render.
             cx.observe(&player, |this, _, cx| this.adopt_playing(cx)),
             cx.observe(&QueueModel::global(cx), |this, _, cx| this.adopt_queue(cx)),
             cx.observe(&layout, |this, _, cx| this.adopt_layout(cx)),
@@ -458,6 +457,7 @@ impl Library {
             encoded: opening,
             columns: Vec::new(),
             sort: Sort::default(),
+            shuffle: None,
             group_by: None,
             mode: ViewMode::Grid,
             density: Density::default(),
@@ -503,6 +503,9 @@ impl Library {
             resolving: false,
             _subscriptions: subscriptions,
         };
+        if !standalone && navigator.read(cx).current().library_view().is_some() {
+            page.remember_view(cx);
+        }
         page.read_layout(cx);
         page.rekey_offline(cx);
         page.refetch(cx);
@@ -536,6 +539,7 @@ impl Library {
         let held = facet_layout(store::layout(cx), self.layout_name());
         self.columns = columns::resolve(&held.columns);
         self.sort = Sort::from_layout(&held.sort);
+        self.shuffle = held.shuffle.filter(|_| self.can_shuffle());
         self.group_by = held.group_by.clone();
         self.mode = held.mode;
         self.density = held.density;
@@ -545,12 +549,16 @@ impl Library {
     /// A layout edit is a re-read; only a change of order or grouping costs a daemon call.
     fn adopt_layout(&mut self, cx: &mut Context<Self>) {
         let before = (self.sort.clone(), self.group_by.clone());
+        let shuffle = self.shuffle;
         let held = (self.columns.clone(), self.mode, self.density, self.tile);
         self.read_layout(cx);
         let after = (self.sort.clone(), self.group_by.clone());
-        if before != after {
+        if before != after || shuffle.is_some() != self.shuffle.is_some() {
             self.refetch(cx);
             return;
+        }
+        if shuffle != self.shuffle {
+            self.rebuild(cx);
         }
         if held != (self.columns.clone(), self.mode, self.density, self.tile) {
             self.request_meta(cx);
@@ -578,6 +586,7 @@ impl Library {
         }
         let typed = filters.search.clone();
         self.filters = filters;
+        self.remember_view(cx);
         self.selection.clear();
         self.search
             .update(cx, |state, cx| state.set_value(typed, window, cx));
@@ -587,7 +596,6 @@ impl Library {
 
     /// Put the current view in the route, so back, forward and a restart all land back on it.
     fn publish(&mut self, push: bool, cx: &mut Context<Self>) {
-        // Favorites and Activity have routes of their own; their search must not become the library's view.
         if self.standalone() {
             return;
         }
@@ -596,15 +604,18 @@ impl Library {
             return;
         }
         self.encoded = encoded.clone();
-        LayoutModel::edit(cx, {
-            let encoded = encoded.clone();
-            move |layout| layout.library_view = Some(encoded)
-        });
+        self.remember_view(cx);
         let route = Route::LibraryView(SharedString::from(encoded));
         Navigator::global(cx).update(cx, |navigator, cx| match push {
             true => navigator.go(route, cx),
             false => navigator.replace(route, cx),
         });
+    }
+
+    /// Keep the view on screen as the one the library opens on.
+    fn remember_view(&self, cx: &mut App) {
+        let encoded = self.filters.encode();
+        LayoutModel::edit(cx, move |layout| layout.library_view = Some(encoded));
     }
 
     /// Change the filter set: a chip or a facet is a place to come back to, a keystroke is not.
@@ -672,11 +683,22 @@ impl Library {
             Facet::Tracks => {
                 self.group_by.is_some() || !filters::is_server_sortable(&self.sort.field)
             }
-            // A playlist catalog is bounded by what a person made and arrives in one read anyway.
             Facet::Playlists => true,
-            // The daemon narrows it; a narrowed set is small enough to hold whole and keep the rail.
-            _ => self.filters.is_narrowed(),
+            _ => self.filters.is_narrowed() || self.shuffle.is_some(),
         }
+    }
+
+    /// Whether this facet can be put in random order.
+    pub(crate) fn can_shuffle(&self) -> bool {
+        matches!(self.filters.facet, Facet::Albums | Facet::Artists)
+    }
+
+    /// Put the grid in a new random order, which holds until this is pressed again or a sort is picked.
+    pub(crate) fn reshuffle(&mut self, cx: &mut Context<Self>) {
+        use std::hash::BuildHasher as _;
+        let seed = std::hash::RandomState::new().hash_one(self.shuffle) as u32;
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.write_facet(cx, move |facet| facet.shuffle = Some(seed));
     }
 
     /// Point every read this facet needs at the filter set that is showing.
@@ -836,9 +858,16 @@ impl Library {
     fn fetch_albums(&mut self, page: Page, paging: bool, cx: &mut Context<Self>) {
         let query = self.filters.album_query(&self.sort);
         let narrowed = self.filters.is_narrowed();
+        let liked: Option<Vec<String>> = self.filters.favorites.then(|| {
+            let favorites = store::FavoritesModel::global(cx).read(cx);
+            favorites.keys().cloned().collect()
+        });
         let fetch = move |api: Arc<dyn KopuzApi>| {
-            let query = query.clone();
+            let (mut query, liked) = (query.clone(), liked.clone());
             async move {
+                if let Some(keys) = liked {
+                    query.ids = Some(albums_of(&api.tracks_by_keys(keys).await?));
+                }
                 Ok(CatalogWindow {
                     offset: page.offset as usize,
                     page: api.albums(query, page).await?,
@@ -881,7 +910,6 @@ impl Library {
         if self.whole {
             return;
         }
-        // Measurement asks for the first band too; only the final visible range should fetch.
         if self.window_request.replace(range.clone()).is_some() {
             return;
         }
@@ -945,7 +973,6 @@ impl Library {
             cx.notify();
             return;
         };
-        // A window or a narrowed set is not the whole catalog, so the chip menus only learn from a whole read.
         if !page.narrowed && page.albums.len() as u32 >= page.total {
             self.albums_meta.extend(page.albums.iter().map(album_meta));
         }
@@ -1148,7 +1175,6 @@ impl Library {
 
     /// Type a letter with a grid focused and it jumps to the first title that starts with the run.
     fn type_ahead(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
-        // A letter belongs to the filter box while it has the caret; the grid only gets the rest.
         let mine = window.focused(cx).is_some_and(|held| held == self.focus);
         if !mine || !self.filters.facet.is_grid() || event.keystroke.modifiers.secondary() {
             cx.propagate();
@@ -1188,7 +1214,6 @@ impl Library {
     pub(crate) fn jump_to(&self, index: usize) {
         let band = match self.filters.facet.is_grid() && self.mode == ViewMode::Grid {
             true => index / self.grid.columns(),
-            // Grouped, the table draws a heading line before each group, so a row sits further down.
             false => self
                 .lines
                 .iter()
@@ -1237,7 +1262,6 @@ impl Library {
 
     fn select_everything(&mut self, cx: &mut Context<Self>) {
         self.selection.select_everything();
-        // A held grid names its own tiles; left as "everything" it would gather every matching track.
         if self.filters.facet != Facet::Tracks && self.whole {
             let ids: Vec<String> = self.tiles.iter().map(|tile| tile.id.to_string()).collect();
             self.selection.resolve(ids);
@@ -1280,6 +1304,16 @@ impl Library {
     }
 }
 
+/// Every album one of `tracks` is on, once.
+fn albums_of(tracks: &[TrackInfo]) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&String> = tracks
+        .iter()
+        .map(|track| &track.album_id)
+        .filter(|id| !id.is_empty())
+        .collect();
+    ids.into_iter().cloned().collect()
+}
+
 fn window_item<T>(items: &[T], offset: usize, index: usize) -> Option<&T> {
     index.checked_sub(offset).and_then(|slot| items.get(slot))
 }
@@ -1317,7 +1351,6 @@ impl Render for Library {
         .on_action(cx.listener(|this, _: &FocusFilter, window, cx| this.focus_filter(window, cx)))
         .on_action(cx.listener(|this, _: &CursorDown, _, cx| this.move_cursor(this.row_step(), cx)))
         .on_action(cx.listener(|this, _: &CursorUp, _, cx| this.move_cursor(-this.row_step(), cx)))
-        // Across a grid the side arrows step a tile; in a list they stay the player's seek.
         .on_action(
             cx.listener(|this, _: &CursorLeft, _, cx| match this.is_grid() {
                 true => this.move_cursor(-1, cx),
@@ -1346,7 +1379,6 @@ impl Render for Library {
                 .flex_1()
                 .min_h_0()
                 .relative()
-                // A held value that answers the previous filters is dimmed, never blanked.
                 .when(dimmed, |body| body.opacity(0.55))
                 .when(picking, |body| body.pb(clearance))
                 .child(body)
@@ -1486,7 +1518,6 @@ async fn year_span(api: Arc<dyn KopuzApi>) -> Result<Option<(u16, u16)>, api::Ap
 
 fn year_end(direction: SortDirection) -> AlbumQuery {
     AlbumQuery {
-        // An album with no year has year 0 and would otherwise open the span.
         year_from: Some(1),
         sort: vec![SortCriterion::new(AlbumSortField::Year, direction)],
         ..Default::default()
@@ -1497,7 +1528,6 @@ fn year_end(direction: SortDirection) -> AlbumQuery {
 #[derive(Debug, Default)]
 struct MetaAsks {
     asked: HashSet<String>,
-    // A failed read gives its ids back, and the next page-in after this asks for them again.
     retry_at: Option<Instant>,
 }
 
@@ -1606,6 +1636,31 @@ mod layout_tests {
             }
         });
         assert_eq!(facet_layout(&layout, "tracks").sort.field, "title");
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_library_first_opened_on_a_named_view_comes_back_to_it(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let albums = Route::LibraryView("f=albums".into());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let nowhere = link::Address::Socket("/nonexistent/kopuz.sock".into());
+            link::init(nowhere, false, cx).expect("an unconnected link");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+            Navigator::navigate(albums.clone(), cx);
+        });
+        let (_page, cx) = cx.add_window_view(Library::new);
+        cx.update(|_, cx| {
+            Navigator::navigate(Route::Home, cx);
+            Navigator::navigate(Route::Library, cx);
+            assert_eq!(*Navigator::global(cx).read(cx).current(), albums);
+        });
     }
 }
 

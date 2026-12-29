@@ -237,7 +237,6 @@ shuffle = Shuffle
 tracks = Tracks
 albums = Albums
 artists = Artists
-all_albums = All Albums
 your_library = Your Library
 listening_logs = Listening Logs
 browse_genres = Browse Genres
@@ -1527,7 +1526,6 @@ source_signed_out_discover = Sign in to { $source } to browse Discover.
 server_playlist_detail = Server playlist · { $detail }
 cd_rip_hide = Hide
 cd_rip_runs_on = Ripping continues in the background.
-no_artists_found = No artists in your library yet
 playlist_tracks_unavailable = These tracks aren't in your library yet
 playlist_tracks_unavailable_detail = They appear once the library has synced.
 playlist_folder_empty = This folder is empty
@@ -1778,3 +1776,14 @@ launch_at_login = Launch at login
 launch_at_login_description = Start Kopuz automatically when you sign in.
 launch_at_login_failed = Could not change whether Kopuz starts at login
 launch_at_login_foreign = An existing login entry Kopuz did not create was left untouched.
+random_order = Random order
+reshuffle = Re-shuffle
+dropped_tracks_queued =
+    { $count ->
+        [one] Queued { $count } dropped track
+       *[other] Queued { $count } dropped tracks
+    }
+dropped_files_skipped = { $count } could not be added
+dropped_nothing_found = Nothing to play in what was dropped
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

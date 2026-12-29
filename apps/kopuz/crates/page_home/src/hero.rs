@@ -277,7 +277,7 @@ fn body(
                         })
                         .on_click(move |_, _, cx| {
                             if let Some(id) = album.clone() {
-                                actions::play_context(QueueContext::Album { id }, Some(0), cx);
+                                actions::play_context(QueueContext::Album { id }, None, cx);
                             }
                         }),
                 ))

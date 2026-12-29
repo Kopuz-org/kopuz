@@ -1,5 +1,6 @@
 //! Links and local files from the command line, the system or a later launch.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use futures::StreamExt as _;
@@ -103,7 +104,7 @@ fn open_files(files: Vec<String>, cx: &mut App) {
             window.activate_window();
         });
     }
-    store::actions::play_tracks(files, Some(0), cx);
+    now_playing::play_paths(files.into_iter().map(PathBuf::from).collect(), cx);
 }
 
 fn open(text: &str, cx: &mut App) {

@@ -217,7 +217,6 @@ shuffle = கலை
 tracks = தடங்கள்
 albums = ஆல்பங்கள்
 artists = கலைஞர்கள்
-all_albums = அனைத்து ஆல்பங்கள்
 your_library = உங்கள் நூலகம்
 listening_logs = கேட்கும் பதிவுகள்
 browse_genres = வகைகளை உலாவு
@@ -1528,7 +1527,6 @@ source_signed_out_discover = Discover உலாவ { $source } இல் உள�
 server_playlist_detail = சேவையக பிளேலிஸ்ட் · { $detail }
 cd_rip_hide = மறை
 cd_rip_runs_on = பின்னணியில் ரிப்பிங் தொடரும்.
-no_artists_found = உங்கள் நூலகத்தில் இன்னும் கலைஞர்கள் இல்லை
 playlist_tracks_unavailable = இந்தப் பாடல்கள் இன்னும் உங்கள் நூலகத்தில் இல்லை
 playlist_tracks_unavailable_detail = நூலகம் ஒத்திசைந்த பின் இவை தோன்றும்.
 playlist_folder_empty = இந்தக் கோப்புறை காலியாக உள்ளது
@@ -1779,3 +1777,14 @@ launch_at_login = உள்நுழையும்போது தொடங்�
 launch_at_login_description = கணினியில் உள்நுழையும்போது Kopuz-ஐத் தானாகத் தொடங்கு.
 launch_at_login_failed = Could not change whether Kopuz starts at login
 launch_at_login_foreign = There is already a login entry for Kopuz that Kopuz did not make, so it was left alone
+random_order = சீரற்ற வரிசை
+reshuffle = மீண்டும் கலை
+dropped_tracks_queued =
+    { $count ->
+        [one] { $count } தடம் வரிசையில் சேர்க்கப்பட்டது
+       *[other] { $count } தடங்கள் வரிசையில் சேர்க்கப்பட்டன
+    }
+dropped_files_skipped = { $count } சேர்க்க முடியவில்லை
+dropped_nothing_found = விடப்பட்டவற்றில் இயக்க எதுவும் இல்லை
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

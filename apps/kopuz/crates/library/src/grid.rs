@@ -1,5 +1,7 @@
 //! Albums, artists and playlists: one virtualized band grid, with a jump rail and type-ahead.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
 use api::{AlbumInfo, ArtistInfo, PlaylistInfo, QueueContext};
 use components::format::t_with;
 use components::style;
@@ -18,6 +20,15 @@ use crate::{Library, Tile};
 /// Below this, every tile is on screen already and a rail would be decoration.
 const RAIL_FROM: usize = 40;
 
+/// A random order `seed` alone decides, by each entry's id, so one that comes or goes leaves the rest in place.
+fn shuffle<T>(entries: &mut [T], seed: u32, id: impl Fn(&T) -> &str) {
+    entries.sort_by_cached_key(|entry| {
+        let mut hasher = DefaultHasher::new();
+        (seed, id(entry)).hash(&mut hasher);
+        hasher.finish()
+    });
+}
+
 impl Library {
     /// The tiles this facet draws, built once per change rather than once per frame.
     pub(crate) fn rebuild_tiles(&mut self, cx: &mut Context<Self>) {
@@ -27,7 +38,6 @@ impl Library {
             Facet::Playlists => self.playlist_tiles(cx),
             Facet::Tracks => Vec::new(),
         };
-        // The daemon orders albums and artists; only the playlist catalog is held and ordered here.
         if self.filters().facet == Facet::Playlists {
             let descending = self.sort().descending;
             let field = self.sort().field.clone();
@@ -40,9 +50,11 @@ impl Library {
                     true => order.reverse(),
                     false => order,
                 };
-                // Folders lead whichever way the playlists run, the way the Dioxus page laid them out.
                 right.folder.cmp(&left.folder).then(order)
             });
+        }
+        if let Some(seed) = self.shuffle {
+            shuffle(&mut tiles, seed, |tile| &tile.id);
         }
         self.rail_letters = self.whole.then(|| {
             tiles
@@ -101,7 +113,6 @@ impl Library {
     fn artist_tile(&self, artist: &ArtistInfo) -> Tile {
         let playing = self.playing.is_artist(&artist.key);
         Tile {
-            // The id is the key, since a selection hands it back to `artist_tracks`.
             id: SharedString::from(artist.key.to_string()),
             title: SharedString::from(artist.name.clone()),
             subtitle: t_with(
@@ -233,7 +244,7 @@ impl Library {
                 };
                 card.play(state, move |_, _, cx| match current {
                     true => PlayerModel::global(cx).update(cx, |player, cx| player.toggle(cx)),
-                    false => actions::play_context(context.clone(), Some(0), cx),
+                    false => actions::play_context(context.clone(), None, cx),
                 })
             }
             None => card,
@@ -306,7 +317,7 @@ impl Library {
         if components::phone::is_compact(cx) {
             return None;
         }
-        if self.total() < RAIL_FROM || self.sort().field != "title" {
+        if self.total() < RAIL_FROM || self.sort().field != "title" || self.shuffle.is_some() {
             return None;
         }
         let page = cx.entity().downgrade();
@@ -384,5 +395,30 @@ pub(crate) fn playlist_tile(playlist: &PlaylistInfo, playing: bool) -> Tile {
         placeholder: Facet::Playlists.placeholder(),
         folder: false,
         offline: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shuffle;
+
+    fn shuffled(ids: &[&'static str], seed: u32) -> Vec<&'static str> {
+        let mut ids = ids.to_vec();
+        shuffle(&mut ids, seed, |id| id);
+        ids
+    }
+
+    #[test]
+    fn a_random_order_survives_a_refresh_and_changes_with_the_seed() {
+        let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        let order = shuffled(&ids, 7);
+        assert_ne!(order, ids);
+        assert_ne!(order, shuffled(&ids, 8));
+        assert_eq!(
+            shuffled(&["h", "c", "a", "g", "b", "f", "e", "d"], 7),
+            order
+        );
+        let without: Vec<&str> = order.iter().copied().filter(|id| *id != "d").collect();
+        assert_eq!(shuffled(&["a", "b", "c", "e", "f", "g", "h"], 7), without);
     }
 }

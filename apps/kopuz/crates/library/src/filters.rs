@@ -28,14 +28,19 @@ impl Filters {
         }
     }
 
-    /// Whether any chip is on; the search box is a chip for this purpose.
+    /// Whether any chip this facet offers is on; the search box is a chip for this purpose.
     pub fn is_narrowed(&self) -> bool {
+        let lit = |chip: Chip| match chip {
+            Chip::Favorites => self.favorites,
+            Chip::Downloaded => self.downloaded,
+            Chip::Genre => self.genre.is_some(),
+            Chip::Years => self.years.is_some(),
+            Chip::Folder => self.folder.is_some(),
+        };
         !self.search.trim().is_empty()
-            || self.favorites
-            || self.downloaded
-            || self.genre.is_some()
-            || self.years.is_some()
-            || self.folder.is_some()
+            || Chip::ALL
+                .iter()
+                .any(|chip| self.applies(*chip) && lit(*chip))
     }
 
     /// How many chips are lit, for the "clear all" control.
@@ -109,10 +114,9 @@ impl Filters {
     /// Whether this chip can be offered at all on the facet that is showing.
     pub fn applies(&self, chip: Chip) -> bool {
         match chip {
-            // A year and a genre belong to an album; nothing else on the wire carries either.
             Chip::Years | Chip::Genre => self.facet == Facet::Albums || self.facet == Facet::Tracks,
-            // A folder is a path under a scan root, so only a track has one.
-            Chip::Folder | Chip::Favorites | Chip::Downloaded => self.facet == Facet::Tracks,
+            Chip::Favorites => self.facet != Facet::Artists,
+            Chip::Folder | Chip::Downloaded => self.facet == Facet::Tracks,
         }
     }
 
@@ -427,6 +431,20 @@ mod tests {
     }
 
     #[test]
+    fn a_chip_from_another_facet_narrows_nothing() {
+        let mut filters = Filters {
+            favorites: true,
+            genre: Some("Jazz".into()),
+            ..Filters::on(Facet::Albums)
+        };
+        assert!(filters.is_narrowed());
+        filters.facet = Facet::Artists;
+        assert!(!filters.is_narrowed());
+        filters.search = "miles".into();
+        assert!(filters.is_narrowed());
+    }
+
+    #[test]
     fn clearing_keeps_the_facet_and_drops_the_chips() {
         let filters = Filters {
             facet: Facet::Artists,
@@ -509,10 +527,14 @@ mod tests {
         assert!(tracks.applies(Chip::Genre));
         let albums = Filters::on(Facet::Albums);
         assert!(albums.applies(Chip::Years));
+        assert!(albums.applies(Chip::Favorites));
         assert!(!albums.applies(Chip::Folder));
         for chip in Chip::ALL {
             assert!(!Filters::on(Facet::Artists).applies(*chip));
-            assert!(!Filters::on(Facet::Playlists).applies(*chip));
+            assert_eq!(
+                Filters::on(Facet::Playlists).applies(*chip),
+                *chip == Chip::Favorites
+            );
         }
     }
 

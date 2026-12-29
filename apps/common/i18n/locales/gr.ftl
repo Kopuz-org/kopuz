@@ -147,7 +147,6 @@ shuffle = Τυχαία αναπαραγωγή
 tracks = Κομμάτια
 albums = Άλμπουμ
 artists = Καλλιτέχνες
-all_albums = Όλα τα Άλμπουμ
 your_library = Η Βιβλιοθήκη σας
 listening_logs = Αρχεία Ακρόασης
 browse_genres = Περιήγηση ανά Είδος
@@ -1526,7 +1525,6 @@ source_signed_out_discover = Συνδεθείτε στο { $source } για να
 server_playlist_detail = Λίστα αναπαραγωγής διακομιστή · { $detail }
 cd_rip_hide = Απόκρυψη
 cd_rip_runs_on = Η εξαγωγή συνεχίζεται στο παρασκήνιο.
-no_artists_found = Δεν υπάρχουν ακόμη καλλιτέχνες στη βιβλιοθήκη σας
 playlist_tracks_unavailable = Αυτά τα κομμάτια δεν βρίσκονται ακόμη στη βιβλιοθήκη σας
 playlist_tracks_unavailable_detail = Εμφανίζονται όταν συγχρονιστεί η βιβλιοθήκη.
 playlist_folder_empty = Ο φάκελος είναι άδειος
@@ -1777,3 +1775,14 @@ launch_at_login = Εκκίνηση κατά τη σύνδεση
 launch_at_login_description = Αυτόματη εκκίνηση του Kopuz όταν συνδέεστε στον υπολογιστή σας.
 launch_at_login_failed = Δεν ήταν δυνατή η αλλαγή της εκκίνησης του Kopuz κατά τη σύνδεση
 launch_at_login_foreign = Υπάρχει ήδη καταχώριση εκκίνησης για το Kopuz που δεν δημιούργησε το Kopuz, γι' αυτό έμεινε ως έχει
+random_order = Τυχαία σειρά
+reshuffle = Νέα ανάμειξη
+dropped_tracks_queued =
+    { $count ->
+        [one] Προστέθηκε { $count } κομμάτι στην ουρά
+       *[other] Προστέθηκαν { $count } κομμάτια στην ουρά
+    }
+dropped_files_skipped = Δεν προστέθηκαν: { $count }
+dropped_nothing_found = Τίποτα για αναπαραγωγή σε αυτά που αφέθηκαν
+file_dialog_failed = Couldn't open the file dialog: { $error }
+opened_nothing_found = Nothing to play in what was opened

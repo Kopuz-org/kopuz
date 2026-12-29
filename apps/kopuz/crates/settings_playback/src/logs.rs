@@ -81,7 +81,7 @@ fn export(cx: &mut App) {
     }
     let prompt = cx.prompt_for_new_path(&export_dir(), Some(EXPORT_NAME));
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(dest))) = prompt.await else {
+        let Some(dest) = store::picked(prompt, cx).await else {
             return;
         };
         let written = cx

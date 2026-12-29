@@ -194,6 +194,7 @@ pub struct Facet {
     pub density: Density,
     pub tile: TileSize,
     pub sort: Sort,
+    pub shuffle: Option<u32>,
     pub group_by: Option<String>,
     pub columns: Vec<Column>,
 }

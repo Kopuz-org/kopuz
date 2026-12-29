@@ -26,10 +26,6 @@ pub fn keys_of(tracks: &[TrackInfo]) -> Vec<String> {
         .collect()
 }
 
-pub fn play_album(id: String, cx: &mut App) {
-    actions::play_context(api::QueueContext::Album { id }, None, cx);
-}
-
 pub fn delete_tracks(keys: Vec<String>, cx: &mut App) {
     actions::run(
         cx,
