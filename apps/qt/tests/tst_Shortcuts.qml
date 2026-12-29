@@ -10,6 +10,7 @@ TestCase {
     visible: true
     when: windowShown
     Component { id: editor; ShortcutsSheet {} }
+    Component { id: main; Main {} }
     Component { id: settings; SettingsPage { width: test.width; height: test.height } }
     function init() {
         UiPrefs.load([])
@@ -156,6 +157,39 @@ TestCase {
         Commands.run("view.zoom_reset")
         compare(Store.nowPlayingScale, 1)
         Nav.nowPlaying = false
+    }
+    function test_rebinding_keeps_keys_working() {
+        Daemon.page = "nosetup"
+        Daemon.connected = true
+        const window = createTemporaryObject(main, test)
+        window.requestActivate()
+        tryVerify(() => window.active)
+        const next = () => {
+            Api.waiting = []
+            keyClick(Qt.Key_Right, Qt.ControlModifier)
+            return Api.waiting.filter(call => call.name === "Next").length
+        }
+        compare(next(), 1)
+        Commands.bindShortcut("player.stop", "F8")
+        // The replaced shortcuts are deleted on the next turn of the event loop.
+        wait(0)
+        compare(next(), 1)
+        Daemon.connected = false
+    }
+    function test_mini_player_takes_over_keys() {
+        Daemon.page = "nosetup"
+        Daemon.connected = true
+        const window = createTemporaryObject(main, test)
+        Nav.mini = true
+        const mini = findChild(window.contentItem, "miniWindow").item
+        mini.requestActivate()
+        tryVerify(() => mini.active && !window.visible)
+        Api.waiting = []
+        keyClick(Qt.Key_Right, Qt.ControlModifier)
+        compare(Api.waiting.filter(call => call.name === "Next").length, 1)
+        Nav.mini = false
+        tryVerify(() => window.visible)
+        Daemon.connected = false
     }
     function test_typing_guards() {
         for (const id of ["player.volume_up", "player.volume_down", "player.shuffle", "player.repeat", "player.favorite"])

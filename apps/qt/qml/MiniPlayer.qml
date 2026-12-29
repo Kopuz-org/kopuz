@@ -18,7 +18,7 @@ Window {
 
     signal expand()
     Shortcut { sequence: "Escape"; enabled: mini.visible; onActivated: mini.expand() }
-    // Qt ignores the main window's shortcuts while it is hidden.
+    // The main window's shortcuts are off while it is hidden.
     Instantiator {
         model: Commands.list.filter(command => /^(player\.|view\.mini_player$)/.test(command.id) && command.keys.length)
         delegate: Shortcut {
@@ -27,6 +27,8 @@ Window {
             autoRepeat: /^player\.(seek|volume)/.test(modelData.id)
             enabled: mini.visible && !mini.mainVisible && Store.connected
             onActivated: Commands.run(modelData.id)
+            // Qt 6.8 keeps the keys of a destroyed Shortcut, and its replacement then never fires.
+            Component.onDestruction: sequences = []
         }
     }
     onClosing: close => {

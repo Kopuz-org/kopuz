@@ -283,8 +283,11 @@ ApplicationWindow {
             sequences: window.typing ? modelData.keys.filter(key => !["Ctrl+Left", "Ctrl+Right"].includes(key)) : modelData.keys
             autoRepeat: /^(player\.(seek|volume)|view\.zoom)/.test(modelData.id)
             context: Qt.ApplicationShortcut
-            enabled: Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing) && (!window.popupOpen || modelData.typing !== false && /^(player\.|view\.zoom)/.test(modelData.id)) && !commandPalette.opened
+            // Qt 6.8 still matches a hidden window's shortcuts, which would clash with the mini player's.
+            enabled: window.visible && Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing) && (!window.popupOpen || modelData.typing !== false && /^(player\.|view\.zoom)/.test(modelData.id)) && !commandPalette.opened
             onActivated: Commands.run(modelData.id)
+            // Qt 6.8 keeps the keys of a destroyed Shortcut, and its replacement then never fires.
+            Component.onDestruction: sequences = []
         }
     }
     readonly property bool popupOpen: Nav.openPopups > 0
@@ -1182,6 +1185,7 @@ ApplicationWindow {
 
     Loader {
         id: miniLoader
+        objectName: "miniWindow"
         active: false
         sourceComponent: MiniPlayer { mainVisible: window.visible; onExpand: Nav.mini = false }
     }
