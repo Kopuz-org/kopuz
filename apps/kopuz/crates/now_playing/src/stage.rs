@@ -41,6 +41,11 @@ fn open_stage(cx: &App) -> Option<AnyWindowHandle> {
         .then_some(handle)
 }
 
+/// Whether the stage window on another display is currently open.
+pub fn stage_is_open(cx: &App) -> bool {
+    open_stage(cx).is_some()
+}
+
 /// Take the player off the other display, if it is there.
 pub fn close_stage(cx: &mut App) {
     let Some(handle) = open_stage(cx) else {

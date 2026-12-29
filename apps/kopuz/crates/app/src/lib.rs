@@ -4,18 +4,26 @@
 mod accent_ease;
 #[cfg(not(target_os = "android"))]
 mod args;
+#[cfg(not(target_os = "android"))]
+mod autostart;
 mod backdrop;
 mod handover;
+#[cfg(not(target_os = "android"))]
+mod inhibit;
 #[cfg(not(target_os = "android"))]
 mod instance;
 #[cfg(not(target_os = "android"))]
 mod links;
 #[cfg(target_os = "macos")]
 mod menus;
+#[cfg(target_os = "linux")]
+mod portal;
 mod router;
 mod shell;
 mod snow;
 mod system_ease;
+#[cfg(not(target_os = "android"))]
+mod taskbar;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod tray;
 
@@ -192,6 +200,11 @@ pub fn run() -> anyhow::Result<()> {
                 cx.set_global(Booted);
                 let _ = booted.send(());
                 open_main_window(started, None, cx);
+                #[cfg(not(target_os = "android"))]
+                {
+                    autostart::init(cx);
+                    inhibit::init(cx);
+                }
                 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 tray::init(cx);
             });
@@ -314,7 +327,14 @@ fn register(cx: &mut App) {
     // The mini player is a second window, and Android has only the one.
     #[cfg(not(target_os = "android"))]
     store::register_mini_player(now_playing::toggle_mini, cx);
-    store::register_stage(now_playing::toggle_stage, cx);
+    store::register_stage(
+        |cx| {
+            now_playing::toggle_stage(cx);
+            #[cfg(not(target_os = "android"))]
+            inhibit::sync(cx);
+        },
+        cx,
+    );
     status::register_settings(cx);
     status::register_url_download(cx);
     page_playlists::register(cx);
@@ -373,6 +393,8 @@ pub(crate) fn open_main_window(
     topbar::frame::window_options(mode, components::style::chrome().bar_height, &mut options);
     tracing::info!(?mode, "opening the main window");
     match cx.open_window(options, |window, cx| {
+        #[cfg(not(target_os = "android"))]
+        taskbar::attach(window, cx);
         let shell = cx.new(|cx| Shell::new(started, mode, window, cx));
         cx.new(|cx| Root::new(shell, window, cx))
     }) {

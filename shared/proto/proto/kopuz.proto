@@ -2295,6 +2295,8 @@ message ConfigEdit {
     bool discord_presence_provider_links = 112;
     string discord_presence_cover_server = 113;
     bool discord_presence_own_cover_only = 114;
+    bool stay_awake = 115;
+    bool launch_at_login = 116;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2445,6 +2447,8 @@ enum SettingKey {
   SETTING_KEY_DISCORD_PRESENCE_PROVIDER_LINKS = 112;
   SETTING_KEY_DISCORD_PRESENCE_COVER_SERVER = 113;
   SETTING_KEY_DISCORD_PRESENCE_OWN_COVER_ONLY = 114;
+  SETTING_KEY_STAY_AWAKE = 115;
+  SETTING_KEY_LAUNCH_AT_LOGIN = 116;
 }
 
 message GetFrontendPrefsRequest {
@@ -2799,6 +2803,8 @@ message Config {
   optional bool discord_presence_provider_links = 112;
   optional string discord_presence_cover_server = 113;
   optional bool discord_presence_own_cover_only = 114;
+  bool stay_awake = 115;
+  bool launch_at_login = 116;
 }
 
 enum DiscordNameTemplate {

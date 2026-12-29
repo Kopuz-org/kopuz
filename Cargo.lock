@@ -3596,7 +3596,6 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "uuid 1.30.0",
- "webbrowser",
 ]
 
 [[package]]

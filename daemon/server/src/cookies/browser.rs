@@ -310,6 +310,7 @@ pub(crate) fn browser_command_with(bin: &BrowserBin, watch_bus: bool) -> Command
     } else if let Some((program, rest)) = tokens.split_first() {
         let mut c = Command::new(program);
         c.args(rest);
+        crate::open_url::drop_audio_stream_vars(c.as_std_mut());
         c
     } else {
         Command::new("")
