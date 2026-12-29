@@ -49,6 +49,8 @@ pub enum DeepLink {
     AddSource(SourceOffer),
     /// Join a Kopuzer Listen-Together Jam room by invite code.
     JoinJam(String),
+    /// Switch to a theme by its id (`kopuz://theme/<id>`).
+    Theme(String),
 }
 
 /// The part after `kopuz://`, for a link addressed to this app.
@@ -102,6 +104,15 @@ pub fn parse(text: &str) -> Option<DeepLink> {
         {
             DeepLink::JoinJam(code.to_ascii_uppercase())
         }
+        ("theme", [id])
+            if !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        {
+            DeepLink::Theme(id.to_string())
+        }
         ("add-source", [service]) => {
             let mut offer = SourceOffer {
                 service: service.to_string(),
@@ -151,6 +162,40 @@ pub fn open(link: DeepLink, window: &mut Window, cx: &mut App) {
                 }
             })
             .detach();
+        }
+        DeepLink::Theme(theme_id) => {
+            if crate::ConfigModel::global(cx).read(cx).is_locked("theme") {
+                crate::Notices::error(i18n::t("error_setting_locked"), cx);
+                return;
+            }
+            let chosen = theme_id.clone();
+            let previous = crate::ConfigModel::global(cx)
+                .read(cx)
+                .config()
+                .ui
+                .theme
+                .clone();
+            crate::ConfigModel::edit(
+                cx,
+                config::SettingsEdit::Ui(config::UiEdit::Theme(theme_id)),
+            );
+            crate::Notices::undo(
+                i18n::t_with("theme_link_applied", &[("name", chosen.into())]),
+                move |cx| {
+                    crate::ConfigModel::edit(
+                        cx,
+                        config::SettingsEdit::Ui(config::UiEdit::Theme(previous.clone())),
+                    );
+                },
+                cx,
+            );
+            crate::ask_settings_section("appearance", cx);
+            Navigator::navigate(
+                Route::Settings {
+                    section: Some("appearance".into()),
+                },
+                cx,
+            );
         }
     }
 }
@@ -248,5 +293,10 @@ mod tests {
             Some(DeepLink::JoinJam("ABC234".into()))
         );
         assert_eq!(parse("kopuz://jam/ab"), None);
+        assert_eq!(
+            parse("kopuz://theme/nord"),
+            Some(DeepLink::Theme("nord".into()))
+        );
+        assert_eq!(parse("kopuz://theme"), None);
     }
 }

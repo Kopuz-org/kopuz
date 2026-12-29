@@ -1,3 +1,4 @@
+use components::focus;
 use gpui_kit::component::{ActiveTheme as _, Root};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
@@ -18,7 +19,7 @@ pub struct StageWindow {
 
 impl Render for StageWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        focus::watch(div())
             .id("stage-window")
             .size_full()
             .bg(cx.theme().background)
@@ -29,6 +30,7 @@ impl Render for StageWindow {
                 }
             })
             .child(self.player.clone())
+            .children(Root::render_dialog_layer(window, cx))
             .children(Root::render_notification_layer(window, cx))
     }
 }

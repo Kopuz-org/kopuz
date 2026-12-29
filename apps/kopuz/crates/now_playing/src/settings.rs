@@ -6,15 +6,16 @@ use components::settings::{
 };
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled, Subscription, Window,
 };
-use store::LayoutModel;
 use store::layout::{
-    Backdrop, HeroSize, LyricsScale, PlayerSize, QueueStyle, Section as Group, SheetTab, Side,
-    TileSize,
+    Backdrop, FullscreenControlsPolicy, HeroSize, LyricsScale, PlayerBarStyle, PlayerSize,
+    QueueStyle, Section as Group, SheetTab, Side, TileSize,
 };
+use store::{ConfigModel, LayoutModel};
 
 /// Contribute both sections; call once at startup, after `settings_interface::init`.
 pub fn register(cx: &mut App) {
@@ -66,6 +67,40 @@ impl Render for PlayerSettings {
                                 },
                             ))
                             .shown(cx),
+                    )
+                    .children(
+                        SettingRow::new(t("interface_player_bar_style"))
+                            .description(t("interface_player_bar_style_description"))
+                            .control(choice(
+                                "player-bar-style",
+                                &player.bar_style,
+                                vec![
+                                    (
+                                        PlayerBarStyle::Docked,
+                                        t("interface_player_bar_style_docked"),
+                                    ),
+                                    (
+                                        PlayerBarStyle::FloatingIsland,
+                                        t("interface_player_bar_style_island"),
+                                    ),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| layout.player.bar_style = value)
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(
+                        toggle_row(
+                            "player-transparent-bar",
+                            t("interface_player_transparent_bar"),
+                            player.transparent_bar,
+                            |on, cx| {
+                                LayoutModel::edit(cx, |layout| layout.player.transparent_bar = on)
+                            },
+                        )
+                        .description(t("interface_player_transparent_bar_description"))
+                        .shown(cx),
                     )
                     .children(
                         SettingRow::new(t("interface_player_cover"))
@@ -225,10 +260,11 @@ impl SheetSettings {
                 layout.sheet.panel_lyrics = LyricsScale(percent)
             });
         });
+        let config = cx.observe(&ConfigModel::global(cx), |_, _, cx| cx.notify());
         Self {
             lyrics,
             panel_lyrics,
-            _subscriptions: vec![moved, moved_panel],
+            _subscriptions: vec![moved, moved_panel, config],
         }
     }
 }
@@ -244,6 +280,11 @@ fn stored_tab(tab: SheetTab) -> SheetTab {
 impl Render for SheetSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sheet = store::layout(cx).sheet.clone();
+        let use_bar = ConfigModel::global(cx)
+            .read(cx)
+            .config()
+            .ui
+            .fullscreen_use_player_bar;
         v_flex()
             .w_full()
             .child(
@@ -372,7 +413,34 @@ impl Render for SheetSettings {
                                 },
                             ))
                             .shown(cx),
-                    ),
+                    )
+                    .when(!use_bar, |section| {
+                        section.children(
+                            SettingRow::new(t("interface_sheet_controls_policy"))
+                                .description(t("interface_sheet_controls_policy_description"))
+                                .control(choice(
+                                    "sheet-controls-policy",
+                                    &sheet.controls_policy,
+                                    vec![
+                                        (
+                                            FullscreenControlsPolicy::AlwaysShown,
+                                            t("interface_sheet_controls_always_shown"),
+                                        ),
+                                        (FullscreenControlsPolicy::Automatic, t("automatic")),
+                                        (
+                                            FullscreenControlsPolicy::AlwaysHidden,
+                                            t("interface_sheet_controls_always_hidden"),
+                                        ),
+                                    ],
+                                    |value, cx| {
+                                        LayoutModel::edit(cx, |layout| {
+                                            layout.sheet.controls_policy = value
+                                        })
+                                    },
+                                ))
+                                .shown(cx),
+                        )
+                    }),
             )
             .into_any_element()
     }

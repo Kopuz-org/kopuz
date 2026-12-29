@@ -561,11 +561,32 @@ impl PlayerSize {
     }
 }
 
+/// How the player bar sits inside the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerBarStyle {
+    #[default]
+    Docked,
+    FloatingIsland,
+}
+
+/// When fullscreen sheet transport controls are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullscreenControlsPolicy {
+    #[default]
+    AlwaysShown,
+    Automatic,
+    AlwaysHidden,
+}
+
 /// The player bar's size, and which of its optional controls are drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Player {
     pub size: PlayerSize,
+    pub bar_style: PlayerBarStyle,
+    pub transparent_bar: bool,
     pub shuffle: bool,
     pub repeat: bool,
     pub volume: bool,
@@ -586,6 +607,8 @@ impl Default for Player {
     fn default() -> Self {
         Self {
             size: PlayerSize::Normal,
+            bar_style: PlayerBarStyle::Docked,
+            transparent_bar: false,
             shuffle: true,
             repeat: true,
             volume: true,
@@ -613,6 +636,7 @@ pub struct Sheet {
     pub queue: QueueStyle,
     pub lyrics: LyricsScale,
     pub panel_lyrics: LyricsScale,
+    pub controls_policy: FullscreenControlsPolicy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1069,6 +1093,10 @@ pub struct WindowState {
     pub height: Option<f32>,
     pub x: Option<f32>,
     pub y: Option<f32>,
+    pub mini_x: Option<f32>,
+    pub mini_y: Option<f32>,
+    /// The display the mini player was on, by uuid, where its place is counted from that display.
+    pub mini_display: Option<[u8; 16]>,
     pub maximized: bool,
 }
 
@@ -1220,6 +1248,7 @@ pub struct LayoutModel {
     _load: Option<Task<()>>,
     _save: Option<Task<()>>,
     _subscription: Subscription,
+    _quit: Subscription,
 }
 
 impl LayoutModel {
@@ -1236,6 +1265,7 @@ impl LayoutModel {
             ApiEvent::Resync => this.reload(cx),
             _ => {}
         });
+        let quit = cx.on_app_quit(|this, cx| this.flush(cx));
         let layout = Layout::default();
         let (ready, waiter) = oneshot::channel();
         Self {
@@ -1251,6 +1281,7 @@ impl LayoutModel {
             _load: None,
             _save: None,
             _subscription: subscription,
+            _quit: quit,
         }
     }
 
@@ -1400,6 +1431,22 @@ impl LayoutModel {
             });
         }
         entries
+    }
+
+    /// Send what the save delay is still holding back.
+    fn flush(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let entries = self.unsent();
+        if entries.is_empty() {
+            return Task::ready(());
+        }
+        let call = Link::global(cx).call(move |api| async move {
+            api.set_frontend_prefs(FRONTEND.to_string(), entries).await
+        });
+        cx.background_executor().spawn(async move {
+            if let Err(error) = call.await {
+                tracing::warn!(%error, "could not store the layout while quitting");
+            }
+        })
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {

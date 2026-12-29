@@ -83,9 +83,19 @@ pub(crate) struct BarRows {
 
 impl Global for BarRows {}
 
+/// Which view the compact mini-player displays above its transport bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum MiniTab {
+    #[default]
+    Artwork,
+    Lyrics,
+    Queue,
+}
+
 /// The player, in whichever size it was built for. Every part is written once and drawn by each.
 pub struct NowPlaying {
     presentation: Presentation,
+    mini_tab: MiniTab,
     sheet_focus: sheet::ModalFocus,
     /// Follows the playhead on its own, so a tick never rebuilds this entity.
     seek: Option<Entity<SeekRow>>,
@@ -144,8 +154,8 @@ pub struct NowPlaying {
     /// The plugin tab last picked, kept while another tab shows.
     plugin_tab: Option<Entity<components::plugin_ui::PluginTab>>,
     sheet_bar: Option<Entity<NowPlaying>>,
-    // Around the mini restore button, so keyboard focus shows it as hover does.
-    restore_focus: FocusHandle,
+    corner_focus: FocusHandle,
+    controls_focus: FocusHandle,
     /// The bar's button for plugin controls; only the main bar has one.
     quick: Option<(Entity<quick::QuickControls>, Subscription)>,
     _devices_fetch: Option<Task<()>>,
@@ -194,7 +204,10 @@ impl NowPlaying {
     fn new(presentation: Presentation, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let level = PlayerModel::global(cx).read(cx).volume();
         let volume = cx.new(|_| fraction_state(VOLUME_STEP, level));
-        let holds_tabs = matches!(presentation, Presentation::Sheet | Presentation::Panel);
+        let holds_tabs = matches!(
+            presentation,
+            Presentation::Sheet | Presentation::Panel | Presentation::Mini
+        );
         let mini = presentation == Presentation::Mini;
         let seek = (presentation != Presentation::Panel).then(|| {
             let layout = if mini {
@@ -258,6 +271,7 @@ impl NowPlaying {
 
         Self {
             presentation,
+            mini_tab: MiniTab::Artwork,
             sheet_focus: sheet::ModalFocus::new(cx),
             seek,
             clock,
@@ -305,7 +319,8 @@ impl NowPlaying {
             }),
             sheet_bar: (presentation == Presentation::Sheet)
                 .then(|| cx.new(|cx| Self::new(Presentation::SheetBar, window, cx))),
-            restore_focus: cx.focus_handle(),
+            corner_focus: cx.focus_handle(),
+            controls_focus: cx.focus_handle(),
             quick: (presentation == Presentation::Bar).then(|| {
                 let quick = cx.new(|cx| quick::QuickControls::new(window, cx));
                 let subscription = cx.observe(&quick, |_, _, cx| cx.notify());
