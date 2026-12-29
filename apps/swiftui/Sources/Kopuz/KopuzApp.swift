@@ -240,6 +240,7 @@ struct KopuzApp: App {
             SettingsView()
                 .modifier(AppLanguage())
                 .confirmHost(.settings)
+                .background(FullScreenCompanion())
         }
     }
 

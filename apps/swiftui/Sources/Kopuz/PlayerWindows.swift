@@ -63,7 +63,7 @@ struct PlayerWindows: Scene {
         Window("Mini Player", id: "mini") {
             MiniPlayer()
                 .modifier(AppAppearance())
-                .background(MiniPlayerSpace())
+                .background(FullScreenCompanion(movableByBackground: true))
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
@@ -88,12 +88,21 @@ struct PlayerWindows: Scene {
     }
 }
 
-/// A floating level alone leaves the mini player on the desktop behind a full-screen window.
-struct MiniPlayerSpace: NSViewRepresentable {
-    func makeNSView(context: Context) -> Marker { Marker() }
+/// Opens the window over a full-screen one. Otherwise macOS leaves full screen for the desktop.
+struct FullScreenCompanion: NSViewRepresentable {
+    var movableByBackground = false
+
+    func makeNSView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.movableByBackground = movableByBackground
+        return marker
+    }
+
     func updateNSView(_ view: Marker, context: Context) {}
 
     final class Marker: NSView {
+        var movableByBackground = false
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
@@ -103,7 +112,7 @@ struct MiniPlayerSpace: NSViewRepresentable {
             behavior.subtract([.fullScreenPrimary, .fullScreenNone, .canJoinAllSpaces])
             behavior.formUnion([.fullScreenAuxiliary, .moveToActiveSpace])
             window.collectionBehavior = behavior
-            window.isMovableByWindowBackground = true
+            if movableByBackground { window.isMovableByWindowBackground = true }
         }
     }
 }
