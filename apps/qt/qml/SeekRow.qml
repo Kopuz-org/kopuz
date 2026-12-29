@@ -119,7 +119,8 @@ GridLayout {
         verticalAlignment: Text.AlignVCenter
         text: row.trailing
         color: row.ink
-        font: elapsed.font
+        font.pixelSize: elapsed.font.pixelSize
+        font.features: { "tnum": 1 }
         StateLayer {
             objectName: "toggleRemaining"
             disabled: Store.durationMs <= 0

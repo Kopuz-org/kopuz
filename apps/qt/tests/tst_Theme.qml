@@ -374,6 +374,24 @@ TestCase {
         verify(!Theme.followsCover)
     }
 
+    Component {
+        id: sample
+        AppText {
+            text: "-0:59"
+            font.pixelSize: Theme.font.small
+            font.features: { "tnum": 1 }
+        }
+    }
+    function test_text_keeps_its_font_across_styles() {
+        Theme.forced = "kopuz"
+        const label = createTemporaryObject(sample, this)
+        for (const style of ["material", "kopuz", "material"]) {
+            Theme.forced = style
+            tryVerify(() => Math.abs(label.font.letterSpacing - (style === "material" ? 0.4 : 0)) < 0.02)
+            compare(label.font.family, Theme.interfaceFont)
+            compare(label.font.pixelSize, Theme.font.small)
+        }
+    }
     function test_material_scales() {
         Store.configView = { config: {} }
         Desktop.hints = { session: "KDE", pixels: 14 }

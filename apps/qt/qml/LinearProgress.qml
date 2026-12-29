@@ -48,6 +48,9 @@ Item {
         easing.type: Easing.InOutCubic
     }
 
+    readonly property real sweepSpan: Math.max(24, width * 0.34)
+    readonly property real sweepStart: Theme.spatial ? sweepProgress * (width + sweepSpan) - sweepSpan : (width - sweepSpan) / 2
+
     function wavePoints(startX, endX) {
         const pts = []
         const mid = bar.height / 2
@@ -58,7 +61,7 @@ Item {
         const x1 = Math.min(bar.width - 2, endX)
         if (x1 <= x0)
             return pts
-        const step = 2
+        const step = bar.wavelength / 20
         for (let x = x0; x < x1; x += step)
             pts.push(Qt.point(x, mid + Math.sin(x * k - bar.phase) * amp))
         pts.push(Qt.point(x1, mid + Math.sin(x1 * k - bar.phase) * amp))
@@ -102,9 +105,18 @@ Item {
     }
 
     Rectangle {
-        visible: Theme.material && bar.indeterminate
+        visible: Theme.material && bar.indeterminate && width > 0
         anchors.verticalCenter: parent.verticalCenter
-        width: bar.width
+        width: Math.max(0, bar.sweepStart - 4)
+        height: bar.trackHeight
+        radius: height / 2
+        color: Theme.secondaryContainer
+    }
+    Rectangle {
+        visible: Theme.material && bar.indeterminate && width > 0
+        anchors.verticalCenter: parent.verticalCenter
+        x: Math.max(0, bar.sweepStart + bar.sweepSpan + 4)
+        width: Math.max(0, bar.width - x)
         height: bar.trackHeight
         radius: height / 2
         color: Theme.secondaryContainer
@@ -124,9 +136,7 @@ Item {
                 path: {
                     if (!Theme.material || !bar.indeterminate || bar.width <= 8)
                         return []
-                    const span = Math.max(24, bar.width * 0.34)
-                    const start = Theme.spatial ? (bar.sweepProgress * (bar.width + span) - span) : (bar.width - span) / 2
-                    return bar.wavePoints(start, start + span)
+                    return bar.wavePoints(bar.sweepStart + 2, bar.sweepStart + bar.sweepSpan - 2)
                 }
             }
         }

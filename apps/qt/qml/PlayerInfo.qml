@@ -99,7 +99,8 @@ RowLayout {
                 width: parent.width
                 visible: !!info.leaving
                 text: info.leaving?.title || ""
-                font: title.font
+                font.pixelSize: title.font.pixelSize
+                font.weight: title.font.weight
                 color: Theme.m3onSurface
                 opacity: 1 - info.reveal
                 elide: Text.ElideRight
