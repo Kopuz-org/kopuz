@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::bidi::wrapped;
 use crate::cover::{Cover, EditableCover, Scrim};
 use crate::menus::{self, Menu, Picture, WithContextMenu as _};
 use crate::{icons, measure, phone, skin, style};
@@ -125,7 +126,7 @@ impl RenderOnce for PageHeader {
                         .line_height(phone::DISPLAY * 1.25)
                         .font_weight(FontWeight::BLACK),
                 })
-                .child(self.title)
+                .child(wrapped(self.title))
         });
         let eyebrow = pages
             .eyebrow
@@ -532,7 +533,7 @@ impl DetailHeader {
                             .line_height(relative(TITLE_LEADING))
                             .pb(rems(hero_title.0 * TAIL_ROOM))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx)))
@@ -580,7 +581,7 @@ impl DetailHeader {
                             .text_size(phone::TITLE)
                             .line_height(phone::TITLE * 1.25)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx))),
@@ -627,7 +628,7 @@ impl DetailHeader {
                             .line_height(TABLET_TITLE * 1.15)
                             .pb(TABLET_TITLE * TAIL_ROOM)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .child(wrapped(self.title)),
                     )
                     .children(facts)
                     .children(self.description.map(|text| description(text, cx)))

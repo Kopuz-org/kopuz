@@ -9,9 +9,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled,
-    Window, div, px,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use store::{CatalogCache, Navigator, Pictured, Route, Target};
 
@@ -84,6 +84,26 @@ fn picked_badge(cx: &App) -> gpui_kit::Div {
                 .size(px(12.))
                 .text_color(cx.theme().primary_foreground),
         )
+}
+
+/// A name for assistive technology: `title`, then `second` when there is one.
+pub(crate) fn spoken_name(title: &SharedString, second: &str) -> SharedString {
+    match second.is_empty() {
+        true => title.clone(),
+        false => format!("{title}, {second}").into(),
+    }
+}
+
+/// A card's `root` as the button it is to assistive technology.
+fn spoken(
+    root: Stateful<Div>,
+    title: &SharedString,
+    subtitle: Option<&SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    root.role(gpui_kit::Role::Button)
+        .aria_label(spoken_name(title, subtitle.map_or("", |line| line)))
+        .aria_selected(selected)
 }
 
 /// How a card sits on the page.
@@ -280,12 +300,23 @@ impl Tile {
         self.zoom_speed = duration;
         self
     }
+
+    /// The bare tile, named for assistive technology.
+    pub(crate) fn spoken(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+        spoken(
+            v_flex().id(id),
+            &self.title,
+            self.subtitle.as_ref(),
+            self.selected,
+        )
+    }
 }
 
 impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         profile::elements::built();
         let id = self.id.clone();
+        let root = self.spoken(motion::channel(&id, ROOT));
         let framed = self.frame == Frame::Card;
         let radius = match (self.round, framed) {
             (true, _) => self.size / 2.,
@@ -456,7 +487,6 @@ impl RenderOnce for Tile {
             .child(title_line)
             .children(subtitle_line);
 
-        let root = v_flex().id(motion::channel(&id, ROOT));
         let root = match self.tab_stop {
             true => crate::focus::tab_stop(root, &focus),
             false => root,
@@ -665,6 +695,16 @@ impl TileRow {
         self.cursor = cursor;
         self
     }
+
+    /// The bare row, named for assistive technology.
+    pub(crate) fn spoken(&self, id: impl Into<ElementId>) -> Stateful<Div> {
+        spoken(
+            h_flex().id(id),
+            &self.title,
+            self.subtitle.as_ref(),
+            self.selected,
+        )
+    }
 }
 
 /// The edge of a row's thumb.
@@ -677,6 +717,7 @@ impl RenderOnce for TileRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         profile::elements::built();
         let id = self.id.clone();
+        let root = self.spoken(motion::channel(&id, ROOT));
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
         let focus = crate::focus::handle(format!("row-focus:{id}"), window, cx);
         let focused = focus.is_focused(window);
@@ -703,7 +744,6 @@ impl RenderOnce for TileRow {
         if let Some(slot) = &self.slot {
             slot.offer(&self.click);
         }
-        let root = h_flex().id(motion::channel(&id, ROOT));
         let root = match self.tab_stop {
             true => crate::focus::tab_stop(root, &focus),
             false => root,

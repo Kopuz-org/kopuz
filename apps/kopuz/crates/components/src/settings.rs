@@ -15,6 +15,7 @@ use gpui_kit::{
 use store::layout::Ordered;
 use store::{Layout, LayoutModel, SettingsFilter};
 
+use crate::bidi::wrapped;
 use crate::format::t;
 use crate::icon_button::{IconButton, IconTone};
 use crate::thin_slider::{self, KeyStep};
@@ -816,7 +817,7 @@ impl RenderOnce for SettingRow {
                             })
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(style::white(style::TEXT_STRONG, cx))
-                            .child(self.title.clone()),
+                            .child(wrapped(self.title.clone())),
                     )
                     .when(self.locked, |heading| {
                         heading.child(
@@ -837,7 +838,7 @@ impl RenderOnce for SettingRow {
                             false => line.text_xs(),
                         })
                         .text_color(style::slate_400(cx))
-                        .child(description),
+                        .child(wrapped(description)),
                 )
             })
             .when_some(cause, |column, cause| column.child(lock_note(cause, cx)));

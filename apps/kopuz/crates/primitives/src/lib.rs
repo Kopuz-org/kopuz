@@ -1,6 +1,7 @@
 //! What every component is drawn with: tokens, motion, focus, icons, text and scrolling.
 
 pub mod backdrop;
+pub mod bidi;
 pub mod focus;
 pub mod format;
 pub mod hover;

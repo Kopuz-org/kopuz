@@ -448,8 +448,10 @@ impl QueueView {
             )
             .cursor(cursor)
             .active(queue.position() == Some(at))
+            .selected(is_selected)
             .played(queue.position().is_some_and(|position| at < position))
             .last(at + 1 >= count)
+            .set_size(count as usize)
             .menu(Target::QueueItems(menu_rows))
             .on_jump(move |_, cx| {
                 view.update(cx, |this, _| {
@@ -662,6 +664,8 @@ impl Render for QueueView {
             .child(
                 self.roving
                     .group(div().id("queue-list-group"), "QueueList")
+                    .role(gpui_kit::Role::List)
+                    .aria_size_of_set(end as usize)
                     .relative()
                     .flex_1()
                     .min_h_0()

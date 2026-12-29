@@ -199,8 +199,11 @@ impl RenderOnce for Link {
         };
         let before = self.before;
         let stop = self.stop;
+        let name = self.label.clone().or_else(|| self.tooltip.clone());
         div()
             .id(self.id)
+            .when(live, |link| link.role(gpui_kit::Role::Link))
+            .when_some(name, |link, name| link.aria_label(name))
             .refine_style(&self.style)
             .when_some(ink, |link, ink| link.text_color(ink))
             .when(lit && self.underline, |link| link.underline())
