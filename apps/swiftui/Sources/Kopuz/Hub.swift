@@ -138,7 +138,6 @@ extension Kopuz_V1_JamControlPolicy {
     }
 }
 
-/// Signing in to the Hub, server URL, sync, devices, recovery key, and passkeys.
 struct AccountSettings: View {
     private var daemon: Daemon { .shared }
     private var hub: Hub { .shared }
@@ -900,7 +899,7 @@ private struct HubPasskeys: View {
     }
 }
 
-/// Live collaborative listening panel mounted inside the main window's Inspector (`Pane.jam`).
+/// Listening together, in the inspector.
 struct JamPane: View {
     private enum SetupMode: Int, CaseIterable { case join, start }
 

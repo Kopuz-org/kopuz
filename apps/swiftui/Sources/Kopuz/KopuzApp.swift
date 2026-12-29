@@ -44,8 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Space plays and pauses, like Music, unless text or an interactive control has focus,
-    /// or Settings / an overlay / a sheet is active. Works with Keyboard Navigation enabled.
+    /// Space plays and pauses, like Music, unless text or a control has focus, or Settings, an overlay
+    /// or a sheet is open.
     @MainActor
     private static func playPause(on event: NSEvent) -> Bool {
         guard event.keyCode == 49,

@@ -55,7 +55,7 @@ final class Pins {
     }
 
     /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and
-    /// reloads the stored list on any failure so concurrent toggles never corrupt optimistic state.
+    /// reloads the stored list if saving fails.
     func toggle(_ pin: Pin) {
         let adding = !isPinned(pin.kind, pin.rawID)
         if adding {
@@ -297,7 +297,7 @@ struct PictureItems: View {
 }
 
 extension View {
-    /// `menu`, ending in the picture items, on a cover; evaluated lazily when opened.
+    /// `menu`, ending in the picture items, on a cover.
     func pictureMenu<Menu: View>(_ ref: Kopuz_V1_ArtworkRef?, name: String, @ViewBuilder menu: @escaping () -> Menu) -> some View {
         contextMenu {
             menu()

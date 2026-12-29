@@ -4,8 +4,6 @@ import SwiftUI
 import Synchronization
 import UniformTypeIdentifiers
 
-// MARK: - Shared Confirmation Presenter & Modal Chrome
-
 enum ConfirmScope: Hashable {
     case main
     case settings
@@ -34,9 +32,8 @@ struct ConfirmRequest: Identifiable {
     }
 }
 
-/// Window-scoped confirmation presenter for context menus and actions whose origin view tears down
-/// immediately upon click. Uses SwiftUI `.confirmationDialog` (`role: .destructive`) so Return
-/// never triggers permanent deletion.
+/// Confirmations for actions in context menus, whose view is gone by the time the question shows.
+/// The delete button is `.destructive`, so Return doesn't press it.
 @MainActor
 @Observable
 final class ConfirmCenter {
@@ -80,12 +77,11 @@ final class ConfirmCenter {
 }
 
 extension View {
-    /// Hosts window-attached confirmation dialogs posted to `ConfirmCenter.shared` for `scope`.
+    /// Shows what is posted to `ConfirmCenter.shared` for `scope`.
     func confirmHost(_ scope: ConfirmScope) -> some View {
         modifier(ConfirmHostModifier(scope: scope))
     }
 
-    /// Presents a local SwiftUI `.confirmationDialog` from a `ConfirmRequest?` binding.
     func confirmDialog(_ request: Binding<ConfirmRequest?>) -> some View {
         modifier(ConfirmDialogModifier(request: request))
     }
@@ -131,7 +127,7 @@ private struct ConfirmDialogModifier: ViewModifier {
     }
 }
 
-/// Shared native macOS modal sheet frame with consistent header, divider, inline error, and footer actions.
+/// The header, inline error and footer buttons every sheet shares.
 struct SheetScaffold<Content: View, Actions: View>: View {
     let title: Text
     var subtitle: String?
@@ -230,8 +226,6 @@ struct SheetScaffold<Content: View, Actions: View>: View {
     }
 }
 
-// MARK: - Non-Blocking Native File Pickers
-
 @MainActor
 func pickFiles(types: [UTType], multiple: Bool = false, prompt: String? = nil) async -> [URL] {
     let panel = NSOpenPanel()
@@ -284,21 +278,18 @@ private func presentOpenPanel(_ panel: NSOpenPanel) async -> [URL] {
     }
 }
 
-// MARK: - Unified Native Buttons & Content Cards
-
 enum ActionMetrics {
     static let height: CGFloat = 32
     static let spacing: CGFloat = 10
 }
 
 extension View {
-    /// Unified native macOS button chrome: Liquid Glass (`.glass` / `.glassProminent`) on macOS 26
-    /// and standard bordered buttons on macOS 15, preserving accent contrast across themes.
+    /// Glass buttons on macOS 26, bordered ones before that.
     func chromeButton(prominent: Bool = false, circle: Bool = false) -> some View {
         modifier(ChromeButtonModifier(prominent: prominent, circle: circle))
     }
 
-    /// Flat translucent surface for content cards inside scrolling pages (no Liquid Glass overdraw).
+    /// A flat card for scrolling pages, where glass is slow.
     func contentCard(radius: CGFloat = 12, hovered: Bool = false) -> some View {
         modifier(ContentCardModifier(radius: radius, hovered: hovered))
     }
@@ -372,9 +363,7 @@ private struct ContentCardModifier: ViewModifier {
     }
 }
 
-// MARK: - Track Lists & Rows
-
-/// Container-level hover, keyboard selection, and right-click coordinator for `TrackRows`.
+/// Hover, selection and right click for all of a `TrackRows`, tracked once instead of in every row.
 @MainActor
 @Observable
 final class TrackListHover {
@@ -436,8 +425,7 @@ final class TrackListHover {
     }
 }
 
-/// Single container-positioned highlight layer for `TrackRows`, eliminating per-row hover
-/// background subscriptions across every visible row.
+/// The hover and selection background, one layer that moves instead of one per row.
 struct TrackListHighlights: View {
     let hover: TrackListHover
     let count: Int
@@ -465,8 +453,7 @@ struct TrackListHighlights: View {
     }
 }
 
-/// Memoizes stable per-track row IDs across `TrackRows.body` evaluations without allocating a
-/// dictionary or array on unchanged renders.
+/// Keeps row IDs between redraws while the tracks stay the same.
 @MainActor
 private final class IdentifiedRowCache {
     struct Entry: Identifiable {
@@ -495,8 +482,7 @@ private final class IdentifiedRowCache {
 }
 
 /// A list of tracks as rows: cover or number, title and artist, album, favorite and length.
-/// Double-click or Return plays the selected row; hover, highlights, and context menus are
-/// coordinated once at the container level so scrolling pays zero per-row responder overhead.
+/// Double-click or Return plays the selected row.
 struct TrackRows: View {
     private var daemon: Daemon { .shared }
     let tracks: [Track]
@@ -662,7 +648,7 @@ struct TrackRow: View {
     var catalog: CatalogItem?
     /// Play on one click, for a row that stands alone on a shelf rather than in a list to pick from.
     var oneClick = false
-    /// Shared coordinator from `TrackRows` (or `ReorderablePlaylistTracks`). Nil when standalone.
+    /// The list's shared hover. Nil for a row on its own.
     var listHover: TrackListHover? = nil
     var onSelect: (@MainActor () -> Void)? = nil
     var play: () -> Void
@@ -728,10 +714,9 @@ struct TrackRow: View {
         }
     }
 
+    /// The cover reads neither hover nor playback, so neither redraws it.
     private var rowContent: some View {
         HStack(spacing: 12) {
-            // Decouple Artwork from hover/playback state so hovering or track changes never
-            // re-evaluate Artwork on visible rows.
             Group {
                 if numbered {
                     TrackRowNumberLeading(
@@ -983,7 +968,7 @@ private struct TrackRowMore: View {
     }
 }
 
-/// Sibling overlay over `TrackRow`'s static `Artwork`, isolating hover and playback observation.
+/// What changes on a row's cover with hover and playback, apart so the cover isn't redrawn.
 private struct TrackRowCoverOverlay: View {
     let trackKey: String
     let index: Int
@@ -1121,10 +1106,8 @@ private struct FavoriteButtonBacking: ViewModifier {
     }
 }
 
-// MARK: - Shelf & Grid Hover + Tiles
-
-/// Tracks which tile in a horizontal shelf or 2D grid is under the pointer using a single
-/// container hover observer instead of per-tile tracking areas and context menus.
+/// Which tile of a shelf or grid is under the pointer. One observer serves them all: tracking areas
+/// and menus on every tile slow scrolling.
 @MainActor
 @Observable
 final class ShelfHover {
@@ -1267,8 +1250,8 @@ final class ShelfHover {
     }
 }
 
-/// Non-observed layout cache shared between `.gridHover` and tile #0 so grid hit-testing tracks
-/// actual rendered row height and horizontal column alignment without per-tile observers or drift.
+/// The grid's row height and left edge as the first tile measured them. Not observed, so measuring
+/// doesn't redraw the grid.
 @MainActor
 private final class GridLayoutTracker {
     let spaceID = UUID()
@@ -1372,8 +1355,7 @@ private extension EnvironmentValues {
 }
 
 extension View {
-    /// Container-level hover, tap, and context-menu coordinator for `LazyVGrid` tile grids,
-    /// eliminating per-tile `onContinuousHover` tracking areas and `.contextMenu` responders.
+    /// Hover, clicks and the context menu for a grid's tiles.
     func gridHover(
         _ hover: ShelfHover,
         columns: Int,
@@ -1533,7 +1515,6 @@ private struct GridContextMenu: View {
 }
 
 /// A cover with a title and a subtitle under it, for grids and shelves.
-/// Always builds context menus lazily so scrolling past tiles never boxes menu view trees.
 struct Tile: View {
     let title: String
     let subtitle: String
@@ -1544,12 +1525,12 @@ struct Tile: View {
     var target: PlayTarget?
     var play: (() -> Void)?
     let open: () -> Void
-    /// Concrete tile width so `Artwork` renders directly without a `GeometryReader` layout pass.
+    /// Without a width the cover has to measure itself with a `GeometryReader`.
     var width: CGFloat?
-    /// Shared hover tracker from an enclosing horizontal shelf or `.gridHover` grid.
+    /// Hover shared with the shelf or grid around it.
     var shelfHover: ShelfHover?
     var shelfIndex: Int?
-    /// Lazy menu builder evaluated only when hovered or right-clicked.
+    /// Built only when the tile is hovered or right-clicked.
     var lazyMenu: (() -> AnyView)?
 
     @Environment(\.themeColors) private var colors
@@ -1613,8 +1594,8 @@ struct Tile: View {
         )
     }
 
+    /// One view at the root: a lazy grid would open every tile just to count its children.
     var body: some View {
-        // One view at the root so lazy grids never open each tile just to count children.
         if let shelfHover, let shelfIndex {
             shelfBody(hover: shelfHover, index: shelfIndex)
         } else {
@@ -1632,8 +1613,7 @@ struct Tile: View {
         }
     }
 
-    /// Lightweight coordinated tile: hover, tap, and context menu live once on the enclosing
-    /// shelf or grid, leaving zero per-tile gesture, hover, focus, or menu responders during scroll.
+    /// Hover, clicks and the menu come from the shelf or grid around it.
     private func shelfBody(hover: ShelfHover, index: Int) -> some View {
         card
             .accessibilityAddTraits(.isButton)
@@ -1711,8 +1691,8 @@ private struct TilePlayA11y: ViewModifier {
     }
 }
 
-/// Hover overlay + controls for a tile inside a horizontal shelf or coordinated grid. Isolated in
-/// its own view so neither playback updates nor pointer motion rebuild `Tile` or `Artwork`.
+/// The hover overlay and buttons of a tile in a shelf or grid, apart so that neither playback nor
+/// the pointer rebuilds the cover.
 private struct TileShelfControls: View {
     let hover: ShelfHover
     let index: Int
@@ -1742,7 +1722,7 @@ private struct TileShelfControls: View {
     }
 }
 
-/// Standalone tile that manages its own hover state when not inside a shelf or coordinated grid.
+/// A tile outside a shelf or grid, with its own hover.
 private struct TileStandalone<Card: View>: View {
     let title: String
     let artwork: Kopuz_V1_ArtworkRef?
@@ -1961,7 +1941,6 @@ struct RowCard: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // Always reserve trailing room so titles never jump horizontally on hover.
                 Color.clear.frame(width: Self.glyph, height: Self.glyph)
             }
             .padding(4)
@@ -2065,8 +2044,7 @@ extension SectionHeader where Trailing == EmptyView {
     }
 }
 
-/// A white glyph on a dark translucent disc, guaranteed legible over bright or dark artwork in
-/// both Light and Dark Mode.
+/// A white glyph on a dark disc, to be readable on any cover.
 private struct CoverGlyph<Glyph: View>: View {
     @ViewBuilder var glyph: Glyph
 
@@ -2127,8 +2105,7 @@ private struct TileMenu: ViewModifier {
 }
 
 extension View {
-    /// Insets a horizontal scroll view's resting content to `margin` while letting content scroll
-    /// edge-to-edge cleanly within the detail column without bleeding past column boundaries.
+    /// Starts the content at `margin` but lets it scroll to the edges of the column.
     func shelfOverflow(margin: CGFloat = 28) -> some View {
         modifier(ShelfMargins(margin: margin))
     }
@@ -2144,15 +2121,13 @@ private struct ShelfMargins: ViewModifier {
     }
 }
 
-/// A titled, horizontally scrolling row of content with smooth free-scrolling, paging arrows,
-/// optional strapline, and an optional "See All" link.
+/// A titled row that scrolls sideways, with paging arrows and an optional "See All".
 struct Shelf<Content: View>: View {
     let title: Text
     var strapline: String? = nil
     var tileWidth: CGFloat = 170
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
-    /// Container-level hover, tap, and context-menu coordinator.
     var hover: ShelfHover?
     var itemCount = 0
     var onTap: ((Int) -> Void)?
@@ -2254,7 +2229,7 @@ struct Shelf<Content: View>: View {
     }
 }
 
-/// Attaches a single RTL-aware hover observer, tap handler, and context menu to a shelf's horizontal stack.
+/// Hover, clicks and the context menu for a shelf's tiles.
 struct ShelfInteraction: ViewModifier {
     let hover: ShelfHover?
     let stride: CGFloat
@@ -2321,8 +2296,8 @@ private struct ShelfContextMenu: View {
     }
 }
 
-/// Quantized shelf scroll state: `Snapshot` drops raw `offset` so `.onScrollGeometryChange`
-/// never fires MainActor callbacks during smooth horizontal scrolling except at boundary flips.
+/// What a shelf's arrows need of its scroll position. It leaves out the offset, which would redraw
+/// the shelf on every frame.
 @MainActor
 @Observable
 private final class ShelfScroll {
@@ -2513,8 +2488,6 @@ struct MoreActionsMenu<Content: View>: View {
         .accessibilityLabel("More")
     }
 }
-
-// MARK: - Catalog Marks, Sonic Path & Downloads
 
 @MainActor
 @Observable
@@ -2731,8 +2704,6 @@ extension Daemon {
     }
 }
 
-// MARK: - Loadable, Paging & Formatting
-
 /// Loading, failed and empty states shared by every page.
 struct Loadable<Value, Content: View>: View {
     let value: Value?
@@ -2799,7 +2770,7 @@ func readAll<Item>(
     }
 }
 
-/// "1 song", "12 songs": cached by language and count, bounded so long sessions don't grow forever.
+/// "1 song", "12 songs". Cached, as formatting shows up in scrolling.
 func counted(_ count: some BinaryInteger, _ noun: String) -> String {
     let n = Int(count)
     let key = "\(Strings.selected)|\(n)|\(noun)"
@@ -2820,10 +2791,7 @@ extension View {
     }
 }
 
-// MARK: - Scroll Activity & Quiet Hover
-
-/// Tracks whether a scroll gesture or momentum scroll is active using one timestamp update per
-/// wheel event, deduplicated `ObjectIdentifier` idle listeners, and a single timer per scroll burst.
+/// Whether a page is being scrolled, momentum included.
 @MainActor
 enum ScrollActivity {
     private static let activeWindow: TimeInterval = 0.12
@@ -2872,12 +2840,12 @@ enum ScrollActivity {
 }
 
 extension View {
-    /// A tooltip that exists only under the pointer so scrolled rows don't build AppKit tooltip views.
+    /// A tooltip added only under the pointer, as building one for every row slows scrolling.
     func hoverHelp(_ text: String, _ hovering: Bool) -> some View {
         background { if hovering { Color.clear.help(text) } }
     }
 
-    /// `hoverHelp` that also clears hover state if a lazy container removes the view under the pointer.
+    /// `hoverHelp` that also clears the hover when a lazy container removes the view.
     func tileHelp(_ text: String, _ hovering: Binding<Bool>) -> some View {
         background {
             if hovering.wrappedValue {
@@ -2886,7 +2854,7 @@ extension View {
         }
     }
 
-    /// Hover for views inside a scrolling page: ignores content sliding under a stationary pointer.
+    /// Hover that ignores rows sliding under a still pointer.
     func scrollQuietHover(_ hovering: Binding<Bool>, animation: Animation? = nil) -> some View {
         onContinuousHover { phase in
             switch phase {

@@ -260,11 +260,11 @@ struct PlaylistImportSheet: View {
         }
     }
 
+    /// The daemon may have made the playlist before the cancel reached it, so the list is reloaded.
     private func cancelImport() {
         let wasBusy = busy
         importTask?.cancel()
         if wasBusy {
-            // Refresh playlists in case the daemon already created the playlist before cancellation.
             Task { await daemon.loadPlaylists() }
         }
         dismiss()

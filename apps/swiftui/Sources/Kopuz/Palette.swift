@@ -54,8 +54,7 @@ struct PaletteItem: Identifiable {
     let run: () -> Void
 }
 
-/// Non-observed pointer tracker so mouse movement never triggers `@State` body rebuilds and
-/// arrow-key scrolling never snaps selection back under a stationary cursor.
+/// Tells a moved pointer from rows scrolling under a still one, which must not change the selection.
 @MainActor
 private final class PalettePointer {
     var lastPoint: CGPoint?
@@ -567,7 +566,7 @@ struct PaletteView: View {
     private var places: [PaletteItem] {
         let destinations = Sidebar.listen(daemon.capabilities) + Sidebar.library(daemon.capabilities)
         var items = destinations.map { destination in
-            PaletteItem(id: "go-\(destination)", section: .places, title: destination.name, symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
+            PaletteItem(id: "go-\(destination)", section: .places, title: destination.title, symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
                 shell.fullPlayer = false
                 shell.select(destination)
             }
@@ -627,9 +626,4 @@ struct PaletteView: View {
         }
         return 300 - text.count
     }
-}
-
-extension Destination {
-    /// Plain-text destination label delegating to `Destination.title`.
-    var name: String { title }
 }

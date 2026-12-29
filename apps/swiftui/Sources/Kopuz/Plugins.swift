@@ -64,7 +64,7 @@ final class Plugins {
         }
     }
 
-    /// Non-blocking window-sheet text prompt for plugin actions invoked from menus or the palette.
+    /// Asks for text in a sheet on the window.
     private func askSheet(_ title: String, _ question: String) async -> String? {
         let alert = NSAlert()
         alert.messageText = title

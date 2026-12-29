@@ -119,6 +119,7 @@ private struct MiniPlayer: View {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
     }
 
+    /// Both lines of text keep their height when nothing plays, so the window keeps its size.
     var body: some View {
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
@@ -165,9 +166,7 @@ private struct MiniPlayer: View {
                                 .fixedSize()
                         }
                     }
-                    // Reserve the title row height so stopping playback never resizes the window.
                     .frame(minHeight: 22)
-                    // Keep the second line reserved so stopping playback never resizes the window.
                     Text(subtitle(for: track))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -264,8 +263,7 @@ private struct MiniMenuIcon: View {
     }
 }
 
-/// Centers a newly opened presentation window once on a secondary screen when available,
-/// preserving its default size rather than hijacking the full monitor frame.
+/// Opens the presentation window on a second screen, when there is one.
 private struct OtherDisplay: NSViewRepresentable {
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {}
@@ -355,14 +353,13 @@ struct WindowButtonInset: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
+        /// In window coordinates, so sliding in from the bottom doesn't count as clear of the traffic lights.
         func measure() {
             guard let window, let inset else { return }
             if fullScreen || window.styleMask.contains(.fullScreen) {
                 if inset.wrappedValue != 0 { inset.wrappedValue = 0 }
                 return
             }
-            // Measure in window coordinates so a slide-in transition from the bottom never
-            // misses the traffic lights and drops the top controls over them.
             var clearance: CGFloat = 0
             let windowHeight = window.frame.height
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -379,9 +376,8 @@ struct WindowButtonInset: NSViewRepresentable {
 }
 
 /// In full screen, AppKit floats an empty child toolbar window over the top 52pt of the screen
-/// even when the toolbar is hidden, swallowing clicks on Now Playing's top controls. Keep mouse
-/// events passing through that child window while Now Playing is active in full screen, while
-/// yielding clicks back whenever the pointer is over revealed macOS traffic lights.
+/// even when the toolbar is hidden, swallowing clicks on Now Playing's top controls. Clicks pass
+/// through it while Now Playing is open, except over the traffic lights.
 struct FullScreenToolbarPassThrough: NSViewRepresentable {
     let active: Bool
 

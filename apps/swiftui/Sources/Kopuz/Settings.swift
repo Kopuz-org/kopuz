@@ -63,7 +63,7 @@ final class Preferences {
         }
     }
 
-    /// Explicit settings-file key map (including renamed TOML keys such as `ytdlp_*`).
+    /// The settings by their key in the TOML file.
     private static let settingKeysByName: [String: Kopuz_V1_SettingKey] = [
         "theme": .theme,
         "live_theme_path": .liveThemePath,
@@ -485,7 +485,6 @@ struct GroupedSettingsForm<Content: View>: View {
     }
 }
 
-/// A grouped form that fills its settings detail column cleanly.
 struct SettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -531,8 +530,8 @@ struct LockNote: View {
     }
 }
 
-/// Native grouped-Form label column with optional subtitle and lock citation, emitting direct
-/// subviews so macOS grouped `Form` preserves native two-column row alignment and subtitle styling.
+/// A setting's label, subtitle and lock notice. They are separate views, as a grouped form lays out
+/// its rows from them.
 @MainActor
 @ViewBuilder
 private func settingLabel(
@@ -801,7 +800,7 @@ struct JobProgressView: View {
             }
         } else {
             ProgressView {
-                Text(job.hasMessage && !job.message.isEmpty ? "\(job.kind.title) — \(job.message)" : job.kind.title)
+                Text(job.hasMessage && !job.message.isEmpty ? "\(job.kind.title): \(job.message)" : job.kind.title)
             }
             .progressViewStyle(.linear)
         }
@@ -1245,8 +1244,7 @@ private struct SoundSettings: View {
     }
 }
 
-/// A gain in decibels that previews live while dragging or stepping, and persists cleanly on
-/// drag release, keyboard/VoiceOver debounce, or disappear.
+/// A gain in decibels, heard while dragging and saved when it settles.
 private struct DecibelSlider: View {
     let title: LocalizedStringKey
     let value: Float
@@ -1334,8 +1332,7 @@ func decibels(_ value: Float) -> String {
     return String(format: normalized > 0 ? "+%.1f dB" : "%.1f dB", normalized)
 }
 
-/// Ten native vertical macOS sliders. Dragging or arrow-stepping previews live through the daemon;
-/// releasing or pausing saves the curve as Custom.
+/// Ten bands, heard while dragging and saved as Custom when they settle.
 private struct EqualizerBands: View {
     let settings: Kopuz_V1_EqualizerSettings
     @State private var dragging: [Float]?
@@ -1469,8 +1466,7 @@ private struct EqualizerBands: View {
     }
 }
 
-/// Native AppKit vertical `NSSlider` so macOS Up/Down arrow keys, tick marks, and per-band
-/// VoiceOver announcements work without a `-90°` rotation hack.
+/// `NSSlider`, because a rotated SwiftUI slider ignores Up and Down and reads wrong in VoiceOver.
 private struct VerticalBandSlider: NSViewRepresentable {
     let value: Float
     let frequency: String

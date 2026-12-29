@@ -240,7 +240,6 @@ private struct DetailColumn: View {
     }
 }
 
-/// Isolated overlay for the full-window Now Playing surface.
 private struct NowPlayingOverlay: View {
     private var shell: Shell { .shared }
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -260,7 +259,6 @@ private struct NowPlayingOverlay: View {
     }
 }
 
-/// Isolated overlay for Command Palette (`⌘K`) so toggling it never rebuilds `NavigationSplitView`.
 private struct PaletteOverlay: View {
     private var palette: Palette { .shared }
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -281,7 +279,6 @@ private struct PaletteOverlay: View {
     }
 }
 
-/// Isolated overlay gating startup, daemon disconnect/errors, source load errors, and first-run Welcome.
 private struct StartupGateOverlay: View {
     private var daemon: Daemon { .shared }
     @Environment(\.themeColors) private var colors
@@ -306,7 +303,6 @@ private struct StartupGateOverlay: View {
     }
 }
 
-/// Single top-level toast host with isolated observation, hover pause, and explicit dismiss button.
 private struct NoticeOverlay: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -353,7 +349,6 @@ private struct NoticeOverlay: View {
     }
 }
 
-/// Isolated sheet & confirmation presenter so modal state changes never rebuild `NavigationSplitView`.
 private struct ShellSheets: View {
     private var shell: Shell { .shared }
 
@@ -401,7 +396,6 @@ private struct QuickControlsSheet: View {
     }
 }
 
-/// Native macOS sheet for creating or renaming a playlist folder.
 private struct FolderNamePrompt: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
@@ -518,8 +512,6 @@ private struct FolderNamePrompt: View {
     }
 }
 
-/// Primary destinations (Home, unified Library, Discover, Radio), collection destinations
-/// (Favorites, Genres, Folders, Downloads, Listening), Pinned, and Playlists.
 struct Sidebar: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -747,7 +739,6 @@ struct Sidebar: View {
         return destinations
     }
 
-    /// Collection destinations outside the unified Library (Favorites, Genres, Folders, Downloads, Listening).
     static func library(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
         var destinations: [Destination] = [.favorites, .genres]
         if capabilities.scanFolders { destinations.append(.folders) }
@@ -760,7 +751,7 @@ private extension View {
     func shellToolbar() -> some View { modifier(ShellToolbar()) }
 }
 
-/// Pushed pages replace toolbar items on macOS `NavigationStack`, so each page attaches Back/Forward.
+/// A pushed page replaces the toolbar's items, so each page adds Back and Forward itself.
 private struct ShellToolbar: ViewModifier {
     func body(content: Content) -> some View {
         let shell = Shell.shared
@@ -863,6 +854,7 @@ private struct PlaylistRow: View {
     var selected = false
     var indented = false
 
+    /// Drops take track keys such as `ytmusic:...`, not any dragged text.
     var body: some View {
         let accentStyle: AnyShapeStyle = (selected || prominence == .increased)
             ? AnyShapeStyle(.primary)
@@ -911,7 +903,6 @@ private struct PlaylistRow: View {
                 if !found.items.isEmpty || daemon.capabilities.scanFolders {
                     tracks = found.items
                 } else {
-                    // Accept only structured remote track keys (e.g. `ytmusic:...`), rejecting arbitrary dragged prose.
                     let remoteKeys = clean.filter { $0.contains(":") && !$0.contains(" ") }
                     tracks = remoteKeys.map { key in Track.with { $0.key = key } }
                 }
@@ -928,7 +919,7 @@ private struct PlaylistRow: View {
     }
 }
 
-/// Dynamic footer of the sidebar: only rendered while a job or offline/reconnect notice is active.
+/// A running job, or the offline notice.
 private struct SidebarStatus: View {
     private var daemon: Daemon { .shared }
 
@@ -1294,7 +1285,6 @@ private struct Welcome: View {
 }
 
 extension View {
-    /// Keep lightweight native toolbar visibility without forcing a full-window soft-blur edge mask on every scroll frame.
     @ViewBuilder
     func clearToolbar() -> some View {
         if #available(macOS 26.0, *) {

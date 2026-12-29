@@ -1,7 +1,7 @@
 import KopuzProto
 import SwiftUI
 
-/// Sheet router for multi-song metadata edits and read-only song info.
+/// Which metadata sheet is open.
 @MainActor @Observable
 final class TagSheets {
     static let shared = TagSheets()
@@ -30,7 +30,7 @@ extension TagSheets.Sheet: Identifiable {
     }
 }
 
-/// Shared track summary header for metadata sheets.
+/// The song at the top of a metadata sheet.
 private struct TrackSheetHeader: View {
     let artwork: Kopuz_V1_ArtworkRef?
     let symbol: String
@@ -221,8 +221,7 @@ struct MetadataEditor: View {
     }
 }
 
-/// Artist and album for several songs at once. Each field uses an explicit macOS checkbox so
-/// checked fields can either set a value or clear it across all selected songs.
+/// Artist and album for several songs at once. Only checked fields change, and an empty one is cleared.
 struct BatchMetadataEditor: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
@@ -357,6 +356,7 @@ struct BatchMetadataEditor: View {
         dismiss()
     }
 
+    /// Skips the songs already written when an earlier try failed partway.
     private func save() {
         guard canSave else { return }
         guard let api = daemon.api else {
@@ -365,7 +365,6 @@ struct BatchMetadataEditor: View {
         }
         let nextArtist = editArtist ? artist.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let nextAlbum = editAlbum ? album.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        // Skip tracks already written in an earlier attempt before a partial error.
         let patches = tracks.compactMap { track -> Kopuz_V1_TrackMetadataPatch? in
             guard !completedKeys.contains(track.key) else { return nil }
             let artistChanged = nextArtist.map { $0 != track.artist } ?? false

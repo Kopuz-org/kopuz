@@ -3,17 +3,15 @@ import KopuzProto
 import SwiftUI
 import Synchronization
 
-/// Covers from `GetArtwork` and remote HTTP thumbnails, cached by zero-allocation value keys in
-/// bounded strong-reference LRU caches. ImageIO decodes run through a LIFO bounded utility queue
-/// with synchronous lock-based cancellation so fast scrolling never stalls MainActor frames.
+/// Covers from `GetArtwork` and HTTP thumbnails, fetched, decoded off the main thread and cached.
 @MainActor
 final class ArtworkStore {
     static let shared = ArtworkStore()
 
     /// The daemon's thumbnail edge; a cover drawn larger than this asks for the original.
     static let thumbnailPixels: CGFloat = 400
-    /// Row and shelf covers bake rounded corners + hairline into the decoded CGImage and
-    /// skip fade animations to eliminate per-row vector clipping and animation churn.
+    /// Up to this size the corners and hairline are drawn into the bitmap; clipping every row's cover
+    /// makes scrolling stutter.
     static let bakedThumbnailMaxPoints: CGFloat = 150
     /// Covers this small appear without a fade.
     static let rowThumbnailMaxPoints: CGFloat = 48
@@ -59,9 +57,7 @@ final class ArtworkStore {
         let full: Bool
     }
 
-    /// Zero-allocation hashable cache key for decoded bitmaps.
-    /// `bakedStyle`: `0` = raw, `-2` = square aspect-fill crop (AppKit table cells),
-    /// `-1` = pre-baked circle + hairline, `> 0` = corner radius in half-points + hairline.
+    /// `bakedStyle` is 0 for a plain cover, -1 for a circle, otherwise the corner radius in half points.
     private struct ImageKey: Hashable, Sendable {
         let source: SourceKey
         let bucket: Int
@@ -72,7 +68,6 @@ final class ArtworkStore {
 
     private enum BakeMode: Sendable {
         case none
-        case squareCrop(pixels: Int)
         case rounded(pixels: Int, radiusPixels: CGFloat, circle: Bool, darkHairline: Bool)
     }
 
@@ -93,7 +88,7 @@ final class ArtworkStore {
             state.withLock { $0 }
         }
 
-        /// Sets the flag and returns true only on the first caller.
+        /// True only for the first caller.
         func testAndSet() -> Bool {
             state.withLock { current in
                 if current { return false }
@@ -103,7 +98,7 @@ final class ArtworkStore {
         }
     }
 
-    /// Thread-safe shared fetch handle: `release()` cancels synchronously without spawning a Task.
+    /// One fetch shared by every view waiting for it, cancelled when the last one releases it.
     private nonisolated final class Fetch: Sendable {
         let task: Task<FetchOutcome, Never>
         private let waiters = Mutex(0)
@@ -125,7 +120,7 @@ final class ArtworkStore {
         }
     }
 
-    /// Bounded LIFO decode limiter with synchronous lock-based cancellation (zero cancellation Tasks).
+    /// Limits how many covers decode at once. The newest request goes first, as it is the one on screen.
     private final class LIFODecodeLimiter: Sendable {
         private struct State: Sendable {
             var running = 0
@@ -176,7 +171,6 @@ final class ArtworkStore {
         func release() {
             let next = state.withLock { s -> CheckedContinuation<Bool, Never>? in
                 if !s.waiters.isEmpty {
-                    // LIFO: prioritize the most recently scrolled-in visible covers.
                     return s.waiters.removeLast().continuation
                 }
                 s.running = max(0, s.running - 1)
@@ -186,7 +180,7 @@ final class ArtworkStore {
         }
     }
 
-    /// Bounded O(1) strong-reference LRU cache so long scrolls never flicker from premature eviction.
+    /// Unlike `NSCache` it evicts only at its limits, so covers don't flicker in long scrolls.
     private final class LRUCache<Key: Hashable, Value> {
         private final class Node {
             let key: Key
@@ -272,47 +266,11 @@ final class ArtworkStore {
     private let sources = LRUCache<SourceKey, Data>(countLimit: 400, costLimit: 96 << 20)
     private let images = LRUCache<ImageKey, NSImage>(countLimit: 1200, costLimit: 192 << 20)
     private var pending: [SourceKey: Fetch] = [:]
-    /// Covers confirmed absent by the daemon or HTTP 404/410 (never transient transport errors).
+    /// Covers the source doesn't have. Failed requests are not kept here.
     private var missing: [SourceKey: ContinuousClock.Instant] = [:]
 
     static func bucket(for pixels: CGFloat) -> Int {
         max(32, Int((pixels / 32).rounded(.up)) * 32)
-    }
-
-    private static var tableThumbnailScale: CGFloat {
-        max(1, NSScreen.main?.backingScaleFactor ?? 2)
-    }
-
-    /// Zero-allocation fast lookup for AppKit table cells (e.g. `SongsTable`), returning a square
-    /// center-cropped Retina `NSImage` sized in points.
-    func cachedNSImage(for ref: Kopuz_V1_ArtworkRef, pixels: Int) -> NSImage? {
-        let px = CGFloat(max(1, pixels))
-        let (_, imageKey, _) = Self.makeKeys(
-            for: ref, hq: false, pixels: px, scale: Self.tableThumbnailScale,
-            bakedRadius: nil, bakedCircle: false, squareCrop: true, darkHairline: false
-        )
-        return images.object(forKey: imageKey)
-    }
-
-    /// Async LIFO-prioritized square center-cropped Retina thumbnail fetch for AppKit table cells.
-    func fetchNSImage(for ref: Kopuz_V1_ArtworkRef, pixels: Int) async -> NSImage? {
-        guard !Task.isCancelled else { return nil }
-        let px = CGFloat(max(1, pixels))
-        let scale = Self.tableThumbnailScale
-        let full = px > Self.thumbnailPixels
-        let (sourceKey, imageKey, bucket) = Self.makeKeys(
-            for: ref, hq: false, pixels: px, scale: scale,
-            bakedRadius: nil, bakedCircle: false, squareCrop: true, darkHairline: false
-        )
-        if let image = images.object(forKey: imageKey) { return image }
-        guard let data = await data(for: ref, full: full, key: sourceKey, api: Daemon.shared.api), !Task.isCancelled else { return nil }
-        return await decodeAndCache(
-            data: data,
-            imageKey: imageKey,
-            bucket: bucket,
-            bakeMode: .squareCrop(pixels: Int(px.rounded())),
-            scale: scale
-        )
     }
 
     /// A daemon cover already decoded at this size, so a view coming back on screen draws at once.
@@ -327,7 +285,7 @@ final class ArtworkStore {
     ) -> NSImage? {
         let (_, imageKey, _) = Self.makeKeys(
             for: ref, hq: hq, pixels: pixels, scale: scale,
-            bakedRadius: bakedRadius, bakedCircle: bakedCircle, squareCrop: false, darkHairline: darkHairline
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
         )
         return images.object(forKey: imageKey)
     }
@@ -343,7 +301,7 @@ final class ArtworkStore {
     ) -> NSImage? {
         let (_, imageKey, _) = Self.makeKeys(
             for: url, pixels: pixels, scale: scale,
-            bakedRadius: bakedRadius, bakedCircle: bakedCircle, squareCrop: false, darkHairline: darkHairline
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
         )
         return images.object(forKey: imageKey)
     }
@@ -361,7 +319,7 @@ final class ArtworkStore {
         let full = hq || pixels > Self.thumbnailPixels
         let (sourceKey, imageKey, bucket) = Self.makeKeys(
             for: ref, hq: hq, pixels: pixels, scale: scale,
-            bakedRadius: bakedRadius, bakedCircle: bakedCircle, squareCrop: false, darkHairline: darkHairline
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
         )
         if let image = images.object(forKey: imageKey) { return image }
         guard let data = await data(for: ref, full: full, key: sourceKey, api: api), !Task.isCancelled else { return nil }
@@ -383,7 +341,6 @@ final class ArtworkStore {
         )
     }
 
-    /// Fetches, downsamples, and caches a remote HTTP/HTTPS thumbnail without using `AsyncImage`.
     func image(
         for url: URL,
         pixels: CGFloat,
@@ -394,7 +351,7 @@ final class ArtworkStore {
     ) async -> NSImage? {
         let (sourceKey, imageKey, bucket) = Self.makeKeys(
             for: url, pixels: pixels, scale: scale,
-            bakedRadius: bakedRadius, bakedCircle: bakedCircle, squareCrop: false, darkHairline: darkHairline
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
         )
         if let image = images.object(forKey: imageKey) { return image }
         guard let data = await data(for: url, key: sourceKey), !Task.isCancelled else { return nil }
@@ -423,14 +380,13 @@ final class ArtworkStore {
         scale: CGFloat,
         bakedRadius: CGFloat?,
         bakedCircle: Bool,
-        squareCrop: Bool,
         darkHairline: Bool
     ) -> (source: SourceKey, image: ImageKey, bucket: Int) {
         let full = hq || pixels > Self.thumbnailPixels
         let source = SourceKey(entity: EntityKey(ref.target), version: ref.version, full: full)
         let bucket = Self.bucket(for: pixels)
-        let bakedStyle = squareCrop ? -2 : (bakedCircle ? -1 : bakedRadius.map { max(1, Int(($0 * 2).rounded())) } ?? 0)
-        let hasHairline = bakedStyle == -1 || bakedStyle > 0
+        let bakedStyle = bakedCircle ? -1 : bakedRadius.map { max(1, Int(($0 * 2).rounded())) } ?? 0
+        let hasHairline = bakedStyle != 0
         let imageKey = ImageKey(
             source: source,
             bucket: bakedStyle != 0 ? Int(max(1, pixels.rounded())) : bucket,
@@ -447,13 +403,12 @@ final class ArtworkStore {
         scale: CGFloat,
         bakedRadius: CGFloat?,
         bakedCircle: Bool,
-        squareCrop: Bool,
         darkHairline: Bool
     ) -> (source: SourceKey, image: ImageKey, bucket: Int) {
         let source = SourceKey(entity: .url(url), version: 0, full: false)
         let bucket = Self.bucket(for: pixels)
-        let bakedStyle = squareCrop ? -2 : (bakedCircle ? -1 : bakedRadius.map { max(1, Int(($0 * 2).rounded())) } ?? 0)
-        let hasHairline = bakedStyle == -1 || bakedStyle > 0
+        let bakedStyle = bakedCircle ? -1 : bakedRadius.map { max(1, Int(($0 * 2).rounded())) } ?? 0
+        let hasHairline = bakedStyle != 0
         let imageKey = ImageKey(
             source: source,
             bucket: bakedStyle != 0 ? Int(max(1, pixels.rounded())) : bucket,
@@ -602,8 +557,6 @@ final class ArtworkStore {
                         switch bakeMode {
                         case .none:
                             continuation.resume(returning: raw)
-                        case .squareCrop(let size):
-                            continuation.resume(returning: Self.bakeSquare(raw, size: size))
                         case .rounded(let size, let radiusPixels, let circle, let darkHairline):
                             continuation.resume(returning: Self.bakeThumbnail(
                                 raw,
@@ -624,7 +577,7 @@ final class ArtworkStore {
         return image
     }
 
-    /// Decode and shrink with ImageIO so the short edge covers `pixels`, preserving orientation.
+    /// Shrinks while decoding, so the short edge covers `pixels`.
     private nonisolated static func resample(_ data: Data, pixels: CGFloat) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(
             data as CFData,
@@ -645,27 +598,7 @@ final class ArtworkStore {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// Aspect-fill center-crops any landscape/portrait cover (e.g. 16:9 YouTube Music thumbnails)
-    /// into an exact square bitmap for AppKit table cells that apply their own layer mask.
-    private nonisolated static func bakeSquare(_ source: CGImage, size: Int) -> CGImage? {
-        let edge = max(1, size)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: edge,
-                  height: edge,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: space,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-              ) else { return source }
-        ctx.interpolationQuality = .high
-        drawAspectFill(source, in: ctx, edge: CGFloat(edge))
-        return ctx.makeImage() ?? source
-    }
-
-    /// Bakes square aspect-fill crop, Apple continuous rounded corners (or circle), and a
-    /// Light/Dark-adaptive 0.5pt hairline into the decoded thumbnail bitmap.
+    /// Crops to a square and draws the rounded corners, or circle, and the hairline into the bitmap.
     private nonisolated static func bakeThumbnail(
         _ source: CGImage,
         size: Int,
@@ -746,7 +679,6 @@ final class ArtworkStore {
     }
 }
 
-/// A cover (from daemon `ArtworkRef` or remote HTTP `URL`), or a native placeholder while loading.
 struct Artwork: View {
     private enum Source: Hashable {
         case ref(Kopuz_V1_ArtworkRef, hq: Bool)
@@ -769,7 +701,7 @@ struct Artwork: View {
     let symbol: String
     let showsPlaceholder: Bool
     var size: CGFloat?
-    /// Set by `Artwork.cover` for small thumbnails (`<= 48pt`) to pre-bake corners + hairline.
+    /// Set for small covers, whose corners are part of the bitmap.
     fileprivate var bakedRadius: CGFloat?
     fileprivate var bakedCircle = false
 
@@ -927,7 +859,6 @@ struct Artwork: View {
         guard !Task.isCancelled else { return }
         guard loaded != nil || shown != source else { return }
 
-        // Skip fade animations for small row thumbnails (<= 48pt) to keep fast scrolling snappy.
         let fade = !isSmallThumbnail && !wasDrawn && loaded != nil && !reduceMotion && !ScrollActivity.active
         image = loaded
         shown = source
@@ -987,9 +918,7 @@ extension Artwork {
         return copy
     }
 
-    /// Applies explicit cover sizing and corner/hairline chrome. For small thumbnails (`<= 48pt`),
-    /// corners and the 0.5pt hairline are baked directly into the decoded `CGImage`, eliminating
-    /// per-row vector `.clipShape` and `.strokeBorder` layers.
+    /// Sizes and rounds the cover. Up to `bakedThumbnailMaxPoints` the bitmap already has its corners.
     @ViewBuilder
     func cover(_ size: CGFloat? = nil, radius: CGFloat = 8, circle: Bool = false) -> some View {
         let resolvedSize = size ?? self.size
@@ -1004,9 +933,8 @@ extension Artwork {
 }
 
 extension View {
-    /// Frames and clips a non-`Artwork` cover view (such as a mosaic) with matching cover chrome.
-    /// Deliberately named `coverFrame` so placing `.overlay` before `.cover` on `Artwork` cannot
-    /// silently fall back to `GeometryReader`.
+    /// `cover` for views that aren't an `Artwork`, such as a mosaic. The name differs so that an
+    /// `.overlay` before `.cover` on an `Artwork` doesn't silently pick this one.
     func coverFrame(_ size: CGFloat? = nil, radius: CGFloat = 8, circle: Bool = false) -> some View {
         modifier(CoverShape(size: size, radius: radius, circle: circle))
     }

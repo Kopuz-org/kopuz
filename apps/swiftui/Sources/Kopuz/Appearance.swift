@@ -10,7 +10,7 @@ enum ThemeColors {
         "accent-alt", "accent-deep", "highlight", "highlight-dark", "progress", "danger",
     ]
 
-    /// The color slots actually rendered in the macOS app, with human-readable labels for the editor.
+    /// The colors the app draws, with their labels in the editor.
     static let editableSlots: [(key: String, label: String)] = [
         ("bg", "Background"),
         ("raised", "Hover Surface"),
@@ -60,7 +60,6 @@ enum ThemeColors {
     }
 
     // In the order of apps/kopuz/crates/theme/src/palettes.rs, one color per key above.
-    // AMOLED uses #141414 for `raised` so row hover remains visible over pure #000000 black.
     static let builtIns: [(id: String, vars: Variables)] = [
         ("default", "000000 171717 64748b ffffff 94a3b8 d9842f e8a866 b86a22 3a2410 cf7a3a a85f28 22c55e f87171"),
         ("amoled", "000000 141414 525252 ffffff a3a3a3 d9842f e8a866 b86a22 1c1206 cf7a3a a85f28 22c55e f87171"),
@@ -116,8 +115,8 @@ enum ThemeColors {
         return builtIns.first { $0.id == config.theme }?.vars ?? base
     }
 
-    /// Resolves raw hex variables into SwiftUI `Color`s, ensuring distinct hover elevation (`raised`)
-    /// and WCAG AA (>= 4.5:1) contrast for text, accents, highlights, and error labels against `bg`.
+    /// The theme's colors, with `raised` set apart from `bg` and text, accents and errors at 4.5:1 or
+    /// more against it.
     static func resolvedPalette(_ vars: Variables) -> [String: Color] {
         var palette = vars.compactMapValues(Color.init(hex:))
         guard let bg = palette["bg"] else { return palette }
@@ -139,8 +138,7 @@ enum ThemeColors {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    /// Mixes `foreground` toward white (on dark backgrounds) or black (on light backgrounds) in
-    /// linear sRGB until WCAG contrast against `background` reaches at least `minimum`.
+    /// Mixes `foreground` toward white or black until it reaches `minimum` contrast on `background`.
     static func ensureContrast(_ foreground: Color, against background: Color, minimum: CGFloat = 4.5) -> Color {
         if contrastRatio(foreground, background) >= minimum { return foreground }
         let bgLum = luminance(background)
@@ -199,7 +197,7 @@ enum ThemeColors {
         return vars
     }
 
-    /// Thread-safe pure RGB hex elevation for pywal parsing off MainActor.
+    /// Works on the hex string, as pywal files are read off the main actor.
     private static func elevatedHex(_ hex: String) -> String? {
         var text = hex.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("#") { text.removeFirst() }
@@ -281,8 +279,7 @@ enum ThemeColors {
     }
 }
 
-/// Shared coordinator for live-theme file watching and album-art accent sampling so multiple open
-/// windows (Library, Mini Player, Presentation) share one background task and cached result.
+/// Watches the live theme's file and samples cover accents once for all windows.
 @MainActor
 @Observable
 final class AppearanceStore {
@@ -351,8 +348,7 @@ extension EnvironmentValues {
     @Entry var themeColors: [String: Color] = [:]
     @Entry var playerAccent: Color? = nil
     @Entry var artworkAccent: Color? = nil
-    /// Subtle tint laid over Liquid Glass and split columns when a custom theme is active. Nil
-    /// leaves the system's own glass and material untouched.
+    /// The tint a custom theme lays over glass and the split columns. Nil leaves them as they are.
     @Entry var glassTint: Color? = nil
     @Entry var columnTint: Color? = nil
 }
@@ -362,14 +358,13 @@ struct AppAppearance: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
+    /// Nothing applies without a valid `bg`: the theme's text could be unreadable on the system's own.
     func body(content: Content) -> some View {
         let config = Preferences.shared.config
         let track = config.theme == "album-art" ? Daemon.shared.track : nil
         let art = track?.hasArtwork == true ? track?.artwork : nil
         let livePath = config.theme == "live" ? config.liveThemePath : nil
         let liveVars = config.theme == "live" ? store.live : [:]
-        // Require a valid "bg" before applying any static or live theme so text variables never
-        // paint onto a mismatched Light/Dark system window background.
         let bg = contrast == .increased ? nil : ThemeColors.background(for: config, live: liveVars).flatMap(Color.init(hex:))
         let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(store.samples, scheme: scheme) : nil
         let palette: [String: Color] = if contrast == .increased || bg == nil {
@@ -382,7 +377,6 @@ struct AppAppearance: ViewModifier {
         let colors: [String: Color] = coverAccent.map { ["accent": $0, "accent-soft": $0] } ?? palette
         let coverSurface: Color? = coverAccent.flatMap { ThemeColors.surface(of: $0, scheme: scheme) }
         let surface: Color? = colors["bg"]
-        // Keep glass tint restrained so macOS 26 Liquid Glass continues to refract content underneath.
         let glassTint: Color? = surface?.opacity(0.32) ?? coverSurface?.opacity(0.28)
         let columnTint: Color? = surface?.opacity(0.68) ?? coverSurface?.opacity(0.24)
 
@@ -427,7 +421,6 @@ private struct ThemedColumn: ViewModifier {
 
 @available(macOS 26.0, *)
 extension Glass {
-    /// Applies a restrained theme tint to Liquid Glass without turning it opaque.
     func themed(_ color: Color?) -> Glass {
         color.map { tint($0) } ?? self
     }
@@ -907,7 +900,6 @@ private struct CommunityThemes: View {
     }
 }
 
-/// Compact 3-part swatch showing background, text, and accent so Light vs Dark is obvious at a glance.
 private struct ThemeSwatch: View {
     let vars: ThemeColors.Variables
 

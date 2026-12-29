@@ -2,7 +2,6 @@ import AppKit
 import KopuzProto
 import SwiftUI
 
-/// Segmented tabs inside the unified Library destination, defaulting to All Songs.
 enum LibraryTab: String, CaseIterable, Identifiable {
     case songs, albums, artists, playlists
 
@@ -28,7 +27,7 @@ enum LibraryTab: String, CaseIterable, Identifiable {
 }
 
 enum Destination: Hashable {
-    /// `library` is the unified Library (All Songs · Albums · Artists · Playlists), defaulting to All Songs.
+    /// `library` holds songs, albums, artists and playlists.
     case home, library, favorites, discover, radio, genres, stats, downloads, folders
     case playlist(String)
     case playlistFolder(String)
@@ -76,7 +75,7 @@ enum Route: Hashable {
     /// A source's own album, playlist, artist or page, which only it can list.
     case catalog(kind: Kopuz_V1_CatalogItemKind, id: String, title: String)
 
-    /// Matches the same destination even when a deep link or pin carries an empty/different title.
+    /// Whether both show the same page: links and pins can carry another title, or none.
     func isSameDestination(as other: Route) -> Bool {
         switch (self, other) {
         case (.album(let lhs, _), .album(let rhs, _)): lhs == rhs
@@ -87,7 +86,7 @@ enum Route: Hashable {
     }
 }
 
-/// A small question the window asks over its content for playlists.
+/// A question the window asks about playlists.
 enum Prompt: Identifiable {
     case newPlaylist([Track])
     case rename(Playlist)
@@ -100,7 +99,6 @@ enum Prompt: Identifiable {
     }
 }
 
-/// Sheet prompt for creating or renaming a playlist folder.
 enum FolderPrompt: Identifiable {
     case new(moving: Playlist?)
     case rename(Kopuz_V1_PlaylistFolderInfo)
@@ -144,7 +142,6 @@ enum Pane: String, CaseIterable, Identifiable {
 final class Shell {
     static let shared = Shell()
 
-    /// Active tab in the unified Library destination, defaulting to All Songs.
     var libraryTab: LibraryTab = .songs
 
     private var _section: Destination = .home
@@ -160,8 +157,7 @@ final class Shell {
     }
 
     /// What the detail stack shows: the search results and what was opened from them while
-    /// searching, otherwise the section and the pages pushed on it. Each keeps its own forward
-    /// stack, so entering or leaving search preserves browse history.
+    /// searching, otherwise the section and the pages pushed on it. Each has its own forward stack.
     var path: [Route] {
         get { searching ? searchPath : browsePath }
         set {
@@ -267,19 +263,18 @@ final class Shell {
         }
     }
 
-    /// Select a sidebar destination, landing cleanly on its root and leaving search/player.
+    /// Go to a sidebar destination's root, leaving search and Now Playing.
     func select(_ destination: Destination) {
         fullPlayer = false
         if section == destination { toRoot() } else { section = destination }
     }
 
-    /// Open the unified Library destination on a specific tab (defaults to All Songs).
+    /// Open the Library on one of its tabs.
     func openLibrary(_ tab: LibraryTab = .songs) {
         libraryTab = tab
         select(.library)
     }
 
-    /// Open the live Jam pane in the inspector.
     func openJam() {
         fullPlayer = false
         pane = .jam
@@ -311,8 +306,7 @@ final class Shell {
         path.append(route)
     }
 
-    /// Push `route` from a deep link or sidebar pin, exiting active search cleanly without
-    /// polluting forward history.
+    /// Push `route` from a link or pin, leaving search without adding it to Forward.
     func openFromLink(_ route: Route) {
         fullPlayer = false
         if searching {
@@ -328,7 +322,7 @@ final class Shell {
         browsePath.append(route)
     }
 
-    /// Open or focus search from a deep link without dumping old search routes into forward history.
+    /// Search from a link, without adding the last search to Forward.
     func searchFromLink(_ text: String) {
         fullPlayer = false
         searchPath = []
@@ -344,7 +338,7 @@ final class Shell {
         }
     }
 
-    /// Remove every matching route from both stacks and forward histories without pushing it to Forward.
+    /// Remove every matching page from both stacks and from Forward.
     func leave(where predicate: (Route) -> Bool) {
         browsePath.removeAll(where: predicate)
         searchPath.removeAll(where: predicate)
@@ -352,7 +346,7 @@ final class Shell {
         searchForward.removeAll(where: predicate)
     }
 
-    /// Take a page off every stack and forward history once what it showed is deleted.
+    /// Remove a page once what it showed is deleted.
     func leave(_ route: Route) {
         leave { $0 == route }
     }

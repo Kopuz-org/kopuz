@@ -130,7 +130,7 @@ struct HomePage: View {
         }
     }
 
-    /// Local and server library sources without a remote catalog feed.
+    /// Home for sources without a feed of their own.
     private var libraryHome: some View {
         Loadable(
             value: feed ?? (daemon.track == nil ? nil : Feed()),
@@ -305,7 +305,6 @@ struct HomePage: View {
         }
     }
 
-    /// Deduplicate recent plays once at load time rather than recomputing inside `body`.
     private static func deduplicatedRecentSongs(_ tracks: [Track]) -> [Track] {
         var seen: Set<String> = []
         var unique: [Track] = []

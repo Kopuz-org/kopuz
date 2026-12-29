@@ -3,11 +3,8 @@ import AVKit
 import KopuzProto
 import SwiftUI
 
-// MARK: - Folders Browser
-
 /// The library by the folders it was scanned from: each music folder, its subfolders on disk,
-/// and the songs under the open folder. Subfolder navigation pushes `.folder(path)` onto
-/// `Shell.shared.path` so macOS Back/Forward and `⌘[` work natively.
+/// and the songs under the open folder.
 struct FoldersPage: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -251,9 +248,7 @@ struct FoldersPage: View {
     }
 }
 
-// MARK: - Source Account Switcher
-
-/// Caches source accounts outside `Menu` content so macOS `NSMenu` reads populated items immediately.
+/// Loaded ahead: a menu shows only the items it had when it opened.
 @MainActor
 @Observable
 final class SourceAccountsStore {
@@ -329,8 +324,6 @@ struct SourceAccounts: View {
         }
     }
 }
-
-// MARK: - Audio Outputs & AirPlay
 
 extension Daemon {
     var deviceSource: String? {
@@ -646,8 +639,7 @@ private struct AudioOutputRow: View {
     }
 }
 
-/// The system AirPlay picker bound to the daemon's AirPlay output context, removing its host view
-/// once presentation finishes so hidden picker views never accumulate in `window.contentView`.
+/// The system's AirPlay picker, whose host view is removed once it closes.
 @MainActor
 enum AirPlayPicker {
     private static var pending: AVRoutePickerView?
@@ -719,9 +711,7 @@ enum AirPlayPicker {
     }
 }
 
-// MARK: - Artist About & Similar Artists
-
-/// An artist's biography and similar artists, loaded concurrently with a real wrapping chip layout.
+/// An artist's biography and similar artists.
 struct ArtistAboutView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -803,7 +793,7 @@ struct ArtistAboutView: View {
     }
 }
 
-/// Native SwiftUI `Layout` that wraps chips across lines instead of forcing horizontal scrolling.
+/// Lays chips out in lines.
 private struct ChipFlowLayout: Layout {
     var spacing: CGFloat = 8
 

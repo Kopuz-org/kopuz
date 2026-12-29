@@ -5,10 +5,7 @@ import SwiftUI
 typealias CatalogItem = Kopuz_V1_CatalogItem
 typealias CatalogShelf = Kopuz_V1_CatalogShelf
 
-// MARK: - Flat Scrolling Chip
-
-/// Lightweight capsule chip for horizontal filter/category strips inside scrolling pages (zero
-/// Liquid Glass overdraw and zero per-chip hover tracking areas).
+/// A chip for strips inside a page, flat because glass is slow to scroll.
 struct FlatChipButton: View {
     let title: String
     var symbol: String? = nil
@@ -61,8 +58,6 @@ struct FlatChipButton: View {
     }
 }
 
-// MARK: - Catalog Shelf
-
 /// One shelf of a source's catalog, drawn the way the source lays it out: covers in a row or a
 /// grid, songs as rows, or one large feature.
 struct CatalogShelfView: View {
@@ -79,6 +74,7 @@ struct CatalogShelfView: View {
     @State private var containerWidth: CGFloat = 760
     @State private var gridTextHeight: CGFloat = 40
 
+    /// One view at the root: a lazy stack would open every shelf just to count its children.
     var body: some View {
         let tracks = shelf.items.filter(\.hasTrack).map(\.track)
         let rows = (shelf.layout == .list || shelf.layout == .trackGrid) && tracks.count == shelf.items.count
@@ -86,8 +82,6 @@ struct CatalogShelfView: View {
         // Items with no picture at all (moods, genres) are links by name, not covers.
         let bare = !shelf.items.isEmpty && !shelf.items.contains(where: \.hasArtwork)
 
-        // One view at the root so enclosing lazy stacks never open every shelf to count children.
-        // Measuring on this full-width container prevents fixed-column `LazyVGrid` shrink-traps.
         VStack(alignment: .leading, spacing: 10) {
             if bare, shelf.layout == .grid, !compact {
                 heading
@@ -487,7 +481,7 @@ struct CatalogShelfView: View {
     }
 }
 
-/// 16:9 widescreen tile for YouTube Music video shelves so landscape frames are never square-cropped.
+/// A 16:9 tile for video shelves.
 private struct CatalogVideoTile: View {
     let title: String
     let subtitle: String
@@ -608,7 +602,7 @@ private struct VideoTileOverlay: View {
     }
 }
 
-/// Native Top Result feature card for `ShelfLayout.hero` shelves (e.g. YouTube Music search top hit).
+/// The large card of a `ShelfLayout.hero` shelf, such as a search's top result.
 private struct CatalogHeroCard: View {
     let item: CatalogItem
     let target: PlayTarget?
@@ -758,8 +752,6 @@ extension Kopuz_V1_CatalogItemKind {
         }
     }
 }
-
-// MARK: - Catalog Detail Page
 
 /// A source's album, playlist, artist or page, with its songs and the shelves under them.
 struct CatalogDetailPage: View {
@@ -1180,9 +1172,7 @@ struct CatalogDetailPage: View {
     }
 }
 
-// MARK: - Playlist Details Sheet
-
-/// A source playlist's name, description, and visibility, rendered in native macOS sheet chrome.
+/// Edits a source playlist's name, description and visibility.
 struct PlaylistDetailsSheet: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
@@ -1255,8 +1245,6 @@ struct PlaylistDetailsSheet: View {
         }
     }
 }
-
-// MARK: - Catalog Feed
 
 /// The source's home feed, one shelf after another. The first dozen shelves load at once and stay
 /// built: opening a shelf takes several frames, which a lazy stack would spend while scrolling.
@@ -1422,8 +1410,6 @@ private struct WhileVisible: ViewModifier {
     }
 }
 
-// MARK: - Discover Page
-
 /// Mixes the source makes, albums never played, forgotten favorites, and source landing pages.
 struct DiscoverPage: View {
     private var daemon: Daemon { .shared }
@@ -1541,7 +1527,6 @@ struct DiscoverPage: View {
         }
     }
 
-    /// Fetch every landing page concurrently so shelves resolve together without a sequential waterfall.
     private func loadPageRows() async {
         let landing = pages.filter(\.landing)
         guard !landing.isEmpty else {
@@ -1702,7 +1687,7 @@ struct DiscoverPage: View {
     }
 }
 
-/// Source pages as a flat capsule strip under Discover's header (no per-chip Liquid Glass).
+/// The source's own pages, as chips under Discover's header.
 private struct SourcePageChips: View {
     private var shell: Shell { .shared }
     let pages: [Kopuz_V1_PageEntry]

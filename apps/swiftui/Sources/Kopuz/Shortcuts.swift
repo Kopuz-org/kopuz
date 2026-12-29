@@ -27,7 +27,7 @@ struct KeyCombo: Hashable {
         123: "left", 124: "right", 125: "down", 126: "up", 49: "space", 36: "return", 48: "tab", 51: "delete",
     ]
 
-    /// Keys reserved by macOS or standard SwiftUI scenes (quit, close, search, full screen, sidebar/inspector, text editing).
+    /// Keys the system or the app's own menus use already.
     var isReserved: Bool {
         guard command else { return false }
         if control {
@@ -215,7 +215,7 @@ final class Shortcuts {
 
     /// Only the commands that differ from their standard key; an empty string is "no key".
     private var custom: [String: String] = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String] ?? [:]
-    /// Which command is actively recording in Settings, so app-wide key monitors never intercept it.
+    /// The command being recorded in Settings, so the key monitors leave its keys alone.
     @ObservationIgnored var recordingCommand: Command?
     var isRecording: Bool { recordingCommand != nil }
     var hasCustom: Bool { !custom.isEmpty }
@@ -231,7 +231,7 @@ final class Shortcuts {
 
     func isCustom(_ command: Command) -> Bool { custom[command.rawValue] != nil }
 
-    /// Give `command` this key, returning whichever command previously held it.
+    /// Give `command` this key, returning the command that had it.
     @discardableResult
     func set(_ command: Command, to combo: KeyCombo?) -> Command? {
         var displaced: Command?
@@ -311,7 +311,6 @@ struct ShortcutsSettings: View {
 }
 
 /// One command's key as a button: click, then press the keys it should have.
-/// Scoped strictly to the Settings window and cancels automatically on resign-key.
 private struct ShortcutRecorder: View {
     private var shortcuts: Shortcuts { .shared }
     let command: Command
@@ -365,6 +364,7 @@ private struct ShortcutRecorder: View {
         .onDisappear(perform: stop)
     }
 
+    /// Command is required, as Option and Control chords type or edit text.
     private func record() {
         stop()
         let targetWindow = NSApp.keyWindow
@@ -373,7 +373,6 @@ private struct ShortcutRecorder: View {
         AccessibilityNotification.Announcement("Recording shortcut for \(command.title). Press a Command key combination, Delete to clear, or Escape to cancel.").post()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Never capture keystrokes aimed at another window.
             if let targetWindow, event.window !== targetWindow {
                 recording = nil
                 return event
@@ -388,7 +387,6 @@ private struct ShortcutRecorder: View {
                 feedback = nil
                 recording = nil
             } else if !flags.contains(.command) {
-                // Require Command so bare Option/Control chords never steal macOS diacritics or text editing.
                 feedback = String(localized: "Shortcuts must include the Command (\u{2318}) key.")
                 NSSound.beep()
             } else if let combo = KeyCombo(event: event) {

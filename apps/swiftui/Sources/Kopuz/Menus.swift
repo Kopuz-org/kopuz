@@ -12,7 +12,7 @@ struct RowEdits {
     var delete = false
 }
 
-/// Local optimistic cache for catalog Like/Dislike mutations so reopened menus stay in sync.
+/// Likes and dislikes set here, so a reopened menu shows them.
 @MainActor @Observable
 final class CatalogRatings {
     static let shared = CatalogRatings()
@@ -625,7 +625,7 @@ extension Daemon {
         }
     }
 
-    /// Update favorites for a batch of tracks in one serialized task with a single summary on error.
+    /// Sets them all in one task, with one notice if any fail.
     func setFavorites(_ keys: [String], _ favorite: Bool) {
         guard !keys.isEmpty, api != nil else { return }
         if keys.count == 1, let key = keys.first {
@@ -697,7 +697,6 @@ extension Daemon {
         }
     }
 
-    /// Confirm via window-attached SwiftUI dialog, then delete the songs' files.
     func confirmDelete(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
         let title = tracks.count == 1
@@ -719,7 +718,6 @@ extension Daemon {
         }
     }
 
-    /// Confirm via window-attached SwiftUI dialog, then delete an album's files or drop it from cache.
     func confirmDeleteAlbum(id: String, title: String) {
         let fromDisk = capabilities.deleteFromDisk
         let heading = fromDisk

@@ -101,7 +101,7 @@ final class Daemon {
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
     /// Seconds of the song per second of playback.
     private(set) var speed: Double = 1
-    /// Downstream output latency in milliseconds (e.g. AirPlay/Bluetooth), observable for synced lyrics.
+    /// How far AirPlay or Bluetooth output lags, for synced lyrics.
     private(set) var outputLatencyMs: UInt64 = 0
     private(set) var sleepTimer = SleepTimer(.init())
     private(set) var stoppingJobs: Set<String> = []
@@ -196,7 +196,7 @@ final class Daemon {
         return options
     }
 
-    /// Reset launch backoff and retry connecting to (or launching) `kopuzd` immediately.
+    /// Try `kopuzd` again now instead of after the backoff.
     func retryConnection() {
         launchAttempts = 0
         backoffMs = 100
@@ -205,7 +205,6 @@ final class Daemon {
         retrySleepTask?.cancel()
     }
 
-    /// Retry loading the source list after a transient failure.
     func retryLoadSources() {
         sourcesError = nil
         coalesce(.sources) { await self.loadSources() }
@@ -288,10 +287,10 @@ final class Daemon {
         runningJobs = jobs.values.sorted { $0.id < $1.id }
     }
 
+    /// New jobs and phases show at once, progress within a phase up to four times a second.
     private func bufferJobProgress(_ progress: Kopuz_V1_JobProgress) {
         let now = ProcessInfo.processInfo.systemUptime
         let existing = jobs[progress.id]
-        // Apply brand-new jobs or phase transitions immediately; throttle steady ticks to ~4 Hz.
         if existing == nil || existing?.phase != progress.phase || now - lastJobFlush >= 0.25 {
             pendingJobProgress.removeValue(forKey: progress.id)
             jobs[progress.id] = progress
@@ -505,7 +504,7 @@ final class Daemon {
         favorites = Set(answer.refs)
     }
 
-    /// Show `notice`, and clear it after a few seconds unless hovered or replaced.
+    /// Show `notice` for a few seconds, or longer while the pointer is on it.
     func raise(_ notice: Notice) {
         self.notice = notice
         AccessibilityNotification.Announcement(notice.text).post()
@@ -516,7 +515,6 @@ final class Daemon {
         }
     }
 
-    /// Dismiss the active toast immediately, clearing timers and hover-pause state.
     func dismissNotice() {
         noticeDismissTask?.cancel()
         noticeDismissTask = nil
@@ -524,7 +522,6 @@ final class Daemon {
         notice = nil
     }
 
-    /// Pause auto-dismissal while the pointer hovers over the active toast.
     func setNoticeHovering(_ hovering: Bool) {
         noticeHovering = hovering
         noticeDismissTask?.cancel()
@@ -1040,124 +1037,6 @@ struct PlayheadSchedule: TimelineSchedule {
             guard let date = next else { return nil }
             next = interval.map { date.addingTimeInterval($0) }
             return date
-        }
-    }
-}
-
-/// The played part of a seek bar, advancing on its own in Core Animation at `rate` (fractions
-/// of the bar per second) from `value`. Any SwiftUI redraw of a seek bar lays the whole window
-/// out again, several percent of a core at four ticks a second; this one is set up again only
-/// when the playhead jumps, pauses or the bar resizes. It fills its frame as a capsule, white
-/// when `dark`, else black, at `opacity`. The scheme comes in as an input because
-/// `context.environment` here and this view's own appearance both still hold the previous
-/// scheme when SwiftUI updates it after an appearance switch.
-struct PlayheadFill: NSViewRepresentable {
-    let value: Double
-    let rate: Double
-    let opacity: Double
-    let dark: Bool
-    @Environment(\.artworkAccent) private var accent
-    @Environment(\.themeColors) private var colors
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    func makeNSView(context: Context) -> FillView { FillView() }
-
-    func updateNSView(_ view: FillView, context: Context) {
-        let resolved: CGColor
-        if contrast == .increased {
-            resolved = CGColor(gray: dark ? 1 : 0, alpha: max(opacity, 0.95))
-        } else if let candidate = accent ?? colors["progress"] {
-            let backdrop = colors["bg"] ?? (dark ? .black : .white)
-            let legible = ThemeColors.ensureContrast(candidate, against: backdrop, minimum: 3.0)
-            resolved = NSColor(legible).usingColorSpace(.sRGB)?.withAlphaComponent(opacity).cgColor
-                ?? CGColor(gray: dark ? 1 : 0, alpha: opacity)
-        } else {
-            resolved = CGColor(gray: dark ? 1 : 0, alpha: opacity)
-        }
-        view.update(value: value, rate: rate, color: resolved)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FillView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
-    }
-
-    final class FillView: NSView {
-        private let fill = CALayer()
-        private var baseValue = 0.0
-        private var rate = 0.0
-        private var startedAt: CFTimeInterval = 0
-        private var initialized = false
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            wantsLayer = true
-            layer?.masksToBounds = true
-            fill.anchorPoint = .zero
-            layer?.addSublayer(fill)
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                fill.removeAnimation(forKey: "advance")
-            } else if initialized {
-                restart(from: currentFraction())
-            }
-        }
-
-        override func layout() {
-            super.layout()
-            restart(from: currentFraction())
-        }
-
-        func update(value: Double, rate: Double, color: CGColor) {
-            let clamped = min(max(value, 0), 1)
-            let current = currentFraction()
-            let tolerance = rate > 0 ? max(1e-4, rate * 0.15) : 1e-6
-            let motionChanged = !initialized || abs(clamped - current) > tolerance || abs(rate - self.rate) > 1e-9
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            fill.backgroundColor = color
-            CATransaction.commit()
-            guard motionChanged else { return }
-            initialized = true
-            baseValue = clamped
-            self.rate = rate
-            startedAt = CACurrentMediaTime()
-            restart(from: clamped)
-        }
-
-        private func currentFraction(at now: CFTimeInterval = CACurrentMediaTime()) -> Double {
-            guard initialized else { return 0 }
-            let elapsed = rate > 0 ? max(0, now - startedAt) : 0
-            return min(max(baseValue + elapsed * rate, 0), 1)
-        }
-
-        private func restart(from start: Double) {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let size = bounds.size
-            let clamped = min(max(start, 0), 1)
-            layer?.cornerRadius = size.height / 2
-            fill.cornerRadius = size.height / 2
-            fill.bounds = CGRect(origin: .zero, size: size)
-            fill.position = CGPoint(x: -size.width * (1 - clamped), y: 0)
-            fill.removeAnimation(forKey: "advance")
-            if window != nil, rate > 0, clamped < 1, size.width > 0 {
-                let advance = CABasicAnimation(keyPath: "position.x")
-                advance.fromValue = -size.width * (1 - clamped)
-                advance.toValue = 0
-                advance.duration = (1 - clamped) / rate
-                advance.timingFunction = CAMediaTimingFunction(name: .linear)
-                advance.fillMode = .forwards
-                advance.isRemovedOnCompletion = false
-                fill.add(advance, forKey: "advance")
-            }
-            CATransaction.commit()
         }
     }
 }

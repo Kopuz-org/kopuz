@@ -471,14 +471,13 @@ private struct FolderListField: View {
     }
 }
 
-/// Non-blocking window-sheet folder picker.
+/// Picks a folder in a sheet on the window.
 @MainActor
 func chooseFolders(multiple: Bool) async -> [String] {
     await pickFolders(multiple: multiple).map(\.path)
 }
 
-/// Renders a provider's authentic brand SVG mark (or daemon-supplied SVG path), falling back to
-/// an SF Symbol only for generic non-brand icons such as local folders or SMB servers.
+/// A provider's own mark, or an SF Symbol for local folders and file servers.
 struct ServiceIcon: View {
     let icon: Kopuz_V1_Icon
     var id: String? = nil
@@ -531,9 +530,8 @@ struct ServiceIcon: View {
     }
 }
 
-/// Authentic brand vector marks extracted from the vendored brand icon font and official CC0 marks.
+/// Font Awesome 6 Free brand glyphs, scaled to a 24 point box, and official CC0 marks.
 private enum BrandMarks {
-    // Official Font Awesome 6 Free brand glyphs (normalized to 24pt bounding box).
     static let youtube =
         "M23.52 2.64 Q22.99 1.01 21.36 0.48 Q20.31 0.26 18.11 0.13 Q15.91 0.04 14.02 0 Q12.13 0 12 0 Q11.87 0 9.98 0 Q8.09 0.04 5.89 0.13 Q3.69 0.26 2.64 0.48 Q1.01 1.01 0.48 2.64 Q0.26 3.65 0.13 4.97 Q0.04 6.33 0 7.38 Q0 8.4 0 8.44 Q0 8.53 0 9.54 Q0.04 10.59 0.13 11.91 Q0.26 13.27 0.48 14.29 Q1.01 15.91 2.64 16.4 Q3.69 16.62 5.89 16.75 Q8.09 16.84 9.98 16.88 Q11.87 16.88 12 16.88 Q12.13 16.88 14.02 16.88 Q15.91 16.84 18.11 16.75 Q20.31 16.62 21.36 16.4 Q22.99 15.91 23.52 14.29 Q23.74 13.27 23.87 11.91 Q23.96 10.59 24 9.54 Q24 8.53 24 8.44 Q24 8.4 24 7.38 Q23.96 6.33 23.87 4.97 Q23.74 3.65 23.52 2.64 Z M9.54 12.04 L9.54 4.88 L15.82 8.44 Z"
 
@@ -596,8 +594,7 @@ private enum BrandMarks {
     ]
 }
 
-/// Renders a full SVG path `d` string (supporting M/L/H/V/C/S/Q/T/A/Z), cached by `d` string
-/// and scaled proportionally into its bounding frame.
+/// Draws an SVG path's `d`, scaled to fit.
 private struct SVGPathShape: Shape {
     private struct CachedPath: Sendable {
         let path: Path
@@ -762,7 +759,7 @@ private struct SVGPathShape: Shape {
         return path
     }
 
-    /// Converts an SVG elliptical arc (W3C SVG 1.1 F.6.5–F.6.6) into cubic Bézier segments.
+    /// An SVG arc as Bézier curves, after sections F.6.5 and F.6.6 of SVG 1.1.
     private static func addArc(
         to path: inout Path,
         from p1: CGPoint,

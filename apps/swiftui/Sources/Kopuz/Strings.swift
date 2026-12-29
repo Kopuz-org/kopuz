@@ -28,7 +28,7 @@ enum Strings {
         let entries: [String: Entry]
     }
 
-    /// Lock-free MainActor snapshot for UI `fluent()` calls; language changes notify observers.
+    /// The language in use. `fluent()` reads it from the main actor.
     @MainActor @Observable
     fileprivate final class MainCatalog {
         var table: Table
@@ -55,7 +55,7 @@ enum Strings {
             .appendingPathComponent("../../../common/i18n/locales").standardizedFileURL
     }()
 
-    /// Locale file codes from directory filenames only (zero `.ftl` file reads at startup).
+    /// From the file names alone, without reading the catalogs.
     private static let availableCodes: [String] = {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files
@@ -64,7 +64,7 @@ enum Strings {
             .sorted()
     }()
 
-    /// Display names keyed by locale code, reading only each catalog's header line.
+    /// Each language's name in that language.
     static var languages: [String: String] {
         if let cached = languagesCache.withLock({ $0 }) { return cached }
         let loaded = readLanguageNames()
@@ -72,7 +72,7 @@ enum Strings {
         return loaded
     }
 
-    /// Populate `languages` off the main thread for Settings → Appearance.
+    /// Reads the names off the main thread.
     static func loadLanguages() async -> [String: String] {
         if let cached = languagesCache.withLock({ $0 }) { return cached }
         let loaded = await Task.detached(priority: .utility) { readLanguageNames() }.value
@@ -89,11 +89,11 @@ enum Strings {
         return names
     }
 
+    /// The name is on the first line, so the rest of the catalog isn't read.
     private static func readLanguageHeader(_ code: String) -> String? {
         let url = directory.appendingPathComponent(code + ".ftl")
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        // `language-name = ...` lives on line 1; reading 512 bytes avoids reading 2.2 MB of catalogs.
         guard let head = try? handle.read(upToCount: 512) else { return nil }
         let text = String(decoding: head, as: UTF8.self)
         for line in text.split(separator: "\n") where line.hasPrefix("language-name = ") {
@@ -130,7 +130,7 @@ enum Strings {
         apply(table)
     }
 
-    /// Load and parse a locale catalog off the main thread before updating the MainActor snapshot.
+    /// Reads the catalog off the main thread, then switches to it.
     static func useLanguageAsync(_ saved: String) async {
         let code = resolveCode(saved)
         let current = await MainActor.run { mainCatalog.table.language }

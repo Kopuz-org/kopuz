@@ -173,7 +173,6 @@ struct QueuePane<Header: View>: View {
 
     private var current: UInt32? { daemon.queueIndex }
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
-    /// How many played songs the pane reads back per page.
     private static var historyWindow: UInt32 { 100 }
     /// How many upcoming songs the pane reads at first, and how many more each Load More adds.
     private static var page: UInt32 { 200 }
@@ -532,13 +531,13 @@ struct QueuePane<Header: View>: View {
         }))
     }
 
+    /// Renumbers the rows that stay, so another edit before the queue reloads finds the right ones.
     private func remove(_ indexes: [UInt32]) {
         let removedSet = Set(indexes)
         let removed = items.filter { removedSet.contains($0.index) }.sorted { $0.index < $1.index }
         guard !removed.isEmpty else { return }
         daemon.removeFromQueue(indexes)
         let sortedRemoved = removedSet.sorted()
-        // Keep remaining item indexes contiguous so immediate follow-up edits target the right rows.
         items = items.compactMap { item in
             guard !removedSet.contains(item.index) else { return nil }
             let shifted = UInt32(sortedRemoved.prefix { $0 < item.index }.count)
@@ -612,6 +611,7 @@ struct QueuePane<Header: View>: View {
         }
     }
 
+    /// Renumbers the rows, so another drag before the queue reloads finds the right ones.
     private func move(_ upcoming: [Kopuz_V1_QueueItem], from offsets: IndexSet, to destination: Int) {
         guard let base = upcoming.first?.index else { return }
         let moves = Daemon.queueMoves(offsets, to: destination, base: base)
@@ -619,7 +619,6 @@ struct QueuePane<Header: View>: View {
         daemon.editQueue(moves.map { .move($0) })
         var reordered = upcoming
         reordered.move(fromOffsets: offsets, toOffset: destination)
-        // Reassign contiguous queue indexes immediately so rapid drags before refetch stay valid.
         for offset in reordered.indices {
             reordered[offset].index = base + UInt32(offset)
         }
@@ -709,7 +708,7 @@ private struct QueueRow: View {
 }
 
 /// Lyrics the way Music sets them: large bold lines, the current one bright and every other one
-/// softened with clear contrast. Synced lyrics follow the playhead and clicking a line seeks there;
+/// dimmed. Synced lyrics follow the playhead and clicking a line seeks there;
 /// plain lyrics read as one block of the same type.
 struct LyricsPane: View {
     static func transitionDuration(for index: Int, in lines: [Kopuz_V1_LyricLine]) -> TimeInterval {
@@ -896,9 +895,7 @@ private struct CachedLyricLine {
     }
 }
 
-/// Synced lyrics in a lazy column: active line highlighted cleanly, inactive lines softened with
-/// opacity and subtle scale (no per-line scroll-animated Gaussian blurs), word-synced text and
-/// instrumental dots isolated in `IsolatedHost` so scrolling library pages stays at 120fps.
+/// Lyrics that follow the song. Lines are dimmed rather than blurred, as blurring each one is slow.
 private struct SyncedLyrics: View {
     private var daemon: Daemon { .shared }
     let lines: [Kopuz_V1_LyricLine]
@@ -914,7 +911,7 @@ private struct SyncedLyrics: View {
     @State private var height: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
-    /// Display delay applied when highlighting lines: output device latency when auto, else manual LRC offset.
+    /// How late lines light up: the output's latency, or the offset set by hand.
     private var displayDelay: TimeInterval {
         let config = Preferences.shared.config
         if config.lyricsOffsetAuto {
@@ -923,7 +920,7 @@ private struct SyncedLyrics: View {
         return Double(config.lyricsOffsetMs) / 1000
     }
 
-    /// Seek offset when clicking a lyric line: manual LRC offset only, never speaker pipeline latency.
+    /// Only the offset set by hand: seeking doesn't depend on the output's latency.
     private var seekOffset: TimeInterval {
         let config = Preferences.shared.config
         return config.lyricsOffsetAuto ? 0 : Double(config.lyricsOffsetMs) / 1000
@@ -1006,7 +1003,6 @@ private struct SyncedLyrics: View {
                     height = newHeight
                 }
                 if firstMeasure {
-                    // Re-center once real padding from `height` is applied, then reveal.
                     DispatchQueue.main.async {
                         follow(proxy, animated: false)
                         withAnimation(NowPlayingView.motion(reduced: reduceMotion)) { placed = true }
@@ -1075,8 +1071,6 @@ private struct SyncedLyrics: View {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
     }
 
-    /// Opacity and subtle scale hierarchy: sharp and bright when current, readable dimmed off-center
-    /// lines without per-line Gaussian blur passes.
     private func style(_ index: Int) -> LyricLineView.Style {
         guard let active else {
             return .init(current: false, opacity: 0.48, scale: 0.98)
@@ -1123,8 +1117,7 @@ extension Kopuz_V1_LyricLine {
     }
 }
 
-/// Draws a line with the words not yet sung dimmed and the active word filling from its leading
-/// edge using lightweight rectangular clips (zero per-run offscreen `clipToLayer` buffers).
+/// Dims the words not yet sung and fills the current one from its leading edge.
 struct SungFill: TextRenderer {
     /// The playhead in milliseconds, or nil to draw the line plain.
     var time: Double?
@@ -1143,6 +1136,7 @@ struct SungFill: TextRenderer {
         min(max((time - span.start) / (span.end - span.start), 0), 1)
     }
 
+    /// A chunk can wrap or change font midway, so it fills over the summed width of its pieces.
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         var bright = context
         bright.opacity *= opacity
@@ -1151,8 +1145,6 @@ struct SungFill: TextRenderer {
         var mid = context
         mid.opacity *= (opacity + Self.unsung) * 0.5
 
-        // Sum width per active span so a chunk wrapped across lines or split across font runs
-        // sweeps continuously from start to finish rather than filling every fragment at once.
         var spanWidths: [SungSpan: CGFloat] = [:]
         if let time {
             for line in layout {
@@ -1251,8 +1243,7 @@ struct SungFill: TextRenderer {
     }
 }
 
-/// Active word-synced lyric line rendered inside `IsolatedHost` so display-rate ticks never lay
-/// out the main window hierarchy.
+/// The line being sung. It has its own hosting view, so its ticks don't lay out the window.
 private struct IsolatedSungLine: View {
     let sungText: Text
     let large: Bool
@@ -1323,6 +1314,7 @@ private struct LyricLineView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
 
+    /// Sized by `sungText` itself, so the hosted line wraps the same way.
     var body: some View {
         let trimmedText = line?.text.trimmingCharacters(in: .whitespaces) ?? ""
         Button(action: seek) {
@@ -1330,8 +1322,6 @@ private struct LyricLineView: View {
                 if let line, !trimmedText.isEmpty {
                     Group {
                         if Preferences.shared.config.preferWordSyncedLyrics, let sungText, style.current {
-                            // Measure with `sungText` itself across the full column width so custom
-                            // run boundaries produce bit-identical wrapping inside `IsolatedHost`.
                             sungText
                                 .font(LyricsType.font(large: large))
                                 .lineSpacing(large ? 4 : 2)
@@ -1393,8 +1383,7 @@ private struct LyricLineView: View {
     }
 }
 
-/// Three dots that breathe while an instrumental gap plays, rendered inside `IsolatedHost` so
-/// ticks never lay out the main window hierarchy.
+/// Three dots that breathe during an instrumental gap, in a hosting view of their own like the line.
 private struct PulsingDots: View {
     let large: Bool
     let active: Bool

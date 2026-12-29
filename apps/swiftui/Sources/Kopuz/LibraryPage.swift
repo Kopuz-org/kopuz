@@ -2,10 +2,7 @@ import AppKit
 import KopuzProto
 import SwiftUI
 
-// MARK: - Responsive Grid Sizing
-
-/// Computes fixed column tracks and exact tile width from the container width so every grid `Tile`
-/// receives a concrete `width:` and `Artwork` never falls back to a two-pass `GeometryReader`.
+/// Column and tile widths worked out from the page's, so tiles don't have to measure themselves.
 enum GridMetrics {
     struct Layout {
         let columns: [GridItem]
@@ -13,7 +10,6 @@ enum GridMetrics {
         let count: Int
         let spacing: CGFloat
 
-        /// Exact total rendered width of all columns and inter-column gaps, matching `ShelfHover.gridHitIndex`.
         var totalWidth: CGFloat {
             CGFloat(count) * tileWidth + CGFloat(Swift.max(0, count - 1)) * spacing
         }
@@ -35,8 +31,7 @@ enum GridMetrics {
     }
 }
 
-/// Measures the exact rendered height of `Tile`'s cover-bottom-padding + text block once per grid
-/// so `.gridHover` receives pixel-accurate `itemHeight` across macOS versions and text sizes.
+/// Measures a tile's text once for the grid, whose hover needs the row height.
 struct TileTextHeightProbe: View {
     let hasSubtitle: Bool
     @Binding var height: CGFloat
@@ -65,10 +60,7 @@ struct TileTextHeightProbe: View {
     }
 }
 
-// MARK: - Unified Library Destination
-
-/// Unified Library view combining All Songs, Albums, Artists, and Playlists under a native macOS
-/// segmented control, defaulting to All Songs.
+/// Songs, albums, artists and playlists, behind a segmented control.
 struct LibraryPage: View {
     private var shell: Shell { .shared }
 
@@ -120,8 +112,6 @@ struct LibraryPage: View {
     }
 }
 
-// MARK: - All Songs (120fps AppKit NSTableView)
-
 private struct SongRowModel {
     let index: Int
     let track: Track
@@ -136,8 +126,7 @@ private enum SongSortColumn: String {
     case title, artist, album, plays, rating, duration
 }
 
-/// Seamless 120fps infinite-scrolling songs table backed by recycled AppKit `NSTableCellView`s
-/// (zero SwiftUI hosting views per cell), inline server-side filtering, and O(1) chunk appends.
+/// The library's songs in an `NSTableView`: SwiftUI rows can't keep up with scrolling a large library.
 struct SongsTable: View {
     private var daemon: Daemon { .shared }
     private nonisolated static let pageSize: UInt32 = 200
@@ -539,8 +528,6 @@ struct SongsTable: View {
     }
 }
 
-// MARK: - AppKit NSTableView Implementation
-
 private struct SongThemePalette {
     let text: NSColor?
     let muted: NSColor?
@@ -857,7 +844,6 @@ private struct SongsTableView: NSViewRepresentable {
                 return
             }
 
-            // O(1) infinite-scroll chunk append without destroying visible cells or diffing N rows.
             if rows.count != previousCount {
                 tableView.noteNumberOfRowsChanged()
                 checkLoadMore()
@@ -976,8 +962,6 @@ private struct SongsTableView: NSViewRepresentable {
             }
         }
 
-        // MARK: NSTableViewDataSource
-
         func numberOfRows(in tableView: NSTableView) -> Int {
             rows.count
         }
@@ -992,8 +976,6 @@ private struct SongsTableView: NSViewRepresentable {
             guard rows.indices.contains(row) else { return nil }
             return rows[row].track.key as NSString
         }
-
-        // MARK: NSTableViewDelegate
 
         func tableViewColumnDidResize(_ notification: Notification) {
             guard !adjustingColumns else { return }
@@ -1077,8 +1059,6 @@ private struct SongsTableView: NSViewRepresentable {
                 return nil
             }
         }
-
-        // MARK: Interactions
 
         @objc func handleDoubleClick() {
             guard let tableView else { return }
@@ -1290,8 +1270,7 @@ private final class SongsScrollView: NSScrollView {
     private var lastWidth: CGFloat = 0
     private var didInitialTopAlign = false
 
-    /// Scrolls to the top of row 0 directly beneath `headerView` (`contentView.contentInsets.top`
-    /// already includes `headerView.frame.height` when `scrollView.contentInsets.top == 0`).
+    /// The content's top inset already includes the header.
     func scrollToTop() {
         let headerHeight = (documentView as? NSTableView)?.headerView?.frame.height ?? 0
         let topInset = max(contentView.contentInsets.top, headerHeight)
@@ -1299,9 +1278,8 @@ private final class SongsScrollView: NSScrollView {
         reflectScrolledClipView(contentView)
     }
 
+    /// The top inset stays 0: AppKit then keeps the header at the top and insets the rows by its height.
     override func layout() {
-        // Keep `scrollView.contentInsets.top == 0` so AppKit pins `headerClipView` flush at y = 0
-        // and automatically adds `headerView.frame.height` only to `contentView.contentInsets.top`.
         let desired = NSEdgeInsets(top: 0, left: 0, bottom: PlayerBar.clearance, right: 0)
         if contentInsets.top != desired.top || contentInsets.bottom != desired.bottom {
             contentInsets = desired
@@ -1419,7 +1397,6 @@ private final class SongTitleTableCell: NSTableCellView {
         placeholderView.imageScaling = .scaleNone
         placeholderView.translatesAutoresizingMaskIntoConstraints = false
 
-        // Baked thumbnails are exact Retina squares with aspect-fill center crop and rounded corners.
         thumbView.imageScaling = .scaleAxesIndependently
         thumbView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -1740,9 +1717,7 @@ extension Track: Identifiable {
     public var id: String { key }
 }
 
-// MARK: - Inline Search Field
-
-/// Compact native-feeling search input with magnifying glass, clear button, and Escape-to-clear.
+/// A search field for a page's header. Escape clears it.
 struct InlineSearchField: View {
     let placeholder: LocalizedStringKey
     @Binding var text: String
@@ -1778,8 +1753,6 @@ struct InlineSearchField: View {
         }
     }
 }
-
-// MARK: - Albums
 
 private struct AlbumsBrowser: View {
     private var daemon: Daemon { .shared }
@@ -2037,8 +2010,6 @@ private struct AlbumsBrowser: View {
     }
 }
 
-// MARK: - Artists
-
 private struct ArtistsBrowser: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -2293,8 +2264,6 @@ private struct ArtistsBrowser: View {
     }
 }
 
-// MARK: - Playlists
-
 struct PlaylistsPage: View {
     private var daemon: Daemon { .shared }
     var folderID: String? = nil
@@ -2462,7 +2431,6 @@ private struct PlaylistsBrowser: View {
     }
 }
 
-/// Shared flat folder button card (zero per-card tracking areas or Liquid Glass overdraw).
 struct FolderGridCard: View {
     let title: String
     var tooltip: String
@@ -2488,8 +2456,6 @@ struct FolderGridCard: View {
         }
     }
 }
-
-// MARK: - Favorites
 
 struct FavoritesPage: View {
     private var daemon: Daemon { .shared }
@@ -2612,8 +2578,6 @@ struct FavoritesPage: View {
         }
     }
 }
-
-// MARK: - Shared Library Controls
 
 /// Play and Shuffle for a page's action row. Play becomes Pause while `target` plays, resumes it
 /// while it is paused, and both show a spinner from the click until the music starts.

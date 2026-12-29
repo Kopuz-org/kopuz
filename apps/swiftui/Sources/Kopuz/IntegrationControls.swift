@@ -23,7 +23,7 @@ struct IntegrationControls: View {
             panel.sections.compactMap { section in
                 let controls = section.controls.filter { !quick || $0.quick }
                 guard !controls.isEmpty else { return nil }
-                let heading = [panel.name.string, section.title].filter { !$0.isEmpty }.joined(separator: " — ")
+                let heading = [panel.name.string, section.title].filter { !$0.isEmpty }.joined(separator: ": ")
                 return VisibleSection(panelID: panel.id, sectionKey: section.key, heading: heading, controls: controls)
             }
         }
@@ -128,6 +128,7 @@ private struct PanelRow: View {
     @State private var pendingChoice: String?
     @State private var busy = false
 
+    /// A value just set is let go after a refresh, even if the daemon clamped it back to the old one.
     var body: some View {
         let kind = control.kind
         switch kind.tag {
@@ -184,8 +185,6 @@ private struct PanelRow: View {
                     if !ok {
                         submitted = nil
                     } else {
-                        // Clear optimistic override after the post-action refresh settles, even if
-                        // the daemon clamped or rounded the value back to its previous reading.
                         try? await Task.sleep(for: .milliseconds(450))
                         if submitted == value { submitted = nil }
                     }

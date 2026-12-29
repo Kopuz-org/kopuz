@@ -4,8 +4,7 @@ import QuartzCore
 import SwiftUI
 
 /// A floating glass capsule across the detail column: the playing song on the left, transport
-/// over the seek bar in the middle, the panes and volume on the right. It steps down cleanly
-/// across width breakpoints rather than running multi-branch speculative layout passes.
+/// over the seek bar in the middle, the panes and volume on the right. Narrower bars drop parts.
 struct PlayerBar: View {
     static let height: CGFloat = 64
     static let bottomInset: CGFloat = 12
@@ -17,7 +16,7 @@ struct PlayerBar: View {
     fileprivate static let leadingInset: CGFloat = 13
     /// Keeps the volume slider's end out of the capsule's round end.
     fileprivate static let trailingInset: CGFloat = 22
-    /// Trailing inset when no volume slider sits against the capsule endcap.
+    /// Trailing inset when there is no volume slider at the end.
     fileprivate static let compactTrailingInset: CGFloat = 14
 
     private var daemon: Daemon { .shared }
@@ -91,8 +90,7 @@ private struct BarRows<Upper: View, Lower: View>: View {
     }
 }
 
-/// Keeps the transport centred between the track metadata and trailing extras when room permits,
-/// falling back cleanly when narrow without squashing the cover's metadata into a sliver.
+/// Centers the transport when there is room, and otherwise gives the song's text its width first.
 private struct BarZones: Layout {
     static let centreMax: CGFloat = 520
     var spacing: CGFloat
@@ -293,8 +291,7 @@ private struct BarCover: View {
     }
 }
 
-/// Isolated elapsed or remaining playhead clock: ticks at 0.5s inside its own `NSHostingView`
-/// without capturing `@Environment(\.self)` or laying out the parent window.
+/// The elapsed or remaining time, in a hosting view of its own so its ticks don't lay out the window.
 struct IsolatedPlayheadClock: View {
     enum Mode: Equatable {
         case elapsed
@@ -361,7 +358,7 @@ private struct PlayheadClockBody: View {
     }
 }
 
-/// The elapsed time (isolated), Core Animation seek bar with sliding thumb, and static duration.
+/// The elapsed time, the seek bar and the duration.
 private struct SeekRow: View {
     private var daemon: Daemon { .shared }
     let times: Bool
@@ -449,7 +446,7 @@ struct SeekLine: View {
     }
 }
 
-/// Unified playback transport controls shared across PlayerBar, MiniPlayer, and NowPlaying.
+/// Shuffle, previous, play, next and repeat.
 struct Transport: View {
     enum Size { case bar, compact, large }
 
@@ -595,8 +592,7 @@ private struct Extras: View {
     }
 }
 
-/// Unified circular glyph button style used across PlayerBar, MiniPlayer, and NowPlaying,
-/// honoring both Reduce Animations and macOS Accessibility Reduce Motion.
+/// The round buttons of the player.
 struct CircleGlyphButtonStyle: ButtonStyle {
     enum Tone { case bar, dark, onGlass }
     enum Lit { case accent, soft, strong }
@@ -667,8 +663,8 @@ struct CircleGlyphButtonStyle: ButtonStyle {
     }
 }
 
-/// Core Animation track and optional round thumb that advance smoothly at `rate` with zero
-/// SwiftUI layout redraws, resuming from elapsed wall time when resized.
+/// The played part of a seek bar. Core Animation moves it, as each SwiftUI redraw of a seek bar lays
+/// the whole window out again.
 private struct PlayheadTrack: NSViewRepresentable {
     let value: Double
     let rate: Double
@@ -828,19 +824,17 @@ private struct PlayheadTrack: NSViewRepresentable {
     }
 }
 
-/// A thin track that thickens under the pointer, the way Music draws its scrubbers. Advances both
-/// fill and optional thumb in Core Animation when `rate != nil`, cleans up cancelled drags via
-/// `@GestureState`, supports keyboard arrows, and exposes formatted VoiceOver values.
+/// A thin track that thickens under the pointer, the way Music draws its scrubbers.
 struct Scrubber: View {
     let label: LocalizedStringKey
     let value: Double
-    /// For a playhead: fractions of the bar per second. Nil renders a static scrubber (volume).
+    /// For a playhead: fractions of the bar per second. Nil for one that stays put, like volume.
     var rate: Double?
     /// The track's resting height; it grows under the pointer.
     var thickness: CGFloat = 4
     /// Thicken as if hovered, for a compact scrubber whose area counts as active.
     var expanded = false
-    /// Show a round knob at `value` (animated in Core Animation when `rate != nil`).
+    /// Show a round knob at `value`.
     var thumb = false
     var accessibilityValueText: String?
     /// Where a playhead is now, for VoiceOver: Core Animation moves the fill without redrawing this
@@ -961,8 +955,7 @@ struct Scrubber: View {
 }
 
 extension View {
-    /// Floats the `PlayerBar` over the page with room under its content to clear it, and applies
-    /// the page's subtle artwork wash and clear toolbar without custom-path masks.
+    /// Floats the `PlayerBar` over the page, with room under the content to clear it.
     func withPlayerBar() -> some View {
         playerBarClearance()
             .overlay(alignment: .bottom) { PlayerBar() }
@@ -986,8 +979,7 @@ extension View {
         }
     }
 
-    /// Lightweight bottom clearance under scrolling and non-scrolling pages without stacking a
-    /// full-width soft scroll-edge blur mask beneath the floating glass `PlayerBar`.
+    /// Room under the content, without the system's scroll edge blur, which is slow at full width.
     @ViewBuilder
     fileprivate func playerBarClearance() -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1046,9 +1038,7 @@ extension View {
     }
 }
 
-/// Lets the macOS 26 unified toolbar stay transparent at scroll top and preserve native
-/// legibility over scrolled content in both Light and Dark modes without stacking an extra
-/// `.safeAreaBar` live-blur pass.
+/// Keeps the toolbar clear at the top of a page, without a second blur under it.
 private struct PageToolbar: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {

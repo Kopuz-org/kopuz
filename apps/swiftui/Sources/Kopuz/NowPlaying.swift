@@ -17,6 +17,7 @@ struct NowPlayingView: View {
         reduced ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35)
     }
 
+    /// Always dark and without the theme's tint, as it sits on the cover's colors.
     var body: some View {
         @Bindable var shell = Shell.shared
         let hasPanels = !Plugins.shared.panels(for: .nowPlaying).isEmpty
@@ -71,8 +72,6 @@ struct NowPlayingView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, Metrics.controlInset)
         }
-        // Reset theme glass tint and light-mode colors so dark Now Playing chrome stays crisp
-        // over CoverWash regardless of the user's selected window theme.
         .environment(\.colorScheme, .dark)
         .environment(\.glassTint, nil)
         .environment(\.artworkAccent, nil)
@@ -150,6 +149,7 @@ private struct PlayerColumn: View {
     let separateWindow: Bool
     let reduceMotion: Bool
 
+    /// A video gets the cover's height, so the controls under it stay where they are.
     var body: some View {
         let cover = metrics.cover
         // The transport needs about 260pt; below that the text runs a little past the cover.
@@ -167,7 +167,6 @@ private struct PlayerColumn: View {
                         .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
                 }
             }
-            // Keep a fixed media slot height so toggling Song <-> Video never jumps controls below.
             .frame(width: width, height: cover)
             .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
                 if let track = daemon.track { TrackMenu(track: track, play: nil) }

@@ -9,7 +9,6 @@ struct SearchPage: View {
     @State private var filter: String?
     @State private var results: Kopuz_V1_SearchResults?
     @State private var lastQuery = ""
-    @State private var lastFilter: String?
     @State private var loading = false
     @State private var loadingMore = false
     @State private var error: String?
@@ -17,7 +16,7 @@ struct SearchPage: View {
     @State private var width: CGFloat = 900
     @State private var attempt = 0
 
-    // Derived models cached outside `body` so scrolling and hover never re-sort or re-filter.
+    /// Worked out when results arrive: in `body` they would be sorted again on every hover.
     @State private var derivedArtists: [(key: String, name: String)] = []
     @State private var matchingPlaylists: [Playlist] = []
     @State private var topHit: TopHit?
@@ -105,6 +104,7 @@ struct SearchPage: View {
         }
     }
 
+    /// Typing is debounced; a filter applies at once.
     private func performSearch() async {
         let targetQuery = query
         let targetFilter = filter
@@ -112,7 +112,6 @@ struct SearchPage: View {
         error = nil
         loadingMore = false
 
-        // Debounce keystrokes, but apply filter-chip clicks immediately without artificial delay.
         if queryChanged {
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -129,7 +128,6 @@ struct SearchPage: View {
             guard !Task.isCancelled else { return }
             results = answer
             lastQuery = targetQuery
-            lastFilter = targetFilter
             allSongs = false
             error = nil
             rebuildDerived()
@@ -464,7 +462,6 @@ struct SearchPage: View {
     }
 }
 
-/// The best match as a flat native content card with cover, title, kind, play button, and context menu.
 private struct TopResultCard<MenuContent: View>: View {
     let title: String
     let detail: String
@@ -523,8 +520,8 @@ private struct TopResultCard<MenuContent: View>: View {
     }
 }
 
-/// What the source suggests for the words typed so far, under the search field.
-/// Direct catalog hits open or play immediately; query suggestions complete the search text.
+/// What the source suggests for the words typed so far, under the search field. A song or album
+/// opens at once; a query completes the text.
 struct SearchSuggestionList: View {
     private var shell: Shell { .shared }
 

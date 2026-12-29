@@ -4,8 +4,6 @@ import SwiftUI
 
 typealias Station = Kopuz_V1_RadioStationInfo
 
-// MARK: - Radio Page
-
 /// Internet and source radio: pinned stations first, then everything the registries list, with
 /// a search across them.
 struct RadioPage: View {
@@ -259,9 +257,6 @@ private struct StationCard: View {
     }
 }
 
-// MARK: - Genres
-
-/// Every genre in the library as a curated low-contrast-safe card; clicking opens its songs.
 struct GenresPage: View {
     private var daemon: Daemon { .shared }
     @State private var genres: [String]?
@@ -332,26 +327,25 @@ private struct GenreCard: View {
     }
 }
 
-/// A category card with curated deep tones guaranteeing WCAG AA contrast for white labels, without
-/// tilted watermarks, shadows, or unconditional tooltips.
+/// A colored card with a genre or category's name.
 struct CategoryCard: View {
     let title: String
     let open: () -> Void
 
-    // Curated deep macOS tones (luminance <= 0.16) so white text always meets >= 4.5:1 contrast.
+    /// Dark enough for white text at 4.5:1.
     private static let palette: [(Color, Color)] = [
-        (Color(red: 0.24, green: 0.31, blue: 0.52), Color(red: 0.16, green: 0.21, blue: 0.38)), // slate blue
-        (Color(red: 0.45, green: 0.22, blue: 0.34), Color(red: 0.32, green: 0.14, blue: 0.24)), // plum
-        (Color(red: 0.16, green: 0.39, blue: 0.42), Color(red: 0.11, green: 0.27, blue: 0.31)), // deep teal
-        (Color(red: 0.50, green: 0.26, blue: 0.20), Color(red: 0.36, green: 0.17, blue: 0.13)), // terracotta
-        (Color(red: 0.24, green: 0.40, blue: 0.28), Color(red: 0.16, green: 0.28, blue: 0.19)), // forest
-        (Color(red: 0.35, green: 0.26, blue: 0.50), Color(red: 0.24, green: 0.17, blue: 0.37)), // indigo
-        (Color(red: 0.48, green: 0.32, blue: 0.16), Color(red: 0.35, green: 0.22, blue: 0.10)), // umber
-        (Color(red: 0.20, green: 0.34, blue: 0.48), Color(red: 0.13, green: 0.23, blue: 0.34)), // steel
-        (Color(red: 0.46, green: 0.20, blue: 0.25), Color(red: 0.33, green: 0.13, blue: 0.17)), // crimson
-        (Color(red: 0.28, green: 0.38, blue: 0.22), Color(red: 0.19, green: 0.27, blue: 0.14)), // moss
-        (Color(red: 0.39, green: 0.24, blue: 0.44), Color(red: 0.27, green: 0.16, blue: 0.32)), // amethyst
-        (Color(red: 0.27, green: 0.31, blue: 0.36), Color(red: 0.19, green: 0.22, blue: 0.26)), // graphite
+        (Color(red: 0.24, green: 0.31, blue: 0.52), Color(red: 0.16, green: 0.21, blue: 0.38)),
+        (Color(red: 0.45, green: 0.22, blue: 0.34), Color(red: 0.32, green: 0.14, blue: 0.24)),
+        (Color(red: 0.16, green: 0.39, blue: 0.42), Color(red: 0.11, green: 0.27, blue: 0.31)),
+        (Color(red: 0.50, green: 0.26, blue: 0.20), Color(red: 0.36, green: 0.17, blue: 0.13)),
+        (Color(red: 0.24, green: 0.40, blue: 0.28), Color(red: 0.16, green: 0.28, blue: 0.19)),
+        (Color(red: 0.35, green: 0.26, blue: 0.50), Color(red: 0.24, green: 0.17, blue: 0.37)),
+        (Color(red: 0.48, green: 0.32, blue: 0.16), Color(red: 0.35, green: 0.22, blue: 0.10)),
+        (Color(red: 0.20, green: 0.34, blue: 0.48), Color(red: 0.13, green: 0.23, blue: 0.34)),
+        (Color(red: 0.46, green: 0.20, blue: 0.25), Color(red: 0.33, green: 0.13, blue: 0.17)),
+        (Color(red: 0.28, green: 0.38, blue: 0.22), Color(red: 0.19, green: 0.27, blue: 0.14)),
+        (Color(red: 0.39, green: 0.24, blue: 0.44), Color(red: 0.27, green: 0.16, blue: 0.32)),
+        (Color(red: 0.27, green: 0.31, blue: 0.36), Color(red: 0.19, green: 0.22, blue: 0.26)),
     ]
 
     private static func swatch(for title: String) -> (Color, Color) {
@@ -508,10 +502,8 @@ struct GenrePage: View {
     }
 }
 
-// MARK: - Listening Stats
-
-/// What you have listened to over a period: totals, plays per day, and interactive top songs,
-/// artists, and albums.
+/// What you have listened to over a period: totals, plays per day, and top songs, artists and
+/// albums.
 struct StatsPage: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -696,7 +688,7 @@ struct StatsPage: View {
         }
     }
 
-    /// Convert daemon UTC day counts to local-midnight `Date`s once on load instead of inside `Chart`.
+    /// The daemon counts days in UTC; the chart wants local midnights.
     private static func buildDayPoints(_ days: [Kopuz_V1_DayPlays]) -> [DayPoint] {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = .gmt

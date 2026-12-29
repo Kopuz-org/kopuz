@@ -99,8 +99,7 @@ final class Playback {
         }
     }
 
-    /// Called by `Daemon` whenever any caller replaces the queue directly so stale catalog
-    /// continuations never append into a new queue.
+    /// Something else replaced the queue, so a catalog page still loading must not add to it.
     func notifyQueueReplaced(by requestID: UUID? = nil) {
         guard requestID == nil || pending?.id != requestID else { return }
         continuationTask?.cancel()
@@ -113,7 +112,6 @@ final class Playback {
         }
     }
 
-    /// Event-driven wakeup from `Daemon.show(_:)` / `.queueChanged`, replacing polling.
     func notifyDaemonStateChanged() {
         reconcilePending()
     }
@@ -258,8 +256,7 @@ final class Playback {
         }
     }
 
-    /// Show `target` loading from the click until the daemon emits the updated player state,
-    /// refuses it, or times out.
+    /// Show `target` as loading until the player changes, the daemon refuses, or it times out.
     private func run(
         _ target: PlayTarget,
         shuffle: Bool,

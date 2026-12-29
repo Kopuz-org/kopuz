@@ -7,7 +7,7 @@ import Synchronization
 import UniformTypeIdentifiers
 
 /// A cover, or a 2x2 mosaic when `mosaic` holds four covers, for pages whose subject has no art of
-/// its own. Passes explicit `size:` to each `Artwork` so headers avoid `GeometryReader`.
+/// its own.
 struct HeaderCover: View {
     let artwork: Kopuz_V1_ArtworkRef?
     var mosaic: [Kopuz_V1_ArtworkRef] = []
@@ -224,18 +224,18 @@ private struct HeaderWash: View {
 
 private let narrowHeaderBreakpoint: CGFloat = 480
 
+/// An even size, so a mosaic divides into whole points.
 private func headerCoverSize(_ width: CGFloat) -> CGFloat {
     let raw: CGFloat = if width < narrowHeaderBreakpoint {
         min(180, max(120, width - 80))
     } else {
         min(260, max(164, (width - 56) * 0.25))
     }
-    // Round to an even integer so 2×2 playlist mosaics divide into exact integer sub-tiles.
     return (raw / 2).rounded() * 2
 }
 
-/// Cover left, then title, byline, a small line of facts and the actions; collapses cleanly to a
-/// centered vertical header below `480pt` so narrow columns never clip controls.
+/// Cover left, then title, byline, a small line of facts and the actions. Stacked and centered below
+/// 480 points.
 struct DetailHeader<Byline: View, Actions: View>: View {
     let title: String
     let artwork: Kopuz_V1_ArtworkRef?
@@ -317,7 +317,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     }
 }
 
-/// A round portrait beside the name for artists; collapses cleanly to a vertical stack below `480pt`.
+/// A round portrait beside the name, stacked below 480 points.
 struct ArtistHeader<Actions: View>: View {
     let name: String
     let artwork: Kopuz_V1_ArtworkRef?
@@ -414,8 +414,6 @@ func distinctCovers(_ tracks: [Track]) -> [Kopuz_V1_ArtworkRef] {
     }
     return covers
 }
-
-// MARK: - Album Page
 
 struct AlbumPage: View {
     private var daemon: Daemon { .shared }
@@ -580,8 +578,6 @@ struct AlbumPage: View {
         return parts.joined(separator: " · ")
     }
 }
-
-// MARK: - Artist Page
 
 struct ArtistPage: View {
     private var daemon: Daemon { .shared }
@@ -779,8 +775,6 @@ struct ArtistPage: View {
     }
 }
 
-// MARK: - Playlist Page
-
 struct PlaylistPage: View {
     private var daemon: Daemon { .shared }
     let id: String
@@ -800,8 +794,7 @@ struct PlaylistPage: View {
     private var editable: Bool { daemon.capabilities.playlists != .none }
     private var reorderable: Bool { daemon.capabilities.playlists == .reorder }
 
-    /// Enqueue playlist mutations serially with optimistic UI updates so rapid removals or drags
-    /// never act on stale `positions`.
+    /// Edits run one after another, as each works on the `positions` the last one left.
     private func enqueueEdit(_ work: @escaping @MainActor () async -> Void) {
         let previous = editChain
         editChain = Task {
@@ -845,7 +838,6 @@ struct PlaylistPage: View {
 
         let movedTrack = currentTracks.remove(at: row)
         currentTracks.insert(movedTrack, at: target)
-        // Update stored daemon positions to reflect moving `fromIndex` to `toIndex`.
         var updatedPositions = positions
         updatedPositions.remove(at: row)
         if fromIndex < toIndex {
@@ -1013,9 +1005,7 @@ struct PlaylistPage: View {
     }
 }
 
-/// Tracks an in-progress internal playlist row drag so dropping on another row reorders the exact
-/// row index (even with duplicate songs) while dragging to a sidebar playlist still transfers the
-/// genuine `track.key`.
+/// The row being dragged. The drag itself carries only the track's key, which a playlist can hold twice.
 private final class PlaylistDragTracker: Sendable {
     static let shared = PlaylistDragTracker()
     private let active = Mutex<(playlistID: String, index: Int, key: String)?>(nil)
@@ -1046,9 +1036,7 @@ private final class PlaylistDragTracker: Sendable {
     }
 }
 
-/// Reorderable track list for playlists supporting `.reorder`: uses container-level `TrackListHover`
-/// for 120fps scrolling, supports drag-to-reorder rows with a drop indicator line, external track
-/// drops, and keyboard / context-menu Move Up & Move Down actions.
+/// The songs of a playlist that can be reordered by dragging or with Move Up and Move Down.
 private struct ReorderablePlaylistTracks: View {
     let tracks: [Track]
     let playlistID: String
@@ -1208,8 +1196,6 @@ private struct ReorderablePlaylistTracks: View {
     }
 }
 
-// MARK: - Playlist Actions & Folder Prompt
-
 /// Play, rename and delete for a playlist, in its page's action row and the sidebar's context menu.
 struct PlaylistActions: View {
     private var daemon: Daemon { .shared }
@@ -1306,7 +1292,6 @@ struct PlaylistActions: View {
         }
     }
 
-    /// An `.m3u8` of the playlist in exact playlist order, preserving duplicates.
     private func exportM3U() {
         let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|")
         let cleaned = playlist.name.unicodeScalars.map { unsafe.contains($0) ? "_" : String($0) }.joined()
@@ -1337,11 +1322,5 @@ struct PlaylistActions: View {
         } catch {
             daemon.raise(Notice(level: .error, text: error.localizedDescription))
         }
-    }
-}
-
-extension Daemon {
-    func newFolder(moving playlist: Playlist? = nil) {
-        Shell.shared.folderPrompt = .new(moving: playlist)
     }
 }

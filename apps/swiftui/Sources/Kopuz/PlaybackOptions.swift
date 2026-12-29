@@ -31,7 +31,7 @@ struct PlaybackOptions: View {
     @Environment(\.openWindow) private var openWindow
     /// Set in Now Playing, which shows the video itself.
     var inPlayer = false
-    /// Integration Controls belong in the Controls menu bar and Settings, not per-track menus.
+    /// Off in track menus.
     var showIntegrations = true
 
     private static let speedPresets: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -115,8 +115,7 @@ struct PlaybackOptions: View {
     }
 }
 
-/// Subtle indicator shown in player chrome only while a non-1× playback speed or sleep timer is
-/// active, so modes set via menu/shortcut are never silently forgotten.
+/// Shown only while a playback speed or sleep timer is set, so neither is forgotten.
 struct ActivePlaybackBadge: View {
     private var daemon: Daemon { .shared }
     var inPlayer = false
