@@ -17,6 +17,7 @@ final class HomeCache {
     var feed: HomePage.Feed?
     var topGenre: String?
     var forYou: [Track] = []
+    var history: [CatalogItem] = []
     var catalog: Catalog?
 
     /// The entry for `source`, emptied first when it held another one's.
@@ -26,6 +27,7 @@ final class HomeCache {
             feed = nil
             topGenre = nil
             forYou = []
+            history = []
             catalog = nil
         }
         return self
@@ -42,6 +44,8 @@ struct HomePage: View {
     @State private var error: String?
     @State private var topGenre = HomeCache.current.topGenre
     @State private var forYou = HomeCache.current.forYou
+    /// What the source itself says was played last.
+    @State private var history = HomeCache.current.history
     /// How many of the sections below the fold are built. One joins per frame, so opening the
     /// page never holds up a single one.
     @State private var built = 0
@@ -99,7 +103,11 @@ struct HomePage: View {
                 feed = nil
                 topGenre = nil
                 forYou = []
+                history = []
                 error = nil
+            }
+            .task(id: "\(daemon.activeSource?.id ?? "")|\(historyPage ?? "")|\(daemon.generation(.recents))|\(attempt)") {
+                await loadHistory()
             }
             .task(id: "\(daemon.activeSource?.id ?? "")|\(daemon.generation(.recents))|\(daemon.generation(.albums))|\(attempt)") {
                 await load()
@@ -155,6 +163,13 @@ struct HomePage: View {
     private func sections(_ feed: Feed) -> some View {
         VStack(alignment: .leading, spacing: 28) {
             HomeBanner(feed: feed)
+            let picks = SpeedDial.picks(
+                history: history,
+                recents: feed.recentSongs,
+                suggestions: forYou,
+                albums: feed.added + feed.jumpBackIn
+            )
+            if !picks.isEmpty { SpeedDial(picks: picks, columns: cardColumns) }
             JumpBackIn(feed: feed, columns: cardColumns)
 
             if !feed.added.isEmpty {
@@ -188,15 +203,6 @@ struct HomePage: View {
                             shelfIndex: index,
                             lazyMenu: { AnyView(AlbumMenu(id: album.id, title: album.title)) }
                         )
-                    }
-                }
-            }
-
-            let recents = Array(feed.recentSongs.prefix(cardColumns * 2))
-            if built >= 1, !recents.isEmpty {
-                CardSection(title: "Recently Played") {
-                    ForEach(recents, id: \.key) { track in
-                        songCard(track)
                     }
                 }
             }
@@ -289,20 +295,28 @@ struct HomePage: View {
         .padding(.top, 16)
     }
 
-    private func songCard(_ track: Track) -> some View {
-        let play = { Playback.shared.playSong(track, radio: daemon.capabilities.trackRadio) }
-        return RowCard(
-            title: track.title,
-            subtitle: track.artist,
-            artwork: track.hasArtwork ? track.artwork : nil,
-            symbol: "music.note",
-            target: .track(track.key),
-            play: play,
-            open: play,
-            drag: track.key
-        ) {
-            TrackMenu(track: track, play: play)
+    private var historyPage: String? {
+        daemon.capabilities.pages.first { $0.label.value == "catalog_page_history" }?.id
+    }
+
+    private func loadHistory() async {
+        guard let api = daemon.api, let page = historyPage else { return }
+        let source = daemon.activeSource?.id ?? ""
+        guard let detail = try? await api.getCatalogDetail(.with {
+            $0.kind = .page
+            $0.id = page
+        }), !Task.isCancelled else { return }
+        let tracks = detail.tracks.map { track in
+            CatalogItem.with {
+                $0.kind = .track
+                $0.id = track.key
+                $0.title = track.title
+                $0.track = track
+            }
         }
+        let items = Array((tracks + detail.shelves.flatMap(\.items)).prefix(60))
+        if history != items { history = items }
+        HomeCache.shared.entry(for: source).history = items
     }
 
     private static func deduplicatedRecentSongs(_ tracks: [Track]) -> [Track] {
@@ -383,7 +397,7 @@ private struct JumpBackIn: View {
         let banner = feed.banner(for: Daemon.shared.track)
         let albums = feed.jumpBackIn.filter { $0.id != banner?.albumID }.prefix(columns)
         if !albums.isEmpty {
-            CardSection(title: "Jump Back In", seeAll: { shell.openLibrary(.albums) }) {
+            CardSection(title: Text("Jump Back In"), seeAll: { shell.openLibrary(.albums) }) {
                 ForEach(albums, id: \.id) { album in
                     RowCard(
                         title: album.title,
@@ -396,12 +410,12 @@ private struct JumpBackIn: View {
                         AlbumMenu(id: album.id, title: album.title)
                     }
                 }
-            }
+            } trailing: {}
         }
     }
 }
 
-private enum CardLayout {
+enum CardLayout {
     private nonisolated static let minimum: CGFloat = 240
     nonisolated static let spacing: CGFloat = 12
     nonisolated static let margin: CGFloat = 28
@@ -413,14 +427,15 @@ private enum CardLayout {
     }
 }
 
-private struct CardSection<Cards: View>: View {
-    let title: LocalizedStringKey
+struct CardSection<Cards: View, Trailing: View>: View {
+    let title: Text
     var seeAll: (() -> Void)?
     @ViewBuilder var cards: Cards
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, seeAll: seeAll)
+            SectionHeader(title: title, seeAll: seeAll) { trailing }
             LazyVGrid(columns: CardLayout.grid, alignment: .leading, spacing: CardLayout.spacing) { cards }
         }
         .padding(.horizontal, CardLayout.margin)

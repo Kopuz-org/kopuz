@@ -2030,6 +2030,30 @@ struct SectionHeader<Trailing: View>: View {
     }
 }
 
+/// An arrow in a section's header that turns its pages.
+struct PageButton: View {
+    let symbol: String
+    let label: LocalizedStringKey
+    let enabled: Bool
+    let action: () -> Void
+    @Environment(\.themeColors) private var colors
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(colors["text-muted"] ?? .secondary)
+                .frame(width: 24, height: 24)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
 extension SectionHeader where Trailing == EmptyView {
     init(title: LocalizedStringKey, seeAll: (() -> Void)? = nil) {
         self.init(title: title, seeAll: seeAll) { EmptyView() }
@@ -2387,28 +2411,13 @@ private struct ShelfPager: View {
     var body: some View {
         if scroll.overflows {
             HStack(spacing: 2) {
-                pageButton("chevron.backward", label: "Previous Page", enabled: scroll.back) { page(by: -1) }
-                pageButton("chevron.forward", label: "Next Page", enabled: scroll.forward) { page(by: 1) }
+                PageButton(symbol: "chevron.backward", label: "Previous Page", enabled: scroll.back) { page(by: -1) }
+                PageButton(symbol: "chevron.forward", label: "Next Page", enabled: scroll.forward) { page(by: 1) }
             }
         }
     }
 
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
-
-    private func pageButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(colors["text-muted"] ?? .secondary)
-                .frame(width: 24, height: 24)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .help(label)
-        .accessibilityLabel(label)
-    }
 
     private func page(by direction: CGFloat) {
         let extent = scroll.extent
