@@ -1,13 +1,15 @@
 //! One artist: the tracks showcase, or their albums.
 
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 use api::{
-    AlbumInfo, AlbumPage, ArtworkTarget, SimilarArtist, SourceCapabilities, Table, TrackInfo,
-    TrackPage,
+    AlbumInfo, AlbumPage, AlbumQuery, ArtworkTarget, SimilarArtist, SourceCapabilities, Table,
+    TrackInfo, TrackPage,
 };
 use components::album_collection::available_fields;
 use components::format::{t, t_with, total_duration};
+use components::grid::section_title;
 use components::track_list::beside;
 use components::track_sort::{Column, next_sort, sort_tracks};
 use components::{
@@ -44,22 +46,23 @@ pub struct ArtistDetail {
     plugin_panels: Entity<components::plugin_ui::PluginPanels>,
     tracks: Entity<Query<TrackPage>>,
     detail: Entity<Query<api::ArtistDetail>>,
-    // What the source says of the artist; empty for a source without artist info.
     info: Entity<Query<Option<api::ArtistInfoView>>>,
     about_open: bool,
-    // The About view is picked per page; tracks or albums is the remembered pref.
     showing_about: bool,
     about_scroll: gpui_kit::ScrollHandle,
     list: Entity<TrackList>,
     column: Option<(Column, SortDirection)>,
-    // Derived once per change, not once per frame.
     keys: Rc<[String]>,
     total_ms: Option<u64>,
     offline: Offline,
     billed: Entity<Query<AlbumPage>>,
-    // The order the albums were last asked for; the daemon sorts, so a new one is a new read.
     asked: Vec<SortCriterion<AlbumSortField>>,
     albums: Rc<[AlbumInfo]>,
+    /// What the artist appears on, and the ids it was last asked for.
+    guests: Entity<Query<AlbumPage>>,
+    guest_ids: BTreeSet<String>,
+    /// `albums`, then what the artist appears on: the one listing the albums view scrolls.
+    listing: Rc<[AlbumInfo]>,
     album_fields: Vec<AlbumSortField>,
     collection: AlbumCollection,
     similar: Option<Vec<SimilarArtist>>,
@@ -111,15 +114,21 @@ impl ArtistDetail {
         let billed = cx.new(|cx| {
             Query::new(
                 &[Table::Albums, Table::Tracks],
-                controls::album_listing(key.clone(), &asked),
+                controls::album_listing(billed_to(&key, &asked)),
                 cx,
             )
         });
+        let guests =
+            cx.new(|cx| Query::held(&[Table::Albums, Table::Tracks], AlbumPage::default(), cx));
         let list = cx.new(TrackList::new);
         commands::bind_track_list(&list, cx);
         let subscriptions = vec![
             cx.observe(&tracks, |this, _, cx| this.sync_rows(cx)),
             cx.observe(&billed, |this, _, cx| this.rebuild_albums(cx)),
+            cx.observe(&guests, |this, _, cx| {
+                this.relist(cx);
+                cx.notify();
+            }),
             cx.observe(&detail, |this, _, cx| this.ask_similar(cx)),
             cx.observe(&info, |_, _, cx| cx.notify()),
             cx.observe(&LayoutModel::global(cx), |this, _, cx| {
@@ -151,7 +160,6 @@ impl ArtistDetail {
         let plugin_panels = cx.new(|cx| {
             components::plugin_ui::PluginPanels::new(api::PanelTarget::Artist(key.clone()), cx)
         });
-        // Its panels load after the page and come and go with their plugins.
         cx.observe(&plugin_panels, |_, _, cx| cx.notify()).detach();
         let mut collection = AlbumCollection::new("artist-albums-scroll");
         collection.set_dated(true);
@@ -176,6 +184,9 @@ impl ArtistDetail {
             billed,
             asked,
             albums: Rc::from([]),
+            guests,
+            guest_ids: BTreeSet::new(),
+            listing: Rc::from([]),
             album_fields: Vec::new(),
             collection,
             similar: None,
@@ -231,6 +242,7 @@ impl ArtistDetail {
             list.set_actions(row_actions, cx);
             list.set_rows(rows, cx);
         });
+        self.sync_guests(cx);
         cx.notify();
     }
 
@@ -248,7 +260,43 @@ impl ArtistDetail {
             .unwrap_or_default();
         self.album_fields = available_fields(&albums, false);
         self.albums = albums.into();
+        self.sync_guests(cx);
+        self.relist(cx);
         cx.notify();
+    }
+
+    fn relist(&mut self, cx: &App) {
+        let held = self.guests.read(cx).value();
+        let guests = held
+            .into_iter()
+            .flat_map(|page| &page.albums)
+            .filter(|guest| self.guest_ids.contains(&guest.id));
+        self.listing = self.albums.iter().chain(guests).cloned().collect();
+    }
+
+    /// Point the guests at the albums that carry a track of this artist but are billed to someone else.
+    fn sync_guests(&mut self, cx: &mut Context<Self>) {
+        if self.billed.read(cx).value().is_none() {
+            return;
+        }
+        let ids = guest_ids(&self.rows(cx), &self.albums);
+        if ids != self.guest_ids {
+            self.guest_ids = ids;
+            self.ask_guests(cx);
+        }
+    }
+
+    fn ask_guests(&mut self, cx: &mut Context<Self>) {
+        let query = AlbumQuery {
+            ids: Some(self.guest_ids.iter().cloned().collect()),
+            sort: self.asked.clone(),
+            ..AlbumQuery::default()
+        };
+        self.guests
+            .update(cx, |guests, cx| match self.guest_ids.is_empty() {
+                true => guests.hold(AlbumPage::default(), cx),
+                false => guests.set_fetch(controls::album_listing(query), cx),
+            });
     }
 
     /// Ask the daemon again when the albums' order changed.
@@ -257,10 +305,11 @@ impl ArtistDetail {
         if wanted == self.asked {
             return;
         }
-        let listing = controls::album_listing(self.key.clone(), &wanted);
+        let listing = controls::album_listing(billed_to(&self.key, &wanted));
         self.billed
             .update(cx, |query, cx| query.set_fetch(listing, cx));
         self.asked = wanted;
+        self.ask_guests(cx);
     }
 
     fn rows(&self, cx: &App) -> Vec<TrackInfo> {
@@ -270,7 +319,6 @@ impl ArtistDetail {
             .value()
             .map(|page| page.items.clone())
             .unwrap_or_default();
-        // The daemon's re-read lands after offline mode switches, so the rows held until then are kept to copies here too.
         if SourcesModel::global(cx).read(cx).offline_reads() {
             rows.retain(|row| row.offline || row.cached);
         }
@@ -362,7 +410,6 @@ impl ArtistDetail {
 impl Render for ArtistDetail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let albums_view = controls::albums_first(cx);
-        // About gets its own view: above the tracks it left the list a sliver.
         let about = self.about(cx);
         let has_about = about.is_some();
         let failed = {
@@ -692,15 +739,22 @@ impl ArtistDetail {
             .filter(|track| !track.album_id.is_empty())
             .map(|track| SharedString::from(track.album_id.clone()));
         self.collection.set_playing(playing);
-        let settled = self.billed.read(cx).is_settled();
-        let empty = self.albums.is_empty();
-        let failure = self.billed.read(cx).error().map(store::human);
+        let (billed, guests) = (self.billed.read(cx), self.guests.read(cx));
+        let settled =
+            billed.is_settled() && self.tracks.read(cx).is_settled() && !guests.is_loading();
+        let empty = self.listing.is_empty();
+        let failure = billed.error().or(guests.error()).map(store::human);
+
+        let own = self.albums.len();
+        self.collection
+            .set_guests((self.listing.len() > own).then(|| (own, t("appears_on"))));
 
         let body = if let Some(reason) = failure.filter(|_| empty) {
             EmptyState::failed(
                 t("library_read_failed"),
                 cx.listener(|this, _, _, cx| {
                     this.billed.update(cx, |query, cx| query.refresh(cx));
+                    this.guests.update(cx, |query, cx| query.refresh(cx));
                 }),
             )
             .detail(reason)
@@ -714,12 +768,23 @@ impl ArtistDetail {
                 .flex()
                 .into_any_element()
         } else {
-            div()
+            v_flex()
                 .flex_1()
                 .min_h_0()
+                .gap_3()
+                .when(own == 0, |col| {
+                    col.child(section_title(t("appears_on"), cx))
+                })
                 .child(
-                    self.collection
-                        .bands::<Self>(self.albums.clone(), mode, window, cx),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.collection.bands::<Self>(
+                            self.listing.clone(),
+                            mode,
+                            window,
+                            cx,
+                        )),
                 )
                 .into_any_element()
         };
@@ -758,6 +823,23 @@ impl ArtistDetail {
     }
 }
 
+fn billed_to(artist: &str, sort: &[SortCriterion<AlbumSortField>]) -> AlbumQuery {
+    AlbumQuery {
+        artist_key: Some(artist.to_string()),
+        sort: sort.to_vec(),
+        ..AlbumQuery::default()
+    }
+}
+
+/// The albums `tracks` are on that are not among the artist's `own`.
+fn guest_ids(tracks: &[TrackInfo], own: &[AlbumInfo]) -> BTreeSet<String> {
+    let own: HashSet<&str> = own.iter().map(|album| album.id.as_str()).collect();
+    let on = tracks.iter().map(|track| &track.album_id);
+    on.filter(|id| !id.is_empty() && !own.contains(id.as_str()))
+        .cloned()
+        .collect()
+}
+
 fn delete_tracks(keys: Vec<String>, cx: &mut App) {
     let from_disk = capabilities(cx).delete_from_disk;
     actions::run(cx, move |api| async move {
@@ -768,4 +850,23 @@ fn delete_tracks(keys: Vec<String>, cx: &mut App) {
 fn capabilities(cx: &App) -> SourceCapabilities {
     let model = SourcesModel::global(cx);
     model.read(cx).capabilities()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guests_are_the_albums_billed_to_someone_else() {
+        let on = |id: &str| TrackInfo {
+            album_id: id.into(),
+            ..TrackInfo::default()
+        };
+        let own = AlbumInfo {
+            id: "own".into(),
+            ..AlbumInfo::default()
+        };
+        let tracks = [on("b"), on("own"), on("a"), on(""), on("b")];
+        assert!(guest_ids(&tracks, &[own]).iter().eq(["a", "b"]));
+    }
 }

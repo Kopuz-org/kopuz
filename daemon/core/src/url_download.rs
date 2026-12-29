@@ -441,30 +441,31 @@ async fn write_tags(
     cover: Option<Vec<u8>>,
 ) -> Result<(), String> {
     let edits = reader::TrackEdits {
-        title: if metadata {
+        title: Some(if metadata {
             track.title.clone()
         } else {
             String::new()
-        },
-        artist: if metadata {
+        }),
+        artist: Some(if metadata {
             track.artist.clone()
         } else {
             String::new()
-        },
+        }),
         artists: if metadata {
             track.artists.clone()
         } else {
             Vec::new()
         },
         preserve_artist: false,
-        album: if metadata {
+        album: Some(if metadata {
             track.album.clone()
         } else {
             String::new()
-        },
+        }),
         track_number: track.track_number.filter(|_| metadata),
         disc_number: track.disc_number.filter(|_| metadata),
         cover: cover.map_or(reader::CoverChange::Keep, reader::CoverChange::Set),
+        ..Default::default()
     };
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || reader::metadata::write_tags(&path, &edits))

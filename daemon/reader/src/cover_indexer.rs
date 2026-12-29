@@ -1,8 +1,8 @@
-use crate::metadata::{album_folder, extract_embedded_cover, fnv, is_untitled_album};
+use crate::metadata::{album_folder, extract_embedded_cover, fnv, is_untitled_album, read_tagged};
 use crate::models::Library;
 use crate::utils::{detect_image_extension, find_folder_cover, save_cover};
+use lofty::config::ParseOptions;
 use lofty::file::TaggedFileExt;
-use lofty::probe::Probe;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -180,35 +180,30 @@ pub(crate) fn resolve_track_cover(
     cover_cache: &Path,
 ) -> Result<Option<PathBuf>, String> {
     let mut probe_io_err = None;
-    match Probe::open(track_path) {
-        Ok(probe) => match probe.read() {
-            Ok(tagged) => {
-                let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
-                if let Some(picture) = extract_embedded_cover(&tagged, tag) {
-                    let data = picture.data();
-                    let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
-                    let stem = format!("trk_{}", fnv(data));
-                    let ext = extension
-                        .map(|ext| ext.trim_start_matches('.'))
-                        .filter(|ext| {
-                            !ext.is_empty()
-                                && ext.len() <= 8
-                                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-                        })
-                        .unwrap_or_else(|| detect_image_extension(data));
-                    let existing = cover_cache.join(format!("{stem}.{ext}"));
-                    if existing.is_file() {
-                        return Ok(Some(existing));
-                    }
-                    return save_cover(&stem, data, extension, cover_cache)
-                        .map(Some)
-                        .map_err(|error| error.to_string());
+    match read_tagged(track_path, ParseOptions::new()) {
+        Ok(tagged) => {
+            let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+            if let Some(picture) = extract_embedded_cover(&tagged, tag) {
+                let data = picture.data();
+                let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());
+                let stem = format!("trk_{}", fnv(data));
+                let ext = extension
+                    .map(|ext| ext.trim_start_matches('.'))
+                    .filter(|ext| {
+                        !ext.is_empty()
+                            && ext.len() <= 8
+                            && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                    .unwrap_or_else(|| detect_image_extension(data));
+                let existing = cover_cache.join(format!("{stem}.{ext}"));
+                if existing.is_file() {
+                    return Ok(Some(existing));
                 }
+                return save_cover(&stem, data, extension, cover_cache)
+                    .map(Some)
+                    .map_err(|error| error.to_string());
             }
-            Err(error) => {
-                probe_io_err = Some(error.to_string());
-            }
-        },
+        }
         Err(error) => {
             probe_io_err = Some(error.to_string());
         }
@@ -234,7 +229,7 @@ fn resolve_local_cover(
     cover_cache: &Path,
 ) -> Option<PathBuf> {
     for track_path in track_paths {
-        if let Ok(tagged) = Probe::open(track_path).and_then(Probe::read) {
+        if let Ok(tagged) = read_tagged(track_path, ParseOptions::new()) {
             let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
             if let Some(picture) = extract_embedded_cover(&tagged, tag) {
                 let extension = picture.mime_type().and_then(|mime_type| mime_type.ext());

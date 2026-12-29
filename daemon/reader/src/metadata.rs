@@ -1,10 +1,13 @@
 use super::models::{Album, CoverChange, Library, Track, TrackEdits, TrackId};
-use lofty::config::ParseOptions;
+use super::native_tag::{NativeTag, is_bad_timestamp, read_generic};
+use super::utils::{filename_disc_number, filename_track_number};
+use lofty::config::{ParseOptions, ParsingMode};
+use lofty::error::FileParseError;
 use lofty::file::TaggedFileExt;
 use lofty::picture::{Picture, PictureType};
 use lofty::prelude::*;
-use lofty::tag::{ItemKey, ItemValue, Tag, TagItem};
-use lofty::{file::TaggedFile, probe::Probe, properties::FileProperties};
+use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
+use lofty::{file::TaggedFile, properties::FileProperties};
 use std::path::Path;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::probe::Hint;
@@ -136,19 +139,60 @@ fn tagged_bpm(tag: &Tag) -> Option<f32> {
         .find_map(|key| tag.get_string(key).and_then(parse_bpm))
 }
 
-fn release_year(tag: Option<&Tag>) -> u16 {
+/// Full ISO release date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`) from tags, when present.
+pub fn release_date(tag: Option<&Tag>) -> Option<String> {
     tag.and_then(|tag| {
         [
             ItemKey::RecordingDate,
-            ItemKey::Year,
             ItemKey::ReleaseDate,
+            ItemKey::Year,
             ItemKey::OriginalReleaseDate,
         ]
         .into_iter()
         .filter_map(|key| tag.get_string(key))
-        .find_map(|value| value.get(..4).unwrap_or(value).parse::<u16>().ok())
+        .find_map(normalize_iso_date)
     })
-    .unwrap_or(0)
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Normalize a raw tag date string (`2024-05-19T00:00:00Z`, `2024/5/19`, `2024-05`, `2024`)
+/// into a clean ISO date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`).
+pub fn normalize_iso_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let year: u16 = trimmed.get(..4)?.parse().ok()?;
+    if !(1000..=9999).contains(&year) {
+        return None;
+    }
+    let rest = trimmed[4..].strip_prefix(['-', '/']).unwrap_or("");
+    let mut parts = rest.splitn(2, ['-', '/']).map(|part| {
+        let digits = part.find(|c: char| !c.is_ascii_digit());
+        part[..digits.unwrap_or(part.len())].parse::<u8>().ok()
+    });
+    let month = parts.next().flatten().filter(|m| (1..=12).contains(m));
+    let Some(month) = month else {
+        return Some(format!("{year:04}"));
+    };
+    let days = 1..=days_in_month(year, month);
+    Some(match parts.next().flatten().filter(|d| days.contains(d)) {
+        Some(day) => format!("{year:04}-{month:02}-{day:02}"),
+        None => format!("{year:04}-{month:02}"),
+    })
+}
+
+fn release_year(tag: Option<&Tag>) -> u16 {
+    release_date(tag)
+        .and_then(|date| date.get(..4)?.parse::<u16>().ok())
+        .unwrap_or(0)
 }
 
 pub fn extract_embedded_cover<'a>(
@@ -170,9 +214,29 @@ pub fn extract_embedded_cover<'a>(
         })
 }
 
+fn past_bad_dates<T>(
+    mut options: ParseOptions,
+    read: impl Fn(ParseOptions) -> Result<T, FileParseError>,
+) -> Result<T, FileParseError> {
+    read(options).or_else(|error| {
+        if is_bad_timestamp(&error) {
+            read(options.parsing_mode(ParsingMode::Relaxed))
+        } else {
+            Err(error)
+        }
+    })
+}
+
+pub(crate) fn read_tagged(
+    track_path: &Path,
+    options: ParseOptions,
+) -> Result<TaggedFile, FileParseError> {
+    past_bad_dates(options, |options| read_generic(track_path, options))
+}
+
 /// The picture a local file carries for its cover, read straight from its tags.
 pub fn embedded_cover_bytes(track_path: &Path) -> Option<Vec<u8>> {
-    let tagged = Probe::open(track_path).ok()?.read().ok()?;
+    let tagged = read_tagged(track_path, ParseOptions::new()).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     extract_embedded_cover(&tagged, tag).map(|picture| picture.data().to_vec())
 }
@@ -265,9 +329,14 @@ pub fn extract_metadata(
         bpm: tag.and_then(tagged_bpm),
         duration: properties.duration().as_secs()
             + u64::from(properties.duration().subsec_nanos() > 0),
-        track_number: tag.and_then(|t| t.track()),
+        track_number: tag
+            .and_then(|t| t.track())
+            .filter(|&n| n > 0)
+            .or_else(|| filename_track_number(track_path)),
         disc_number: tag
             .and_then(|t| t.disk())
+            .filter(|&n| n > 0)
+            .or_else(|| filename_disc_number(track_path))
             .or_else(|| super::utils::folder_disc(track_path)),
         musicbrainz_release_id,
         musicbrainz_recording_id,
@@ -284,7 +353,7 @@ pub fn read_isrc(track_path: &Path) -> Option<String> {
     let options = ParseOptions::new()
         .read_cover_art(false)
         .read_properties(false);
-    let tagged_file = Probe::open(track_path).ok()?.options(options).read().ok()?;
+    let tagged_file = read_tagged(track_path, options).ok()?;
     let tag = tagged_file
         .primary_tag()
         .or_else(|| tagged_file.first_tag())?;
@@ -296,7 +365,7 @@ pub fn read_isrc(track_path: &Path) -> Option<String> {
 
 pub fn read_metadata(track_path: &Path) -> Option<ScannedTrack> {
     let options = ParseOptions::new().read_cover_art(false);
-    let tagged_file = match Probe::open(track_path).ok()?.options(options).read() {
+    let tagged_file = match read_tagged(track_path, options) {
         Ok(tagged_file) => tagged_file,
         Err(_) if is_matroska_audio(track_path) => {
             let file = std::fs::File::open(track_path).ok()?;
@@ -357,36 +426,196 @@ pub fn read(track_path: &Path, cover_cache: &Path, library: &mut Library) -> Opt
     Some(scanned.track)
 }
 
-/// Write `edits` back into the audio file's primary tag. Empty string fields
-/// and `None` numbers remove the corresponding tag entry. Creates a primary
-/// tag of the format's default type if the file has none. This rewrites the
-/// file in place — there's no undo.
+fn comment_key(tag: &Tag) -> ItemKey {
+    let description_only =
+        tag.get(ItemKey::Comment).is_none() && tag.get(ItemKey::Description).is_some();
+    match tag.tag_type() {
+        TagType::VorbisComments if description_only => ItemKey::Description,
+        _ => ItemKey::Comment,
+    }
+}
+
+fn user_comment(tag: &Tag) -> Option<&TagItem> {
+    tag.get_items(comment_key(tag))
+        .filter(|item| item.description().is_empty())
+        .min_by_key(|item| (item.lang() != b"eng", *item.lang()))
+}
+
+fn set_user_comment(tag: &mut Tag, comment: &str) {
+    let key = comment_key(tag);
+    let shown = user_comment(tag).cloned();
+    let kept: Vec<TagItem> = tag
+        .get_items(key)
+        .filter(|item| {
+            !item.description().is_empty()
+                || shown
+                    .as_ref()
+                    .is_none_or(|shown| item.value() != shown.value())
+        })
+        .cloned()
+        .collect();
+    tag.remove_key(key);
+    if !comment.is_empty() {
+        let mut item = TagItem::new(key, ItemValue::Text(comment.to_string()));
+        if let Some(shown) = shown {
+            item.set_lang(*shown.lang());
+        }
+        tag.push(item);
+    }
+    for item in kept {
+        tag.push(item);
+    }
+}
+
+/// The tags the library keeps no copy of, as an editor shows them; several values are joined by `; `.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackTags {
+    pub album_artist: String,
+    pub track_total: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub composer: String,
+    pub publisher: String,
+    pub isrc: String,
+    pub comment: String,
+    pub release_date: String,
+}
+
+pub fn read_tags(track_path: &Path) -> Result<TrackTags, String> {
+    let options = ParseOptions::new()
+        .read_cover_art(false)
+        .read_properties(false);
+    let tagged = read_tagged(track_path, options).map_err(|e| e.to_string())?;
+    let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) else {
+        return Ok(TrackTags::default());
+    };
+    let text = |key| {
+        let values: Vec<&str> = tag
+            .get_strings(key)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .collect();
+        values.join("; ")
+    };
+    let album_artists = text(ItemKey::AlbumArtists);
+    let dates = [ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::Year].map(text);
+    let release_date = dates
+        .iter()
+        .find_map(|date| normalize_iso_date(date))
+        .or_else(|| dates.iter().find(|date| !date.is_empty()).cloned());
+    Ok(TrackTags {
+        album_artist: match album_artists.is_empty() {
+            true => text(ItemKey::AlbumArtist),
+            false => album_artists,
+        },
+        track_total: tag.track_total().filter(|total| *total > 0),
+        disc_total: tag.disk_total().filter(|total| *total > 0),
+        composer: text(ItemKey::Composer),
+        publisher: text(publisher_key(tag)),
+        isrc: text(ItemKey::Isrc),
+        comment: user_comment(tag)
+            .and_then(|item| item.value().text())
+            .unwrap_or_default()
+            .to_string(),
+        release_date: release_date.unwrap_or_default(),
+    })
+}
+
+fn values(text: &str) -> Vec<&str> {
+    text.split(';')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+fn publisher_key(tag: &Tag) -> ItemKey {
+    let label_only = tag.get(ItemKey::Publisher).is_none() && tag.get(ItemKey::Label).is_some();
+    match tag.tag_type() {
+        TagType::Mp4Ilst => ItemKey::Label,
+        TagType::VorbisComments if label_only => ItemKey::Label,
+        _ => ItemKey::Publisher,
+    }
+}
+
+/// Write `edits` back into the audio file's primary tag, preserving unknown native frames.
 pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
-    use lofty::config::WriteOptions;
-    use lofty::file::AudioFile;
+    let release_date = match edits.release_date.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => {
+            Some(normalize_iso_date(raw).ok_or_else(|| format!("not a release date: {raw}"))?)
+        }
+        cleared => cleared.map(str::to_string),
+    };
 
-    let mut tagged = Probe::open(track_path)
-        .map_err(|e| e.to_string())?
-        .read()
-        .map_err(|e| e.to_string())?;
-
-    if tagged.primary_tag().is_none() {
-        let tag_type = tagged.primary_tag_type();
-        tagged.insert_tag(Tag::new(tag_type));
-    }
-    let tag = tagged
-        .primary_tag_mut()
-        .ok_or_else(|| "no writable tag for this format".to_string())?;
-
-    let title = edits.title.trim();
-    if title.is_empty() {
-        tag.remove_title();
+    let saved_mtime = if edits.keep_dates {
+        std::fs::metadata(track_path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
     } else {
-        tag.set_title(title.to_string());
+        None
+    };
+
+    let tagged = read_tagged(track_path, ParseOptions::new()).map_err(|e| e.to_string())?;
+    let mut native = past_bad_dates(ParseOptions::new().read_properties(false), |options| {
+        NativeTag::read(track_path, tagged.file_type(), options)
+    })
+    .map_err(|e| e.to_string())?;
+    let before = tagged.primary_tag();
+    let mut tag = match before {
+        Some(tag) => tag.clone(),
+        None => {
+            let mut tag = tagged
+                .first_tag()
+                .cloned()
+                .unwrap_or_else(|| Tag::new(tagged.primary_tag_type()));
+            let year = tag.get_string(ItemKey::Year).and_then(normalize_iso_date);
+            tag.re_map(tagged.primary_tag_type());
+            if let Some(year) = year
+                && tag.get_string(ItemKey::RecordingDate).is_none()
+            {
+                tag.insert_text(ItemKey::RecordingDate, year);
+            }
+            for picture in tag.pictures() {
+                native
+                    .add_picture(picture.clone())
+                    .map_err(|e| e.to_string())?;
+            }
+            tag
+        }
+    };
+
+    let title = edits.title.as_deref().map(str::trim);
+    let first_title = tag.title().is_none() && title.is_some_and(|title| !title.is_empty());
+    let unnumbered = |held: Option<u32>| first_title && held.is_none_or(|number| number == 0);
+    let track_number = edits.track_number.or_else(|| {
+        let wanted = edits.keep_track_number && unnumbered(tag.track());
+        filename_track_number(track_path).filter(|_| wanted)
+    });
+    let disc_number = edits.disc_number.or_else(|| {
+        let wanted = edits.keep_disc_number && unnumbered(tag.disk());
+        filename_disc_number(track_path).filter(|_| wanted)
+    });
+    match title {
+        None => {}
+        Some("") => tag.remove_title(),
+        Some(title) => tag.set_title(title.to_string()),
     }
 
-    if !edits.preserve_artist {
-        let artist = edits.artist.trim();
+    let credit = |tag: &mut Tag, one: ItemKey, list: ItemKey, names: Vec<&str>| {
+        tag.remove_key(one);
+        tag.remove_key(list);
+        if !names.is_empty() {
+            tag.insert_text(one, names.join(", "));
+        }
+        if names.len() > 1 {
+            for name in names {
+                tag.push(TagItem::new(list, ItemValue::Text(name.to_string())));
+            }
+        }
+    };
+
+    if !edits.preserve_artist
+        && let Some(raw_artist) = edits.artist.as_deref()
+    {
+        let artist = raw_artist.trim();
         let explicit_artists: Vec<String> = edits
             .artists
             .iter()
@@ -425,56 +654,116 @@ pub fn write_tags(track_path: &Path, edits: &TrackEdits) -> Result<(), String> {
             tag.set_artist(display.to_string());
             tag.remove_key(ItemKey::TrackArtists);
         } else {
-            let existing_display = tag
-                .artist()
-                .map(|a| a.trim().to_string())
-                .unwrap_or_default();
-            if artist.is_empty() {
+            let split = values(artist);
+            if split.len() > 1 {
+                credit(&mut tag, ItemKey::TrackArtist, ItemKey::TrackArtists, split);
+            } else if artist.is_empty() {
                 tag.remove_artist();
                 tag.remove_key(ItemKey::TrackArtists);
-            } else if artist != existing_display {
-                tag.set_artist(artist.to_string());
-                tag.remove_key(ItemKey::TrackArtists);
+            } else {
+                let existing_display = tag
+                    .artist()
+                    .map(|a| a.trim().to_string())
+                    .unwrap_or_default();
+                if artist != existing_display {
+                    tag.set_artist(artist.to_string());
+                    tag.remove_key(ItemKey::TrackArtists);
+                }
             }
         }
     }
 
-    let album = edits.album.trim();
-    if album.is_empty() {
-        tag.remove_album();
-    } else {
-        tag.set_album(album.to_string());
+    match edits.album.as_deref().map(str::trim) {
+        None => {}
+        Some("") => tag.remove_album(),
+        Some(album) => tag.set_album(album.to_string()),
     }
 
-    match edits.track_number {
+    match track_number {
         Some(n) => tag.set_track(n),
+        None if edits.keep_track_number => {}
         None => tag.remove_track(),
     }
-    match edits.disc_number {
+    match disc_number {
         Some(n) => tag.set_disk(n),
+        None if edits.keep_disc_number => {}
         None => tag.remove_disk(),
     }
 
-    match &edits.cover {
-        CoverChange::Keep => {}
-        CoverChange::Remove => {
-            while !tag.pictures().is_empty() {
-                tag.remove_picture(0);
-            }
+    if edits.clear_track_total {
+        tag.remove_track_total();
+    } else if let Some(total) = edits.track_total {
+        tag.set_track_total(total);
+    }
+    if edits.clear_disc_total {
+        tag.remove_disk_total();
+    } else if let Some(total) = edits.disc_total {
+        tag.set_disk_total(total);
+    }
+
+    if let Some(album_artist) = &edits.album_artist {
+        credit(
+            &mut tag,
+            ItemKey::AlbumArtist,
+            ItemKey::AlbumArtists,
+            values(album_artist),
+        );
+    }
+
+    let replace = |tag: &mut Tag, key: ItemKey, texts: Vec<&str>| {
+        tag.remove_key(key);
+        for text in texts {
+            tag.push(TagItem::new(key, ItemValue::Text(text.to_string())));
         }
-        CoverChange::Set(bytes) => {
-            let mut picture = Picture::from_reader(&mut &bytes[..]).map_err(|e| e.to_string())?;
-            picture.set_pic_type(PictureType::CoverFront);
-            while !tag.pictures().is_empty() {
-                tag.remove_picture(0);
-            }
-            tag.push_picture(picture);
+    };
+    if let Some(composer) = &edits.composer {
+        replace(&mut tag, ItemKey::Composer, values(composer));
+    }
+    if let Some(publisher) = &edits.publisher {
+        let key = publisher_key(&tag);
+        replace(&mut tag, key, values(publisher));
+    }
+    if let Some(isrc) = edits.isrc.as_deref().map(str::trim) {
+        tag.remove_key(ItemKey::Isrc);
+        if !isrc.is_empty() {
+            tag.insert_text(ItemKey::Isrc, isrc.to_string());
+        }
+    }
+    if let Some(comment) = &edits.comment {
+        set_user_comment(&mut tag, comment.trim());
+    }
+    if let Some(iso) = &release_date {
+        tag.remove_key(ItemKey::RecordingDate);
+        tag.remove_key(ItemKey::ReleaseDate);
+        tag.remove_key(ItemKey::Year);
+        if let Some(year) = iso.get(..4) {
+            tag.insert_text(ItemKey::RecordingDate, iso.clone());
+            tag.insert_text(ItemKey::ReleaseDate, iso.clone());
+            tag.insert_text(ItemKey::Year, year.to_string());
         }
     }
 
-    tagged
-        .save_to_path(track_path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+    native.update(before, &tag);
+
+    match &edits.cover {
+        CoverChange::Keep => {}
+        CoverChange::Remove => native.set_cover(None).map_err(|e| e.to_string())?,
+        CoverChange::Set(bytes) => {
+            let mut picture = Picture::from_reader(&mut &bytes[..]).map_err(|e| e.to_string())?;
+            picture.set_pic_type(PictureType::CoverFront);
+            native.set_cover(Some(picture)).map_err(|e| e.to_string())?;
+        }
+    }
+
+    native.save(track_path).map_err(|e| e.to_string())?;
+
+    if let Some(mtime) = saved_mtime
+        && let Ok(file) = std::fs::OpenOptions::new().write(true).open(track_path)
+    {
+        let _ = file.set_modified(mtime);
+    }
+
+    Ok(())
 }
 
 fn is_matroska_audio(track_path: &Path) -> bool {
@@ -931,14 +1220,14 @@ mod tests {
         std::fs::write(&path, silent_wav()).expect("wav");
 
         let edits = TrackEdits {
-            title: "Bonito Jingle".to_string(),
-            artist: "Kero Kero Bonito, Douglas Lobban, Sarah Perry".to_string(),
+            title: Some("Bonito Jingle".to_string()),
+            artist: Some("Kero Kero Bonito, Douglas Lobban, Sarah Perry".to_string()),
             artists: vec![
                 "Kero Kero Bonito".to_string(),
                 "Douglas Lobban".to_string(),
                 "Sarah Perry".to_string(),
             ],
-            album: "Intro Bonito".to_string(),
+            album: Some("Intro Bonito".to_string()),
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
@@ -971,10 +1260,10 @@ mod tests {
         std::fs::write(&path, silent_wav()).expect("wav");
 
         let initial = TrackEdits {
-            title: "Original Title".to_string(),
-            artist: "Ada".to_string(),
+            title: Some("Original Title".to_string()),
+            artist: Some("Ada".to_string()),
             artists: vec!["Ada".to_string(), "Boris".to_string()],
-            album: "Duet Album".to_string(),
+            album: Some("Duet Album".to_string()),
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
@@ -990,10 +1279,10 @@ mod tests {
         );
 
         let title_only = TrackEdits {
-            title: "Renamed Title".to_string(),
-            artist: "Ada".to_string(),
+            title: Some("Renamed Title".to_string()),
+            artist: Some("Ada".to_string()),
             artists: Vec::new(),
-            album: "Duet Album".to_string(),
+            album: Some("Duet Album".to_string()),
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,
@@ -1010,10 +1299,10 @@ mod tests {
         );
 
         let artist_change = TrackEdits {
-            title: "Renamed Title".to_string(),
-            artist: "Charlie".to_string(),
+            title: Some("Renamed Title".to_string()),
+            artist: Some("Charlie".to_string()),
             artists: Vec::new(),
-            album: "Duet Album".to_string(),
+            album: Some("Duet Album".to_string()),
             track_number: Some(1),
             disc_number: None,
             cover: CoverChange::Keep,

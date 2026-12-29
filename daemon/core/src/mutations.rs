@@ -107,6 +107,27 @@ impl MutationService {
         Ok(path.to_path_buf())
     }
 
+    pub async fn track_tags(&self, key: &str) -> Result<api::TrackTags, ApiError> {
+        let config = self.config();
+        let active = self.active();
+        let track = self.track(key).await?;
+        let path = Self::editable_path(&config, &active, &track)?;
+        let tags = tokio::task::spawn_blocking(move || reader::read_tags(&path))
+            .await
+            .map_err(|error| ApiError::internal(format!("tag reader task failed: {error}")))?
+            .map_err(ApiError::internal)?;
+        Ok(api::TrackTags {
+            album_artist: tags.album_artist,
+            track_total: tags.track_total,
+            disc_total: tags.disc_total,
+            composer: tags.composer,
+            publisher: tags.publisher,
+            isrc: tags.isrc,
+            comment: tags.comment,
+            release_date: tags.release_date,
+        })
+    }
+
     pub async fn update_track_metadata(
         &self,
         patch: TrackMetadataPatch,
@@ -117,7 +138,7 @@ impl MutationService {
         let track = self.track(&patch.key).await?;
         let path = Self::editable_path(&config, &active, &track)?;
 
-        let title = patch.title.unwrap_or_else(|| track.title.clone());
+        let release_date = patch.release_date.as_deref().map(typed_date).transpose()?;
         let artist_unchanged = match &patch.artist {
             None => true,
             Some(_) if patch.replace_artist => false,
@@ -127,22 +148,24 @@ impl MutationService {
                     || (!track.artists.is_empty() && trimmed == track.artists.join(", ").trim())
             }
         };
-        let artist = patch.artist.unwrap_or_else(|| track.artist.clone());
-        let artists = if !artist_unchanged && !artist.trim().is_empty() {
-            vec![artist.clone()]
+        let artists = if !artist_unchanged
+            && let Some(artist) = patch.artist.as_deref()
+            && !artist.trim().is_empty()
+            && !artist.contains(';')
+        {
+            vec![artist.to_string()]
         } else {
             Vec::new()
         };
-        let album = patch.album.unwrap_or_else(|| track.album.clone());
         let track_number = if patch.clear_track_number {
             None
         } else {
-            patch.track_number.or(track.track_number)
+            patch.track_number
         };
         let disc_number = if patch.clear_disc_number {
             None
         } else {
-            patch.disc_number.or(track.disc_number)
+            patch.disc_number
         };
         let (cover_action, uploaded_cover_bytes) = match patch.cover {
             ArtworkChange::Keep => (reader::CoverChange::Keep, None),
@@ -156,14 +179,35 @@ impl MutationService {
         let cover_removed = matches!(cover_action, reader::CoverChange::Remove);
 
         let edits = reader::TrackEdits {
-            title: title.clone(),
-            artist: artist.clone(),
+            title: patch.title,
+            artist: patch.artist,
             artists,
             preserve_artist: artist_unchanged,
-            album: album.clone(),
+            album: patch.album,
             track_number,
+            keep_track_number: !patch.clear_track_number && track_number.is_none(),
             disc_number,
+            keep_disc_number: !patch.clear_disc_number && disc_number.is_none(),
             cover: cover_action,
+            album_artist: patch.album_artist,
+            track_total: if patch.clear_track_total {
+                None
+            } else {
+                patch.track_total
+            },
+            clear_track_total: patch.clear_track_total,
+            disc_total: if patch.clear_disc_total {
+                None
+            } else {
+                patch.disc_total
+            },
+            clear_disc_total: patch.clear_disc_total,
+            composer: patch.composer,
+            publisher: patch.publisher,
+            isrc: patch.isrc,
+            comment: patch.comment,
+            release_date,
+            keep_dates: patch.keep_dates,
         };
         let written = path.clone();
         tokio::task::spawn_blocking(move || reader::write_tags(&written, &edits))
@@ -560,6 +604,15 @@ async fn validate_image_async(bytes: Vec<u8>) -> Result<(), ApiError> {
         .map_err(|error| ApiError::internal(format!("artwork decode task failed: {error}")))?
 }
 
+fn typed_date(raw: &str) -> Result<String, ApiError> {
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
+    api::parse_release_date(raw).ok_or_else(|| {
+        ApiError::invalid_input("the release date must be YYYY, YYYY-MM or YYYY-MM-DD")
+    })
+}
+
 /// Decode the image before storing it, with bounds, so a malformed or
 /// enormous upload fails here rather than in whatever renders it.
 fn validate_image(bytes: &[u8]) -> Result<(), ApiError> {
@@ -667,10 +720,10 @@ mod tests {
         reader::write_tags(
             &audio_path,
             &reader::TrackEdits {
-                title: "Initial".to_string(),
-                artist: "Ada".to_string(),
+                title: Some("Initial".to_string()),
+                artist: Some("Ada".to_string()),
                 artists: vec!["Ada".to_string(), "Boris".to_string()],
-                album: "Duet Album".to_string(),
+                album: Some("Duet Album".to_string()),
                 track_number: Some(1),
                 disc_number: None,
                 cover: reader::CoverChange::Keep,

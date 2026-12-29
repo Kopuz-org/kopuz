@@ -102,14 +102,8 @@ pub fn artist_listing(
 
 /// The albums billed to `artist`, in the order `criteria` stack up to, sorted by the daemon.
 pub fn album_listing(
-    artist: String,
-    criteria: &[SortCriterion<AlbumSortField>],
+    query: AlbumQuery,
 ) -> impl Fn(Arc<dyn KopuzApi>) -> Listing<AlbumPage> + 'static {
-    let query = AlbumQuery {
-        artist_key: Some(artist),
-        sort: criteria.to_vec(),
-        ..AlbumQuery::default()
-    };
     move |api| {
         let query = query.clone();
         Box::pin(async move { api.albums(query, store::all()).await })

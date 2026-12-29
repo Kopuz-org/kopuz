@@ -726,6 +726,16 @@ impl api::LibraryApi for GrpcApi {
         Ok(info.stations)
     }
 
+    async fn track_tags(&self, key: String) -> Result<api::TrackTags, ApiError> {
+        let tags = self
+            .client()
+            .get_track_tags(Request::new(proto::TrackRef { key }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::track_tags_from_proto(tags))
+    }
+
     async fn update_track_metadata(
         &self,
         patch: api::TrackMetadataPatch,
