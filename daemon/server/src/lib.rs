@@ -5,7 +5,6 @@
 pub mod applemusic;
 pub mod artist_photo;
 pub mod audio_cd;
-pub mod catalog;
 pub mod cookies;
 pub mod cover;
 pub mod jellyfin;

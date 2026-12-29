@@ -41,13 +41,16 @@ pub(super) async fn fetch_apple_music_lyrics(
     auth: &super::request::AppleMusicLyricsAuth,
     reach: &super::ProviderReach,
 ) -> Option<Lyrics> {
+    if utils::http::offline() {
+        return None;
+    }
     const AM_BASE: &str = "https://amp-api.music.apple.com";
     const AM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
     const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    let client = utils::http::client();
+    let client = super::shared_http();
 
-    let catalog_id = resolve_catalog_id(&client, auth, reach).await;
+    let catalog_id = resolve_catalog_id(client, auth, reach).await;
     let catalog_id = match catalog_id {
         Some(id) => id,
         None => {
@@ -79,7 +82,7 @@ pub(super) async fn fetch_apple_music_lyrics(
             .ok();
 
         let resp = match resp {
-            Some(r) if r.status().is_success() => r,
+            Some(r) if super::check_provider_status(r.status(), reach) => r,
             Some(r) => {
                 tracing::debug!(
                     "am.lyrics: {lrc_type} → HTTP {} for {}",
@@ -168,7 +171,7 @@ async fn resolve_catalog_id(
         .map_err(|_| reach.unreachable())
         .ok()?;
 
-    if !resp.status().is_success() {
+    if !super::check_provider_status(resp.status(), reach) {
         return None;
     }
     let body: serde_json::Value = resp.json().await.ok()?;
@@ -214,16 +217,29 @@ fn extract_p_texts(ttml: &str) -> Vec<String> {
     let mut reader = Reader::from_str(ttml);
     let mut texts = Vec::new();
     let mut in_p = false;
+    let mut skip_depth = 0usize;
     let mut buf = Vec::new();
     let mut current_text = String::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if qname_local_eq(e.name(), b"p") => {
+            Ok(Event::Start(ref e)) if qname_local_eq(e.name(), b"p") => {
                 in_p = true;
+                skip_depth = 0;
                 current_text.clear();
             }
-            Ok(Event::Text(ref e)) if in_p => {
+            Ok(Event::Start(ref e))
+                if in_p
+                    && qname_local_eq(e.name(), b"span")
+                    && (skip_depth > 0
+                        || is_skipped_role(get_attr_value(e, b"role").as_deref())) =>
+            {
+                skip_depth += 1;
+            }
+            Ok(Event::End(ref e)) if in_p && qname_local_eq(e.name(), b"span") => {
+                skip_depth = skip_depth.saturating_sub(1);
+            }
+            Ok(Event::Text(ref e)) if in_p && skip_depth == 0 => {
                 if let Ok(t) = e.unescape() {
                     current_text.push_str(&t);
                 }
@@ -234,6 +250,7 @@ fn extract_p_texts(ttml: &str) -> Vec<String> {
                     texts.push(trimmed);
                 }
                 in_p = false;
+                skip_depth = 0;
             }
             Ok(Event::Eof) => break,
             Err(_) => break,
@@ -256,6 +273,7 @@ fn parse_line_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut reader = Reader::from_str(ttml);
     let mut lines = Vec::new();
     let mut in_p = false;
+    let mut skip_depth = 0usize;
     let mut p_begin: Option<String> = None;
     let mut p_end: Option<String> = None;
     let mut current_text = String::new();
@@ -263,13 +281,25 @@ fn parse_line_timed_impl(ttml: &str) -> Vec<LyricLine> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if qname_local_eq(e.name(), b"p") => {
+            Ok(Event::Start(ref e)) if qname_local_eq(e.name(), b"p") => {
                 in_p = true;
+                skip_depth = 0;
                 p_begin = get_attr_value(e, b"begin");
                 p_end = get_attr_value(e, b"end");
                 current_text.clear();
             }
-            Ok(Event::Text(ref e)) if in_p => {
+            Ok(Event::Start(ref e))
+                if in_p
+                    && qname_local_eq(e.name(), b"span")
+                    && (skip_depth > 0
+                        || is_skipped_role(get_attr_value(e, b"role").as_deref())) =>
+            {
+                skip_depth += 1;
+            }
+            Ok(Event::End(ref e)) if in_p && qname_local_eq(e.name(), b"span") => {
+                skip_depth = skip_depth.saturating_sub(1);
+            }
+            Ok(Event::Text(ref e)) if in_p && skip_depth == 0 => {
                 if let Ok(t) = e.unescape() {
                     current_text.push_str(&t);
                 }
@@ -291,6 +321,7 @@ fn parse_line_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     });
                 }
                 in_p = false;
+                skip_depth = 0;
                 p_begin = None;
                 p_end = None;
             }
@@ -311,75 +342,159 @@ fn parse_word_timed(ttml: &str) -> Option<Lyrics> {
     Some(Lyrics::Synced(lines))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpanRole {
+    Normal,
+    Background,
+    Skip,
+}
+
+fn is_skipped_role(role: Option<&str>) -> bool {
+    matches!(role, Some("x-translation" | "x-roman"))
+}
+
+fn span_role(role: Option<&str>) -> SpanRole {
+    match role {
+        Some("x-bg") => SpanRole::Background,
+        Some("x-translation" | "x-roman") => SpanRole::Skip,
+        _ => SpanRole::Normal,
+    }
+}
+
+struct SpanFrame {
+    role: SpanRole,
+    begin: Option<String>,
+    end: Option<String>,
+    text: String,
+    has_child_span: bool,
+}
+
 fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut reader = Reader::from_str(ttml);
     let mut lines = Vec::new();
 
     let mut in_p = false;
-    let mut in_span = false;
     let mut p_end: Option<f64> = None;
-    let mut span_begin: Option<String> = None;
-    let mut span_end: Option<String> = None;
-    let mut current_text = String::new();
+    let mut span_stack: Vec<SpanFrame> = Vec::new();
     let mut line_words: Vec<(f64, String)> = Vec::new();
     let mut line_text_parts: Vec<String> = Vec::new();
     let mut pending_space = false;
+    let mut bg_words: Vec<(f64, String)> = Vec::new();
+    let mut bg_text_parts: Vec<String> = Vec::new();
+    let mut bg_end: Option<f64> = None;
+    let mut bg_pending_space = false;
     let mut buf = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+            Ok(Event::Start(ref e)) => {
                 if qname_local_eq(e.name(), b"p") {
                     in_p = true;
                     p_end = get_attr_value(e, b"end").as_deref().and_then(parse_am_time);
+                    span_stack.clear();
                     line_words.clear();
                     line_text_parts.clear();
                     pending_space = false;
+                    bg_words.clear();
+                    bg_text_parts.clear();
+                    bg_end = None;
+                    bg_pending_space = false;
                 } else if qname_local_eq(e.name(), b"span") && in_p {
-                    in_span = true;
-                    span_begin = get_attr_value(e, b"begin");
-                    span_end = get_attr_value(e, b"end");
-                    current_text.clear();
+                    if let Some(parent) = span_stack.last_mut() {
+                        parent.has_child_span = true;
+                    }
+                    let role = span_role(get_attr_value(e, b"role").as_deref());
+                    span_stack.push(SpanFrame {
+                        role,
+                        begin: get_attr_value(e, b"begin"),
+                        end: get_attr_value(e, b"end"),
+                        text: String::new(),
+                        has_child_span: false,
+                    });
                 }
             }
-            Ok(Event::Text(ref e)) if in_span => {
-                if let Ok(t) = e.unescape() {
-                    current_text.push_str(&t);
-                }
+            Ok(Event::Empty(_)) => {
+                // Self-closing `<p/>` or `<span/>` has no matching `Event::End` and carries no text.
             }
-
-            Ok(Event::Text(ref e))
-                if in_p
-                    && e.unescape()
-                        .is_ok_and(|t| t.chars().any(char::is_whitespace)) =>
-            {
-                pending_space = true;
+            Ok(Event::Text(ref e)) if in_p => {
+                let Ok(t) = e.unescape() else {
+                    buf.clear();
+                    continue;
+                };
+                if span_stack.iter().any(|frame| frame.role == SpanRole::Skip) {
+                    buf.clear();
+                    continue;
+                }
+                let in_bg = span_stack
+                    .iter()
+                    .any(|frame| frame.role == SpanRole::Background);
+                if let Some(top) = span_stack.last_mut() {
+                    let is_wrapper = top.begin.is_none() || top.has_child_span;
+                    if is_wrapper && t.chars().all(char::is_whitespace) {
+                        if !t.is_empty() {
+                            if in_bg {
+                                bg_pending_space = true;
+                            } else {
+                                pending_space = true;
+                            }
+                        }
+                    } else {
+                        top.text.push_str(&t);
+                    }
+                } else if t.chars().any(char::is_whitespace) {
+                    pending_space = true;
+                }
             }
             Ok(Event::End(ref e)) => {
-                if qname_local_eq(e.name(), b"span") && in_span {
-                    let text = current_text.trim().to_string();
+                if qname_local_eq(e.name(), b"span") && in_p {
+                    let Some(frame) = span_stack.pop() else {
+                        buf.clear();
+                        continue;
+                    };
+                    let is_skipped = frame.role == SpanRole::Skip
+                        || span_stack.iter().any(|f| f.role == SpanRole::Skip);
+                    if is_skipped {
+                        buf.clear();
+                        continue;
+                    }
+                    let is_bg = frame.role == SpanRole::Background
+                        || span_stack.iter().any(|f| f.role == SpanRole::Background);
+                    let text = frame.text.trim().to_string();
                     if !text.is_empty()
-                        && let (Some(begin), Some(end)) = (&span_begin, &span_end)
+                        && let (Some(begin), Some(end)) = (&frame.begin, &frame.end)
                         && let Some(start) = parse_am_time(begin)
                     {
-                        if let Some(end) = parse_am_time(end) {
-                            p_end = Some(p_end.map_or(end, |prev: f64| prev.max(end)));
-                        }
-
-                        let text = if pending_space && !line_words.is_empty() {
-                            format!(" {text}")
+                        if is_bg {
+                            if let Some(end_time) = parse_am_time(end) {
+                                bg_end =
+                                    Some(bg_end.map_or(end_time, |prev: f64| prev.max(end_time)));
+                            }
+                            let word = if bg_pending_space && !bg_words.is_empty() {
+                                format!(" {text}")
+                            } else {
+                                text
+                            };
+                            bg_pending_space = false;
+                            bg_words.push((start, word.clone()));
+                            bg_text_parts.push(word);
                         } else {
-                            text
-                        };
-                        pending_space = false;
-                        line_words.push((start, text.clone()));
-                        line_text_parts.push(text);
+                            if let Some(end_time) = parse_am_time(end) {
+                                p_end =
+                                    Some(p_end.map_or(end_time, |prev: f64| prev.max(end_time)));
+                            }
+                            let word = if pending_space && !line_words.is_empty() {
+                                format!(" {text}")
+                            } else {
+                                text
+                            };
+                            pending_space = false;
+                            line_words.push((start, word.clone()));
+                            line_text_parts.push(word);
+                        }
                     }
-                    in_span = false;
-                    span_begin = None;
-                    span_end = None;
                 } else if qname_local_eq(e.name(), b"p") && in_p {
-                    if !line_words.is_empty() {
+                    let parent_idx = if !line_words.is_empty() {
+                        let idx = lines.len();
                         let line_text = line_text_parts.concat();
                         let start_time = line_words.first().map(|w| w.0).unwrap_or(0.0);
                         let chunks: Vec<LyricChunk> = line_words
@@ -398,8 +513,32 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                             background: false,
                             opposite_turn: false,
                         });
+                        Some(idx)
+                    } else {
+                        None
+                    };
+                    if !bg_words.is_empty() {
+                        let line_text = bg_text_parts.concat();
+                        let start_time = bg_words.first().map(|w| w.0).unwrap_or(0.0);
+                        let chunks: Vec<LyricChunk> = bg_words
+                            .iter()
+                            .map(|(t, text)| LyricChunk {
+                                start_time: *t,
+                                text: text.clone(),
+                            })
+                            .collect();
+                        lines.push(LyricLine {
+                            start_time,
+                            end_time: bg_end,
+                            text: line_text,
+                            chunks,
+                            parent_line_index: parent_idx,
+                            background: true,
+                            opposite_turn: false,
+                        });
                     }
                     in_p = false;
+                    span_stack.clear();
                 }
             }
             Ok(Event::Eof) => break,
@@ -618,5 +757,81 @@ mod tests {
             }
             _ => panic!("expected synced lyrics"),
         }
+    }
+
+    #[test]
+    fn self_closing_tags_and_nested_bg_spans_do_not_corrupt_ttml() {
+        let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word">
+            <body><div>
+                <p begin="00:01.00" end="00:02.00"/>
+                <p begin="00:02.00" end="00:05.00">
+                    <span begin="00:02.00" end="00:02.50"/>
+                    <span begin="00:02.50" end="00:03.00">Main</span> <span begin="00:03.00" end="00:03.50">line</span>
+                    <span ttm:role="x-bg"><span begin="00:03.50" end="00:04.00">(ooh</span> <span begin="00:04.00" end="00:04.50">yeah)</span></span>
+                    <span ttm:role="x-translation">Translated</span>
+                </p>
+                <p begin="00:06.00" end="00:07.00"><span begin="00:06.00" end="00:07.00">Next</span></p>
+            </div></body>
+        </tt>"#;
+        let Lyrics::Synced(lines) = parse_ttml(ttml).expect("parsed ttml") else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].text, "Main line");
+        assert!(!lines[0].background);
+        assert_eq!(lines[0].parent_line_index, None);
+
+        assert_eq!(lines[1].text, "(ooh yeah)");
+        assert!(lines[1].background);
+        assert_eq!(lines[1].parent_line_index, Some(0));
+        assert_eq!(lines[1].chunks.len(), 2);
+
+        assert_eq!(lines[2].text, "Next");
+        assert!(!lines[2].background);
+    }
+
+    #[test]
+    fn self_closing_p_does_not_leak_in_plain_or_line_timed_ttml() {
+        let plain =
+            r#"<tt itunes:timing="None"><body><div><p/><p>Clean line</p></div></body></tt>"#;
+        assert_eq!(
+            parse_ttml(plain),
+            Some(Lyrics::Plain("Clean line".to_string()))
+        );
+
+        let timed = r#"<tt><body><div><p begin="00:01.00"/><p begin="00:02.00">After empty</p></div></body></tt>"#;
+        let Lyrics::Synced(lines) = parse_ttml(timed).expect("timed") else {
+            panic!("expected synced");
+        };
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "After empty");
+        assert!((lines[0].start_time - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn timed_wrapper_spans_preserve_spaces_between_children_and_join_adjacent_syllables() {
+        let ttml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" itunes:timing="Word">
+            <body><div>
+                <p begin="00:01.00" end="00:05.00">
+                    <span begin="00:01.00" end="00:03.00"><span begin="00:01.00" end="00:01.50">hel</span><span begin="00:01.50" end="00:02.00">lo</span> <span begin="00:02.00" end="00:03.00">world</span></span>
+                    <span ttm:role="x-bg" begin="00:03.00" end="00:05.00"><span begin="00:03.00" end="00:04.00">back</span> <span begin="00:04.00" end="00:05.00">vocals</span></span>
+                </p>
+            </div></body>
+        </tt>"#;
+        let Lyrics::Synced(lines) = parse_ttml(ttml).expect("parsed ttml") else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "hello world");
+        assert_eq!(lines[0].chunks.len(), 3);
+        assert_eq!(lines[0].chunks[0].text, "hel");
+        assert_eq!(lines[0].chunks[1].text, "lo");
+        assert_eq!(lines[0].chunks[2].text, " world");
+
+        assert!(lines[1].background);
+        assert_eq!(lines[1].text, "back vocals");
+        assert_eq!(lines[1].chunks.len(), 2);
+        assert_eq!(lines[1].chunks[0].text, "back");
+        assert_eq!(lines[1].chunks[1].text, " vocals");
     }
 }

@@ -3,7 +3,7 @@
 //! Owns the gRPC channel to the configured Kopuzer hub (`settings.hub.hub_url`),
 //! persists JWT/refresh tokens and device key material in [`CredentialStore`],
 //! rotates access tokens transparently on expiry or `UNAUTHENTICATED`, and drives
-//! password, OAuth (loopback PKCE + explicit), and Passkey flows.
+//! password and Passkey flows.
 
 pub(crate) mod crypto;
 pub(crate) mod jam;
@@ -12,12 +12,11 @@ pub(crate) mod remote;
 pub(crate) mod sync;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use api::{
-    ApiError, ErrorCode, ErrorReason, HubAccountKeyStatus, HubAuthResult, HubDeviceInfo,
-    HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider, HubOauthStart,
-    HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubUserProfile, Table,
+    ApiError, ErrorCode, HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubPasskeyChallenge,
+    HubPasskeyInfo, HubStatus, HubUserProfile, Table,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -26,16 +25,12 @@ use hub_proto::tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 use hub_proto::tonic::{Code, Request, Status};
 use hub_proto::v1::auth_service_client::AuthServiceClient;
 use hub_proto::v1::{
-    AuthResponse, BeginOauthRequest, BeginPasskeyLoginRequest, BeginPasskeyRegistrationRequest,
-    CompleteOauthRequest, DeletePasskeyRequest, DeviceInfo, FinishPasskeyLoginRequest,
-    FinishPasskeyRegistrationRequest, GetProfileRequest, LinkedIdentity, ListDevicesRequest,
-    ListPasskeysRequest, LoginWithPasswordRequest, LogoutRequest, OauthProvider, PasskeyInfo,
+    AuthResponse, BeginPasskeyLoginRequest, BeginPasskeyRegistrationRequest, DeletePasskeyRequest,
+    DeviceInfo, FinishPasskeyLoginRequest, FinishPasskeyRegistrationRequest, GetProfileRequest,
+    ListDevicesRequest, ListPasskeysRequest, LoginWithPasswordRequest, LogoutRequest, PasskeyInfo,
     RefreshTokenRequest, RegisterWithPasswordRequest, RevokeDeviceRequest, UserProfile,
 };
 use rand::RngExt;
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 
 use crate::config_service::ConfigService;
@@ -44,8 +39,9 @@ use crate::session::SessionHandle;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const REFRESH_MARGIN_SECS: i64 = 30;
+const PASSKEY_ATTEMPT_TTL: Duration = Duration::from_secs(600);
+const MAX_PASSKEY_ATTEMPTS: usize = 64;
 
 /// TLS settings for an `https://` hub.
 ///
@@ -55,12 +51,7 @@ const REFRESH_MARGIN_SECS: i64 = 30;
 /// the frontend only sees "h2 protocol error". Install `ring` (what tonic's
 /// `tls` feature uses) unless something else already chose a provider.
 fn hub_tls_config() -> ClientTlsConfig {
-    static PROVIDER: std::sync::Once = std::sync::Once::new();
-    PROVIDER.call_once(|| {
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-    });
+    crate::boot::ensure_crypto_provider();
     ClientTlsConfig::new().with_webpki_roots()
 }
 
@@ -77,7 +68,7 @@ pub struct HubService {
     stream_channel: Mutex<Option<(String, Channel)>>,
     refresh_lock: Mutex<()>,
     auth_order: Mutex<AuthOrder>,
-    passkey_attempts: Mutex<std::collections::HashMap<String, u64>>,
+    passkey_attempts: Mutex<std::collections::HashMap<String, (u64, Instant)>>,
 }
 
 impl HubService {
@@ -414,8 +405,8 @@ impl HubService {
         Ok((url, AuthServiceClient::new(channel)))
     }
 
-    /// Ensure this installation has a stable device ID and 32-byte keypair stored in
-    /// `CredentialStore`.
+    /// Ensure this installation has a stable device ID and 32-byte device identifier key
+    /// stored in `CredentialStore`.
     pub(crate) async fn ensure_device_identity(
         &self,
     ) -> Result<(String, String, String, Vec<u8>), ApiError> {
@@ -430,26 +421,19 @@ impl HubService {
             } else {
                 snap.device_id
             };
-            let (public_b64, secret_b64) =
-                if snap.device_public_key.is_empty() || snap.device_secret_key.is_empty() {
-                    let mut secret = [0u8; 32];
-                    rand::rng().fill(&mut secret);
-                    let public: [u8; 32] = Sha256::digest(secret).into();
-                    (
-                        URL_SAFE_NO_PAD.encode(public),
-                        URL_SAFE_NO_PAD.encode(secret),
-                    )
-                } else {
-                    (snap.device_public_key, snap.device_secret_key)
-                };
+            let public_b64 = if snap.device_public_key.is_empty() {
+                let mut key = [0u8; 32];
+                rand::rng().fill(&mut key);
+                URL_SAFE_NO_PAD.encode(key)
+            } else {
+                snap.device_public_key
+            };
             let saved_id = device_id.clone();
             let saved_pub = public_b64.clone();
-            let saved_sec = secret_b64.clone();
             self.credentials
                 .update(|creds| {
                     creds.hub.device_id = saved_id;
                     creds.hub.device_public_key = saved_pub;
-                    creds.hub.device_secret_key = saved_sec;
                 })
                 .await
                 .map_err(|error| ApiError::internal(format!("saving device identity: {error}")))?;
@@ -473,12 +457,35 @@ impl HubService {
         response: &AuthResponse,
         attempt: Option<u64>,
     ) -> Result<HubAuthResult, ApiError> {
+        self.persist_auth_checked(hub_url, response, attempt, None)
+            .await
+    }
+
+    async fn persist_auth_checked(
+        &self,
+        hub_url: &str,
+        response: &AuthResponse,
+        attempt: Option<u64>,
+        refresh_cas: Option<(u64, &str, &str)>,
+    ) -> Result<HubAuthResult, ApiError> {
         let mut order = self.auth_order.lock().await;
         if attempt.is_some_and(|attempt| attempt < order.last_success) {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "a newer sign-in already finished",
             ));
+        }
+        if let Some((expected_order, expected_user_id, expected_refresh)) = refresh_cas {
+            let current = self.credentials.snapshot().hub;
+            if order.last_success != expected_order
+                || current.user_id != expected_user_id
+                || current.refresh_token != expected_refresh
+            {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "the signed-in account changed during token refresh",
+                ));
+            }
         }
         let user = response
             .user
@@ -525,11 +532,7 @@ impl HubService {
             order.last_success = attempt;
         }
         self.session.invalidate(Table::Hub);
-        Ok(HubAuthResult {
-            user,
-            device,
-            linked_existing_account: response.linked_existing_account,
-        })
+        Ok(HubAuthResult { user, device })
     }
 
     async fn clear_session(&self) -> Result<(), ApiError> {
@@ -577,6 +580,7 @@ impl HubService {
         failed_access_token: &str,
     ) -> Result<String, ApiError> {
         let _guard = self.refresh_lock.lock().await;
+        let order_at_start = self.auth_order.lock().await.last_success;
         let snap = self.credentials.snapshot().hub;
         if !snap.access_token.is_empty()
             && snap.access_token != failed_access_token
@@ -599,22 +603,37 @@ impl HubService {
                 "hub URL changed; sign in again",
             ));
         }
+        let expected_user_id = snap.user_id.clone();
+        let expected_refresh = snap.refresh_token.clone();
         let response = match client
             .refresh_token(RefreshTokenRequest {
-                refresh_token: snap.refresh_token,
+                refresh_token: expected_refresh.clone(),
             })
             .await
         {
             Ok(resp) => resp.into_inner(),
             Err(status) => {
                 if status.code() == Code::Unauthenticated {
-                    let _ = self.clear_session().await;
+                    let order = self.auth_order.lock().await;
+                    let current = self.credentials.snapshot().hub;
+                    if order.last_success == order_at_start
+                        && current.user_id == expected_user_id
+                        && current.refresh_token == expected_refresh
+                    {
+                        let _ = self.clear_session().await;
+                    }
                 }
                 return Err(map_hub_status(status));
             }
         };
         let next_token = response.access_token.clone();
-        self.persist_auth(&url, &response, None).await?;
+        self.persist_auth_checked(
+            &url,
+            &response,
+            None,
+            Some((order_at_start, &expected_user_id, &expected_refresh)),
+        )
+        .await?;
         Ok(next_token)
     }
 
@@ -754,118 +773,6 @@ impl HubService {
         self.persist_auth(&url, &response, Some(attempt)).await
     }
 
-    pub async fn begin_oauth(
-        &self,
-        provider: HubOauthProvider,
-        redirect_uri: String,
-        code_challenge: String,
-    ) -> Result<HubOauthStart, ApiError> {
-        self.require_self_hosted().await?;
-        let (_, mut client) = self.auth_client().await?;
-        let response = client
-            .begin_oauth(BeginOauthRequest {
-                provider: oauth_provider_to_hub(provider) as i32,
-                redirect_uri,
-                code_challenge,
-            })
-            .await
-            .map_err(map_hub_status)?
-            .into_inner();
-        Ok(HubOauthStart {
-            authorization_url: response.authorization_url,
-            state: response.state,
-        })
-    }
-
-    pub async fn complete_oauth(
-        &self,
-        request: HubOauthCompleteRequest,
-    ) -> Result<HubAuthResult, ApiError> {
-        let attempt = self.begin_auth_attempt().await;
-        self.complete_oauth_with_attempt(request, attempt).await
-    }
-
-    async fn complete_oauth_with_attempt(
-        &self,
-        request: HubOauthCompleteRequest,
-        attempt: u64,
-    ) -> Result<HubAuthResult, ApiError> {
-        self.require_self_hosted().await?;
-        let (device_id, device_name, device_platform, device_public_key) =
-            self.ensure_device_identity().await?;
-        let (url, mut client) = self.auth_client().await?;
-        let response = client
-            .complete_oauth(CompleteOauthRequest {
-                provider: oauth_provider_to_hub(request.provider) as i32,
-                code: request.code,
-                redirect_uri: request.redirect_uri,
-                state: request.state,
-                code_verifier: request.code_verifier,
-                id_token: request.id_token,
-                access_token: request.access_token,
-                display_name_hint: request.display_name_hint,
-                device_id,
-                device_name,
-                device_platform,
-                device_public_key,
-            })
-            .await
-            .map_err(map_hub_status)?
-            .into_inner();
-        self.persist_auth(&url, &response, Some(attempt)).await
-    }
-
-    /// Runs the full desktop browser OAuth PKCE flow with a temporary loopback
-    /// HTTP listener on `127.0.0.1:<ephemeral>`.
-    pub async fn oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError> {
-        self.require_self_hosted().await?;
-        let attempt = self.begin_auth_attempt().await;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
-            ApiError::internal(format!("bind OAuth loopback listener: {error}"))
-        })?;
-        let port = listener
-            .local_addr()
-            .map_err(|error| ApiError::internal(format!("loopback local addr: {error}")))?
-            .port();
-        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-
-        let mut verifier_bytes = [0u8; 32];
-        rand::rng().fill(&mut verifier_bytes);
-        let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
-        let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-
-        let start = self
-            .begin_oauth(provider, redirect_uri.clone(), code_challenge)
-            .await?;
-
-        if webbrowser::open(&start.authorization_url).is_err() {
-            return Err(
-                ApiError::internal("could not open system browser for OAuth sign-in")
-                    .because(ErrorReason::BrowserNotOpened),
-            );
-        }
-
-        let (code, returned_state) = accept_oauth_callback(listener).await?;
-        if !start.state.is_empty() && returned_state != start.state {
-            return Err(ApiError::invalid_input("OAuth state mismatch"));
-        }
-
-        self.complete_oauth_with_attempt(
-            HubOauthCompleteRequest {
-                provider,
-                code,
-                redirect_uri,
-                state: returned_state,
-                code_verifier,
-                id_token: String::new(),
-                access_token: String::new(),
-                display_name_hint: String::new(),
-            },
-            attempt,
-        )
-        .await
-    }
-
     pub async fn begin_passkey_registration(
         &self,
         passkey_name: String,
@@ -936,10 +843,22 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
-        self.passkey_attempts
-            .lock()
-            .await
-            .insert(resp.challenge_id.clone(), attempt);
+        let mut attempts = self.passkey_attempts.lock().await;
+        let now = Instant::now();
+        attempts.retain(|_, (_, created)| {
+            now.saturating_duration_since(*created) < PASSKEY_ATTEMPT_TTL
+        });
+        while attempts.len() >= MAX_PASSKEY_ATTEMPTS {
+            let Some(oldest_key) = attempts
+                .iter()
+                .min_by_key(|(_, (_, created))| *created)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            attempts.remove(&oldest_key);
+        }
+        attempts.insert(resp.challenge_id.clone(), (attempt, now));
         Ok(HubPasskeyChallenge {
             challenge_id: resp.challenge_id,
             options_json: resp.options_json,
@@ -957,6 +876,7 @@ impl HubService {
             .lock()
             .await
             .remove(&challenge_id)
+            .map(|(attempt, _)| attempt)
             .unwrap_or(0);
         let attempt = if attempt == 0 {
             self.begin_auth_attempt().await
@@ -1007,6 +927,8 @@ impl HubService {
     }
 
     pub async fn logout(&self, expected_user_id: Option<String>) -> Result<(), ApiError> {
+        let _refresh = self.refresh_lock.lock().await;
+        let logout_attempt = self.begin_auth_attempt().await;
         let snap = self.credentials.snapshot().hub;
         if let Some(expected) = expected_user_id.as_deref().filter(|id| !id.is_empty())
             && snap.user_id != expected
@@ -1030,16 +952,26 @@ impl HubService {
         {
             remote_error = Some(map_hub_status(status));
         }
-        let cleared = self
-            .credentials
-            .clear_hub_session_if(&snap.user_id, &snap.refresh_token)
-            .await
-            .map_err(|error| ApiError::internal(format!("clearing hub session: {error}")))?;
-        if !cleared {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "the signed-in account changed while signing out",
-            ));
+        {
+            let mut order = self.auth_order.lock().await;
+            if logout_attempt < order.last_success {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "the signed-in account changed while signing out",
+                ));
+            }
+            let cleared = self
+                .credentials
+                .clear_hub_session_if_user(&snap.user_id)
+                .await
+                .map_err(|error| ApiError::internal(format!("clearing hub session: {error}")))?;
+            if !cleared {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "the signed-in account changed while signing out",
+                ));
+            }
+            order.last_success = logout_attempt;
         }
         self.session.invalidate(Table::Hub);
         if let Some(error) = remote_error {
@@ -1091,32 +1023,6 @@ pub(crate) fn authed_request<T>(body: T, token: &str) -> Result<Request<T>, Stat
     Ok(request)
 }
 
-fn oauth_provider_to_hub(provider: HubOauthProvider) -> OauthProvider {
-    match provider {
-        HubOauthProvider::Google => OauthProvider::Google,
-        HubOauthProvider::Apple => OauthProvider::Apple,
-        HubOauthProvider::Facebook => OauthProvider::Facebook,
-    }
-}
-
-fn oauth_provider_from_hub(value: i32) -> Option<HubOauthProvider> {
-    match OauthProvider::try_from(value).ok()? {
-        OauthProvider::Google => Some(HubOauthProvider::Google),
-        OauthProvider::Apple => Some(HubOauthProvider::Apple),
-        OauthProvider::Facebook => Some(HubOauthProvider::Facebook),
-        OauthProvider::Unspecified => None,
-    }
-}
-
-fn linked_identity_from_hub(value: &LinkedIdentity) -> Option<HubLinkedIdentity> {
-    Some(HubLinkedIdentity {
-        provider: oauth_provider_from_hub(value.provider)?,
-        email: value.email.clone(),
-        email_verified: value.email_verified,
-        linked_at_unix: value.linked_at_unix,
-    })
-}
-
 fn profile_from_hub(value: &UserProfile) -> HubUserProfile {
     HubUserProfile {
         user_id: value.user_id.clone(),
@@ -1125,11 +1031,6 @@ fn profile_from_hub(value: &UserProfile) -> HubUserProfile {
         display_name: value.display_name.clone(),
         avatar_url: value.avatar_url.clone(),
         has_password: value.has_password,
-        linked_identities: value
-            .linked_identities
-            .iter()
-            .filter_map(linked_identity_from_hub)
-            .collect(),
         created_at_unix: value.created_at_unix,
     }
 }
@@ -1191,88 +1092,17 @@ fn detect_device_name() -> String {
     format!("Kopuz ({})", std::env::consts::OS)
 }
 
-async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String), ApiError> {
-    let accepted = tokio::time::timeout(OAUTH_TIMEOUT, listener.accept())
-        .await
-        .map_err(|_| {
-            ApiError::new(ErrorCode::SourceAuthExpired, "OAuth sign-in timed out")
-                .because(ErrorReason::SignInTimedOut)
-        })?
-        .map_err(|error| ApiError::internal(format!("accepting OAuth callback: {error}")))?;
-    let (mut stream, _) = accepted;
-
-    let mut buffer = [0u8; 8192];
-    let n = stream
-        .read(&mut buffer)
-        .await
-        .map_err(|error| ApiError::internal(format!("reading OAuth callback: {error}")))?;
-    let raw = String::from_utf8_lossy(&buffer[..n]);
-    let request_line = raw.lines().next().unwrap_or_default();
-    let target = request_line.split_whitespace().nth(1).unwrap_or_default();
-
-    let parsed = reqwest::Url::parse(&format!("http://127.0.0.1{target}"))
-        .map_err(|_| ApiError::invalid_input("malformed OAuth callback URL"))?;
-
-    let mut code = None;
-    let mut state = String::new();
-    let mut error_param = None;
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => state = v.into_owned(),
-            "error" | "error_description" if error_param.is_none() => {
-                error_param = Some(v.into_owned());
-            }
-            _ => {}
-        }
-    }
-
-    let (status_line, body) = if let Some(ref err) = error_param {
-        (
-            "HTTP/1.1 400 Bad Request",
-            format!(
-                "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Sign-in cancelled</h2><p>{err}</p><p>You can close this tab.</p></body></html>"
-            ),
-        )
-    } else if code.is_some() {
-        (
-            "HTTP/1.1 200 OK",
-            "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Signed in to Kopuz</h2><p>You can close this tab and return to Kopuz.</p></body></html>".to_string(),
-        )
-    } else {
-        (
-            "HTTP/1.1 400 Bad Request",
-            "<!doctype html><html><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>Missing authorization code</h2><p>You can close this tab.</p></body></html>".to_string(),
-        )
-    };
-
-    let response = format!(
-        "{status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
-
-    if let Some(err) = error_param {
-        return Err(ApiError::new(
-            ErrorCode::SourceAuthExpired,
-            format!("OAuth provider returned error: {err}"),
-        ));
-    }
-    let code = code.ok_or_else(|| ApiError::invalid_input("OAuth callback missing code"))?;
-    Ok((code, state))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_proto::tonic::Response;
     use hub_proto::v1::auth_service_server::{AuthService, AuthServiceServer};
     use hub_proto::v1::{
-        BeginOauthResponse, Empty, ListDevicesResponse, ListPasskeysResponse,
-        PasskeyChallengeResponse, RegisterDeviceRequest,
+        BeginOauthRequest, BeginOauthResponse, CompleteOauthRequest, Empty, ListDevicesResponse,
+        ListPasskeysResponse, PasskeyChallengeResponse,
     };
     use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::net::TcpListener;
 
     struct MockHub {
         force_expired_once: AtomicBool,
@@ -1336,20 +1166,14 @@ mod tests {
             &self,
             _: Request<BeginOauthRequest>,
         ) -> Result<Response<BeginOauthResponse>, Status> {
-            Ok(Response::new(BeginOauthResponse {
-                authorization_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
-                state: "st-1".into(),
-            }))
+            Err(Status::unimplemented("oauth removed"))
         }
 
         async fn complete_oauth(
             &self,
             _: Request<CompleteOauthRequest>,
         ) -> Result<Response<AuthResponse>, Status> {
-            let mut auth =
-                self.sample_auth("access-oauth", "refresh-oauth", utils::unix_now() + 900);
-            auth.linked_existing_account = true;
-            Ok(Response::new(auth))
+            Err(Status::unimplemented("oauth removed"))
         }
 
         async fn begin_passkey_registration(
@@ -1452,17 +1276,6 @@ mod tests {
             Ok(Response::new(
                 self.sample_auth("access-2", "refresh-2", utils::unix_now() + 900)
                     .user
-                    .unwrap(),
-            ))
-        }
-
-        async fn register_device(
-            &self,
-            _: Request<RegisterDeviceRequest>,
-        ) -> Result<Response<DeviceInfo>, Status> {
-            Ok(Response::new(
-                self.sample_auth("a", "r", utils::unix_now() + 900)
-                    .device
                     .unwrap(),
             ))
         }
@@ -1634,13 +1447,6 @@ mod tests {
             ErrorCode::Unsupported
         );
         assert_eq!(
-            hub.begin_oauth(HubOauthProvider::Google, String::new(), String::new())
-                .await
-                .unwrap_err()
-                .code,
-            ErrorCode::Unsupported
-        );
-        assert_eq!(
             hub.begin_passkey_login(None).await.unwrap_err().code,
             ErrorCode::Unsupported
         );
@@ -1690,5 +1496,71 @@ mod tests {
         // Signing out keeps the key for the next sign-in to the same account.
         credentials.update(|c| c.hub.clear_session()).await.unwrap();
         assert!(!credentials.snapshot().hub.account_key.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stale_refresh_cannot_resurrect_logged_out_or_switched_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = db::init(&dir.path().join("hub-race.db")).await.unwrap();
+        let credentials = CredentialStore::load(&database).await.unwrap();
+        credentials
+            .update(|c| {
+                c.hub.url = "http://127.0.0.1:9".into();
+                c.hub.user_id = "user-a".into();
+                c.hub.access_token = "access-a".into();
+                c.hub.refresh_token = "refresh-a".into();
+            })
+            .await
+            .unwrap();
+        let config_service = Arc::new(ConfigService::new(
+            database.clone(),
+            dir.path().join("settings.toml"),
+            config::Settings::default(),
+        ));
+        let library = Arc::new(crate::LibraryService::new(
+            database.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session =
+            SessionHandle::spawn_with_player(library, player, crate::PlaybackServices::default());
+        let hub = HubService::new(config_service, credentials.clone(), session);
+
+        let order_at_start = hub.auth_order.lock().await.last_success;
+        // User A logs out (bumping auth_order and clearing credentials).
+        hub.logout(Some("user-a".into())).await.unwrap();
+        assert!(credentials.snapshot().hub.user_id.is_empty());
+
+        // An in-flight refresh response for User A must be rejected by CAS.
+        let stale_resp = AuthResponse {
+            access_token: "access-a-2".into(),
+            refresh_token: "refresh-a-2".into(),
+            access_expires_at_unix: utils::unix_now() + 900,
+            refresh_expires_at_unix: utils::unix_now() + 3600,
+            user: Some(UserProfile {
+                user_id: "user-a".into(),
+                ..Default::default()
+            }),
+            device: None,
+            linked_existing_account: false,
+        };
+        let err = hub
+            .persist_auth_checked(
+                "http://127.0.0.1:9",
+                &stale_resp,
+                None,
+                Some((order_at_start, "user-a", "refresh-a")),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict);
+        assert!(
+            credentials.snapshot().hub.access_token.is_empty(),
+            "stale refresh must not resurrect signed-out session"
+        );
     }
 }

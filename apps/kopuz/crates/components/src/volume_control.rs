@@ -28,9 +28,24 @@ const KNOB: Pixels = px(10.);
 const GLYPH: Pixels = px(14.);
 // A wheel notch this many pixels of travel; a trackpad flick used to arrive as one step per event.
 const PIXELS_PER_NOTCH: f32 = 60.;
-// However hard the flick, one event never moves the level more than this many notches.
+const LINES_PER_NOTCH: f32 = 3.;
 const MAX_NOTCHES: f32 = 3.;
 const SILENT: f32 = f32::EPSILON;
+
+fn wheel_notches(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Pixels(delta) => f32::from(delta.y) / PIXELS_PER_NOTCH,
+        ScrollDelta::Lines(delta) => delta.y / LINES_PER_NOTCH,
+    }
+}
+
+fn accumulate_wheel(wheel: &mut f32, delta: ScrollDelta) -> f32 {
+    let notches = wheel_notches(delta);
+    *wheel = (*wheel + notches).clamp(-MAX_NOTCHES, MAX_NOTCHES);
+    let whole = wheel.trunc();
+    *wheel -= whole;
+    whole
+}
 
 fn glyph_for(level: f32, muted: bool) -> &'static str {
     if muted || level <= SILENT {
@@ -153,17 +168,7 @@ impl RenderOnce for VolumeControl {
                 let Some(step) = step.as_ref().filter(|_| notch > 0.) else {
                     return;
                 };
-                let notches = match event.delta {
-                    ScrollDelta::Pixels(delta) => f32::from(delta.y) / PIXELS_PER_NOTCH,
-                    ScrollDelta::Lines(delta) => delta.y,
-                };
-                // Plain `update` rather than a notify: a half notch changes nothing that is drawn.
-                let whole = wheel.update(cx, |wheel, _| {
-                    *wheel = (*wheel + notches).clamp(-MAX_NOTCHES, MAX_NOTCHES);
-                    let whole = wheel.trunc();
-                    *wheel -= whole;
-                    whole
-                });
+                let whole = wheel.update(cx, |wheel, _| accumulate_wheel(wheel, event.delta));
                 if whole == 0. {
                     return;
                 }
@@ -207,5 +212,66 @@ impl RenderOnce for VolumeControl {
             .when(wide, |control| {
                 control.child(div().w(button).flex_shrink_0())
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::point;
+
+    use super::*;
+
+    #[test]
+    fn line_scroll_normalizes_three_lines_per_notch() {
+        let mut wheel = 0.;
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., 3.))),
+            1.
+        );
+        assert_eq!(wheel, 0.);
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., -3.))),
+            -1.
+        );
+        assert_eq!(wheel, 0.);
+    }
+
+    #[test]
+    fn fractional_line_scroll_accumulates_across_events() {
+        let mut wheel = 0.;
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., 1.))),
+            0.
+        );
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., 1.))),
+            0.
+        );
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., 1.))),
+            1.
+        );
+        assert!(wheel.abs() < 1e-5);
+    }
+
+    #[test]
+    fn pixel_scroll_uses_pixels_per_notch_and_clamps_flicks() {
+        let mut wheel = 0.;
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Pixels(point(px(0.), px(30.)))),
+            0.
+        );
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Pixels(point(px(0.), px(30.)))),
+            1.
+        );
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., 30.))),
+            MAX_NOTCHES
+        );
+        assert_eq!(
+            accumulate_wheel(&mut wheel, ScrollDelta::Lines(point(0., -30.))),
+            -MAX_NOTCHES
+        );
     }
 }

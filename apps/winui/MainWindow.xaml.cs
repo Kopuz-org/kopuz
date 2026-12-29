@@ -461,6 +461,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed -= OnAppWindowChanged;
         _dynamicTheme?.Cancel();
         _suggestions?.Cancel();
+        Daemon.PauseOnQuit();
         Session.Stop();
         _lifetime.Cancel();
         Daemon.Dispose();

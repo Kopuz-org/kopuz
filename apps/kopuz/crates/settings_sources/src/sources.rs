@@ -432,6 +432,21 @@ impl Sources {
             }))
     }
 
+    fn sign_out(&mut self, id: String, cx: &mut Context<Self>) {
+        let call = Link::global(cx).call(move |api| async move { api.clear_credentials(id).await });
+        cx.spawn(async move |_, cx| match call.await {
+            Ok(()) => {
+                cx.update(|cx| {
+                    SourcesModel::global(cx).update(cx, |sources, cx| sources.refetch(cx));
+                });
+            }
+            Err(error) => {
+                cx.update(|cx| Notices::failed(&error, cx));
+            }
+        })
+        .detach();
+    }
+
     fn source(&self, source: &SourceInfo, cx: &mut Context<Self>) -> SourceCard {
         let id = source.id.clone();
         let service = text(&source.service.name);
@@ -459,6 +474,19 @@ impl Sources {
                             move |this: &mut Self, _, window, cx| {
                                 this.activate(id.clone(), window, cx)
                             }
+                        })),
+                    cx,
+                ))
+            })
+            .when(source.authenticated && source.needs_network, |card| {
+                card.action(components::phone::touch_height(
+                    Button::new(SharedString::from(format!("sign-out-{id}")))
+                        .custom(style::soft_button(cx.theme().foreground, cx))
+                        .xsmall()
+                        .label(t("sign_out"))
+                        .on_click(cx.listener({
+                            let id = id.clone();
+                            move |this: &mut Self, _, _, cx| this.sign_out(id.clone(), cx)
                         })),
                     cx,
                 ))

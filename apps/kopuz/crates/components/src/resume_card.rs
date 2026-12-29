@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
@@ -21,10 +21,10 @@ const WASH: u64 = 1;
 const COVER: u64 = 2;
 const ROOM: u64 = 3;
 
-/// The cover on the stage, against the 88px it used to be.
-const STAGE_COVER: f32 = 132.;
+/// The cover on the compact resume card.
+const STAGE_COVER: f32 = 84.;
 /// The cover once the card is too narrow for the stage's.
-const NARROW_COVER: f32 = 76.;
+const NARROW_COVER: f32 = 64.;
 
 type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -90,16 +90,17 @@ impl RenderOnce for ResumeCard {
             || room.below_or(threshold, window.viewport_size().width < threshold, cx);
         let (pointer_over, pointer) = motion::hovered(motion::channel(&key, HOVER), window, cx);
         let over = pointer_over || focused;
-        // The window already carries the cover's colour behind this, so the stage is glass, not a second blur.
+        let base = if theme::ambient(cx).is_some() {
+            style::white(style::RAISED, cx)
+        } else {
+            cx.theme().popover
+        };
         let wash = motion::color(
             motion::channel(&key, WASH),
-            style::white(
-                match over {
-                    true => style::HOVER,
-                    false => style::RAISED,
-                },
-                cx,
-            ),
+            match over {
+                true => base.blend(style::white(style::RAISED, cx)),
+                false => base,
+            },
             window,
             cx,
         );
@@ -118,10 +119,8 @@ impl RenderOnce for ResumeCard {
             .w_full()
             // `overflow_hidden` zeroes the automatic minimum height, so the scroller would crush it.
             .flex_none()
-            .map(|card| match narrow {
-                true => card.gap_4().p_4(),
-                false => card.gap_6().p_6(),
-            })
+            .gap_4()
+            .p_4()
             .items_center()
             .overflow_hidden()
             .rounded(style::radius_xl())

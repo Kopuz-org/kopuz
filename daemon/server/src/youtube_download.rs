@@ -11,7 +11,11 @@ use reader::Track;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
-use crate::ytmusic::{YtStreamInfo, clients::WEB_REMIX, discover, innertube, playlists};
+use crate::ytmusic::{
+    YtStreamInfo,
+    clients::{VISIONOS, WEB_REMIX},
+    discover, innertube, playlists,
+};
 
 /// What a pasted link points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,51 +175,34 @@ impl YoutubeDownloader {
     /// One video's metadata, from the same `/player` response playback reads,
     /// so a single link and a playlist entry come out as the same [`Track`].
     async fn video_track(&self, video_id: &str) -> Result<Track, String> {
-        let response = innertube::player(
-            WEB_REMIX,
+        let cookies = self.cookies.as_deref();
+        resolve_video_track(
             video_id,
-            self.cookies.as_deref(),
-            innertube::PlayerExtras::default(),
-        )
-        .await?;
-        let details = response
-            .get("videoDetails")
-            .filter(|details| details.get("title").is_some())
-            .ok_or_else(|| playability_reason(&response))?;
-        let text = |key: &str| details.get(key).and_then(Value::as_str);
-        let artist = text("author").map(clean_author).unwrap_or_default();
-
-        Ok(Track {
-            id: crate::ytmusic::yt_id(video_id),
-            cover: best_thumbnail(details),
-            album_id: String::new(),
-            title: text("title").unwrap_or_default().to_string(),
-            artists: if artist.is_empty() {
-                Vec::new()
-            } else {
-                vec![artist.clone()]
+            cookies.is_some(),
+            || {
+                innertube::player(
+                    WEB_REMIX,
+                    video_id,
+                    cookies,
+                    innertube::PlayerExtras::default(),
+                )
             },
-            artist,
-            album: String::new(),
-            duration: text("lengthSeconds")
-                .and_then(|seconds| seconds.parse().ok())
-                .unwrap_or(0),
-            khz: 0,
-            bitrate: 0,
-            bit_depth: 0,
-            bpm: None,
-            track_number: None,
-            disc_number: None,
-            musicbrainz_release_id: None,
-            musicbrainz_recording_id: None,
-            musicbrainz_track_id: None,
-            playlist_item_id: None,
-            replay_gain: config::ReplayGainInfo::default(),
-            counterpart: None,
-            credits: Vec::new(),
-            explicit: false,
-            plays: None,
-        })
+            || async {
+                let visitor = match crate::ytmusic::player::visitor_data(None).await {
+                    Ok(visitor) => Some(visitor),
+                    Err(error) => {
+                        tracing::warn!(%error, "no visitor id for the anonymous player call");
+                        None
+                    }
+                };
+                let extras = innertube::PlayerExtras {
+                    visitor_data: visitor.as_deref(),
+                    ..Default::default()
+                };
+                innertube::player(VISIONOS, video_id, None, extras).await
+            },
+        )
+        .await
     }
 
     pub async fn stream(&self, video_id: &str) -> Result<YtStreamInfo, String> {
@@ -226,6 +213,105 @@ impl YoutubeDownloader {
         )
         .await
     }
+}
+
+fn is_login_required(response: &Value) -> bool {
+    response
+        .pointer("/playabilityStatus/status")
+        .and_then(Value::as_str)
+        == Some("LOGIN_REQUIRED")
+}
+
+fn needs_anonymous_fallback(response: &Value) -> bool {
+    is_login_required(response)
+        || response
+            .get("videoDetails")
+            .and_then(|details| details.get("title"))
+            .is_none()
+}
+
+fn track_from_player_response(video_id: &str, response: &Value) -> Result<Track, String> {
+    if is_login_required(response) {
+        return Err(format!(
+            "playability LOGIN_REQUIRED: {}",
+            playability_reason(response)
+        ));
+    }
+    let details = response
+        .get("videoDetails")
+        .filter(|details| details.get("title").is_some())
+        .ok_or_else(|| playability_reason(response))?;
+    let text = |key: &str| details.get(key).and_then(Value::as_str);
+    let artist = text("author").map(clean_author).unwrap_or_default();
+
+    Ok(Track {
+        id: crate::ytmusic::yt_id(video_id),
+        cover: best_thumbnail(details),
+        album_id: String::new(),
+        title: text("title").unwrap_or_default().to_string(),
+        artists: if artist.is_empty() {
+            Vec::new()
+        } else {
+            vec![artist.clone()]
+        },
+        artist,
+        album: String::new(),
+        duration: text("lengthSeconds")
+            .and_then(|seconds| seconds.parse().ok())
+            .unwrap_or(0),
+        khz: 0,
+        bitrate: 0,
+        bit_depth: 0,
+        bpm: None,
+        track_number: None,
+        disc_number: None,
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: None,
+        musicbrainz_track_id: None,
+        playlist_item_id: None,
+        replay_gain: config::ReplayGainInfo::default(),
+        counterpart: None,
+        credits: Vec::new(),
+        explicit: false,
+        plays: None,
+    })
+}
+
+async fn resolve_video_track<FWeb, FutWeb, FAnon, FutAnon>(
+    video_id: &str,
+    has_cookies: bool,
+    fetch_web: FWeb,
+    fetch_anon: FAnon,
+) -> Result<Track, String>
+where
+    FWeb: FnOnce() -> FutWeb,
+    FutWeb: std::future::Future<Output = Result<Value, String>>,
+    FAnon: FnOnce() -> FutAnon,
+    FutAnon: std::future::Future<Output = Result<Value, String>>,
+{
+    if has_cookies {
+        match fetch_web().await {
+            Ok(response) if !needs_anonymous_fallback(&response) => {
+                return track_from_player_response(video_id, &response);
+            }
+            Ok(response) => {
+                tracing::debug!(
+                    video_id,
+                    reason = %playability_reason(&response),
+                    "WEB_REMIX player metadata unavailable; falling back to VISIONOS"
+                );
+            }
+            Err(error) => {
+                tracing::debug!(
+                    video_id,
+                    %error,
+                    "WEB_REMIX player request failed; falling back to VISIONOS"
+                );
+            }
+        }
+    }
+    let response = fetch_anon().await?;
+    track_from_player_response(video_id, &response)
 }
 
 /// Bytes written so far, and the size when the server said.
@@ -440,5 +526,110 @@ mod tests {
     fn strips_the_topic_suffix() {
         assert_eq!(clean_author("Boards of Canada - Topic"), "Boards of Canada");
         assert_eq!(clean_author("  Aphex Twin  "), "Aphex Twin");
+    }
+
+    #[tokio::test]
+    async fn anonymous_video_track_skips_web_remix_and_uses_anonymous_client() {
+        let mut web_called = false;
+        let mut anon_called = false;
+        let track = resolve_video_track(
+            "dQw4w9WgXcQ",
+            false,
+            || {
+                web_called = true;
+                async { Err("WEB_REMIX must not be called without cookies".to_string()) }
+            },
+            || {
+                anon_called = true;
+                async {
+                    Ok(serde_json::json!({
+                        "playabilityStatus": { "status": "OK" },
+                        "videoDetails": {
+                            "title": "Never Gonna Give You Up",
+                            "author": "Rick Astley - Topic",
+                            "lengthSeconds": "213",
+                            "thumbnail": {
+                                "thumbnails": [{ "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" }]
+                            }
+                        }
+                    }))
+                }
+            },
+        )
+        .await
+        .expect("anonymous track");
+
+        assert!(!web_called);
+        assert!(anon_called);
+        assert_eq!(track.title, "Never Gonna Give You Up");
+        assert_eq!(track.artist, "Rick Astley");
+        assert_eq!(track.duration, 213);
+    }
+
+    #[tokio::test]
+    async fn signed_in_video_track_falls_back_to_anonymous_on_login_required_or_missing_details() {
+        let bot_check = serde_json::json!({
+            "playabilityStatus": {
+                "status": "LOGIN_REQUIRED",
+                "reason": "Sign in to confirm you're not a bot"
+            }
+        });
+        let missing_details = serde_json::json!({
+            "playabilityStatus": { "status": "OK" }
+        });
+
+        for web_reply in [bot_check, missing_details] {
+            let mut anon_called = false;
+            let track = resolve_video_track(
+                "dQw4w9WgXcQ",
+                true,
+                || async move { Ok(web_reply) },
+                || {
+                    anon_called = true;
+                    async {
+                        Ok(serde_json::json!({
+                            "playabilityStatus": { "status": "OK" },
+                            "videoDetails": {
+                                "title": "Recovered Title",
+                                "author": "Artist",
+                                "lengthSeconds": "180"
+                            }
+                        }))
+                    }
+                },
+            )
+            .await
+            .expect("fallback succeeds");
+            assert!(anon_called);
+            assert_eq!(track.title, "Recovered Title");
+            assert_eq!(track.duration, 180);
+        }
+    }
+
+    #[tokio::test]
+    async fn signed_in_video_track_uses_web_remix_when_details_are_present() {
+        let mut anon_called = false;
+        let track = resolve_video_track(
+            "dQw4w9WgXcQ",
+            true,
+            || async {
+                Ok(serde_json::json!({
+                    "playabilityStatus": { "status": "OK" },
+                    "videoDetails": {
+                        "title": "Signed In Title",
+                        "author": "Signed Artist",
+                        "lengthSeconds": "200"
+                    }
+                }))
+            },
+            || {
+                anon_called = true;
+                async { Err("should not run".to_string()) }
+            },
+        )
+        .await
+        .expect("web remix succeeds");
+        assert!(!anon_called);
+        assert_eq!(track.title, "Signed In Title");
     }
 }

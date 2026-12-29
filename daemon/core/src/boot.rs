@@ -27,22 +27,16 @@ pub struct CoreArgs {
     pub offline: bool,
 }
 
-/// Everything a running daemon owns. The services are public because a host
-/// that runs the core in-process still reaches some of them directly.
+/// Everything a running daemon owns.
 pub struct Core {
     pub api: Arc<LocalApi>,
     pub session: SessionHandle,
     pub artwork: Arc<crate::ArtworkService>,
     pub db: db::Db,
-    pub settings: config::Settings,
-    /// The authority on the running settings, as opposed to the `settings` snapshot above.
+    /// The authority on the running settings.
     pub config_service: Arc<ConfigService>,
-    pub library: Arc<LibraryService>,
-    pub jobs: Arc<JobRunner>,
-    pub favorites: Arc<FavoritesService>,
-    pub scrobbler: Arc<crate::Scrobbler>,
-    pub station_registry: Arc<radio::registry::StationRegistry>,
     pub spotify: Arc<crate::SpotifySink>,
+    plugin_tasks: Vec<tokio::task::JoinHandle<()>>,
     _lease: crate::DatabaseLease,
 }
 
@@ -76,17 +70,35 @@ async fn open_database(path: &Path) -> Result<db::Db, Box<dyn std::error::Error>
     Ok(db::init(path).await?)
 }
 
+/// Install the process-wide rustls CryptoProvider before any TLS client builds
+/// a config: the daemon links both `ring` and `aws-lc-rs`, so rustls panics
+/// when asked to auto-select one.
+pub fn ensure_crypto_provider() {
+    static PROVIDER: std::sync::Once = std::sync::Once::new();
+    PROVIDER.call_once(|| {
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            #[expect(
+                deprecated,
+                reason = "rustls 0.23.48 deprecated ring for lack of PQ; tonic tls uses ring"
+            )]
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
+    });
+}
+
 /// What the core needs done on the thread that builds its runtime, before it
-/// is built. Today that is the JS platform: every thread that will run V8
-/// has to descend from the one that initialised it, and the runtime's workers
-/// are the ancestors of everything the core spawns.
+/// is built. Today that is the JS platform and process-wide TLS provider:
+/// every thread that will run V8 has to descend from the one that initialised
+/// it, and the runtime's workers are the ancestors of everything the core spawns.
 pub fn prepare_thread() {
+    ensure_crypto_provider();
     #[cfg(not(target_os = "android"))]
     server::ytmusic::ensure_v8_platform();
 }
 
 /// Open the library, start the audio engine, and wire every service onto it.
 pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error>> {
+    ensure_crypto_provider();
     let using_default_database =
         args.db_path.is_none() && std::env::var_os("KOPUZ_DB_PATH").is_none();
     if using_default_database {
@@ -431,9 +443,11 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     )));
     // Only now, so nothing a plugin hears before it can reach kopuz is lost to an integration
     // opened without the bridge.
-    crate::plugin_listeners::spawn(&session, Arc::clone(&plugin_integrations));
-    crate::plugin_audio::spawn(session.audio_meter(), Arc::clone(&plugin_integrations));
-    crate::plugin_ticks::spawn(Arc::clone(&plugin_integrations));
+    let plugin_tasks = vec![
+        crate::plugin_listeners::spawn(&session, Arc::clone(&plugin_integrations)),
+        crate::plugin_audio::spawn(session.audio_meter(), Arc::clone(&plugin_integrations)),
+        crate::plugin_ticks::spawn(Arc::clone(&plugin_integrations)),
+    ];
     crate::log_collector::spawn(config_service.clone(), session.settings_watch());
     #[cfg(target_os = "android")]
     crate::android_auto::spawn(api.clone());
@@ -443,14 +457,9 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         session,
         artwork,
         db: database,
-        settings,
         config_service,
-        library,
-        jobs,
-        favorites,
-        scrobbler,
-        station_registry,
         spotify,
+        plugin_tasks,
         _lease: lease,
     })
 }
@@ -511,7 +520,22 @@ pub async fn flush_playback_state(session: &SessionHandle, database: &db::Db) {
 
 /// Flush what the core owns. Callers that bound a socket unlink it themselves.
 pub async fn shutdown(core: Core) {
+    for task in &core.plugin_tasks {
+        task.abort();
+    }
     flush_playback_state(&core.session, &core.db).await;
     core.session.persist_now().await;
     core.spotify.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_crypto_provider;
+
+    #[test]
+    fn ensure_crypto_provider_installs_default_idempotently() {
+        ensure_crypto_provider();
+        ensure_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
 }

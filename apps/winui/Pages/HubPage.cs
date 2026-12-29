@@ -77,7 +77,7 @@ public sealed partial class HubPage : KopuzPage
         Extras.SetJamActive(jam.Active is not null);
         var isPublicHub = string.IsNullOrEmpty(status.HubUrl) || status.HubUrl.Contains("kopuz.moe", StringComparison.OrdinalIgnoreCase);
         AddServerSection(status);
-        AddAccountSection(status, isPublicHub);
+        AddAccountSection(status);
         AddJamSection(jam, status.SignedIn, isPublicHub);
         if (status.SignedIn)
         {
@@ -147,7 +147,7 @@ public sealed partial class HubPage : KopuzPage
         _body.Children.Add(Card(stack));
     }
 
-    private void AddAccountSection(HubStatus status, bool isPublicHub)
+    private void AddAccountSection(HubStatus status)
     {
         SectionHeader("Account");
         if (!status.SignedIn)
@@ -157,29 +157,6 @@ public sealed partial class HubPage : KopuzPage
             var register = new Button { Content = WireText.T("Create account"), HorizontalAlignment = HorizontalAlignment.Stretch };
             register.Click += (_, _) => _ = SignInDialogAsync(register: true);
             var buttons = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 240, Children = { signIn, register } };
-            var authButtons = new List<Button> { signIn, register };
-            if (isPublicHub)
-            {
-                foreach (var (provider, label) in new[] { (HubOauthProvider.Google, "Google"), (HubOauthProvider.Apple, "Apple"), (HubOauthProvider.Facebook, "Facebook") })
-                {
-                    var oauth = new Button { Content = WireText.F("Continue with { $provider }", label), HorizontalAlignment = HorizontalAlignment.Stretch };
-                    oauth.Click += async (_, _) =>
-                    {
-                        if (authButtons.Any(button => !button.IsEnabled)) return;
-                        foreach (var button in authButtons) button.IsEnabled = false;
-                        try
-                        {
-                            if (await Extras.HubOAuthAsync(provider, label)) Reload();
-                        }
-                        finally
-                        {
-                            foreach (var button in authButtons) button.IsEnabled = true;
-                        }
-                    };
-                    buttons.Children.Add(oauth);
-                    authButtons.Add(oauth);
-                }
-            }
             var stack = new StackPanel
             {
                 Spacing = 8,

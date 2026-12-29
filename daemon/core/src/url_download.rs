@@ -46,7 +46,7 @@ struct Request {
     output_dir: PathBuf,
     format: Format,
     options: config::DownloaderOptions,
-    downloader: YoutubeDownloader,
+    cookie_candidates: Vec<String>,
     ffmpeg: Option<String>,
 }
 
@@ -156,6 +156,58 @@ impl Target {
     }
 }
 
+/// Probe the login shell's PATH with a short timeout so a slow/interactive shell rc
+/// cannot wedge binary discovery, draining stdout concurrently so large PATH values
+/// cannot deadlock on the pipe buffer.
+fn login_shell_path(shell: &std::ffi::OsStr) -> Option<String> {
+    let mut child = std::process::Command::new(shell)
+        .arg("-lc")
+        .arg("printf %s \"$PATH\"")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            use std::io::Read as _;
+            let mut buf = String::new();
+            let _ = pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = reader
+                    .and_then(|handle| handle.join().ok())
+                    .unwrap_or_default();
+                return status.success().then_some(stdout);
+            }
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(handle) = reader {
+                        let _ = handle.join();
+                    }
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(handle) = reader {
+                    let _ = handle.join();
+                }
+                return None;
+            }
+        }
+    }
+}
+
 /// Where to look for ffmpeg: the inherited PATH, the login shell's PATH, and
 /// next to our own binary.
 ///
@@ -168,13 +220,8 @@ fn search_dirs() -> &'static [PathBuf] {
         let mut dirs: Vec<PathBuf> =
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
         if let Some(shell) = std::env::var_os("SHELL")
-            && let Ok(out) = std::process::Command::new(shell)
-                .arg("-lc")
-                .arg("printf %s \"$PATH\"")
-                .output()
-            && out.status.success()
+            && let Some(path) = login_shell_path(&shell)
         {
-            let path = String::from_utf8_lossy(&out.stdout);
             for dir in std::env::split_paths(path.trim()) {
                 if !dirs.contains(&dir) {
                     dirs.push(dir);
@@ -202,6 +249,13 @@ pub(crate) fn find_binary(name: &str) -> Option<String> {
         .map(|dir| dir.join(&exe))
         .find(|candidate| candidate.is_file())
         .map(|path| path.to_string_lossy().into_owned())
+}
+
+async fn find_binary_async(name: &'static str) -> Option<String> {
+    tokio::task::spawn_blocking(move || find_binary(name))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The configured folder, else the system music folder, else home.
@@ -316,6 +370,7 @@ async fn run_ffmpeg(
     source: &Path,
     target: Target,
     output: &Path,
+    ctx: &JobCtx,
 ) -> Result<(), String> {
     let mut command = tokio::process::Command::new(ffmpeg);
     command
@@ -331,20 +386,48 @@ async fn run_ffmpeg(
         }
         Target::Keep(_) => return Err("nothing for ffmpeg to do".to_string()),
     }
-    command.arg(output).kill_on_drop(true);
+    command
+        .arg(output)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
     #[cfg(target_os = "windows")]
     command.creation_flags(0x0800_0000);
 
-    let output = command
-        .output()
-        .await
+    let mut child = command
+        .spawn()
         .map_err(|error| format!("ffmpeg would not start: {error}"))?;
-    if output.status.success() {
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe.take() {
+            use tokio::io::AsyncReadExt as _;
+            let _ = pipe.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+
+    let status = loop {
+        if ctx.cancelled() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            stderr_task.abort();
+            return Err("download cancelled".to_string());
+        }
+        tokio::select! {
+            res = child.wait() => {
+                break res.map_err(|error| format!("ffmpeg wait failed: {error}"))?;
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+        }
+    };
+    if status.success() {
         return Ok(());
     }
-    let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stderr_bytes = stderr_task.await.unwrap_or_default();
+    let message = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
     Err(if message.is_empty() {
-        format!("ffmpeg exited with {}", output.status)
+        format!("ffmpeg exited with {status}")
     } else {
         format!("ffmpeg: {message}")
     })
@@ -368,6 +451,12 @@ async fn write_tags(
         } else {
             String::new()
         },
+        artists: if metadata {
+            track.artists.clone()
+        } else {
+            Vec::new()
+        },
+        preserve_artist: false,
         album: if metadata {
             track.album.clone()
         } else {
@@ -437,19 +526,25 @@ impl UrlDownloadService {
         let Some(format) = Format::from_id(&format) else {
             return Err(ApiError::invalid_input("no such download format"));
         };
-        let ffmpeg = find_binary("ffmpeg");
+        let ffmpeg = find_binary_async("ffmpeg").await;
         if ffmpeg.is_none() && format.needs_encoder() {
             return Err(ApiError::unsupported("ffmpeg is not installed"));
         }
         let config = self.config.snapshot().await;
         let output_dir = output_root(&config.downloads.downloader_output_dir);
-        prepare_output(&output_dir)?;
+        let dir_to_prepare = output_dir.clone();
+        tokio::task::spawn_blocking(move || prepare_output(&dir_to_prepare))
+            .await
+            .map_err(|error| {
+                ApiError::internal(format!("output folder check failed: {error}"))
+            })??;
         let request = Request {
             link,
             output_dir,
             format,
             options: config.downloads.downloader_options.clone(),
-            downloader: YoutubeDownloader::new(youtube_cookies(&*self.sources.snapshot().await)),
+            cookie_candidates: youtube_cookie_candidates(&*self.sources.snapshot().await, &self.db)
+                .await,
             ffmpeg,
         };
         let service = self.clone();
@@ -465,13 +560,31 @@ impl UrlDownloadService {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let downloader = YoutubeDownloader::new(youtube_cookies(&*self.sources.snapshot().await));
+        let cookies = youtube_cookie_candidates(&*self.sources.snapshot().await, &self.db).await;
         let tracks = match youtube_download::parse_link(query) {
-            Some(link) => downloader.tracks(&link).await.map_err(ApiError::internal)?,
-            None => downloader
-                .search(query)
+            Some(link) => {
+                let (tracks, _) = try_with_cookie_fallback(
+                    &cookies,
+                    |error: &String| is_download_auth_error(error),
+                    |candidate| {
+                        let link = link.clone();
+                        async move { YoutubeDownloader::new(candidate).tracks(&link).await }
+                    },
+                )
                 .await
-                .map_err(crate::sources::source_error)?,
+                .map_err(ApiError::internal)?;
+                tracks
+            }
+            None => {
+                let (tracks, _) = try_with_cookie_fallback(
+                    &cookies,
+                    is_source_auth_error,
+                    |candidate| async move { YoutubeDownloader::new(candidate).search(query).await },
+                )
+                .await
+                .map_err(crate::sources::source_error)?;
+                tracks
+            }
         };
         Ok(tracks
             .iter()
@@ -589,11 +702,20 @@ impl UrlDownloadService {
     /// not stop the rest; the job fails at the end if any did.
     async fn run(&self, ctx: &JobCtx, request: Request) -> Result<(), ApiError> {
         ctx.progress("resolving", None, None, None);
-        let tracks = request
-            .downloader
-            .tracks(&request.link)
-            .await
-            .map_err(ApiError::internal)?;
+        let (tracks, winning_cookie) = try_with_cookie_fallback(
+            &request.cookie_candidates,
+            |error: &String| is_download_auth_error(error),
+            |candidate| {
+                let link = request.link.clone();
+                async move { YoutubeDownloader::new(candidate).tracks(&link).await }
+            },
+        )
+        .await
+        .map_err(ApiError::internal)?;
+        let stream_cookies = match winning_cookie {
+            Some(index) => &request.cookie_candidates[index..],
+            None => &[],
+        };
         let count = tracks.len() as u64;
         let mut failures = Vec::new();
 
@@ -612,7 +734,12 @@ impl UrlDownloadService {
                 done: index as u64,
                 count,
             };
-            let result = self.download_track(&request, track, &step).await;
+            let result = self
+                .download_track(&request, stream_cookies, track, &step)
+                .await;
+            if ctx.cancelled() && result.is_err() {
+                break;
+            }
             if let Err(error) = &result {
                 tracing::warn!(video = %track.id.key(), %error, "a download failed");
                 failures.push(error.clone());
@@ -627,6 +754,9 @@ impl UrlDownloadService {
         {
             tracing::debug!(%error, "no rescan after the download");
         }
+        if ctx.cancelled() && failures.is_empty() {
+            return Ok(());
+        }
         match failures.as_slice() {
             [] => Ok(()),
             [only] if count == 1 => Err(ApiError::internal(only.clone())),
@@ -640,11 +770,20 @@ impl UrlDownloadService {
     async fn download_track(
         &self,
         request: &Request,
+        stream_cookies: &[String],
         track: &reader::Track,
         step: &Step<'_>,
     ) -> Result<PathBuf, String> {
-        let video_id = track.id.key();
-        let stream = request.downloader.stream(&video_id).await?;
+        let video_id = track.id.key().into_owned();
+        let (stream, _) = try_with_cookie_fallback(
+            stream_cookies,
+            |error: &String| is_download_auth_error(error),
+            |candidate| {
+                let video_id = video_id.clone();
+                async move { YoutubeDownloader::new(candidate).stream(&video_id).await }
+            },
+        )
+        .await?;
         let source_format = match stream.format {
             server::ytmusic::player::AudioFormat::Webm => StreamFormat::Webm,
             server::ytmusic::player::AudioFormat::M4a => StreamFormat::M4a,
@@ -662,20 +801,30 @@ impl UrlDownloadService {
             .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
         let stem = sanitize_component(&display_name(track));
         let wanted = folder.join(format!("{stem}.{}", target.extension()));
-        let output = destination(wanted, request.options.overwrite_existing);
+        let overwrite = request.options.overwrite_existing;
+        let output = tokio::task::spawn_blocking(move || destination(wanted, overwrite))
+            .await
+            .map_err(|error| format!("destination check failed: {error}"))?;
         let partial = folder.join(format!(".{}.part", uuid::Uuid::new_v4()));
+        // Keep the target extension on the staging file so ffmpeg infers the muxer and lofty can tag it,
+        // and only atomically replace `output` after every step succeeds.
+        let staging = folder.join(format!(
+            ".{}.staging.{}",
+            uuid::Uuid::new_v4(),
+            target.extension()
+        ));
 
         let result = self
-            .produce(request, track, &stream, target, &partial, &output, step)
+            .produce(
+                request, track, &stream, target, &partial, &staging, &output, step,
+            )
             .await;
         let _ = tokio::fs::remove_file(&partial).await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&output).await;
-        }
+        let _ = tokio::fs::remove_file(&staging).await;
         result.map(|()| output)
     }
 
-    /// Fetch, convert if asked, then tag, landing on `output`.
+    /// Fetch, convert if asked, tag in `staging`, then atomically publish to `output`.
     #[allow(clippy::too_many_arguments)]
     async fn produce(
         &self,
@@ -684,6 +833,7 @@ impl UrlDownloadService {
         stream: &YtStreamInfo,
         target: Target,
         partial: &Path,
+        staging: &Path,
         output: &Path,
         step: &Step<'_>,
     ) -> Result<(), String> {
@@ -704,10 +854,10 @@ impl UrlDownloadService {
 
         step.report("processing", 100);
         match (target, request.ffmpeg.as_deref()) {
-            (Target::Keep(_), _) => tokio::fs::rename(partial, output)
+            (Target::Keep(_), _) => tokio::fs::rename(partial, staging)
                 .await
-                .map_err(|error| format!("cannot move the download into place: {error}"))?,
-            (_, Some(ffmpeg)) => run_ffmpeg(ffmpeg, partial, target, output).await?,
+                .map_err(|error| format!("cannot stage the download: {error}"))?,
+            (_, Some(ffmpeg)) => run_ffmpeg(ffmpeg, partial, target, staging, step.ctx).await?,
             (_, None) => return Err("ffmpeg is not installed".to_string()),
         }
 
@@ -715,18 +865,36 @@ impl UrlDownloadService {
         if target.taggable()
             && (options.embed_metadata || embedded_cover.is_some())
             && let Err(error) =
-                write_tags(output, track, options.embed_metadata, embedded_cover).await
+                write_tags(staging, track, options.embed_metadata, embedded_cover).await
         {
             tracing::warn!(%error, path = %output.display(), "the download kept no tags");
         }
+        if step.ctx.cancelled() {
+            return Err("download cancelled".to_string());
+        }
+        tokio::fs::rename(staging, output)
+            .await
+            .map_err(|error| format!("cannot move the download into place: {error}"))?;
+
         let sidecar_wanted =
             options.write_thumbnail || (options.embed_thumbnail && !target.taggable());
-        let sidecar = output.with_extension("jpg");
-        if let Some(cover) = cover.filter(|_| sidecar_wanted)
-            && (options.overwrite_existing || !sidecar.exists())
-            && let Err(error) = tokio::fs::write(&sidecar, cover).await
-        {
-            tracing::warn!(%error, "the cover could not be saved beside the download");
+        if let Some(cover) = cover.filter(|_| sidecar_wanted) {
+            let ext = reader::utils::detect_image_extension(&cover);
+            let sidecar = output.with_extension(ext);
+            let exists = tokio::fs::try_exists(&sidecar).await.unwrap_or(false);
+            if options.overwrite_existing || !exists {
+                let sidecar_part =
+                    sidecar.with_extension(format!("{ext}.part-{}", uuid::Uuid::new_v4()));
+                let write_res = async {
+                    tokio::fs::write(&sidecar_part, &cover).await?;
+                    tokio::fs::rename(&sidecar_part, &sidecar).await
+                }
+                .await;
+                if let Err(error) = write_res {
+                    let _ = tokio::fs::remove_file(&sidecar_part).await;
+                    tracing::warn!(%error, "the cover could not be saved beside the download");
+                }
+            }
         }
         Ok(())
     }
@@ -769,14 +937,80 @@ impl Step<'_> {
     }
 }
 
-/// The signed-in YouTube Music session's cookies, when that is the configured
-/// server, so Premium streams download at Premium quality.
-fn youtube_cookies(sources: &server::sources::Sources) -> Option<String> {
-    sources
+/// Signed-in YouTube Music cookie candidates to try before falling back to
+/// anonymous access for public URL downloads and search.
+async fn youtube_cookie_candidates(sources: &server::sources::Sources, db: &db::Db) -> Vec<String> {
+    if let Some(cookies) = sources
         .server
         .as_ref()
         .and_then(|server| server.ytmusic_cookies())
-        .map(str::to_string)
+        .filter(|cookies| !cookies.is_empty())
+    {
+        return vec![cookies.to_string()];
+    }
+    let active_id = sources
+        .server
+        .as_ref()
+        .and_then(|server| server.id.as_deref());
+    let mut candidates = Vec::new();
+    for saved in &sources.servers {
+        if saved.service != config::MusicService::YtMusic
+            || saved.yt_anonymous
+            || active_id == Some(saved.id.as_str())
+        {
+            continue;
+        }
+        if let Ok(Some(server)) = db.load_server(&saved.id).await
+            && let Some(cookies) = server
+                .ytmusic_cookies()
+                .filter(|cookies| !cookies.is_empty())
+            && !candidates.iter().any(|existing| existing == cookies)
+        {
+            candidates.push(cookies.to_string());
+        }
+    }
+    candidates
+}
+
+fn is_source_auth_error(error: &server::source::SourceError) -> bool {
+    matches!(
+        error,
+        server::source::SourceError::Auth
+            | server::source::SourceError::Refused(server::source::Refusal::SessionExpired, _)
+    )
+}
+
+fn is_download_auth_error(error: &str) -> bool {
+    !error.contains(server::ytmusic::innertube::GOOGLE_BLOCK)
+        && (error.contains(server::ytmusic::innertube::SIGNED_OUT)
+            || error == "SAPISID missing"
+            || error.contains("playability LOGIN_REQUIRED")
+            || error.contains("HTTP 401")
+            || error.contains("HTTP 403"))
+}
+
+async fn try_with_cookie_fallback<T, E, F, Fut>(
+    cookie_candidates: &[String],
+    is_auth_error: impl Fn(&E) -> bool,
+    mut run: F,
+) -> Result<(T, Option<usize>), E>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
+    for (index, cookies) in cookie_candidates.iter().enumerate() {
+        match run(Some(cookies.clone())).await {
+            Ok(value) => return Ok((value, Some(index))),
+            Err(error) if is_auth_error(&error) => {
+                tracing::debug!(
+                    candidate = index,
+                    "YouTube download request rejected saved session cookies; trying next candidate"
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    run(None).await.map(|value| (value, None))
 }
 
 fn toggle_field(key: &str, label: &str, on: bool) -> FieldSpec {
@@ -813,8 +1047,12 @@ fn apply_options(values: &[FieldValue], options: &mut config::DownloaderOptions)
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_anonymous_source_downloads_without_a_leftover_token() {
+    #[tokio::test]
+    async fn an_anonymous_source_downloads_without_a_leftover_token() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("url-download.db"))
+            .await
+            .expect("db");
         let mut server = config::MusicServer::new_with_service(
             "YouTube Music".into(),
             "https://music.youtube.com".into(),
@@ -826,13 +1064,210 @@ mod tests {
             server: Some(server),
             ..Default::default()
         };
-        assert_eq!(youtube_cookies(&sources), None);
+        assert!(
+            youtube_cookie_candidates(&sources, &database)
+                .await
+                .is_empty()
+        );
         if let Some(server) = sources.server.as_mut() {
             server.yt_anonymous = false;
         }
         assert_eq!(
-            youtube_cookies(&sources).as_deref(),
-            Some("SAPISID=leftover")
+            youtube_cookie_candidates(&sources, &database).await,
+            vec!["SAPISID=leftover".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_a_saved_signed_in_ytmusic_server_when_another_source_is_active() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("url-download-fallback.db"))
+            .await
+            .expect("db");
+
+        let mut anon_yt = config::MusicServer::new_with_service(
+            "YT Anon".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        anon_yt.id = Some("yt-anon".into());
+        anon_yt.access_token = Some("SAPISID=stale".into());
+        anon_yt.yt_anonymous = true;
+        database
+            .save_active_server(&anon_yt)
+            .await
+            .expect("save anon");
+
+        let mut signed_yt = config::MusicServer::new_with_service(
+            "YT Signed".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        signed_yt.id = Some("yt-signed".into());
+        signed_yt.access_token = Some("SAPISID=saved-session".into());
+        signed_yt.yt_anonymous = false;
+        database
+            .save_active_server(&signed_yt)
+            .await
+            .expect("save signed");
+
+        let mut second_yt = config::MusicServer::new_with_service(
+            "YT Backup".into(),
+            "https://music.youtube.com".into(),
+            config::MusicService::YtMusic,
+        );
+        second_yt.id = Some("yt-backup".into());
+        second_yt.access_token = Some("SAPISID=backup-session".into());
+        second_yt.yt_anonymous = false;
+        database
+            .save_active_server(&second_yt)
+            .await
+            .expect("save backup");
+
+        let jellyfin = config::MusicServer::new_with_service(
+            "Jellyfin".into(),
+            "https://jf.example".into(),
+            config::MusicService::Jellyfin,
+        );
+
+        let local_sources = server::sources::Sources {
+            active: config::Source::default(),
+            server: None,
+            servers: vec![
+                config::SavedServer::from_music_server(&anon_yt),
+                config::SavedServer::from_music_server(&jellyfin),
+                config::SavedServer::from_music_server(&signed_yt),
+                config::SavedServer::from_music_server(&second_yt),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            youtube_cookie_candidates(&local_sources, &database).await,
+            vec![
+                "SAPISID=saved-session".to_string(),
+                "SAPISID=backup-session".to_string(),
+            ]
+        );
+
+        let jellyfin_active = server::sources::Sources {
+            server: Some(jellyfin),
+            ..local_sources.clone()
+        };
+        assert_eq!(
+            youtube_cookie_candidates(&jellyfin_active, &database).await,
+            vec![
+                "SAPISID=saved-session".to_string(),
+                "SAPISID=backup-session".to_string(),
+            ]
+        );
+
+        let only_anon = server::sources::Sources {
+            active: config::Source::default(),
+            server: None,
+            servers: vec![config::SavedServer::from_music_server(&anon_yt)],
+            ..Default::default()
+        };
+        assert!(
+            youtube_cookie_candidates(&only_anon, &database)
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_saved_cookies_fall_back_to_next_session_and_anonymous_for_public_requests() {
+        let candidates = vec![
+            "SAPISID=expired-first".to_string(),
+            "SAPISID=valid-second".to_string(),
+        ];
+
+        let mut seen = Vec::new();
+        let (result, winner) =
+            try_with_cookie_fallback(&candidates, is_source_auth_error, |cookies| {
+                seen.push(cookies.clone());
+                async move {
+                    match cookies.as_deref() {
+                        Some("SAPISID=expired-first") => Err(server::source::SourceError::Auth),
+                        Some("SAPISID=valid-second") => Ok("second-session"),
+                        _ => Ok("anonymous"),
+                    }
+                }
+            })
+            .await
+            .expect("fallback to second saved session succeeds");
+        assert_eq!(result, "second-session");
+        assert_eq!(winner, Some(1));
+        assert_eq!(
+            seen,
+            vec![
+                Some("SAPISID=expired-first".to_string()),
+                Some("SAPISID=valid-second".to_string()),
+            ]
+        );
+
+        let mut anon_seen = Vec::new();
+        let (result, winner) = try_with_cookie_fallback(
+            &candidates,
+            |error: &String| is_download_auth_error(error),
+            |cookies| {
+                anon_seen.push(cookies.clone());
+                async move {
+                    match cookies.as_deref() {
+                        Some("SAPISID=expired-first") => {
+                            Err(server::ytmusic::innertube::SIGNED_OUT.to_string())
+                        }
+                        Some("SAPISID=valid-second") => Err("browse HTTP 401".to_string()),
+                        None => Ok("public-playlist"),
+                        _ => unreachable!(),
+                    }
+                }
+            },
+        )
+        .await
+        .expect("anonymous fallback succeeds when all saved sessions expire");
+        assert_eq!(result, "public-playlist");
+        assert_eq!(winner, None);
+        assert_eq!(
+            anon_seen,
+            vec![
+                Some("SAPISID=expired-first".to_string()),
+                Some("SAPISID=valid-second".to_string()),
+                None,
+            ]
+        );
+
+        let mut valid_seen = Vec::new();
+        let (result, winner) =
+            try_with_cookie_fallback(&candidates, is_source_auth_error, |cookies| {
+                valid_seen.push(cookies.clone());
+                async move { Ok::<_, server::source::SourceError>(cookies) }
+            })
+            .await
+            .expect("valid first session is preserved");
+        assert_eq!(result.as_deref(), Some("SAPISID=expired-first"));
+        assert_eq!(winner, Some(0));
+        assert_eq!(valid_seen, vec![Some("SAPISID=expired-first".to_string())]);
+
+        let mut non_auth_seen = Vec::new();
+        let err = try_with_cookie_fallback(
+            &candidates,
+            |error: &String| is_download_auth_error(error),
+            |cookies| {
+                non_auth_seen.push(cookies);
+                async move {
+                    Err::<(), String>(format!(
+                        "{}: HTTP 403",
+                        server::ytmusic::innertube::GOOGLE_BLOCK
+                    ))
+                }
+            },
+        )
+        .await
+        .expect_err("non-auth error must not be masked");
+        assert!(err.contains(server::ytmusic::innertube::GOOGLE_BLOCK));
+        assert_eq!(
+            non_auth_seen,
+            vec![Some("SAPISID=expired-first".to_string())]
         );
     }
 

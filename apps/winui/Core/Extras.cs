@@ -332,15 +332,6 @@ internal static class Extras
             Session.Notify(keys.Count == 1 ? "Added to the Jam." : $"Added {keys.Count} songs to the Jam.");
     }
 
-    // ---- Hub ----
-
-    /// <summary>Signs in to Kopuz Hub with an outside account; kopuzd runs the browser part.</summary>
-    public static async Task<bool> HubOAuthAsync(HubOauthProvider provider, string name)
-    {
-        Session.Notify($"Finish signing in with {name} in your browser…");
-        return await Session.Try(token => Session.Daemon.Api.HubOauthLoginAsync(new HubOauthLoginRequest { Provider = provider }, cancellationToken: token).ResponseAsync);
-    }
-
     // ---- Listen links ----
 
     private static readonly object LinksLock = new();

@@ -3,6 +3,7 @@
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.SelectAll
@@ -111,7 +112,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kopuz.v1.KopuzOuterClass.ConfigEdit
 import kopuz.v1.KopuzOuterClass.ConfigView
+import kopuz.v1.KopuzOuterClass.SettingKey
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
@@ -274,6 +277,9 @@ fun NowPlaying(
                                 queue, player?.queue?.takeIf { it.hasIndex() }?.index, cover,
                                 onJump = viewModel::jump, onRemove = viewModel::removeFromQueue,
                                 onMove = viewModel::moveQueue, onSave = actions?.saveSelection,
+                                autoplay = view?.config?.autoplayRadio == true,
+                                autoplayLocked = view?.locksList?.any { it.key == SettingKey.SETTING_KEY_AUTOPLAY_RADIO } == true,
+                                onToggleAutoplay = { on -> viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(on).build()) },
                             )
                             Pane.Lyrics -> LyricsView(track, player, viewModel, Modifier.fillMaxSize())
                             null -> if (track.isVideo) MusicVideo(track, player, viewModel, Modifier.fillMaxSize())
@@ -289,6 +295,7 @@ fun NowPlaying(
                     PlayerControls(
                         track, player, playhead, favorite, viewModel, short, pane,
                         onPaneChange = { pane = it },
+                        artistModifier = Modifier.playerArtist(track, actions, onClose),
                         modifier = modifier,
                     )
                 }
@@ -309,6 +316,15 @@ fun NowPlaying(
     }
 }
 
+internal fun Modifier.playerArtist(track: TrackInfo, actions: TrackActions?, onClose: () -> Unit): Modifier {
+    val openArtist = actions?.openArtist ?: return this
+    if (track.artist.isBlank() || track.creditsList.none { it.key.isNotBlank() }) return this
+    return clickable(onClickLabel = t("go_to_artist")) {
+        onClose()
+        openArtist(track)
+    }
+}
+
 @Composable
 private fun PlayerControls(
     track: TrackInfo,
@@ -319,6 +335,7 @@ private fun PlayerControls(
     short: Boolean,
     pane: Pane?,
     onPaneChange: (Pane?) -> Unit,
+    artistModifier: Modifier,
     modifier: Modifier,
 ) {
     val haptics = rememberHaptics()
@@ -334,6 +351,7 @@ private fun PlayerControls(
                     Text(track.title, style = if (short) MaterialTheme.typography.titleLargeEmphasized else MaterialTheme.typography.headlineMediumEmphasized, maxLines = if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         track.artist,
+                        modifier = artistModifier,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -485,6 +503,9 @@ internal fun QueueSheet(
     onRemove: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
     onSave: ((List<TrackInfo>) -> Unit)?,
+    autoplay: Boolean = false,
+    autoplayLocked: Boolean = false,
+    onToggleAutoplay: ((Boolean) -> Unit)? = null,
 ) {
     val haptics = rememberHaptics()
     val kopuz = kopuzLook()
@@ -548,6 +569,19 @@ internal fun QueueSheet(
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(t("queue_next_up") + " · " + upcoming, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (onToggleAutoplay != null) {
+                    IconToggleButton(
+                        checked = autoplay,
+                        enabled = !autoplayLocked,
+                        onCheckedChange = {
+                            haptics.toggle(it)
+                            onToggleAutoplay(it)
+                        },
+                        shapes = IconButtonDefaults.toggleableShapes(),
+                    ) {
+                        Icon(Icons.Rounded.AllInclusive, t("autoplay"))
+                    }
                 }
                 if (onSave != null) {
                     IconButton(onClick = { selected = queue.map { it.index }.toSet() }) {

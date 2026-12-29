@@ -653,6 +653,7 @@ impl Session {
         track: Track,
         sink: crate::external::SharedExternalPlayer,
     ) -> bool {
+        self.error = None;
         self.cancel_load_task();
         self.pending_transition = None;
         self.model.clear_transition_round();
@@ -686,6 +687,7 @@ impl Session {
         &mut self,
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
+        preserved_tracks: std::collections::HashSet<String>,
         state_tx: &watch::Sender<PlayerState>,
     ) {
         if source != self.sources.active {
@@ -703,6 +705,9 @@ impl Session {
             let Some(track) = self.model.track_at_mut(position) else {
                 continue;
             };
+            if preserved_tracks.contains(track.id.key().as_ref()) {
+                continue;
+            }
             if let Some(cover) = covers.get(&track.album_id)
                 && track.cover.as_ref() != Some(cover)
             {

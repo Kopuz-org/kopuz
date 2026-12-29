@@ -60,15 +60,14 @@ pub struct TransportMetrics {
 }
 
 impl TransportMetrics {
-    /// The bar's, and the mini window's: small enough to sit under a 96px bar.
+    /// The bar's, and the mini window's: small enough to sit under an 84px bar.
     pub const COMPACT: Self = Self {
-        side: px(36.),
-        step: px(40.),
-        play: px(40.),
+        side: px(32.),
+        step: px(36.),
+        play: px(38.),
         side_glyph: px(14.),
-        step_glyph: px(20.),
-        // The Dioxus bar drew this smaller and let a solid glyph carry the weight; outlines need the size.
-        play_glyph: px(22.),
+        step_glyph: px(18.),
+        play_glyph: px(16.),
         gap: px(8.),
     };
 
@@ -79,7 +78,7 @@ impl TransportMetrics {
         play: px(64.),
         side_glyph: px(18.),
         step_glyph: px(26.),
-        play_glyph: px(28.),
+        play_glyph: px(24.),
         gap: px(16.),
     };
 
@@ -279,14 +278,10 @@ impl RenderOnce for PlayPauseButton {
             .tone(match (soft, fill) {
                 (true, _) => IconTone::Soft,
                 (false, true) => IconTone::Accent,
-                (false, false) => IconTone::Quiet,
+                (false, false) => IconTone::Inverted,
             })
             .shape(shape)
-            .lit(!fill && !soft)
             .mark(false)
-            .when(!fill && !soft, |button| {
-                button.accent(cx.theme().foreground)
-            })
             .when(fill, |button| {
                 button.accent(motion::accent(
                     theme::Surface::Chrome,

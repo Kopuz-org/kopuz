@@ -203,7 +203,7 @@ pub fn ambient(cx: &App) -> Option<(ArtworkRef, Spread)> {
         Ambient::Glow => Spread::Glow,
         Ambient::Full => Spread::Full,
     };
-    playing(Surface::Chrome, cx).map(|artwork| (artwork, spread))
+    playing_artwork(cx).map(|artwork| (artwork, spread))
 }
 
 /// What that light falls on: the theme's background, and the faintest ink it has to leave readable.

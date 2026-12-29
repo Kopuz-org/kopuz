@@ -35,6 +35,13 @@ fn upgrade_tried() -> &'static std::sync::Mutex<std::collections::HashSet<String
     TRIED.get_or_init(Default::default)
 }
 
+#[cfg(test)]
+pub(super) fn upgrade_scheduled(cache_key: &str) -> bool {
+    upgrade_tried()
+        .lock()
+        .is_ok_and(|tried| tried.contains(cache_key))
+}
+
 impl LibraryService {
     /// Look again, in the background, for word timing a stored line-timed answer lacks; a
     /// better answer replaces it for the next open. At most once per track per run.

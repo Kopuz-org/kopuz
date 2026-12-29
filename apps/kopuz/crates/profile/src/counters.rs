@@ -53,9 +53,17 @@ pub mod artwork {
     }
 
     /// One cover was swept out of every cache holding it.
-    pub fn released() {
-        ARTWORK_LIVE.fetch_sub(1, Ordering::Relaxed);
+    pub fn released(encoded: usize, decoded: u64) {
+        let _ = ARTWORK_LIVE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            Some(value.saturating_sub(1))
+        });
         ARTWORK_RELEASED.fetch_add(1, Ordering::Relaxed);
+        let _ = ARTWORK_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            Some(value.saturating_sub(encoded as u64))
+        });
+        let _ = ARTWORK_DECODED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            Some(value.saturating_sub(decoded))
+        });
     }
 
     /// How many covers the sweep can actually reach. Below `live`, something loaded is unreachable.

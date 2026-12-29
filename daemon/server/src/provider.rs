@@ -107,10 +107,7 @@ impl ProviderClient {
                 let client =
                     crate::nextcloud::NextcloudClient::new(&self.server_url, username, password)
                         .map_err(SourceError::InvalidInput)?;
-                client
-                    .ping()
-                    .await
-                    .map_err(crate::nextcloud::source_error)?;
+                client.ping().await?;
                 Ok(AuthSession {
                     access_token: password.to_string(),
                     user_id: username.to_string(),

@@ -15,9 +15,14 @@ use crate::offline_cache::OfflineCache;
 /// A downloaded copy under a placeholder extension is not audio a decoder can open.
 const PLACEHOLDER_EXTENSIONS: [&str; 2] = ["audio", "bin"];
 
+type OfflineKey = (String, String);
+
 #[derive(Clone, Default)]
 pub struct OfflineIndex {
-    paths: Arc<RwLock<HashMap<String, String>>>,
+    /// Keyed by `(source, item_id)` so identical remote item IDs on different servers never collide.
+    paths: Arc<RwLock<HashMap<OfflineKey, String>>>,
+    /// Active source id kept in sync by `SourceService` for unscoped callers (`wire`, `session`).
+    active_source: Arc<RwLock<Option<String>>>,
     /// Held across a row write and the map update that follows it, so two writers cannot leave them disagreeing.
     writer: Arc<Mutex<()>>,
     /// Where a copy found missing is unregistered; an index built without one only forgets it in memory.
@@ -34,15 +39,29 @@ pub struct OfflineIndex {
 impl OfflineIndex {
     /// The registered copies, less any whose file is gone, which are unregistered here.
     pub async fn load(db: &db::Db) -> Result<Self, db::DbError> {
-        let mut paths = db.offline_tracks().await?;
-        let missing: Vec<String> = paths
-            .iter()
-            .filter(|(_, path)| !Path::new(path).is_file())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in &missing {
-            db.set_offline_track(id, None).await?;
-            paths.remove(id);
+        let rows = db.offline_tracks_scoped().await?;
+        let checked = tokio::task::spawn_blocking(move || {
+            let mut paths = HashMap::with_capacity(rows.len());
+            let mut missing = Vec::new();
+            for (source, id, path) in rows {
+                if Path::new(&path).is_file() {
+                    paths.insert((source, id), path);
+                } else {
+                    missing.push((source, id));
+                }
+            }
+            (paths, missing)
+        })
+        .await
+        .unwrap_or_default();
+        let (paths, missing) = checked;
+        for (source, id) in &missing {
+            if source.is_empty() {
+                db.set_offline_track(id, None).await?;
+            } else {
+                db.set_offline_track_for(&config::Source::from_column(source), id, None)
+                    .await?;
+            }
         }
         if !missing.is_empty() {
             tracing::info!(
@@ -58,6 +77,9 @@ impl OfflineIndex {
     }
 
     pub fn with_cache(mut self, cache: OfflineCache) -> Self {
+        if let Some(active) = self.active_source() {
+            cache.set_active_source(&active);
+        }
         self.cache = cache;
         self
     }
@@ -73,6 +95,50 @@ impl OfflineIndex {
 
     pub fn mix_ahead(&self) -> &MixAhead {
         &self.mix_ahead
+    }
+
+    /// Update the active source scope for both downloads and the offline cache.
+    pub(crate) fn set_active_source(&self, source: &str) {
+        *self
+            .active_source
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(source.to_string());
+        self.cache.set_active_source(source);
+    }
+
+    fn active_source(&self) -> Option<String> {
+        self.active_source
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    fn lookup_entry(
+        paths: &HashMap<OfflineKey, String>,
+        source: Option<&str>,
+        item_id: &str,
+    ) -> Option<(OfflineKey, String)> {
+        if let Some(src) = source {
+            let scoped = (src.to_string(), item_id.to_string());
+            if let Some(path) = paths.get(&scoped) {
+                return Some((scoped, path.clone()));
+            }
+            if !src.is_empty() {
+                let legacy = (String::new(), item_id.to_string());
+                if let Some(path) = paths.get(&legacy) {
+                    return Some((legacy, path.clone()));
+                }
+            }
+            return None;
+        }
+        let legacy = (String::new(), item_id.to_string());
+        if let Some(path) = paths.get(&legacy) {
+            return Some((legacy, path.clone()));
+        }
+        paths
+            .iter()
+            .find(|((_, id), _)| id == item_id)
+            .map(|(k, v)| (k.clone(), v.clone()))
     }
 
     /// The file holding the audio of server song `item_id` here: its download, its cached copy or its copy fetched ahead of a mix. Reading never marks a cached copy played, unlike playback.
@@ -100,9 +166,11 @@ impl OfflineIndex {
         utils::http::set_offline(on);
     }
 
-    /// Whether `item_id` has a downloaded or a cached copy.
+    /// Whether `item_id` has a downloaded or a cached copy in the active source.
     pub fn has_copy(&self, item_id: &str) -> bool {
-        self.read().contains_key(item_id) || self.cache.contains(item_id)
+        let active = self.active_source();
+        Self::lookup_entry(&self.read(), active.as_deref(), item_id).is_some()
+            || self.cache.contains(item_id)
     }
 
     /// Whether `track` plays without the internet: a file, or a server track with a copy here, or any server track when `source_needs_internet` is false; a radio stream never does.
@@ -117,23 +185,66 @@ impl OfflineIndex {
         }
     }
 
-    /// The registered copy of `item_id`, whether or not the file is still there.
+    /// The registered copy of `item_id` in the active source, whether or not the file is still there.
     pub fn path(&self, item_id: &str) -> Option<String> {
-        self.read().get(item_id).cloned()
+        let active = self.active_source();
+        Self::lookup_entry(&self.read(), active.as_deref(), item_id).map(|(_, path)| path)
     }
 
-    /// The copy of `item_id` if its file is still there; one that is gone is unregistered, so the listings that filter on downloads agree.
+    /// The registered copy of `item_id` in `source`, whether or not the file is still there.
+    pub fn path_for(&self, source: &str, item_id: &str) -> Option<String> {
+        Self::lookup_entry(&self.read(), Some(source), item_id).map(|(_, path)| path)
+    }
+
+    /// The `(stored_source, path)` registration selected for `item_id` in `source`
+    /// (`stored_source` is either `source` or `""` for a legacy unscoped fallback).
+    pub fn entry_for(&self, source: &str, item_id: &str) -> Option<(String, String)> {
+        Self::lookup_entry(&self.read(), Some(source), item_id).map(|((src, _), path)| (src, path))
+    }
+
+    /// The copy of `item_id` in the active source if its file is still there; one that is gone is unregistered, so the listings that filter on downloads agree.
     pub fn present(&self, item_id: &str) -> Option<String> {
-        let path = self.path(item_id)?;
+        let active = self.active_source();
+        let ((source, id), path) = Self::lookup_entry(&self.read(), active.as_deref(), item_id)?;
         if Path::new(&path).is_file() {
             return Some(path);
         }
-        self.forget_missing(item_id, &path);
+        self.forget_missing(&source, &id, &path);
+        None
+    }
+
+    /// The copy of `item_id` in `source` if its file is still there.
+    pub fn present_for(&self, source: &str, item_id: &str) -> Option<String> {
+        let ((found_source, id), path) = Self::lookup_entry(&self.read(), Some(source), item_id)?;
+        if Path::new(&path).is_file() {
+            return Some(path);
+        }
+        self.forget_missing(&found_source, &id, &path);
         None
     }
 
     pub fn ids(&self) -> Vec<String> {
-        self.read().keys().cloned().collect()
+        let active = self.active_source();
+        self.ids_matching(active.as_deref())
+    }
+
+    pub fn ids_for(&self, source: &str) -> Vec<String> {
+        self.ids_matching(Some(source))
+    }
+
+    fn ids_matching(&self, source: Option<&str>) -> Vec<String> {
+        let paths = self.read();
+        let mut ids: Vec<String> = match source {
+            Some(src) => paths
+                .keys()
+                .filter(|(s, _)| s == src || s.is_empty())
+                .map(|(_, id)| id.clone())
+                .collect(),
+            None => paths.keys().map(|(_, id)| id.clone()).collect(),
+        };
+        ids.sort();
+        ids.dedup();
+        ids
     }
 
     /// Signalled after a missing copy was unregistered, for whoever re-announces the listings.
@@ -141,7 +252,7 @@ impl OfflineIndex {
         self.pruned.clone()
     }
 
-    /// Register (`Some`) or forget (`None`) a copy; the map follows only once the row is written.
+    /// Register (`Some`) or forget (`None`) a legacy unscoped copy; the map follows only once the row is written.
     pub async fn set(
         &self,
         db: &db::Db,
@@ -155,49 +266,159 @@ impl OfflineIndex {
                 ApiError::internal(format!("offline track registration failed: {error}"))
             })?;
         let mut paths = self.write();
+        let key = (String::new(), item_id.to_string());
         match path {
-            Some(path) => paths.insert(item_id.to_string(), path),
-            None => paths.remove(item_id),
+            Some(path) => paths.insert(key, path),
+            None => paths.remove(&key),
         };
         Ok(())
     }
 
-    fn forget_missing(&self, item_id: &str, path: &str) {
+    /// Register (`Some`) or forget (`None`) a copy scoped to `source`; the map follows only once the row is written.
+    pub async fn set_for(
+        &self,
+        db: &db::Db,
+        source: &config::Source,
+        item_id: &str,
+        path: Option<String>,
+    ) -> Result<(), ApiError> {
+        self.set_for_if(db, source, item_id, path, || true).await
+    }
+
+    /// Like [`Self::set_for`], but checks `still_valid` under the writer lock before persisting
+    /// `Some(path)` so a concurrent `forget_source` cannot be raced by a late download registration.
+    pub async fn set_for_if(
+        &self,
+        db: &db::Db,
+        source: &config::Source,
+        item_id: &str,
+        path: Option<String>,
+        still_valid: impl FnOnce() -> bool,
+    ) -> Result<(), ApiError> {
+        let _writing = self.writer.lock().await;
+        match path {
+            Some(path) => {
+                if !still_valid() {
+                    return Err(ApiError::new(
+                        api::ErrorCode::Conflict,
+                        "source was removed before download finished",
+                    ));
+                }
+                db.set_offline_track_for(source, item_id, Some(&path))
+                    .await
+                    .map_err(|error| {
+                        ApiError::internal(format!("offline track registration failed: {error}"))
+                    })?;
+                let mut paths = self.write();
+                paths.insert((source.as_str().to_string(), item_id.to_string()), path);
+            }
+            None => {
+                let has_legacy = self
+                    .read()
+                    .contains_key(&(String::new(), item_id.to_string()));
+                db.delete_offline_track_entries(source, item_id, has_legacy)
+                    .await
+                    .map_err(|error| {
+                        ApiError::internal(format!("offline track removal failed: {error}"))
+                    })?;
+                let mut paths = self.write();
+                paths.remove(&(source.as_str().to_string(), item_id.to_string()));
+                if has_legacy {
+                    paths.remove(&(String::new(), item_id.to_string()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the exact `(stored_source, item_id)` registration selected by [`Self::entry_for`]
+    /// from DB first, then memory, leaving any other source or fallback row untouched.
+    pub async fn remove_entry(
+        &self,
+        db: &db::Db,
+        stored_source: &str,
+        item_id: &str,
+    ) -> Result<(), ApiError> {
+        let _writing = self.writer.lock().await;
+        if stored_source.is_empty() {
+            db.set_offline_track(item_id, None).await
+        } else {
+            db.set_offline_track_for(&config::Source::from_column(stored_source), item_id, None)
+                .await
+        }
+        .map_err(|error| ApiError::internal(format!("offline track removal failed: {error}")))?;
+        let mut paths = self.write();
+        paths.remove(&(stored_source.to_string(), item_id.to_string()));
+        Ok(())
+    }
+
+    /// Remove every downloaded copy belonging to `source_id` from DB and memory, returning their file paths for cleanup.
+    pub async fn forget_source(&self, db: &db::Db, source_id: &str) -> Vec<String> {
+        let _writing = self.writer.lock().await;
+        if let Err(error) = db
+            .purge_offline_tracks(&config::Source::from_column(source_id))
+            .await
+        {
+            tracing::warn!(%error, source = source_id, "purging offline tracks for deleted source failed");
+        }
+        let mut paths = self.write();
+        let doomed: Vec<OfflineKey> = paths
+            .keys()
+            .filter(|(src, _)| src == source_id)
+            .cloned()
+            .collect();
+        doomed
+            .into_iter()
+            .filter_map(|key| paths.remove(&key))
+            .collect()
+    }
+
+    fn forget_missing(&self, source: &str, item_id: &str, path: &str) {
+        let key = (source.to_string(), item_id.to_string());
         {
             let mut paths = self.write();
-            if paths.get(item_id).map(String::as_str) != Some(path) {
+            if paths.get(&key).map(String::as_str) != Some(path) {
                 return;
             }
-            paths.remove(item_id);
+            paths.remove(&key);
         }
-        tracing::info!(item = item_id, "unregistered a download whose file is gone");
+        tracing::info!(
+            source = source,
+            item = item_id,
+            "unregistered a download whose file is gone"
+        );
         let (Some(db), Ok(runtime)) = (self.db.clone(), tokio::runtime::Handle::try_current())
         else {
             self.pruned.notify_one();
             return;
         };
         let index = self.clone();
-        let item_id = item_id.to_string();
         runtime.spawn(async move {
             let _writing = index.writer.lock().await;
             // A copy registered again meanwhile is the newer truth.
-            if index.read().contains_key(&item_id) {
+            if index.read().contains_key(&key) {
                 return;
             }
-            if let Err(error) = db.set_offline_track(&item_id, None).await {
-                tracing::warn!(%error, item = %item_id, "unregistering a missing download failed");
+            let result = if key.0.is_empty() {
+                db.set_offline_track(&key.1, None).await
+            } else {
+                db.set_offline_track_for(&config::Source::from_column(&key.0), &key.1, None)
+                    .await
+            };
+            if let Err(error) = result {
+                tracing::warn!(%error, item = %key.1, "unregistering a missing download failed");
             }
             index.pruned.notify_one();
         });
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<String, String>> {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<OfflineKey, String>> {
         self.paths
             .read()
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<String, String>> {
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<OfflineKey, String>> {
         self.paths
             .write()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -246,5 +467,56 @@ mod tests {
         let rows = database.offline_tracks().await.expect("rows");
         assert!(!rows.contains_key("doomed"), "{rows:?}");
         assert!(rows.contains_key("kept"));
+    }
+
+    #[tokio::test]
+    async fn downloads_with_the_same_item_id_on_two_sources_stay_isolated() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("offline.db")).await.expect("db");
+        let a_file = dir.path().join("a.flac");
+        let b_file = dir.path().join("b.flac");
+        std::fs::write(&a_file, b"from-a").expect("write a");
+        std::fs::write(&b_file, b"from-b").expect("write b");
+
+        let index = OfflineIndex::load(&database).await.expect("load");
+        let src_a = config::Source::Server("srv-a".into());
+        let src_b = config::Source::Server("srv-b".into());
+        index
+            .set_for(
+                &database,
+                &src_a,
+                "42",
+                Some(a_file.to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("set a");
+
+        index.set_active_source("srv-b");
+        assert_eq!(
+            index.present("42"),
+            None,
+            "srv-b must not see srv-a download"
+        );
+        assert!(!index.has_copy("42"));
+
+        index
+            .set_for(
+                &database,
+                &src_b,
+                "42",
+                Some(b_file.to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("set b");
+        assert_eq!(
+            index.present("42").as_deref(),
+            Some(b_file.to_string_lossy().as_ref())
+        );
+
+        index.set_active_source("srv-a");
+        assert_eq!(
+            index.present("42").as_deref(),
+            Some(a_file.to_string_lossy().as_ref())
+        );
     }
 }

@@ -2,10 +2,8 @@ use reader::models::{ArtistCredit, Counterpart, SharedSegment, Track};
 use serde_json::{Value, json};
 
 use super::clients::WEB_REMIX;
-use super::innertube::{sapisid_hash, signed};
+use super::innertube;
 use super::search::{linked_album, runs_with_browse};
-
-const ORIGIN: &str = "https://music.youtube.com";
 
 /// Marks a playlist ref as a mix YouTube already built (an artist's Shuffle
 /// or Mix). Those `RD…` ids are not browsable and play as they are, where any
@@ -152,29 +150,19 @@ impl MixPage {
 /// Ask YT to generate a radio queue from `seed` and return its first page.
 #[tracing::instrument(name = "yt.mix", skip(cookies), fields(seed = %seed))]
 pub(super) async fn fetch(seed: MixSeed<'_>, cookies: &str) -> Result<MixPage, String> {
-    let client = WEB_REMIX;
-    let mut body = json!({
+    let mut payload = json!({
         "enablePersistentPlaylistPanel": true,
         "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
         "playlistId": seed.mix_playlist_id(),
         "params": "wAEB",
         "isAudioOnly": true,
-        "context": {
-            "client": {
-                "clientName": client.client_name,
-                "clientVersion": client.version(),
-                "hl": "en",
-                "gl": "US",
-            },
-            "user": { "lockedSafetyMode": false },
-        },
     });
     if let Some(video_id) = seed.pinned_video_id()
-        && let Some(obj) = body.as_object_mut()
+        && let Some(obj) = payload.as_object_mut()
     {
         obj.insert("videoId".into(), json!(video_id));
     }
-    let resp = post_next(&body, cookies).await?;
+    let resp = innertube::post(WEB_REMIX, "next", payload, Some(cookies)).await?;
     Ok(walk_queue(&resp).first_confined_to(seed.artist()))
 }
 
@@ -185,59 +173,18 @@ pub(super) async fn fetch_continuation(
     artist: Option<&str>,
     cookies: &str,
 ) -> Result<MixPage, String> {
-    let client = WEB_REMIX;
-    let body = json!({
+    let payload = json!({
         "enablePersistentPlaylistPanel": true,
         "continuation": token,
         "playlistId": playlist_id,
         "isAudioOnly": true,
-        "context": {
-            "client": {
-                "clientName": client.client_name,
-                "clientVersion": client.version(),
-                "hl": "en",
-                "gl": "US",
-            },
-            "user": { "lockedSafetyMode": false },
-        },
     });
-    let resp = post_next(&body, cookies).await?;
+    let resp = innertube::post(WEB_REMIX, "next", payload, Some(cookies)).await?;
     let page = walk_continuation(&resp);
     Ok(match artist {
         Some(artist) => page.confined_to(artist),
         None => page,
     })
-}
-
-/// Works without auth (anonymous radio for any public video), so empty cookies
-/// skip Cookie + SAPISID.
-async fn post_next(body: &Value, cookies: &str) -> Result<Value, String> {
-    let client = WEB_REMIX;
-    let mut req = super::innertube::http_client()
-        .clone()
-        .post(format!("{ORIGIN}/youtubei/v1/next?prettyPrint=false"))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN)
-        .header("Origin", ORIGIN)
-        .header("Referer", format!("{ORIGIN}/"));
-    let mut body = body.clone();
-    if !cookies.is_empty() {
-        let auth = sapisid_hash(cookies, ORIGIN).ok_or_else(|| "SAPISID missing".to_string())?;
-        req = signed(req, &mut body, cookies, auth);
-    }
-    req.json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("next HTTP: {}", e.without_url()))?
-        .error_for_status()
-        .map_err(|e| format!("next HTTP: {}", e.without_url()))?
-        .json()
-        .await
-        .map_err(|e| format!("next JSON: {}", e.without_url()))
 }
 
 #[tracing::instrument(name = "yt.watch_track", skip(cookies))]
@@ -390,6 +337,14 @@ pub(super) fn counterpart_of(rows: &[Track], video_id: &str) -> Option<Counterpa
     })
 }
 
+fn counterpart_payload(video_id: &str) -> Value {
+    json!({
+        "videoId": video_id,
+        "isAudioOnly": true,
+        "enablePersistentPlaylistPanel": true,
+    })
+}
+
 /// The other cut of one track, as the watch-next queue YT opens for it pairs
 /// them. Anonymous sessions are never sent the pairing, so they are not asked.
 #[tracing::instrument(name = "yt.counterpart", skip(cookies), fields(video_id = %video_id))]
@@ -400,43 +355,13 @@ pub(super) async fn counterpart(
     if cookies.is_empty() {
         return Ok(None);
     }
-    let client = WEB_REMIX;
-    let body = json!({
-        "videoId": video_id,
-        "isAudioOnly": true,
-        "enablePersistentPlaylistPanel": true,
-        "context": {
-            "client": {
-                "clientName": client.client_name,
-                "clientVersion": client.version(),
-                "hl": "en",
-                "gl": "US",
-            },
-        },
-    });
-    let auth = sapisid_hash(cookies, ORIGIN).ok_or_else(|| "SAPISID missing".to_string())?;
-    let resp: Value = super::innertube::http_client()
-        .clone()
-        .post(format!("{ORIGIN}/youtubei/v1/next?prettyPrint=false"))
-        .header("User-Agent", client.user_agent)
-        .header("Content-Type", "application/json")
-        .header("X-Goog-Api-Format-Version", "1")
-        .header("X-YouTube-Client-Name", client.client_id)
-        .header("X-YouTube-Client-Version", client.version())
-        .header("X-Origin", ORIGIN)
-        .header("Origin", ORIGIN)
-        .header("Referer", format!("{ORIGIN}/"))
-        .header("Cookie", cookies)
-        .header("Authorization", auth)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("next HTTP: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("next HTTP: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("next JSON: {e}"))?;
+    let resp = innertube::post(
+        WEB_REMIX,
+        "next",
+        counterpart_payload(video_id),
+        Some(cookies),
+    )
+    .await?;
     Ok(counterpart_of(&walk_queue(&resp).tracks, video_id))
 }
 
@@ -684,6 +609,39 @@ mod tests {
         let first = page(vec![credited("b1", "UCbo")]).first_confined_to(Some("UCada"));
         assert_eq!(first.tracks.len(), 1);
         assert_eq!(first.artist, None);
+    }
+
+    #[tokio::test]
+    async fn counterpart_carries_brand_account_headers_and_context() {
+        let cookies = "SAPISID=counterpart-brand-test";
+        innertube::remember_manager(cookies, "9090", Some("100000000000000000001"));
+        let (req, body) = innertube::as_account(Some("9090".into()), async {
+            let (builder, body) = innertube::build_post_request(innertube::PostRequest {
+                client: WEB_REMIX,
+                host: super::super::clients::ORIGIN_YOUTUBE_MUSIC,
+                endpoint: "next",
+                query: &[],
+                payload: counterpart_payload("vid123"),
+                cookies: Some(cookies),
+                visitor: None,
+                allow_anon_fallback: false,
+                third_party_embed_url: None,
+            })
+            .expect("request builds");
+            (builder.build().expect("reqwest Request"), body)
+        })
+        .await;
+        assert_eq!(req.headers()["X-Goog-PageId"], "9090");
+        assert_eq!(req.headers()["X-Goog-AuthUser"], "0");
+        assert!(
+            req.headers()["Authorization"]
+                .to_str()
+                .unwrap()
+                .ends_with("_u"),
+            "brand account counterpart must send bound _u SAPISIDHASH"
+        );
+        assert_eq!(body["context"]["user"]["onBehalfOfUser"], "9090");
+        assert_eq!(body["videoId"], "vid123");
     }
 }
 

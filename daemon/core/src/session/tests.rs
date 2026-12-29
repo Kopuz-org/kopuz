@@ -7837,3 +7837,303 @@ async fn adopt_queue_synced_preserves_unread_local_store() {
         "adoption must not advance synced_remote when the local store was preserved unread"
     );
 }
+
+#[tokio::test]
+async fn auto_advance_skips_missing_track_and_plays_next() {
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(|track| {
+            if track.title == "missing-b" {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            } else {
+                Some(wav_factory(track.duration))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(replace(&["short-a", "missing-b", "track-c"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let landed = drive_until(&harness, "auto-advance skips missing track", |state| {
+        state.queue.index == Some(2) && state.phase == ApiPhase::Playing && state.error.is_none()
+    })
+    .await;
+    assert_eq!(landed.queue.index, Some(2));
+    assert_eq!(landed.phase, ApiPhase::Playing);
+    assert!(landed.error.is_none());
+}
+
+#[tokio::test]
+async fn auto_advance_stops_when_all_tracks_are_missing() {
+    let attempts = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+    let provider_attempts = attempts.clone();
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(move |track| {
+            let count = {
+                let mut map = provider_attempts.lock().expect("attempts lock");
+                let entry = map.entry(track.title.clone()).or_insert(0);
+                *entry += 1;
+                *entry
+            };
+            if track.title == "long-a" && count == 1 {
+                Some(wav_factory(1))
+            } else {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(replace(&["long-a", "missing-b"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+    harness
+        .api
+        .player_command(PlayerCommand::SetMode {
+            shuffle: None,
+            loop_mode: Some(LoopMode::Queue),
+        })
+        .await
+        .expect("loop queue");
+
+    let stopped = drive_until(&harness, "all-missing queue stops cleanly", |state| {
+        state.intent == Intent::Stopped && state.error.is_some()
+    })
+    .await;
+    assert_eq!(stopped.intent, Intent::Stopped);
+    assert!(stopped.error.is_some());
+    let recorded = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(recorded.get("long-a"), Some(&2));
+    assert_eq!(recorded.get("missing-b"), Some(&1));
+}
+
+#[tokio::test]
+async fn auto_advance_shuffle_loop_skips_failed_tracks_to_find_valid_track() {
+    let attempts = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+    let provider_attempts = attempts.clone();
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(move |track| {
+            {
+                let mut map = provider_attempts.lock().expect("attempts lock");
+                *map.entry(track.title.clone()).or_insert(0) += 1;
+            }
+            if track.title == "long-a" {
+                Some(wav_factory(1))
+            } else {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            }
+        }),
+    );
+    harness
+        .api
+        .set_queue(SetQueueRequest {
+            mode: QueueMode::Replace,
+            context: QueueContext::Tracks {
+                keys: vec![
+                    "long-a".into(),
+                    "missing-b".into(),
+                    "missing-c".into(),
+                    "missing-d".into(),
+                ],
+            },
+            start_index: Some(0),
+            shuffle: Some(true),
+        })
+        .await
+        .expect("set shuffled queue");
+    wait_committed(&harness.api).await;
+    harness
+        .api
+        .player_command(PlayerCommand::SetMode {
+            shuffle: None,
+            loop_mode: Some(LoopMode::Queue),
+        })
+        .await
+        .expect("enable loop queue");
+
+    let landed = drive_until(
+        &harness,
+        "shuffled auto-skip wraps round without revisiting failed tracks and plays long-a",
+        |state| {
+            let retried_valid = attempts
+                .lock()
+                .expect("attempts lock")
+                .get("long-a")
+                .copied()
+                .unwrap_or(0)
+                >= 2;
+            retried_valid
+                && state
+                    .track
+                    .as_ref()
+                    .is_some_and(|track| track.title == "long-a")
+                && state.phase == ApiPhase::Playing
+                && state.error.is_none()
+        },
+    )
+    .await;
+    assert_eq!(landed.phase, ApiPhase::Playing);
+    assert!(landed.error.is_none());
+    let recorded = attempts.lock().expect("attempts lock").clone();
+    assert_eq!(recorded.get("long-a"), Some(&2));
+    for failing in ["missing-b", "missing-c", "missing-d"] {
+        assert_eq!(
+            recorded.get(failing),
+            Some(&1),
+            "failed track {failing} must be attempted exactly once during shuffle recovery: {recorded:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn auto_advance_to_external_track_clears_previous_local_error() {
+    let harness = harness_with_provider(
+        |_| {},
+        Arc::new(|track| {
+            if track.title == "missing-b" {
+                Some(Box::new(|| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "missing file",
+                    ))
+                }))
+            } else {
+                Some(wav_factory(1))
+            }
+        }),
+    );
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.set_external_sink(stub.clone());
+
+    harness
+        .api
+        .set_queue(replace(&["long-a", "missing-b", "spotify:ext-c"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let landed = drive_until(
+        &harness,
+        "auto-advance hands off to external sink",
+        |state| {
+            state.external.is_some() && stub.calls().iter().any(|call| call == "load:spotify:ext-c")
+        },
+    )
+    .await;
+    assert!(
+        landed.error.is_none(),
+        "accepting an external load must clear the skipped local track error: {:?}",
+        landed.error
+    );
+}
+
+#[tokio::test]
+async fn pause_and_wait_awaits_external_pause_with_bounded_timeout() {
+    struct SlowPauseExternal {
+        delay: Duration,
+        paused: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::external::ExternalPlayer for SlowPauseExternal {
+        fn kind(&self) -> &'static str {
+            "slow-pause"
+        }
+
+        fn service(&self) -> config::MusicService {
+            config::MusicService::Spotify
+        }
+
+        async fn load(&self, _track: &Track, _artwork: Option<String>) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn resume(&self) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn pause(&self) -> Result<(), ApiError> {
+            tokio::time::sleep(self.delay).await;
+            self.paused.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn seek(&self, _position_ms: u64) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn set_volume(&self, _volume: f32) -> Result<(), ApiError> {
+            Ok(())
+        }
+
+        async fn stop(&self) -> Result<(), ApiError> {
+            Ok(())
+        }
+    }
+
+    let harness = harness(|_| {});
+    let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let slow = Arc::new(SlowPauseExternal {
+        delay: Duration::from_millis(80),
+        paused: Arc::clone(&paused),
+    });
+    harness.api.session.attach_external(slow);
+    harness.api.session.report_external(crate::ExternalReport {
+        track: Some(external_track("remote")),
+        position_ms: 1000,
+        playing: true,
+        ..Default::default()
+    });
+    wait_state(&harness.api, "external playing", |state| {
+        state.external.is_some() && state.phase == ApiPhase::Playing
+    })
+    .await;
+
+    harness
+        .api
+        .session
+        .pause_and_wait(Duration::from_secs(2))
+        .await
+        .expect("pause_and_wait succeeds");
+    assert!(
+        paused.load(Ordering::SeqCst),
+        "pause_and_wait must wait for external pause completion"
+    );
+
+    let hung_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hung = Arc::new(SlowPauseExternal {
+        delay: Duration::from_secs(10),
+        paused: Arc::clone(&hung_paused),
+    });
+    harness.api.session.attach_external(hung);
+    let started = Instant::now();
+    harness
+        .api
+        .session
+        .pause_and_wait(Duration::from_millis(60))
+        .await
+        .expect("bounded timeout returns cleanly");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!hung_paused.load(Ordering::SeqCst));
+}

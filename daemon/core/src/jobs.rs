@@ -39,6 +39,7 @@ pub struct JobCtx {
     kind: JobKind,
     automatic: bool,
     cancelled: Arc<AtomicBool>,
+    cancel_seen: Arc<AtomicBool>,
     session: SessionHandle,
     entries: Arc<Mutex<Vec<JobEntry>>>,
     last_emit: Arc<Mutex<Instant>>,
@@ -46,7 +47,11 @@ pub struct JobCtx {
 
 impl JobCtx {
     pub fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+        let is_cancelled = self.cancelled.load(Ordering::Acquire);
+        if is_cancelled {
+            self.cancel_seen.store(true, Ordering::Release);
+        }
+        is_cancelled
     }
 
     pub fn kind(&self) -> JobKind {
@@ -194,11 +199,13 @@ impl JobRunner {
                 automatic,
             }));
 
+        let cancel_seen = Arc::new(AtomicBool::new(false));
         let ctx = JobCtx {
             id: id.clone(),
             kind,
             automatic,
             cancelled: cancelled.clone(),
+            cancel_seen: cancel_seen.clone(),
             session: self.session.clone(),
             entries: self.entries.clone(),
             last_emit: Arc::new(Mutex::new(Instant::now())),
@@ -206,7 +213,26 @@ impl JobRunner {
         let entries = self.entries.clone();
         let session = self.session.clone();
         let job_id = id.clone();
-        let future = job(ctx);
+        let future = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(ctx))) {
+            Ok(future) => future,
+            Err(_) => {
+                let err = ApiError::internal("job setup panicked").body();
+                if let Ok(mut guard) = entries.lock()
+                    && let Some(entry) = guard.iter_mut().find(|entry| entry.status.id == job_id)
+                {
+                    entry.status.state = JobState::Failed;
+                    entry.status.error = Some(err.clone());
+                }
+                session.emit_event(ApiEvent::JobFinished {
+                    id: job_id,
+                    kind,
+                    ok: false,
+                    error: Some(err),
+                    automatic,
+                });
+                return Err(ApiError::internal("job setup panicked"));
+            }
+        };
         tokio::spawn(async move {
             let result = tokio::spawn(future).await;
             let (state, error) = match result {
@@ -214,9 +240,9 @@ impl JobRunner {
                     JobState::Failed,
                     Some(ApiError::internal(format!("job task failed: {error}")).body()),
                 ),
-                Ok(_) if cancelled.load(Ordering::Relaxed) => (JobState::Cancelled, None),
-                Ok(Ok(())) => (JobState::Finished, None),
                 Ok(Err(error)) => (JobState::Failed, Some(error.body())),
+                Ok(Ok(())) if cancel_seen.load(Ordering::Acquire) => (JobState::Cancelled, None),
+                Ok(Ok(())) => (JobState::Finished, None),
             };
             if let Ok(mut entries) = entries.lock()
                 && let Some(entry) = entries.iter_mut().find(|entry| entry.status.id == job_id)
@@ -263,7 +289,86 @@ impl JobRunner {
         if entry.status.state != JobState::Running {
             return Err(ApiError::invalid_input("job is not running"));
         }
-        entry.cancelled.store(true, Ordering::Relaxed);
+        entry.cancelled.store(true, Ordering::Release);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn test_session() -> (tempfile::TempDir, SessionHandle) {
+        let dir = tempfile::tempdir().unwrap();
+        let database = db::init(&dir.path().join("jobs.db")).await.unwrap();
+        let library = Arc::new(crate::LibraryService::new(
+            database,
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .unwrap();
+        let session =
+            SessionHandle::spawn_with_player(library, player, crate::PlaybackServices::default());
+        (dir, session)
+    }
+
+    #[tokio::test]
+    async fn sync_panic_in_job_setup_does_not_wedge_single_flight() {
+        let (_dir, session) = test_session().await;
+        let runner = JobRunner::new(session);
+        let err = runner
+            .start(
+                JobKind::Scan,
+                |_ctx| -> std::future::Ready<Result<(), ApiError>> {
+                    panic!("boom in setup");
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Internal);
+        assert!(runner.running(JobKind::Scan).is_none());
+
+        // Subsequent job of the same kind must succeed.
+        let ok = runner
+            .start(JobKind::Scan, |_ctx| async { Ok(()) })
+            .expect("single-flight must not be wedged");
+        assert!(!ok.job_id.is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_job_preserves_error_even_if_cancelled_concurrently() {
+        let (_dir, session) = test_session().await;
+        let runner = JobRunner::new(session);
+        let started = Arc::new(tokio::sync::Notify::new());
+        let proceed = Arc::new(tokio::sync::Notify::new());
+        let s = started.clone();
+        let p = proceed.clone();
+        let job_ref = runner
+            .start(JobKind::Scan, move |_ctx| async move {
+                s.notify_one();
+                p.notified().await;
+                Err(ApiError::internal("disk full"))
+            })
+            .unwrap();
+        started.notified().await;
+        runner.cancel(&job_ref.job_id).unwrap();
+        proceed.notify_one();
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while runner.running(JobKind::Scan).is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let status = runner
+            .list()
+            .into_iter()
+            .find(|j| j.id == job_ref.job_id)
+            .unwrap();
+        assert_eq!(status.state, JobState::Failed);
+        assert!(status.error.is_some());
     }
 }

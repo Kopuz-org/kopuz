@@ -1670,31 +1670,6 @@ impl api::HubApi for LocalApi {
         self.hub()?.login(email, password).await
     }
 
-    async fn hub_oauth_login(
-        &self,
-        provider: api::HubOauthProvider,
-    ) -> Result<api::HubAuthResult, ApiError> {
-        self.hub()?.oauth_login(provider).await
-    }
-
-    async fn hub_begin_oauth(
-        &self,
-        provider: api::HubOauthProvider,
-        redirect_uri: String,
-        code_challenge: String,
-    ) -> Result<api::HubOauthStart, ApiError> {
-        self.hub()?
-            .begin_oauth(provider, redirect_uri, code_challenge)
-            .await
-    }
-
-    async fn hub_complete_oauth(
-        &self,
-        request: api::HubOauthCompleteRequest,
-    ) -> Result<api::HubAuthResult, ApiError> {
-        self.hub()?.complete_oauth(request).await
-    }
-
     async fn hub_begin_passkey_registration(
         &self,
         passkey_name: String,

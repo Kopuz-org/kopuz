@@ -57,6 +57,10 @@ impl MediaSource for LocalSource {
         }
     }
 
+    fn has_remote_favorites(&self) -> bool {
+        false
+    }
+
     async fn add_to_playlist(
         &self,
         playlist_id: &str,

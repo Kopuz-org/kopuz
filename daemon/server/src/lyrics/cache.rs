@@ -1,12 +1,14 @@
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Mutex, OnceLock};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use super::Lyrics;
+use tokio::sync::Notify;
+
+use super::{Lyrics, LyricsFetch};
 
 const LYRICS_CACHE_CAPACITY: usize = 256;
 
 static LYRICS_CACHE: OnceLock<Mutex<LyricsCache>> = OnceLock::new();
-static LYRICS_INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static LYRICS_INFLIGHT: OnceLock<Mutex<HashMap<String, Arc<InflightSlot>>>> = OnceLock::new();
 
 pub(super) struct LyricsCache {
     entries: HashMap<String, Option<Lyrics>>,
@@ -14,15 +16,72 @@ pub(super) struct LyricsCache {
     capacity: usize,
 }
 
+pub(super) struct InflightSlot {
+    notify: Notify,
+    result: Mutex<Option<(Option<Lyrics>, bool)>>,
+}
+
+impl InflightSlot {
+    fn new() -> Self {
+        Self {
+            notify: Notify::new(),
+            result: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn finish(&self, lyrics: Option<Lyrics>, conclusive: bool) {
+        if let Ok(mut guard) = self.result.lock() {
+            *guard = Some((lyrics, conclusive));
+        }
+        self.notify.notify_waiters();
+    }
+
+    pub(super) async fn wait(&self, timeout: std::time::Duration) -> Option<LyricsFetch> {
+        let notified = self.notify.notified();
+        if let Ok(guard) = self.result.lock()
+            && let Some((lyrics, conclusive)) = guard.as_ref()
+        {
+            return Some(LyricsFetch {
+                lyrics: lyrics.clone(),
+                conclusive: *conclusive,
+            });
+        }
+        tokio::time::timeout(timeout, notified).await.ok()?;
+        let guard = self.result.lock().ok()?;
+        guard.as_ref().map(|(lyrics, conclusive)| LyricsFetch {
+            lyrics: lyrics.clone(),
+            conclusive: *conclusive,
+        })
+    }
+}
+
+pub(super) enum InflightEntry {
+    Leader(LyricsInflightGuard),
+    Waiter(Arc<InflightSlot>),
+}
+
 pub(super) struct LyricsInflightGuard {
-    pub(super) key: String,
+    key: String,
+    slot: Arc<InflightSlot>,
+}
+
+impl LyricsInflightGuard {
+    pub(super) fn finish(&self, lyrics: Option<Lyrics>, conclusive: bool) {
+        self.slot.finish(lyrics, conclusive);
+    }
 }
 
 impl Drop for LyricsInflightGuard {
     fn drop(&mut self) {
-        if let Ok(mut inflight) = lyrics_inflight().lock() {
+        if let Ok(mut inflight) = lyrics_inflight().lock()
+            && inflight
+                .get(&self.key)
+                .is_some_and(|existing| Arc::ptr_eq(existing, &self.slot))
+        {
             inflight.remove(&self.key);
         }
+        // Wake any waiter even if the leader panicked or dropped early without calling finish.
+        self.slot.notify.notify_waiters();
     }
 }
 
@@ -87,19 +146,27 @@ pub(super) fn lyrics_cache() -> &'static Mutex<LyricsCache> {
     LYRICS_CACHE.get_or_init(|| Mutex::new(LyricsCache::new(LYRICS_CACHE_CAPACITY)))
 }
 
-fn lyrics_inflight() -> &'static Mutex<HashSet<String>> {
-    LYRICS_INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+fn lyrics_inflight() -> &'static Mutex<HashMap<String, Arc<InflightSlot>>> {
+    LYRICS_INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(super) fn try_begin_lyrics_fetch(key: &str) -> bool {
+pub(super) fn begin_or_join_lyrics_fetch(key: &str) -> InflightEntry {
     let Ok(mut inflight) = lyrics_inflight().lock() else {
-        return true;
+        let slot = Arc::new(InflightSlot::new());
+        return InflightEntry::Leader(LyricsInflightGuard {
+            key: key.to_string(),
+            slot,
+        });
     };
 
-    if inflight.contains(key) {
-        false
+    if let Some(existing) = inflight.get(key) {
+        InflightEntry::Waiter(Arc::clone(existing))
     } else {
-        inflight.insert(key.to_string());
-        true
+        let slot = Arc::new(InflightSlot::new());
+        inflight.insert(key.to_string(), Arc::clone(&slot));
+        InflightEntry::Leader(LyricsInflightGuard {
+            key: key.to_string(),
+            slot,
+        })
     }
 }

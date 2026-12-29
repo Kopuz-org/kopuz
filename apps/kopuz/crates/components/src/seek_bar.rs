@@ -19,8 +19,8 @@ use crate::{motion, style};
 const PREVIEW: u64 = 1;
 const REMAINING: u64 = 2;
 
-// The paint, and the hit area around it: a 3px target is not a target.
-const BAR: Pixels = px(3.);
+// The paint, and the hit area around it: a 4px target is not a target.
+const BAR: Pixels = px(4.);
 const HIT: Pixels = px(24.);
 const KNOB: Pixels = px(12.);
 // The floating time that follows the pointer, and how far above the bar it sits.

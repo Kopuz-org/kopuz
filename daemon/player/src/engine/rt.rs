@@ -123,6 +123,7 @@ pub(crate) enum RtCmd {
     FinalizeAdvance(u64),
     /// Cancel a queued track or a buffered handoff that has not become audible.
     Unqueue(u64),
+    #[cfg(test)]
     DropAll,
     SetEqualizer(EqualizerSettings),
     SetChannelMode(ChannelMode),
@@ -479,6 +480,7 @@ impl RtState {
                         }
                     }
                 }
+                #[cfg(test)]
                 RtCmd::DropAll => {
                     output.flush = true;
                     self.drop_next();

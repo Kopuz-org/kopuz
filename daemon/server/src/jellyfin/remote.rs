@@ -13,11 +13,12 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 
 use crate::source::SourceError;
 
-use super::{Item, JellyfinClient};
+use super::{Item, JellyfinClient, enc};
 
 /// Default interval between WebSocket KeepAlive heartbeats before the server
 /// sends `ForceKeepAlive` with its own timeout.
 const DEFAULT_KEEPALIVE_SECS: u64 = 30;
+const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
@@ -351,7 +352,7 @@ impl JellyfinClient {
         item_ids: &[String],
         play_command: &str,
     ) -> Result<(), SourceError> {
-        let path = format!("/Sessions/{session_id}/Playing");
+        let path = format!("/Sessions/{}/Playing", enc(session_id));
         let joined = item_ids.join(",");
         Self::send(
             self.authorized(reqwest::Method::POST, &path)?
@@ -368,7 +369,7 @@ impl JellyfinClient {
         command: &str,
         seek_position_ticks: Option<u64>,
     ) -> Result<(), SourceError> {
-        let path = format!("/Sessions/{session_id}/Playing/{command}");
+        let path = format!("/Sessions/{}/Playing/{}", enc(session_id), enc(command));
         let mut req = self.authorized(reqwest::Method::POST, &path)?;
         if let Some(ticks) = seek_position_ticks {
             let value = ticks.to_string();
@@ -384,7 +385,7 @@ impl JellyfinClient {
         name: &str,
         arguments: HashMap<String, String>,
     ) -> Result<(), SourceError> {
-        let path = format!("/Sessions/{session_id}/Command");
+        let path = format!("/Sessions/{}/Command", enc(session_id));
         let body = GeneralCommandRequest { name, arguments };
         Self::send(
             self.authorized(reqwest::Method::POST, &path)?.json(&body),
@@ -397,22 +398,31 @@ impl JellyfinClient {
     /// Build the Jellyfin WebSocket URL for `/socket` with `api_key` and `deviceId`.
     pub fn ws_url(&self) -> Result<String, SourceError> {
         let token = self.access_token.as_deref().ok_or(SourceError::Auth)?;
-        let ws_base = if let Some(rest) = self.base_url.strip_prefix("https://") {
-            format!("wss://{rest}")
-        } else if let Some(rest) = self.base_url.strip_prefix("http://") {
-            format!("ws://{rest}")
-        } else {
-            return Err(SourceError::InvalidInput(format!(
-                "unsupported Jellyfin URL scheme: {}",
-                self.base_url
-            )));
-        };
-        let mut url = reqwest::Url::parse(&format!("{ws_base}/socket")).map_err(|_| {
+        let mut url = reqwest::Url::parse(&self.base_url).map_err(|_| {
             SourceError::InvalidInput(format!(
                 "invalid Jellyfin WebSocket URL for {}",
                 self.base_url
             ))
         })?;
+        let ws_scheme = match url.scheme() {
+            "https" => "wss",
+            "http" => "ws",
+            _ => {
+                return Err(SourceError::InvalidInput(format!(
+                    "unsupported Jellyfin URL scheme: {}",
+                    self.base_url
+                )));
+            }
+        };
+        url.set_scheme(ws_scheme).map_err(|()| {
+            SourceError::InvalidInput(format!(
+                "invalid Jellyfin WebSocket URL for {}",
+                self.base_url
+            ))
+        })?;
+        let socket_path = format!("{}/socket", url.path().trim_end_matches('/'));
+        url.set_path(&socket_path);
+        url.set_query(None);
         url.query_pairs_mut()
             .append_pair("api_key", token)
             .append_pair("deviceId", &self.device_id);
@@ -422,7 +432,25 @@ impl JellyfinClient {
     /// Open a Jellyfin WebSocket session, maintain KeepAlive heartbeats, and
     /// forward incoming remote-control commands to `on_command` until the
     /// connection closes or errors.
-    pub async fn run_remote_socket<F, Fut>(&self, mut on_command: F) -> Result<(), SourceError>
+    pub async fn run_remote_socket<F, Fut>(&self, on_command: F) -> Result<(), SourceError>
+    where
+        F: FnMut(JellyfinRemoteCommand) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        self.run_remote_socket_with_timeouts(
+            WS_CONNECT_TIMEOUT,
+            Duration::from_secs(DEFAULT_KEEPALIVE_SECS),
+            on_command,
+        )
+        .await
+    }
+
+    async fn run_remote_socket_with_timeouts<F, Fut>(
+        &self,
+        connect_timeout: Duration,
+        initial_keepalive: Duration,
+        mut on_command: F,
+    ) -> Result<(), SourceError>
     where
         F: FnMut(JellyfinRemoteCommand) -> Fut,
         Fut: Future<Output = ()>,
@@ -435,19 +463,29 @@ impl JellyfinClient {
             request.headers_mut().insert("Authorization", header);
         }
 
-        let (ws, _) = tokio_tungstenite::connect_async(request)
-            .await
-            .map_err(|e| SourceError::Backend(format!("Jellyfin WebSocket connect failed: {e}")))?;
+        let (ws, _) =
+            tokio::time::timeout(connect_timeout, tokio_tungstenite::connect_async(request))
+                .await
+                .map_err(|_| SourceError::Backend("Jellyfin WebSocket connect timed out".into()))?
+                .map_err(|e| {
+                    SourceError::Backend(format!("Jellyfin WebSocket connect failed: {e}"))
+                })?;
         let (mut sink, mut stream) = ws.split();
 
-        let mut keepalive_secs = DEFAULT_KEEPALIVE_SECS;
-        let mut heartbeat = tokio::time::interval(Duration::from_secs(keepalive_secs));
+        let mut keepalive_interval = initial_keepalive;
+        let mut heartbeat = tokio::time::interval(keepalive_interval);
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // Consume the immediate first tick so we don't spam KeepAlive on connect.
         heartbeat.tick().await;
+        let mut last_activity = tokio::time::Instant::now();
 
         loop {
+            let liveness_timeout = keepalive_interval.saturating_mul(3);
+            let liveness_deadline = last_activity + liveness_timeout;
             tokio::select! {
+                _ = tokio::time::sleep_until(liveness_deadline) => {
+                    return Err(SourceError::Backend("Jellyfin WebSocket read liveness timed out".into()));
+                }
                 _ = heartbeat.tick() => {
                     if let Err(e) = sink.send(Message::text(r#"{"MessageType":"KeepAlive"}"#)).await {
                         return Err(SourceError::Backend(format!("Jellyfin WebSocket keepalive failed: {e}")));
@@ -457,16 +495,17 @@ impl JellyfinClient {
                     let Some(frame) = next else {
                         return Ok(());
                     };
+                    last_activity = tokio::time::Instant::now();
                     match frame {
                         Ok(Message::Text(text)) => match parse_ws_message(text.as_str()) {
                             // The server's KeepAlive answers ours; replying to it starts
                             // an echo loop, so only the heartbeat sends KeepAlive.
                             WsMessage::KeepAlive => {}
                             WsMessage::ForceKeepAlive(server_secs) => {
-                                let next_secs = (server_secs / 2).clamp(10, 60);
-                                if next_secs != keepalive_secs {
-                                    keepalive_secs = next_secs;
-                                    heartbeat = tokio::time::interval(Duration::from_secs(keepalive_secs));
+                                let next_interval = Duration::from_secs((server_secs / 2).clamp(10, 60));
+                                if next_interval != keepalive_interval {
+                                    keepalive_interval = next_interval;
+                                    heartbeat = tokio::time::interval(keepalive_interval);
                                     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                                     heartbeat.tick().await;
                                 }
@@ -518,6 +557,91 @@ mod tests {
         assert_eq!(
             https.ws_url().expect("wss url"),
             "wss://media.example.com/socket?api_key=tok&deviceId=dev-2"
+        );
+
+        let upper_https = JellyfinClient::new(
+            "HTTPS://media.example.com/jf/",
+            Some("tok"),
+            "dev-3",
+            Some("u1"),
+        );
+        assert_eq!(
+            upper_https.ws_url().expect("uppercase https"),
+            "wss://media.example.com/jf/socket?api_key=tok&deviceId=dev-3"
+        );
+
+        let upper_http =
+            JellyfinClient::new("HTTP://127.0.0.1:8096", Some("tok"), "dev-4", Some("u1"));
+        assert_eq!(
+            upper_http.ws_url().expect("uppercase http"),
+            "ws://127.0.0.1:8096/socket?api_key=tok&deviceId=dev-4"
+        );
+
+        let unsupported =
+            JellyfinClient::new("ftp://media.example.com", Some("tok"), "dev-5", Some("u1"));
+        assert!(unsupported.ws_url().is_err());
+    }
+
+    #[tokio::test]
+    async fn run_remote_socket_times_out_on_stalled_handshake_and_silent_server() {
+        // Silent TCP accept that never answers the HTTP upgrade -> connect timeout.
+        let stalled_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let stalled_addr = stalled_listener.local_addr().expect("addr");
+        let _hold = tokio::spawn(async move {
+            let (_stream, _) = stalled_listener.accept().await.expect("accept");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let client = JellyfinClient::new(
+            &format!("http://{stalled_addr}"),
+            Some("tok"),
+            "dev-1",
+            Some("u1"),
+        );
+        let err = client
+            .run_remote_socket_with_timeouts(
+                Duration::from_millis(50),
+                Duration::from_secs(1),
+                |_| async {},
+            )
+            .await
+            .expect_err("stalled connect must time out");
+        assert!(
+            err.to_string().contains("connect timed out"),
+            "unexpected error: {err}"
+        );
+
+        // Connected WebSocket that never sends any frame -> read liveness timeout.
+        let silent_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let silent_addr = silent_listener.local_addr().expect("addr");
+        let _silent = tokio::spawn(async move {
+            let (stream, _) = silent_listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(stream)
+                .await
+                .expect("accept ws");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let _ = ws.close(None).await;
+        });
+        let client = JellyfinClient::new(
+            &format!("http://{silent_addr}"),
+            Some("tok"),
+            "dev-1",
+            Some("u1"),
+        );
+        let err = client
+            .run_remote_socket_with_timeouts(
+                Duration::from_secs(1),
+                Duration::from_millis(30),
+                |_| async {},
+            )
+            .await
+            .expect_err("silent server must trigger liveness timeout");
+        assert!(
+            err.to_string().contains("liveness timed out"),
+            "unexpected error: {err}"
         );
     }
 

@@ -6,6 +6,9 @@ impl SourceService {
         held.temporary = Some(server);
         let running = held.running();
         self.session
+            .offline()
+            .set_active_source(running.active.as_str());
+        self.session
             .set_active_source(Some(self.build_active(&running)));
         let adopted = self.session.adopt_sources(running);
         drop(held);
@@ -24,6 +27,9 @@ impl SourceService {
         }
         held.temporary = None;
         let running = held.running();
+        self.session
+            .offline()
+            .set_active_source(running.active.as_str());
         self.session
             .set_active_source(Some(self.build_active(&running)));
         let adopted = self.session.adopt_sources(running);

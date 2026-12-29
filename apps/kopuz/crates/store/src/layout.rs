@@ -39,8 +39,8 @@ pub enum NavPosition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
-    #[default]
     On,
+    #[default]
     SheetOnly,
     Off,
 }
@@ -49,8 +49,8 @@ pub enum Accent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ambient {
-    Off,
     #[default]
+    Off,
     Glow,
     Full,
 }
@@ -383,12 +383,37 @@ impl Panel {
         self.pins.iter().any(|pin| pin.kind == kind && pin.id == id)
     }
 
+    pub fn is_pinned_in(&self, kind: PinKind, id: &str, source: Option<&str>) -> bool {
+        self.pins
+            .iter()
+            .any(|pin| pin.kind == kind && pin.id == id && pin.matches_source(source))
+    }
+
+    pub fn pins_for(&self, source: Option<&str>) -> Vec<Pin> {
+        self.pins
+            .iter()
+            .filter(|pin| pin.matches_source(source))
+            .cloned()
+            .collect()
+    }
+
     pub fn toggle_pin(&mut self, pin: Pin) {
-        match self.is_pinned(pin.kind, &pin.id) {
-            true => self
-                .pins
-                .retain(|held| !(held.kind == pin.kind && held.id == pin.id)),
-            false => self.pins.push(pin),
+        let exists = match pin.source.as_deref() {
+            Some(source) => self.is_pinned_in(pin.kind, &pin.id, Some(source)),
+            None => self.is_pinned(pin.kind, &pin.id),
+        };
+        if exists {
+            let source = pin.source.as_deref();
+            self.pins.retain(|held| {
+                !(held.kind == pin.kind
+                    && held.id == pin.id
+                    && match source {
+                        Some(_) => held.matches_source(source),
+                        None => true,
+                    })
+            });
+        } else {
+            self.pins.push(pin);
         }
     }
 
@@ -403,6 +428,32 @@ impl Panel {
         let pin = self.pins.remove(from);
         let to = if to > from { to - 1 } else { to };
         self.pins.insert(to.min(self.pins.len()), pin);
+    }
+
+    pub fn move_pin_in(&mut self, kind: PinKind, id: &str, source: Option<&str>, to: usize) {
+        let Some(from) = self
+            .pins
+            .iter()
+            .position(|pin| pin.kind == kind && pin.id == id && pin.matches_source(source))
+        else {
+            return;
+        };
+        let visible: Vec<usize> = self
+            .pins
+            .iter()
+            .enumerate()
+            .filter(|(_, pin)| pin.matches_source(source))
+            .map(|(index, _)| index)
+            .collect();
+        let target = visible.get(to).copied().unwrap_or(self.pins.len());
+        let pin = self.pins.remove(from);
+        let target = if target > from { target - 1 } else { target };
+        self.pins.insert(target.min(self.pins.len()), pin);
+    }
+
+    pub fn remove_pin_in(&mut self, kind: PinKind, id: &str, source: Option<&str>) {
+        self.pins
+            .retain(|held| !(held.kind == kind && held.id == id && held.matches_source(source)));
     }
 }
 
@@ -420,6 +471,8 @@ pub struct Pin {
     pub kind: PinKind,
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl Pin {
@@ -432,7 +485,25 @@ impl Pin {
             Target::Folder { id, name } => (PinKind::Folder, id.to_string(), name.to_string()),
             _ => return None,
         };
-        Some(Self { kind, id, name })
+        Some(Self {
+            kind,
+            id,
+            name,
+            source: None,
+        })
+    }
+
+    pub fn with_source(mut self, source: Option<String>) -> Self {
+        self.source = source;
+        self
+    }
+
+    pub fn matches_source(&self, active: Option<&str>) -> bool {
+        match (&self.source, active) {
+            (None, _) => true,
+            (Some(source), Some(active)) => source == active,
+            (Some(_), None) => false,
+        }
     }
 
     pub fn route(&self) -> crate::Route {
@@ -506,6 +577,8 @@ pub struct Player {
     pub mini_frameless: bool,
     pub mini_hides_main: bool,
     pub tray_lyrics: bool,
+    /// Automatically seek past SponsorBlock segments returned by the daemon.
+    pub skip_sponsors: bool,
 }
 
 impl Default for Player {
@@ -523,6 +596,7 @@ impl Default for Player {
             mini_frameless: false,
             mini_hides_main: false,
             tray_lyrics: false,
+            skip_sponsors: false,
         }
     }
 }
@@ -776,6 +850,8 @@ impl Layout {
 pub struct Home {
     pub order: Vec<String>,
     pub hidden: Vec<String>,
+    /// Show the Random quick-play tile in Speed Dial on sources that do not require it.
+    pub speed_dial_random: bool,
 }
 
 impl Default for Home {
@@ -783,12 +859,14 @@ impl Default for Home {
         Self {
             order: SHELVES.iter().map(|name| name.to_string()).collect(),
             hidden: Vec::new(),
+            speed_dial_random: false,
         }
     }
 }
 
 /// The home shelves, in their designed order.
 pub const SHELVES: &[&str] = &[
+    "speed_dial",
     "for_you",
     "hero",
     "jump_back_in",
@@ -843,6 +921,7 @@ impl Default for CatalogHome {
 
 /// The shelves a catalog Home can draw, in their designed order.
 pub const CATALOG_SHELVES: &[&str] = &[
+    "speed_dial",
     "for_you",
     "catalog",
     "your_playlists",
@@ -854,7 +933,7 @@ pub const CATALOG_SHELVES: &[&str] = &[
 ];
 
 /// What a catalog Home shows before anyone arranges it.
-const CATALOG_SHOWN: &[&str] = &["for_you", "catalog", "your_playlists"];
+const CATALOG_SHOWN: &[&str] = &["speed_dial", "for_you", "catalog", "your_playlists"];
 
 impl Ordered for CatalogHome {
     const KNOWN: &'static [&'static str] = CATALOG_SHELVES;
@@ -1406,7 +1485,81 @@ mod tests {
             kind,
             id: id.into(),
             name: id.into(),
+            source: None,
         }
+    }
+
+    fn sourced_pin(kind: PinKind, id: &str, source: &str) -> Pin {
+        Pin {
+            kind,
+            id: id.into(),
+            name: id.into(),
+            source: Some(source.into()),
+        }
+    }
+
+    #[test]
+    fn legacy_pin_without_source_deserializes_and_matches_any_source() {
+        let legacy: Pin = toml::from_str("kind = 'artist'\nid = 'a1'\nname = 'Artist'")
+            .expect("deserialise legacy pin");
+        assert_eq!(legacy.source, None);
+        assert!(legacy.matches_source(Some("local")));
+        assert!(legacy.matches_source(Some("navidrome")));
+        assert!(legacy.matches_source(None));
+    }
+
+    #[test]
+    fn pins_filter_and_toggle_independently_per_source() {
+        let mut panel = Panel::default();
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "1", "local"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "1", "navidrome"));
+        panel.toggle_pin(pin(PinKind::Album, "legacy"));
+
+        assert!(panel.is_pinned_in(PinKind::Artist, "1", Some("local")));
+        assert!(panel.is_pinned_in(PinKind::Artist, "1", Some("navidrome")));
+        assert!(!panel.is_pinned_in(PinKind::Artist, "1", Some("yt")));
+
+        let local_ids: Vec<String> = panel
+            .pins_for(Some("local"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(local_ids, ["1", "legacy"]);
+
+        let yt_ids: Vec<String> = panel
+            .pins_for(Some("yt"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(yt_ids, ["legacy"]);
+
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "1", "local"));
+        assert!(!panel.is_pinned_in(PinKind::Artist, "1", Some("local")));
+        assert!(panel.is_pinned_in(PinKind::Artist, "1", Some("navidrome")));
+    }
+
+    #[test]
+    fn move_pin_in_reorders_only_within_active_source() {
+        let mut panel = Panel::default();
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "a1", "a"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "b1", "b"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "a2", "a"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "b2", "b"));
+        panel.toggle_pin(sourced_pin(PinKind::Artist, "b3", "b"));
+
+        panel.move_pin_in(PinKind::Artist, "b1", Some("b"), 3);
+        let b_ids: Vec<String> = panel
+            .pins_for(Some("b"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let a_ids: Vec<String> = panel
+            .pins_for(Some("a"))
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(b_ids, ["b2", "b3", "b1"]);
+        assert_eq!(a_ids, ["a1", "a2"]);
     }
 
     #[test]
@@ -1435,9 +1588,12 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_home_opens_on_for_you_then_the_feed_and_playlists() {
+    fn the_catalog_home_opens_on_speed_dial_for_you_feed_and_playlists() {
         let home = CatalogHome::default();
-        assert_eq!(home.visible(), &["for_you", "catalog", "your_playlists"]);
+        assert_eq!(
+            home.visible(),
+            &["speed_dial", "for_you", "catalog", "your_playlists"]
+        );
         assert_eq!(home.order.len(), CATALOG_SHELVES.len());
     }
 
@@ -1450,9 +1606,13 @@ mod tests {
                 "top_artists".into(),
             ],
             hidden: vec!["top_artists".into()],
+            ..Home::default()
         };
         let arranged = home.arranged();
-        assert_eq!(&arranged[..3], &["for_you", "hero", "jump_back_in"]);
+        assert_eq!(
+            &arranged[..4],
+            &["speed_dial", "for_you", "hero", "jump_back_in"]
+        );
         assert!(arranged.contains(&"top_artists"));
         assert!(!home.visible().contains(&"top_artists"));
         assert_eq!(arranged.len(), SHELVES.len());
@@ -1650,22 +1810,28 @@ mod tests {
     fn moving_a_shelf_changes_what_the_page_draws() {
         let mut home = Home::default();
         home.step("jump_back_in", -1);
-        assert_eq!(&home.visible()[..3], &["for_you", "jump_back_in", "hero"]);
+        assert_eq!(
+            &home.visible()[..4],
+            &["speed_dial", "for_you", "jump_back_in", "hero"]
+        );
     }
 
     #[test]
     fn a_move_steps_over_a_name_this_build_does_not_draw() {
         let mut home = saved(&["for_you", "from_a_newer_build", "hero", "jump_back_in"]);
         home.step("hero", -1);
-        assert_eq!(&home.visible()[..3], &["hero", "for_you", "jump_back_in"]);
-        assert_eq!(home.order[1], "from_a_newer_build");
+        assert_eq!(
+            &home.visible()[..4],
+            &["speed_dial", "hero", "for_you", "jump_back_in"]
+        );
+        assert_eq!(home.order[2], "from_a_newer_build");
     }
 
     #[test]
-    fn for_you_leads_a_fresh_home() {
+    fn speed_dial_leads_a_fresh_home() {
         assert_eq!(
-            &Home::default().visible()[..3],
-            &["for_you", "hero", "jump_back_in"]
+            &Home::default().visible()[..4],
+            &["speed_dial", "for_you", "hero", "jump_back_in"]
         );
     }
 
@@ -1673,6 +1839,7 @@ mod tests {
         Home {
             order: names.iter().map(|name| name.to_string()).collect(),
             hidden: Vec::new(),
+            ..Home::default()
         }
     }
 
@@ -1694,6 +1861,7 @@ mod tests {
             &[
                 "listen_now",
                 "recently_added",
+                "speed_dial",
                 "for_you",
                 "hero",
                 "jump_back_in",
@@ -1715,6 +1883,7 @@ mod tests {
             [
                 "listen_now",
                 "recently_added",
+                "speed_dial",
                 "for_you",
                 "hero",
                 "jump_back_in",
@@ -1733,7 +1902,10 @@ mod tests {
         home.hidden.push("jump_back_in".into());
         let visible = home.visible();
         assert!(!visible.contains(&"jump_back_in"));
-        assert_eq!(&visible[..3], &["listen_now", "recently_added", "for_you"]);
+        assert_eq!(
+            &visible[..3],
+            &["listen_now", "recently_added", "speed_dial"]
+        );
         assert_eq!(visible.last(), Some(&"recently_played"));
     }
 

@@ -320,7 +320,9 @@ impl Session {
             self.model.clear_transition_round();
             // Not `idx`: a removal since the load began moved the track.
             let idx = self.model.current_position();
-            if !self.start_load(idx, false) {
+            if self.start_load(idx, false) {
+                self.moving_on = Some(HashSet::new());
+            } else {
                 self.fail_unresolvable(idx);
             }
             return true;

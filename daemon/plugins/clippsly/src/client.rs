@@ -179,14 +179,18 @@ fn multipart(
 }
 
 /// A `multipart/form-data` body holding several audio files under one field.
-/// Each file is dropped once it is copied in, so the body and the files are
-/// never both whole in memory.
+/// Each file's buffer is freed right after it is copied in so peak WASM memory
+/// stays well below holding both `files` and the full multipart body at once.
 fn multipart_files(
     fields: &[(&str, &str)],
     attachments: &[Attachment<'_>],
     file_field: &str,
-    files: Vec<(String, Vec<u8>)>,
+    mut files: Vec<(String, Vec<u8>)>,
 ) -> Result<(Vec<u8>, String), SourceError> {
+    if files.len() == 1 {
+        let (filename, content) = files.remove(0);
+        return multipart(fields, attachments, file_field, &filename, content);
+    }
     let (first, rest) = files
         .split_first()
         .ok_or_else(|| SourceError::InvalidInput("an album needs at least one file".into()))?;
@@ -219,8 +223,8 @@ fn multipart_files(
         body.extend_from_slice(attachment.data);
         body.extend_from_slice(b"\r\n");
     }
-    let audio: usize = files.iter().map(|(_, content)| content.len()).sum();
-    body.reserve_exact(audio + files.len() * (boundary.len() + 256) + boundary.len() + 8);
+    // Consume each file sequentially and drop its buffer immediately instead of
+    // pre-reserving the sum of all files while every Vec<u8> is still live.
     for (filename, content) in files {
         body.extend_from_slice(
             format!(
@@ -229,6 +233,7 @@ fn multipart_files(
             .as_bytes(),
         );
         body.extend_from_slice(&content);
+        drop(content);
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
@@ -331,23 +336,26 @@ impl ClippslyClient {
     pub fn tracks(&self) -> Result<Vec<Track>, SourceError> {
         let mut tracks = Vec::new();
         let mut seen = HashSet::new();
+        let mut offset = 0usize;
         loop {
-            let response = self.get(&format!(
-                "v1/library/tracks?limit={PAGE}&offset={}",
-                tracks.len()
-            ))?;
+            let response = self.get(&format!("v1/library/tracks?limit={PAGE}&offset={offset}"))?;
             let page: Vec<Track> = field(response, "tracks")?;
             let count = page.len();
+            let mut added = 0usize;
             for track in page {
-                if !seen.insert(track.id) {
-                    return Err(SourceError::Backend(
-                        "Clippsly repeated a track while paging the library".into(),
-                    ));
+                if seen.insert(track.id) {
+                    tracks.push(track);
+                    added += 1;
                 }
-                tracks.push(track);
             }
+            offset += count;
             if count < PAGE {
                 return Ok(tracks);
+            }
+            if added == 0 {
+                return Err(SourceError::Backend(
+                    "Clippsly track pagination repeated without making progress".into(),
+                ));
             }
         }
     }

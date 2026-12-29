@@ -130,6 +130,10 @@ fn card(r: &Value) -> DiscoverShelf {
         "subtitle": r["subtitle"],
         "navigationEndpoint": endpoint,
         "thumbnailRenderer": r["thumbnail"],
+        "thumbnailOverlay": r["thumbnailOverlay"],
+        "menu": r["menu"],
+        "badges": r["badges"],
+        "subtitleBadges": r["subtitleBadges"],
     });
     let mut found: Vec<DiscoverItem> = two_row_item(&as_tile).into_iter().collect();
     found.extend(items(&r["contents"]));
@@ -240,5 +244,64 @@ pub(super) fn header(v: &Value) -> Option<Header> {
             tracing::debug!(renderer = key, "skipping header renderer");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hero_card_preserves_menu_actions_and_explicit_badge() {
+        let hero = json!({
+            "header": {
+                "musicCardShelfHeaderBasicRenderer": {
+                    "title": { "runs": [{ "text": "Top result" }] }
+                }
+            },
+            "title": {
+                "runs": [{
+                    "text": "Explicit Track",
+                    "navigationEndpoint": {
+                        "watchEndpoint": {
+                            "videoId": "dQw4w9WgXcQ",
+                            "watchEndpointMusicSupportedConfigs": {
+                                "watchEndpointMusicConfig": {
+                                    "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                                }
+                            }
+                        }
+                    }
+                }]
+            },
+            "subtitle": { "runs": [{ "text": "Song" }, { "text": " • " }, { "text": "Artist" }] },
+            "subtitleBadges": [{
+                "musicInlineBadgeRenderer": {
+                    "icon": { "iconType": "MUSIC_EXPLICIT_BADGE" }
+                }
+            }],
+            "menu": {
+                "menuRenderer": {
+                    "items": [{
+                        "toggleMenuServiceItemRenderer": {
+                            "defaultIcon": { "iconType": "LIBRARY_ADD" },
+                            "defaultServiceEndpoint": { "feedbackEndpoint": { "feedbackToken": "ADD_TOK" } },
+                            "toggledServiceEndpoint": { "feedbackEndpoint": { "feedbackToken": "REM_TOK" } }
+                        }
+                    }]
+                }
+            }
+        });
+
+        let shelf = card(&hero);
+        assert_eq!(shelf.layout, ShelfLayout::Hero);
+        let Some(DiscoverItem::Song(track, actions)) = shelf.items.first() else {
+            panic!("expected hero song item, got {:?}", shelf.items);
+        };
+        assert!(track.explicit, "hero card must preserve explicit badge");
+        assert!(
+            actions.save_ref.is_some(),
+            "hero card must preserve menu actions"
+        );
     }
 }

@@ -334,9 +334,11 @@ fn api_basis(basis: server::source::MixBasis) -> api::MixBasis {
 pub type FactoryOverride = Arc<dyn Fn(&Track) -> Option<SourceFactory> + Send + Sync>;
 
 type AdoptReply = Option<(CommandAck, Option<oneshot::Receiver<()>>)>;
+type ExternalPauseReply = (CommandAck, Option<oneshot::Receiver<Result<(), ApiError>>>);
 
 enum SessionCmd {
     Player(PlayerCommand, oneshot::Sender<Result<CommandAck, ApiError>>),
+    PauseForShutdown(oneshot::Sender<Result<ExternalPauseReply, ApiError>>),
     Edit {
         edit: QueueEdit,
         materialized: Option<Vec<Track>>,
@@ -440,6 +442,7 @@ enum SessionCmd {
     AlbumCovers {
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
+        preserved_tracks: std::collections::HashSet<String>,
     },
     /// The track the output is to show, its cover read off the session task; `generation`
     /// names the [`Session::shown`] it was read for.
@@ -777,6 +780,23 @@ impl SessionHandle {
         self.request(|tx| SessionCmd::Player(command, tx)).await
     }
 
+    pub async fn pause_and_wait(&self, external_timeout: Duration) -> Result<CommandAck, ApiError> {
+        let (ack, external_done) = self.request(SessionCmd::PauseForShutdown).await?;
+        if let Some(done) = external_done {
+            match tokio::time::timeout(external_timeout, done).await {
+                Ok(Ok(Ok(()))) | Ok(Err(_)) => {}
+                Ok(Ok(Err(error))) => return Err(error),
+                Err(_) => {
+                    tracing::warn!(
+                        timeout_ms = external_timeout.as_millis() as u64,
+                        "timed out waiting for external playback pause"
+                    );
+                }
+            }
+        }
+        Ok(ack)
+    }
+
     fn current_source_epoch(&self) -> u64 {
         self.source_state
             .lock()
@@ -1111,6 +1131,15 @@ impl SessionHandle {
     }
 
     pub fn update_album_covers(&self, source: &config::Source, albums: &[reader::Album]) {
+        self.update_album_covers_preserving(source, albums, std::collections::HashSet::new());
+    }
+
+    pub(crate) fn update_album_covers_preserving(
+        &self,
+        source: &config::Source,
+        albums: &[reader::Album],
+        preserved_tracks: std::collections::HashSet<String>,
+    ) {
         let covers = albums
             .iter()
             .filter_map(|album| {
@@ -1123,6 +1152,7 @@ impl SessionHandle {
         let _ = self.cmd_tx.send(SessionCmd::AlbumCovers {
             source: source.clone(),
             covers,
+            preserved_tracks,
         });
     }
 
@@ -1607,6 +1637,16 @@ impl Session {
                 let result = self.handle_player_command(command, state_tx);
                 let _ = reply.send(result);
             }
+            SessionCmd::PauseForShutdown(reply) => {
+                let result = if self.external.is_some() {
+                    let done = self.dispatch_external_with_completion(PlayerCommand::Pause);
+                    Ok((self.publish(state_tx, false), done))
+                } else {
+                    self.handle_player_command(PlayerCommand::Pause, state_tx)
+                        .map(|ack| (ack, None))
+                };
+                let _ = reply.send(result);
+            }
             SessionCmd::SetQueue {
                 request,
                 page,
@@ -1961,9 +2001,11 @@ impl Session {
                     self.drop_deleted(&keys, state_tx);
                 }
             }
-            SessionCmd::AlbumCovers { source, covers } => {
-                self.apply_album_covers(source, covers, state_tx)
-            }
+            SessionCmd::AlbumCovers {
+                source,
+                covers,
+                preserved_tracks,
+            } => self.apply_album_covers(source, covers, preserved_tracks, state_tx),
             SessionCmd::NowPlayingResolved { generation, info } => {
                 if generation == self.shown_generation {
                     self.player.set_now_playing(*info);
@@ -3375,9 +3417,15 @@ impl Session {
     /// call is a network round-trip, so it runs off the actor loop; the answer
     /// comes back as the integration's next report.
     fn dispatch_external(&self, command: PlayerCommand) {
-        let Some(player) = self.external.as_ref().map(|it| it.player.clone()) else {
-            return;
-        };
+        let _ = self.dispatch_external_with_completion(command);
+    }
+
+    fn dispatch_external_with_completion(
+        &self,
+        command: PlayerCommand,
+    ) -> Option<oneshot::Receiver<Result<(), ApiError>>> {
+        let player = self.external.as_ref().map(|it| it.player.clone())?;
+        let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
             let result = match command {
                 PlayerCommand::Play => player.resume().await,
@@ -3394,10 +3442,12 @@ impl Session {
                 | PlayerCommand::SetMode { .. }
                 | PlayerCommand::SetVersion { .. } => Ok(()),
             };
-            if let Err(error) = result {
+            if let Err(ref error) = result {
                 tracing::warn!(%error, "external playback command failed");
             }
+            let _ = tx.send(result);
         });
+        Some(rx)
     }
 
     /// Record an externally played track as recently played.

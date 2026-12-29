@@ -28,7 +28,13 @@ pub fn is_transient(error: &reqwest::Error) -> bool {
                 || status == reqwest::StatusCode::TOO_MANY_REQUESTS
                 || status == reqwest::StatusCode::REQUEST_TIMEOUT
         }
-        None => true,
+        None => {
+            error.is_timeout()
+                || error.is_connect()
+                || error.is_request()
+                || error.is_body()
+                || error.is_decode()
+        }
     }
 }
 
@@ -81,6 +87,9 @@ pub async fn enqueue(
 /// replaying everything already delivered — and `enqueue()` calls that arrive
 /// mid-drain simply insert new rows the current pass won't touch.
 pub async fn drain(db: &Db, creds: &Credentials) {
+    if utils::http::offline() {
+        return;
+    }
     let rows = match db.scrobble_queue_all().await {
         Ok(rows) => rows,
         Err(e) => {
@@ -140,7 +149,7 @@ pub async fn drain(db: &Db, creds: &Credentials) {
 enum Outcome {
     Sent,
     Transient,
-    Permanent(reqwest::Error),
+    Permanent(String),
     NoCredentials,
 }
 
@@ -150,25 +159,41 @@ async fn submit_one(
     creds: &Credentials,
 ) -> Outcome {
     let album = item.album.as_deref();
-    let result = match service {
+    match service {
         ScrobbleService::LibreFm => {
             let Some(session) = &creds.librefm_session_key else {
                 return Outcome::NoCredentials;
             };
             let scrobble =
                 librefm::make_scrobble_at(&item.artist, &item.title, album, item.listened_at);
-            librefm::submit_scrobble(librefm::API_KEY, librefm::API_SECRET, session, &scrobble)
-                .await
-                .map(|_| ())
+            match librefm::submit_scrobble(
+                librefm::API_KEY,
+                librefm::API_SECRET,
+                session,
+                &scrobble,
+            )
+            .await
+            {
+                Ok(_) => Outcome::Sent,
+                Err(e) if e.is_transient() => Outcome::Transient,
+                Err(librefm::LibreFmError::Api {
+                    code: 4 | 9 | 10 | 26,
+                    ..
+                }) => Outcome::NoCredentials,
+                Err(librefm::LibreFmError::Http(ref e))
+                    if matches!(
+                        e.status(),
+                        Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+                    ) =>
+                {
+                    Outcome::NoCredentials
+                }
+                Err(e) => Outcome::Permanent(e.to_string()),
+            }
         }
         ScrobbleService::ListenBrainz => {
             let Some(token) = &creds.listenbrainz_token else {
                 return Outcome::NoCredentials;
-            };
-            let auth = if token.contains(' ') {
-                token.clone()
-            } else {
-                format!("Token {token}")
             };
             let parsed: Option<serde_json::Map<String, serde_json::Value>> = item
                 .listen_info
@@ -179,16 +204,22 @@ async fn submit_one(
                 .map(|m| m.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
             let listen =
                 musicbrainz::make_listen(&item.artist, &item.title, album, info, item.listened_at);
-            musicbrainz::submit_listens(&auth, vec![listen], "import")
-                .await
-                .map(|_| ())
+            match musicbrainz::submit_listens_once(token, vec![listen], "import").await {
+                Ok(()) => Outcome::Sent,
+                Err(e) if is_transient(&e) => Outcome::Transient,
+                // Retain queued listens when a token is invalid/expired so a typo
+                // or rotated credential never deletes the user's offline backlog.
+                Err(e)
+                    if matches!(
+                        e.status(),
+                        Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+                    ) =>
+                {
+                    Outcome::NoCredentials
+                }
+                Err(e) => Outcome::Permanent(e.to_string()),
+            }
         }
-    };
-
-    match result {
-        Ok(()) => Outcome::Sent,
-        Err(e) if is_transient(&e) => Outcome::Transient,
-        Err(e) => Outcome::Permanent(e),
     }
 }
 
@@ -290,5 +321,34 @@ mod tests {
         drain(&t.db, &Credentials::default()).await;
 
         assert_eq!(t.db.scrobble_queue_all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_header_error_is_permanent_not_transient() {
+        let err = utils::http::client()
+            .get("https://api.listenbrainz.org/1/submit-listens")
+            .header("Authorization", "Token bad\nheader")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.status().is_none());
+        assert!(
+            !is_transient(&err),
+            "malformed header builder error must not retry forever: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_refused_error_is_transient() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let err = utils::http::client()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.status().is_none());
+        assert!(is_transient(&err), "connection error should be transient");
     }
 }

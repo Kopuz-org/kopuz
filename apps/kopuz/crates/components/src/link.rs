@@ -233,3 +233,92 @@ pub fn heading_link(id: impl Into<ElementId>, label: impl Into<SharedString>) ->
         .text_xs()
         .font_weight(FontWeight::BOLD)
 }
+
+pub(crate) fn artist_links(
+    artist: &str,
+    credits: &[api::ArtistCredit],
+    fallback_route: Option<&Route>,
+) -> Vec<(SharedString, Option<Route>)> {
+    if credits.len() > 1 {
+        let items: Vec<(SharedString, Option<Route>)> = credits
+            .iter()
+            .filter(|credit| !credit.name.trim().is_empty())
+            .map(|credit| {
+                (
+                    SharedString::from(credit.name.clone()),
+                    credit.key.clone().map(Route::Artist),
+                )
+            })
+            .collect();
+        if items.len() > 1 {
+            return items;
+        }
+    }
+    vec![(
+        SharedString::from(artist.to_string()),
+        fallback_route.cloned(),
+    )]
+}
+
+#[cfg(test)]
+mod tests {
+    use api::ArtistCredit;
+
+    use super::*;
+
+    fn credit(name: &str, key: Option<&str>) -> ArtistCredit {
+        ArtistCredit {
+            name: name.into(),
+            key: key.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn multiple_credits_become_individual_artist_links() {
+        let credits = vec![
+            credit("Artist 1", Some("k1")),
+            credit("Artist 2", Some("k2")),
+            credit("Guest", None),
+        ];
+        let fallback = Route::Artist("k1".into());
+        assert_eq!(
+            artist_links("Artist 1, Artist 2, Guest", &credits, Some(&fallback)),
+            vec![
+                (
+                    SharedString::from("Artist 1"),
+                    Some(Route::Artist("k1".into()))
+                ),
+                (
+                    SharedString::from("Artist 2"),
+                    Some(Route::Artist("k2".into()))
+                ),
+                (SharedString::from("Guest"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_or_single_credit_falls_back_to_billed_artist() {
+        let fallback = Route::Artist("k1".into());
+        assert_eq!(
+            artist_links("Solo Artist", &[], Some(&fallback)),
+            vec![(SharedString::from("Solo Artist"), Some(fallback.clone()))]
+        );
+        assert_eq!(
+            artist_links(
+                "Solo Artist",
+                &[credit("Solo Artist", Some("k1"))],
+                Some(&fallback),
+            ),
+            vec![(SharedString::from("Solo Artist"), Some(fallback.clone()))]
+        );
+        assert_eq!(
+            artist_links(
+                "Solo Artist",
+                &[credit("Solo Artist", Some("k1")), credit("   ", None)],
+                Some(&fallback),
+            ),
+            vec![(SharedString::from("Solo Artist"), Some(fallback))]
+        );
+    }
+}
