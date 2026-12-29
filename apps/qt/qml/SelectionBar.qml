@@ -45,7 +45,7 @@ Rectangle {
 
     implicitWidth: row.implicitWidth + (Theme.material ? 28 : 24)
     implicitHeight: Theme.material ? 60 : 56
-    radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+    radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
     color: Theme.surfaceContainerHigh
     border.width: 1
     border.color: Theme.material ? Theme.alpha(Theme.outlineVariant, 0.35) : Theme.outlineVariant
@@ -81,7 +81,7 @@ Rectangle {
                 text: Api.t("library_selected", { count: bar.count })
                 color: Theme.material ? Theme.m3onPrimaryContainer : bar.ink
                 font.pixelSize: Theme.font.normal
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
             }
         }
         IconButton {

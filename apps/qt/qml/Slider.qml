@@ -75,14 +75,14 @@ Item {
     readonly property real shown: area.pressed ? area.held : Math.max(0, Math.min(1, value))
     readonly property real handleX: shown * width
     readonly property real trackHeight: classic ? 4 : 16
-    readonly property real gap: 4
+    readonly property real gap: 6
     readonly property real activeEnd: classic ? handleX : Math.max(0, handleX - handle.width / 2 - gap)
     readonly property real restStart: classic ? 0 : Math.min(width, handleX + handle.width / 2 + gap)
-    readonly property color trackActive: classic ? active : Theme.primary
-    readonly property color trackInactive: classic ? Theme.alpha(Theme.m3onSurface, 0.16) : Theme.secondaryContainer
+    readonly property color trackActive: classic ? active : disabled ? Theme.m3onSurface : Theme.primary
+    readonly property color trackInactive: classic ? Theme.alpha(Theme.m3onSurface, 0.16) : disabled ? Theme.alpha(Theme.m3onSurface, 0.32) : Theme.secondaryContainer
 
     implicitWidth: 160
-    implicitHeight: classic ? 16 : Math.max(28, hit + 8)
+    implicitHeight: classic ? 16 : 44
     opacity: disabled ? 0.38 : 1
 
     Rectangle {
@@ -110,14 +110,14 @@ Item {
         color: slider.trackInactive
 
         Rectangle {
-            visible: !slider.classic && parent.width >= 14
+            visible: !slider.classic && parent.width >= 12
             width: 4
             height: 4
             radius: 2
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
-            anchors.rightMargin: 6
-            color: slider.trackActive
+            anchors.rightMargin: 4
+            color: slider.disabled ? Theme.m3onSurface : Theme.m3onSecondaryContainer
         }
     }
 
@@ -150,8 +150,8 @@ Item {
     Rectangle {
         id: handle
         visible: !slider.classic
-        width: area.pressed ? 2 : 4
-        height: area.pressed ? Math.max(30, slider.implicitHeight) : Math.max(26, slider.implicitHeight - 2)
+        width: area.pressed || slider.activeFocus && Desktop.keyboardNavigation ? 2 : 4
+        height: Math.min(44, slider.height)
         x: Math.max(0, Math.min(slider.width - width, slider.handleX - width / 2))
         anchors.verticalCenter: parent.verticalCenter
         radius: width / 2

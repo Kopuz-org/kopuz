@@ -69,11 +69,9 @@ RowLayout {
         transformOrigin: Controls.Popup.TopLeft
         padding: Theme.spacing.small
         readonly property PopupCount counter: PopupCount { shown: volumePopover.visible }
-        background: Rectangle {
+        background: Elevation {
             radius: Theme.material ? Theme.rounding.large : Theme.rounding.normal
             color: Theme.surfaceContainerHigh
-            border.width: Theme.material ? 0 : 1
-            border.color: Theme.outlineVariant
         }
         contentItem: RowLayout {
             spacing: Theme.spacing.small

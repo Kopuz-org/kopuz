@@ -64,6 +64,7 @@ Row {
                     objectName: "rowThumbnail"
                     anchors.fill: parent
                     artwork: cells.track.artwork || null
+                    radius: Theme.material ? Theme.corner(8) : Theme.rounding.normal
                 }
                 Rectangle {
                     objectName: "offlineMark"
@@ -97,7 +98,7 @@ Row {
                     text: cells.table.cell(cells.track, cell.field)
                     elide: Text.ElideRight
                     font.pixelSize: cell.title ? Theme.font.larger : Theme.font.normal
-                    font.weight: cell.title && cells.row.current ? Font.DemiBold : Font.Normal
+                    font.weight: Theme.weighted(cell.title && cells.row.current ? Font.DemiBold : Font.Normal, cell.title ? Theme.font.larger : Theme.font.normal)
                     font.underline: cell.link && (linkArea.containsMouse || linkArea.activeFocus)
                     font.features: { "tnum": 1 }
                     horizontalAlignment: cell.field === "durationMs" || cell.field === "plays" ? Text.AlignRight : Text.AlignLeft
@@ -129,7 +130,7 @@ Row {
                 visible: cell.title && !!cells.track.explicit
                 text: Api.t("explicit").slice(0, 1)
                 Accessible.name: Api.t("explicit")
-                font.weight: Font.Bold
+                font.weight: Theme.weighted(Font.Bold, Theme.font.smaller)
                 font.pixelSize: Theme.font.smaller
                 color: cells.row.detail
             }

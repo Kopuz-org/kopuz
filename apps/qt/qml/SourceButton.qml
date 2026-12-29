@@ -36,8 +36,8 @@ Item {
         radius: !Theme.material
             ? (button.compact ? Theme.rounding.small : area.pressed ? Theme.rounding.normal : Theme.rounding.large)
             : button.railOnly ? (area.pressed ? Theme.corner(12) : height / 2)
-            : button.compact ? (area.pressed ? Theme.corner(10) : height / 2)
-            : area.pressed ? Theme.corner(14) : Theme.corner(20)
+            : button.compact ? (area.pressed ? Theme.corner(8) : height / 2)
+            : area.pressed ? Theme.corner(12) : Theme.corner(20)
         color: Theme.material
             ? (menu.visible ? Theme.secondaryContainer : Theme.surfaceContainerHigh)
             : (menu.visible ? Theme.surfaceContainerHighest : "transparent")
@@ -83,7 +83,7 @@ Item {
             text: area.label
             color: button.tonalOpen ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             font.pixelSize: Theme.font.normal
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
             elide: Text.ElideRight
         }
         Dot {}
@@ -130,7 +130,7 @@ Item {
                 text: area.label
                 color: button.tonalOpen ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 font.pixelSize: Theme.font.normal
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                 elide: Text.ElideRight
             }
             RowLayout {

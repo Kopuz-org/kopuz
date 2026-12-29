@@ -12,10 +12,10 @@ Controls.ToolTip {
         return false
     }
     delay: 500
-    margins: 6
-    horizontalPadding: Theme.material ? 12 : 10
-    verticalPadding: 6
-    width: Math.min(implicitWidth, 340)
+    margins: Theme.material ? 4 : 6
+    horizontalPadding: Theme.material ? 8 : 10
+    verticalPadding: Theme.material ? 4 : 6
+    width: Math.min(implicitWidth, Theme.material ? 320 : 340)
     transformOrigin: Controls.Popup.TopLeft
     onAboutToShow: {
         if (!parent || !Controls.Overlay.overlay)
@@ -46,7 +46,7 @@ Controls.ToolTip {
         }
     }
     background: Rectangle {
-        radius: Theme.material ? Theme.corner(8) : Theme.rounding.small
+        radius: Theme.material ? Theme.corner(4) : Theme.rounding.small
         color: Theme.inverseSurface
     }
     contentItem: AppText {
@@ -54,7 +54,6 @@ Controls.ToolTip {
         text: tip.text
         color: Theme.inverseOnSurface
         font.pixelSize: Theme.font.smaller
-        font.weight: Theme.material ? Font.Medium : Font.Normal
         wrapMode: Text.Wrap
     }
 }

@@ -29,14 +29,14 @@ Column {
             required property int index
             readonly property var record: stack.records[index] || null
             readonly property bool error: record?.level === "NOTICE_LEVEL_ERROR"
-            readonly property color ink: error ? Theme.m3onErrorContainer : Theme.inverseOnSurface
+            readonly property color ink: error && !Theme.material ? Theme.m3onErrorContainer : Theme.inverseOnSurface
             readonly property string glyph: error || record?.level === "NOTICE_LEVEL_WARNING" ? "error"
                 : record?.kind === "track" ? "note" : "info"
             width: Math.min(stack.width, body.implicitWidth + Theme.spacing.larger * 2)
-            height: body.implicitHeight + Theme.spacing.small * 2
+            height: Math.max(Theme.material ? 48 : 0, body.implicitHeight + Theme.spacing.small * 2)
             x: (stack.width - width) / 2
-            radius: Theme.material ? Theme.corner(12) : Theme.rounding.normal
-            color: error ? Theme.errorContainer : Theme.inverseSurface
+            radius: Theme.material ? Theme.corner(4) : Theme.rounding.normal
+            color: error && !Theme.material ? Theme.errorContainer : Theme.inverseSurface
             Accessible.role: Accessible.AlertMessage
             Accessible.name: record?.text || ""
             transform: Translate { id: slide; y: 0 }
@@ -95,7 +95,7 @@ Column {
                 spacing: Theme.spacing.smaller
                 Icon {
                     name: toast.glyph
-                    size: Theme.font.large
+                    size: Theme.material ? 24 : Theme.font.large
                     color: toast.ink
                 }
                 AppText {
@@ -103,7 +103,6 @@ Column {
                     text: toast.record?.text || ""
                     color: toast.ink
                     font.pixelSize: Theme.font.normal
-                    font.weight: Theme.material ? Font.Medium : Font.Normal
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
@@ -111,7 +110,7 @@ Column {
                 TextButton {
                     visible: !!toast.record?.action
                     kind: "text"
-                    textColor: toast.error ? toast.ink : Theme.inversePrimary
+                    textColor: toast.error && !Theme.material ? toast.ink : Theme.inversePrimary
                     text: toast.record?.action?.label || ""
                     onClicked: {
                         const run = toast.record.action.run

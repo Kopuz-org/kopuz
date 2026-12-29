@@ -14,8 +14,7 @@ RowLayout {
         text: header.title
         color: Theme.m3onSurface
         font.pixelSize: header.width - end.implicitWidth - header.spacing < 180 ? Theme.font.title : Theme.font.headline
-        font.weight: Theme.material ? Font.ExtraBold : Font.Bold
-        font.letterSpacing: Theme.material ? -0.4 : 0
+        font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, header.width - end.implicitWidth - header.spacing < 180 ? Theme.font.title : Theme.font.headline)
         elide: Text.ElideRight
     }
     RowLayout {

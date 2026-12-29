@@ -68,7 +68,7 @@ SettingsCard {
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: headerRow.implicitHeight + 32
-        readonly property real outer: Theme.corner(22)
+        readonly property real outer: Theme.corner(16)
         readonly property real inner: Theme.corner(4)
         readonly property bool hasFields: JSON.parse(card.visibleKeys).length > 0
         topLeftRadius: Theme.material ? outer : 0
@@ -86,7 +86,7 @@ SettingsCard {
             Rectangle {
                 Layout.preferredWidth: 44
                 Layout.preferredHeight: 44
-                radius: Theme.material ? Theme.corner(14) : 14
+                radius: Theme.material ? Theme.corner(12) : 14
                 color: card.integration.configured ? Theme.primaryContainer : Theme.surfaceContainerHighest
                 ServiceIcon {
                     anchors.centerIn: parent
@@ -104,7 +104,7 @@ SettingsCard {
                     text: Api.text(card.integration.name)
                     color: Theme.m3onSurface
                     font.pixelSize: Theme.font.larger
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
                 }
                 Rectangle {
                     color: Theme.material ? (card.integration.configured ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
@@ -119,7 +119,7 @@ SettingsCard {
                             ? (card.integration.configured ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant)
                             : (card.integration.configured ? Theme.primaryText : Theme.m3onSurfaceVariant)
                         font.pixelSize: Theme.font.smaller
-                        font.weight: Theme.material ? Font.DemiBold : Font.Normal
+                        font.weight: Theme.weighted(Theme.material ? Font.DemiBold : Font.Normal, Theme.font.smaller)
                     }
                 }
             }

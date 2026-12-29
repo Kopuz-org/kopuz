@@ -9,9 +9,9 @@ Item {
     property color ink: Theme.material || Theme.system ? Theme.m3onPrimary : Theme.surface
     property bool disabled: false
 
-    readonly property real baseWidth: Theme.material ? Math.round(size * (large ? 1.35 : 1.25)) : size
-    readonly property real wide: Theme.material && Theme.spatial && area.pressed ? Math.round(baseWidth + size * 0.06) : baseWidth
-    readonly property real corner: !Theme.material ? size / 2 : area.pressed ? size * 0.22 : Store.playing ? size * 0.30 : size / 2
+    readonly property real baseWidth: Theme.material ? Math.round(size * (size >= 96 ? 1.33 : 1.3)) : size
+    readonly property real wide: Theme.material && Theme.spatial && area.pressed ? Math.round(baseWidth * 1.15) : baseWidth
+    readonly property real corner: !Theme.material ? size / 2 : area.pressed ? Theme.pressedCorner(size) : Store.playing ? Theme.selectedCorner(size) : size / 2
 
     implicitWidth: baseWidth
     implicitHeight: size
@@ -23,12 +23,10 @@ Item {
         width: blob.wide
         height: blob.size
         radius: blob.corner
-        scale: Theme.material && Theme.spatial && area.pressed ? 0.96 : 1
-        color: blob.fill
+        color: Theme.material && blob.disabled ? Theme.alpha(Theme.m3onSurface, 0.26) : blob.fill
 
         Behavior on width { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
-        Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
 
         StateLayer {
             id: area
@@ -47,10 +45,10 @@ Item {
             required property string modelData
             anchors.centerIn: parent
             name: modelData
-            size: blob.size * (Theme.material ? (blob.large ? 0.48 : 0.46) : 0.5)
-            color: blob.ink
+            size: !Theme.material ? blob.size * 0.5 : blob.size >= 96 ? 32 : 24
+            color: Theme.material && blob.disabled ? Theme.m3onSurface : blob.ink
             opacity: Store.playing === (modelData === "pause") ? 1 : 0
-            scale: Theme.spatial && area.pressed ? 0.96 : 1
+            scale: !Theme.material && Theme.spatial && area.pressed ? 0.96 : 1
             Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
             Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
         }

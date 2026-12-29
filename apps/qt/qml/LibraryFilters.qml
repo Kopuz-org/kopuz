@@ -143,6 +143,7 @@ Flow {
         onTextChanged: if (text.trim() !== bar.search) delay.restart()
     }
     Chip {
+        rowHeight: field.height
         visible: Nav.libraryTab === "songs"
         selected: !!bar.filters.favorite
         icon: Theme.material ? "favorite" : ""
@@ -150,6 +151,7 @@ Flow {
         onClicked: bar.update("favorite", !selected)
     }
     Chip {
+        rowHeight: field.height
         visible: bar.tracks && (!!Store.capabilities.downloads || selected)
         selected: !!bar.filters.downloaded
         icon: Theme.material ? "download" : ""
@@ -164,6 +166,7 @@ Flow {
         ]
         delegate: Chip {
             id: chip
+            rowHeight: field.height
             required property var modelData
             readonly property var value: bar.filters[modelData.key]
             visible: modelData.allowed && (selected || modelData.values.length > 0)
@@ -173,10 +176,16 @@ Flow {
             onClicked: Nav.menu(bar.options(modelData.key, modelData.values), chip, 0, height)
         }
     }
-    TextButton {
-        kind: "text"
-        text: Api.t("clear")
+    Item {
         visible: bar.narrowed
-        onClicked: bar.clear()
+        implicitWidth: reset.implicitWidth
+        implicitHeight: field.height
+        TextButton {
+            id: reset
+            anchors.verticalCenter: parent.verticalCenter
+            kind: "text"
+            text: Api.t("clear")
+            onClicked: bar.clear()
+        }
     }
 }

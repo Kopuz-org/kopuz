@@ -129,9 +129,7 @@ ScrollPage {
                 radius: Theme.material ? (area.pressed ? Theme.corner(12) : Theme.corner(20))
                     : (area.pressed ? Theme.rounding.normal : Theme.rounding.large)
                 color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerHigh
-                scale: !Theme.material || !Theme.spatial ? 1 : area.pressed ? 0.98 : 1
                 Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
-                Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 16
@@ -154,7 +152,7 @@ ScrollPage {
                         text: page.name(folder.modelData)
                         color: Theme.m3onSurface
                         font.pixelSize: Theme.font.larger
-                        font.weight: Theme.material ? Font.DemiBold : Font.Medium
+                        font.weight: Theme.weighted(Theme.material ? Font.DemiBold : Font.Medium, Theme.font.larger)
                         elide: Text.ElideMiddle
                     }
                 }
@@ -189,7 +187,7 @@ ScrollPage {
             text: Api.t("showcase_song_count", {count:page.tracks.length})
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
-            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+            font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
         }
         Row {
             spacing: Theme.material ? 2 : 8

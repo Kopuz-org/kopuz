@@ -69,7 +69,7 @@ ColumnLayout {
         text: empty.title
         color: Theme.m3onSurface
         font.pixelSize: Theme.material ? Theme.font.title : Theme.font.large
-        font.weight: Font.DemiBold
+        font.weight: Theme.weighted(Font.DemiBold, Theme.material ? Theme.font.title : Theme.font.large)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
     }

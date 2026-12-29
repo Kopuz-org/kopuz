@@ -277,7 +277,7 @@ Item {
             text: page.heading
             color: Theme.m3onSurface
             font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
-            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+            font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.material ? Theme.font.headline : Theme.font.title)
             elide: Text.ElideRight
         }
 
@@ -376,7 +376,7 @@ Item {
             implicitHeight: about.implicitHeight + Theme.spacing.large * 2
             visible: page.artist && !!page.description
             color: Theme.surfaceContainer
-            radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+            radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
             ColumnLayout {
                 id: about
                 anchors.fill: parent
@@ -386,7 +386,7 @@ Item {
                     text: Api.t("artist_about")
                     color: Theme.m3onSurface
                     font.pixelSize: Theme.material ? Theme.font.title : Theme.font.normal
-                    font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                    font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.material ? Theme.font.title : Theme.font.normal)
                 }
                 AppText { Layout.fillWidth: true; text: page.description; color: Theme.m3onSurfaceVariant; wrapMode: Text.Wrap }
             }
@@ -415,7 +415,7 @@ Item {
                 icon: "person"
                 radius: width / 2
             }
-            AppText { Layout.fillWidth: true; text: page.heading; color: Theme.m3onSurface; font.weight: Theme.material ? Font.Bold : Font.Normal; elide: Text.ElideRight }
+            AppText { Layout.fillWidth: true; text: page.heading; color: Theme.m3onSurface; font.weight: Theme.weighted(Theme.material ? Font.Bold : Font.Normal, Theme.font.normal); elide: Text.ElideRight }
             IconButton { visible: page.songs.length > 0; icon: "play"; kind: Theme.material ? "filled" : "standard"; tip: Api.t("play"); onClicked: page.play() }
         }
     }

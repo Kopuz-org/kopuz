@@ -62,7 +62,9 @@ Item {
     }
     readonly property color leadingGround: tinted ? Theme.mix(Theme.scrim, tint, 0.55) : Theme.surfaceContainerLow
     readonly property color ground: tinted ? Theme.mix(Theme.scrim, tint, 0.36) : Theme.surfaceContainerLow
-    readonly property color ink: Theme.readable(Theme.m3onSurface, ground, 7)
+    readonly property color ink: Theme.readable(Theme.material
+        && Theme.contrast(Theme.inverseOnSurface, ground) > Theme.contrast(Theme.m3onSurface, ground)
+        ? Theme.inverseOnSurface : Theme.m3onSurface, ground, 7)
     readonly property color playFill: Theme.readable(tinted ? tint : Theme.primary, ground, 4.5)
     readonly property color playInk: Theme.readable(tinted ? Theme.scrim : Theme.m3onPrimary, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
@@ -146,7 +148,7 @@ Item {
             horizontalAlignment: Text.AlignLeft
             color: hero.ink
             font.pixelSize: hero.compact ? Theme.font.headline : Theme.font.display
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, hero.compact ? Theme.font.headline : Theme.font.display)
             maximumLineCount: hero.height < 210 ? 1 : 2
             wrapMode: Text.Wrap
             elide: Text.ElideRight

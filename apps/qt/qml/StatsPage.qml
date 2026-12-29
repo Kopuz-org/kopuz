@@ -142,7 +142,7 @@ PagedList {
                     id: totalsLabel
                     anchors.centerIn: parent
                     text: page.totals
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 }
             }
@@ -162,7 +162,7 @@ PagedList {
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.totals
                 color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
             }
         }
         RowLayout {
@@ -207,7 +207,7 @@ PagedList {
                 Layout.minimumHeight: Theme.font.title * 6
                 Layout.columnSpan: page.compactTotals ? 2 : 1
                 visible: page.days !== 1 && page.bars.length > 1
-                radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+                radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
                 color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerLow
                 readonly property int peak: page.bars.reduce((max, bin) => Math.max(max, bin.plays), 1)
                 ColumnLayout {
@@ -217,7 +217,7 @@ PagedList {
                     AppText {
                         text: Api.t("plays")
                         color: Theme.primaryText
-                        font.weight: Theme.material ? Font.Bold : Font.DemiBold
+                        font.weight: Theme.weighted(Theme.material ? Font.Bold : Font.DemiBold, Theme.font.normal)
                     }
                     Row {
                         id: columns
@@ -300,7 +300,7 @@ PagedList {
         Layout.fillHeight: true
         Layout.preferredWidth: Theme.minimumPageWidth * 0.6
         implicitHeight: list.implicitHeight + Theme.spacing.larger * 2
-        radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+        radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.material ? Theme.surfaceContainer : Theme.surfaceContainerLow
         ColumnLayout {
             id: list
@@ -313,7 +313,7 @@ PagedList {
                 Layout.fillWidth: true
                 text: ranking.title
                 color: Theme.primaryText
-                font.weight: Theme.material ? Font.Bold : Font.DemiBold
+                font.weight: Theme.weighted(Theme.material ? Font.Bold : Font.DemiBold, Theme.font.normal)
                 elide: Text.ElideRight
             }
             Repeater {
@@ -329,14 +329,14 @@ PagedList {
                         visible: Theme.material
                         Layout.preferredWidth: 22
                         Layout.preferredHeight: 22
-                        radius: Theme.corner(11)
+                        radius: Theme.corner(12)
                         color: entry.index === 0 ? Theme.primaryContainer : Theme.surfaceContainerHigh
                         AppText {
                             anchors.centerIn: parent
                             text: String(entry.index + 1)
                             color: entry.index === 0 ? Theme.m3onPrimaryContainer : Theme.m3onSurfaceVariant
                             font.pixelSize: Theme.font.small
-                            font.weight: Font.Bold
+                            font.weight: Theme.weighted(Font.Bold, Theme.font.small)
                             font.features: { "tnum": 1 }
                         }
                     }
@@ -344,7 +344,7 @@ PagedList {
                         Layout.fillWidth: true
                         text: entry.modelData.name
                         color: Theme.m3onSurface
-                        font.weight: Theme.material && entry.index === 0 ? Font.DemiBold : Font.Normal
+                        font.weight: Theme.weighted(Theme.material && entry.index === 0 ? Font.DemiBold : Font.Normal, Theme.font.normal)
                         elide: Text.ElideRight
                     }
                     Rectangle {
@@ -358,7 +358,7 @@ PagedList {
                             text: entry.modelData.plays || 0
                             color: Theme.material && entry.index === 0 ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                             font.pixelSize: Theme.material ? Theme.font.smaller : Theme.font.normal
-                            font.weight: Theme.material ? Font.DemiBold : Font.Normal
+                            font.weight: Theme.weighted(Theme.material ? Font.DemiBold : Font.Normal, Theme.material ? Theme.font.smaller : Theme.font.normal)
                             font.features: { "tnum": 1 }
                         }
                     }

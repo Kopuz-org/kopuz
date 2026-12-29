@@ -179,7 +179,7 @@ Item {
             Rectangle {
                 Layout.preferredWidth: Theme.material ? 44 : Theme.font.title
                 Layout.preferredHeight: Theme.material ? 44 : Theme.font.title
-                radius: Theme.material ? Theme.corner(14) : 0
+                radius: Theme.material ? Theme.corner(12) : 0
                 color: Theme.material ? Theme.secondaryContainer : "transparent"
                 Icon {
                     anchors.centerIn: parent
@@ -192,7 +192,7 @@ Item {
                 Layout.fillWidth: true
                 text: Api.t("radio")
                 font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.material ? Theme.font.headline : Theme.font.title)
                 color: Theme.m3onSurface
                 elide: Text.ElideRight
             }
@@ -279,7 +279,7 @@ Item {
                                     text: slot.row.title
                                     color: Theme.material ? Theme.primaryText : Theme.m3onSurface
                                     font.pixelSize: Theme.font.large
-                                    font.weight: Theme.material ? Font.ExtraBold : Font.DemiBold
+                                    font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.DemiBold, Theme.font.large)
                                 }
                                 Loading { visible: slot.lineKey === "directory" && page.reading; size: Theme.navIcon }
                                 Item { Layout.fillWidth: true }

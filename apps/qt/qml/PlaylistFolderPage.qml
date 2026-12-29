@@ -30,7 +30,7 @@ ColumnLayout {
             text: contents.folder ? contents.folder.name : ""
             color: Theme.m3onSurface
             font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
-            font.weight: Theme.material ? Font.ExtraBold : Font.DemiBold
+            font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.DemiBold, Theme.material ? Theme.font.headline : Theme.font.title)
             elide: Text.ElideRight
         }
         IconButton {

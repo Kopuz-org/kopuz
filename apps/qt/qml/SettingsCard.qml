@@ -42,7 +42,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: card.title
                 color: Theme.primaryText
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                 wrapMode: Text.Wrap
             }
             Icon {

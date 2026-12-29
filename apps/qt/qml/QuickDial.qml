@@ -373,7 +373,7 @@ Item {
                                     text: tile.modelData.title || ""
                                     color: tile.isRandom ? Theme.m3onPrimaryContainer : tile.playing ? Theme.primaryText : Theme.m3onSurface
                                     font.pixelSize: Theme.font.normal
-                                    font.weight: Font.DemiBold
+                                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
                                 }
@@ -465,7 +465,7 @@ Item {
                             text: tile.modelData.title || ""
                             color: tile.isRandom ? Theme.m3onSurface : "#ffffff"
                             font.pixelSize: Theme.font.smaller
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.weighted(Font.DemiBold, Theme.font.smaller)
                             elide: Text.ElideRight
                             maximumLineCount: 1
                         }

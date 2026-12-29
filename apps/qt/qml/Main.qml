@@ -326,7 +326,7 @@ ApplicationWindow {
         focus: true
         padding: 0
         readonly property PopupCount counter: PopupCount { shown: libraryPopup.visible }
-        Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
+        Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, Theme.scrimOpacity) }
         scale: window.uiScale
         transformOrigin: Popup.TopLeft
         x: scene.x + (contentArea.rightPanel ? scene.width - (width + Theme.paneGap) * scale : Theme.paneGap * scale)
@@ -539,7 +539,7 @@ ApplicationWindow {
                     text: window.title
                     elide: Text.ElideRight
                     font.pixelSize: Theme.font.normal
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     color: Theme.m3onSurface
                 }
                 WindowDrag {}
@@ -719,7 +719,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         z: 4
                         radius: Theme.paneRadius
-                        color: Theme.alpha(Theme.scrim,0.45)
+                        color: Theme.alpha(Theme.scrim, Theme.scrimOpacity)
                         visible: workspace.compact && !!Nav.pane
                         MouseArea {
                             anchors.fill: parent

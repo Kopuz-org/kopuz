@@ -106,7 +106,7 @@ SettingsCard {
                     anchors.centerIn: parent
                     text: Api.t("marketplace_theme_active")
                     color: Theme.material ? Theme.m3onPrimaryContainer : Theme.primaryText
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                 }
             }
             TextButton {

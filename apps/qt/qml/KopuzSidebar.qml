@@ -137,7 +137,7 @@ Rectangle {
         Layout.bottomMargin: 2
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.smaller
-        font.weight: Font.DemiBold
+        font.weight: Theme.weighted(Font.DemiBold, Theme.font.smaller)
     }
 
     component Place: Item {
@@ -187,7 +187,7 @@ Rectangle {
                 text: row.label
                 color: row.selected ? (Theme.system ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.alpha(Theme.m3onSurface, 0.85)
                 font.pixelSize: Theme.font.normal
-                font.weight: row.selected ? Font.DemiBold : Font.Medium
+                font.weight: Theme.weighted(row.selected ? Font.DemiBold : Font.Medium, Theme.font.normal)
                 elide: Text.ElideRight
             }
         }

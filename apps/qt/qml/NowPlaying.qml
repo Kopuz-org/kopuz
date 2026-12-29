@@ -484,7 +484,7 @@ Rectangle {
         elide: Text.ElideRight
         color: Theme.m3onSurface
         font.pixelSize: Math.min(Theme.font.headline * player.zoom, player.tight ? Theme.font.title : Theme.font.display)
-        font.weight: Font.Bold
+        font.weight: Theme.weighted(Font.Bold, Math.min(Theme.font.headline * player.zoom, player.tight ? Theme.font.title : Theme.font.display))
     }
     component Link: AppText {
         id: link

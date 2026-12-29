@@ -59,7 +59,7 @@ ColumnLayout {
             text: section.entry?.label || ""
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.large
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.large)
             elide: Text.ElideRight
         }
         IconButton {
@@ -219,7 +219,7 @@ ColumnLayout {
                 text: section.entry?.label || ""
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
-                font.weight: Font.Bold
+                font.weight: Theme.weighted(Font.Bold, Theme.font.title)
             }
             GridLayout {
                 id: rowsGrid
@@ -260,7 +260,7 @@ ColumnLayout {
                             text: row.index + 1
                             color: Theme.m3onSurfaceVariant
                             font.pixelSize: Theme.font.large
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.weighted(Font.DemiBold, Theme.font.large)
                         }
                         Tile {
                             id: artist

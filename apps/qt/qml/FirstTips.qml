@@ -26,7 +26,7 @@ Rectangle {
                 color: Theme.m3onSurface
                 text: Api.t("tips_title")
                 font.pixelSize: Theme.font.large
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.large)
                 wrapMode: Text.Wrap
             }
             IconButton {

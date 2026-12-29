@@ -141,7 +141,7 @@ PaneSurface {
                 font.pixelSize: Theme.font.title
                 color: Theme.m3onSurface
                 text: Api.t(panel.pinCount && UiPrefs.values.playlists ? "library" : UiPrefs.values.playlists ? "playlists" : "pinned")
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
                 elide: Text.ElideRight
             }
             IconButton {
@@ -265,7 +265,7 @@ PaneSurface {
                     rightPadding: leftPadding
                     topPadding: Theme.spacing.smaller
                     bottomPadding: Theme.unit
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.smaller)
                     font.pixelSize: Theme.font.smaller
                     color: Theme.m3onSurfaceVariant
                 }
@@ -278,7 +278,7 @@ PaneSurface {
                     height: panel.collapsed ? tileSize : Math.max(Theme.navRowHeight, rowContent.implicitHeight + Theme.unit)
                     radius: panel.collapsed
                         ? (row.pin?.kind === "artist" ? width / 2 : Theme.material ? (hover.pressed ? Theme.corner(12) : Theme.corner(16)) : Theme.rounding.normal)
-                        : (Theme.material ? (hover.pressed ? Theme.corner(14) : height / 2) : Theme.rounding.normal)
+                        : (Theme.material ? (hover.pressed ? Theme.corner(12) : height / 2) : Theme.rounding.normal)
                     readonly property color ink: row.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     readonly property color detail: row.selected ? ink : Theme.m3onSurfaceVariant
                     color: row.selected
@@ -315,7 +315,7 @@ PaneSurface {
                         text: row.initials
                         color: row.selected ? cell.ink : Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.normal
-                        font.weight: Font.DemiBold
+                        font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     }
                     Icon {
                         visible: panel.collapsed && !row.art && !row.showInitials
@@ -341,7 +341,7 @@ PaneSurface {
                             Layout.preferredHeight: Theme.spacing.extraLarge
                             Layout.preferredWidth: Layout.preferredHeight
                             artwork: row.art
-                            radius: row.pin?.kind === "artist" ? width / 2 : Theme.material ? Theme.corner(10) : Theme.unit
+                            radius: row.pin?.kind === "artist" ? width / 2 : Theme.material ? Theme.corner(8) : Theme.unit
                         }
                         Icon {
                             visible: !row.art
@@ -360,7 +360,7 @@ PaneSurface {
                                 text: row.title
                                 elide: Text.ElideRight
                                 color: cell.ink
-                                font.weight: row.selected ? Font.Bold : Font.Medium
+                                font.weight: Theme.weighted(row.selected ? Font.Bold : Font.Medium, Theme.font.normal)
                             }
                             AppText {
                                 Layout.fillWidth: true

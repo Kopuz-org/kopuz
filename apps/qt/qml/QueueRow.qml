@@ -27,7 +27,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: Theme.spacing.small
         anchors.rightMargin: Theme.spacing.small
-        readonly property real outerCorner: Theme.corner(20)
+        readonly property real outerCorner: Theme.corner(16)
         readonly property real innerCorner: Math.min(4, Theme.rounding.small)
         readonly property real pressCorner: Math.min(12, Theme.rounding.small)
         radius: Theme.rounding.normal
@@ -96,7 +96,7 @@ Item {
                 Layout.preferredWidth: row.height - Theme.spacing.larger
                 Layout.preferredHeight: Layout.preferredWidth
                 artwork: row.track.artwork || null
-                radius: Theme.rounding.small
+                radius: Theme.material ? Theme.corner(8) : Theme.rounding.small
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -107,7 +107,7 @@ Item {
                     Layout.minimumWidth: 0
                     text: row.track.title || ""
                     color: row.current ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                    font.weight: row.current ? Font.DemiBold : Font.Normal
+                    font.weight: Theme.weighted(row.current ? Font.DemiBold : Font.Normal, Theme.font.normal)
                     elide: Text.ElideRight
                 }
                 AppText {

@@ -61,18 +61,10 @@ Dialog {
                 anchors.fill: parent
                 anchors.margins: 4
                 color: tile.colors.bg
-                radius: Theme.material ? (swatchArea.pressed ? Theme.corner(14) : Theme.corner(20)) : Theme.rounding.normal
-                scale: !Theme.material || !Theme.spatial ? 1 : swatchArea.pressed ? 0.97 : swatchArea.containsMouse ? 1.02 : 1
+                radius: Theme.material ? (swatchArea.pressed ? Theme.corner(12) : Theme.corner(20)) : Theme.rounding.normal
                 border.width: Desktop.keyboardNavigation && tile.GridView.isCurrentItem && grid.activeFocus ? 3 : (Theme.material && tile.chosen ? 2 : 1)
                 border.color: border.width > 1 ? Theme.readable(Theme.primary, tile.colors.bg, 3) : Theme.outlineVariant
                 Behavior on radius {
-                    NumberAnimation {
-                        duration: Theme.anim.fastSpatial
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Theme.curve.fastSpatial
-                    }
-                }
-                Behavior on scale {
                     NumberAnimation {
                         duration: Theme.anim.fastSpatial
                         easing.type: Easing.BezierSpline
@@ -119,7 +111,7 @@ Dialog {
                     text: gallery.label(tile.modelData)
                     color: Theme.readable(tile.colors.text, tile.colors.bg)
                     font.pixelSize: Theme.font.normal
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     elide: Text.ElideRight
                 }
                 StateLayer {

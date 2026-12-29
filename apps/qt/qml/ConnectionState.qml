@@ -60,7 +60,7 @@ Rectangle {
             text: state.showActions && !state.fatal ? Api.t("daemon_down_title") : state.line
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.larger
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
             wrapMode: Text.Wrap
         }
         AppText {

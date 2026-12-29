@@ -17,15 +17,16 @@ Rectangle {
         id: metrics
         font.family: Theme.interfaceFont
         font.pixelSize: Theme.font.smaller
-        font.weight: Font.Bold
+        font.weight: Font.Medium
+        font.letterSpacing: Theme.tracking(Theme.font.smaller, Font.Medium)
     }
     readonly property int compactWidth: {
         const inset = Math.max(12, metrics.font.pixelSize)
-        return Math.min(UiPrefs.defaults.panelWidth, Math.max(94,
+        return Math.min(UiPrefs.defaults.panelWidth, Math.max(96,
             ...strip.model.map(item => Math.ceil(metrics.advanceWidth(item.label)) + 2 * inset),
             Nav.hasBar ? 0 : Math.ceil(metrics.advanceWidth(Api.t("settings"))) + 2 * inset))
     }
-    implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 94 : compactWidth
+    implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : iconsOnly ? 96 : compactWidth
     implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
     property real slideOffset: 0
     onExpandedChanged: {
@@ -146,7 +147,7 @@ Rectangle {
                             text: Api.t("browse")
                             color: Theme.m3onSurfaceVariant
                             font.pixelSize: Theme.font.smaller
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.weighted(Font.DemiBold, Theme.font.smaller)
                         }
                     }
                     Repeater {
@@ -253,7 +254,7 @@ Rectangle {
         onMenu: (x,y) => Nav.menu(Nav.customizeMenu(), item, x, y)
 
         readonly property bool stacked: !rail.expanded && !small
-        implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44 : 56
+        implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44 : 64
 
         Column {
             anchors.centerIn: parent
@@ -296,7 +297,7 @@ Rectangle {
                     anchors.centerIn: parent
                     name: item.icon
                     filled: item.selected
-                    size: 22
+                    size: 24
                     color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
                 }
             }
@@ -306,9 +307,9 @@ Rectangle {
                 visible: !rail.iconsOnly
                 width: item.width - 2
                 text: item.label
-                color: item.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+                color: item.selected ? Theme.readable(Theme.secondary, rail.color) : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.smaller
-                font.weight: item.selected ? Font.Bold : Font.Medium
+                font.weight: Font.Medium
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
             }
@@ -353,7 +354,7 @@ Rectangle {
                 focusable: !item.roving
                 role: focusable ? Accessible.Button : Accessible.PageTab
                 radius: parent.radius
-                color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                color: Theme.m3onSecondaryContainer
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: item.label
                 Tooltip { text: item.hint; shown: item.stacked && (rail.iconsOnly || caption.truncated) && (target.containsMouse || target.activeFocus) }
@@ -367,19 +368,19 @@ Rectangle {
             anchors.fill: parent
             anchors.leftMargin: Theme.navInset
             anchors.rightMargin: Theme.navInset
-            spacing: 12
+            spacing: 8
             Icon {
                 name: item.icon
                 filled: item.selected
-                size: item.small ? 20 : Theme.navIcon
+                size: item.small && !Theme.material ? 20 : Theme.navIcon
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
             }
             AppText {
                 Layout.fillWidth: true
                 text: item.label
-                color: item.selected ? Theme.m3onSecondaryContainer : item.small ? Theme.m3onSurfaceVariant : Theme.m3onSurface
-                font.pixelSize: item.small ? Theme.font.smaller : Theme.font.normal
-                font.weight: item.selected ? Font.Bold : Font.Medium
+                color: item.selected ? Theme.readable(Theme.secondary, Theme.secondaryContainer) : Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.normal
+                font.weight: Font.Medium
                 elide: Text.ElideRight
             }
         }

@@ -88,7 +88,7 @@ Popup {
 
     onOpened: field.forceActiveFocus()
 
-    Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, 0.45) }
+    Overlay.modal: Rectangle { color: Theme.alpha(Theme.scrim, Theme.scrimOpacity) }
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
@@ -98,11 +98,9 @@ Popup {
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
-    background: Rectangle {
+    background: Elevation {
         radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
-        border.width: 1
-        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
     }
 
     readonly property var places: [
@@ -527,7 +525,7 @@ Popup {
                             text: modelData.keys
                             color: Theme.m3onSurface
                             font.pixelSize: Theme.font.small
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.weighted(Font.DemiBold, Theme.font.small)
                         }
                     }
                     AppText { text: modelData.label; color: Theme.m3onSurfaceVariant; font.pixelSize: Theme.font.small }
@@ -559,7 +557,7 @@ Popup {
                 text: row.head
                 color: Theme.primaryText
                 font.pixelSize: Theme.font.small
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.small)
             }
         }
     }
@@ -577,7 +575,7 @@ Popup {
                 anchors.leftMargin: Theme.material ? 10 : 8
                 anchors.rightMargin: Theme.material ? 10 : 8
                 radius: Theme.material
-                    ? (rowArea.pressed ? Theme.corner(10) : item.selected ? Theme.corner(16) : Theme.corner(12))
+                    ? (rowArea.pressed ? Theme.corner(8) : item.selected ? Theme.corner(16) : Theme.corner(12))
                     : Theme.rounding.small
                 color: item.selected ? Theme.secondaryContainer : "transparent"
                 Behavior on radius {
@@ -645,7 +643,7 @@ Popup {
                     text: row.label || ""
                     color: row.danger ? Theme.error : item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     font.pixelSize: Theme.font.normal
-                    font.weight: Theme.material && item.selected ? Font.DemiBold : Font.Normal
+                    font.weight: Theme.weighted(Theme.material && item.selected ? Font.DemiBold : Font.Normal, Theme.font.normal)
                     elide: Text.ElideRight
                 }
                 AppText {

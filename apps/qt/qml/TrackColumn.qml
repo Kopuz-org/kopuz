@@ -161,7 +161,7 @@ ColumnLayout {
                         color: Theme.m3onSurface
                         text: Api.t("disc_heading", { number: entry.modelData.discNumber || 1 })
                         font.pixelSize: Theme.font.larger
-                        font.weight: Font.DemiBold
+                        font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
                     }
                 }
             }

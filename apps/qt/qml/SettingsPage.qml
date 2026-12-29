@@ -128,7 +128,7 @@ Item {
                 Layout.leftMargin: 12
                 text: Api.t("settings")
                 font.pixelSize: Theme.font.headline
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.headline)
                 color: Theme.m3onSurface
             }
             TextButton {
@@ -285,7 +285,7 @@ Item {
                     id: bg
                     anchors.fill: parent
                     anchors.topMargin: entry.topInset
-                    readonly property real outer: Theme.kopuz ? Theme.rounding.normal : Theme.corner(22)
+                    readonly property real outer: Theme.kopuz ? Theme.rounding.normal : Theme.corner(16)
                     readonly property real inner: Theme.kopuz ? Theme.rounding.normal : Theme.corner(4)
                     readonly property real pressedRadius: Theme.corner(12)
                     radius: inner
@@ -345,7 +345,7 @@ Item {
                             text: entry.modelData.label
                             color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                             font.pixelSize: Theme.font.normal
-                            font.weight: entry.selected ? Font.Bold : Font.Medium
+                            font.weight: Theme.weighted(entry.selected ? Font.Bold : Font.Medium, Theme.font.normal)
                             elide: Text.ElideRight
                         }
                         AppText {

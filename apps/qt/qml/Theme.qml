@@ -174,7 +174,10 @@ Item {
     property var coverPalette: null
     readonly property string appearance: Store.lockFor("theme") ? "style" : UiPrefs.values.appearance
     readonly property bool dark: appearance === "dark" || (appearance !== "light" && Desktop.dark)
-    readonly property var coverScheme: coverPalette ? (dark ? coverPalette.dark : coverPalette.light) : null
+    readonly property var coverScheme: {
+        const modes = material && coverPalette?.tonal || coverPalette
+        return modes ? (dark ? modes.dark : modes.light) : null
+    }
     readonly property bool animateCover: easing && spatial && followsCover && source === "cover"
     property var coverFrom: null
     property var coverTo: null
@@ -454,8 +457,8 @@ Item {
     readonly property Rounding rounding: Rounding {}
     component Rounding: QtObject {
         readonly property real small: theme.desktopRadius >= 0 ? Math.round(theme.desktopRadius * 0.6) : theme.material ? 12 : 6
-        readonly property real normal: theme.desktopRadius >= 0 ? theme.desktopRadius : theme.material ? 17 : 8
-        readonly property real large: theme.desktopRadius >= 0 ? Math.round(theme.desktopRadius * 1.5) : theme.material ? 25 : 12
+        readonly property real normal: theme.desktopRadius >= 0 ? theme.desktopRadius : theme.material ? 16 : 8
+        readonly property real large: theme.desktopRadius >= 0 ? Math.round(theme.desktopRadius * 1.5) : theme.material ? 28 : 12
         readonly property real extraLarge: theme.desktopRadius >= 0 ? theme.desktopRadius * 2 : theme.material ? 32 : 16
         readonly property real full: 1000
     }
@@ -468,10 +471,10 @@ Item {
     readonly property real albumSplitWidth: wideContent
     readonly property real listeningRoom: 820
     readonly property real albumSplitHeight: 760
-    readonly property real paneRadius: corner(material ? 24 : 0)
+    readonly property real paneRadius: corner(material ? 28 : 0)
     readonly property real paneGap: material ? spacing.smaller : unit
     readonly property real toolbarButton: material ? 40 : 32
-    readonly property real navRowHeight: material ? 52 : 34
+    readonly property real navRowHeight: material ? 56 : 34
     readonly property real navIcon: material ? 24 : 16
     readonly property real navInset: material ? 16 : 10
     readonly property Spacing spacing: Spacing {}
@@ -488,23 +491,50 @@ Item {
     component FontScale: QtObject {
         readonly property real normal: Math.max(theme.system ? 12 : 14, Desktop.pixels)
         readonly property real small: Math.max(11, Math.round(normal * 0.85))
-        readonly property real smaller: Math.max(12, Math.round(normal * 0.93))
-        readonly property real larger: normal + 1
-        readonly property real large: normal + 4
-        readonly property real title: normal + 8
-        readonly property real headline: normal + 16
-        readonly property real display: normal + 24
+        // Material sizes keep the type scale's ratios when the desktop font is larger than 14.
+        function role(size) { return Math.round(size * normal / 14) }
+        readonly property real smaller: theme.material ? role(12) : Math.max(12, Math.round(normal * 0.93))
+        readonly property real larger: theme.material ? role(16) : normal + 1
+        readonly property real large: theme.material ? role(16) : normal + 4
+        readonly property real title: theme.material ? role(22) : normal + 8
+        readonly property real dialog: theme.material ? role(24) : title
+        readonly property real headline: theme.material ? role(28) : normal + 16
+        readonly property real display: theme.material ? role(36) : normal + 24
+    }
+
+    // Emphasized Material text is medium from title large up and bold below it.
+    function weighted(weight, size) {
+        if (!material || weight < Font.DemiBold)
+            return weight
+        return weight === Font.DemiBold || size >= font.role(22) ? Font.Medium : Font.Bold
+    }
+    function tracking(size, weight) {
+        if (!material || size >= font.role(22))
+            return 0
+        if (size >= font.role(16))
+            return weight >= Font.Medium ? 0.15 : 0.5
+        if (size >= font.role(14))
+            return weight >= Font.Medium ? 0.1 : 0.25
+        return weight >= Font.Medium ? 0.5 : 0.4
+    }
+
+    readonly property real scrimOpacity: material ? 0.32 : 0.45
+    function pressedCorner(height) {
+        return corner(height >= 96 ? 16 : height >= 56 ? 12 : 8)
+    }
+    function selectedCorner(height) {
+        return corner(height >= 96 ? 28 : height >= 56 ? 16 : 12)
     }
 
     readonly property Durations anim: Durations {}
     component Durations: QtObject {
         readonly property int small: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 150 : 120
-        readonly property int normal: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 240 : 180
+        readonly property int normal: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 250 : 180
         readonly property int large: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 300 : 240
         readonly property int extraLarge: theme.still ? 0 : theme.reduced ? 100 : 300
-        readonly property int fastSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 320 : 140
-        readonly property int defaultSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 480 : 200
-        readonly property int slowSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 620 : 280
+        readonly property int fastSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 350 : 140
+        readonly property int defaultSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 500 : 200
+        readonly property int slowSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 650 : 280
         readonly property int fastEffects: theme.still ? 0 : theme.reduced ? 80 : 150
         readonly property int effects: theme.still ? 0 : theme.reduced ? 100 : 200
         readonly property int slowEffects: theme.still ? 0 : theme.reduced ? 120 : 300

@@ -214,7 +214,7 @@ Dialog {
             visible: !sheet.batch || !!sheet.cover
             Layout.preferredWidth: Theme.toolbarButton * 2
             Layout.preferredHeight: Layout.preferredWidth
-            radius: Theme.material ? Theme.corner(18) : Theme.rounding.small
+            radius: Theme.material ? Theme.corner(16) : Theme.rounding.small
             source: sheet.cover ? (sheet.cover === "remove" ? "" : Api.fileUrl(sheet.cover)) : Api.art(sheet.track?.artwork || null, false)
             StateLayer {
                 id: picture
@@ -265,7 +265,7 @@ Dialog {
             text: field.label
             color: field.invalid ? Theme.error : Theme.m3onSurfaceVariant
             font.pixelSize: Theme.font.smaller
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.smaller)
         }
         TextInputField {
             id: input
@@ -358,7 +358,7 @@ Dialog {
                     text: pair ? pair[index % 2] : ""
                     color: index % 2 === 0 ? Theme.m3onSurfaceVariant : Theme.m3onSurface
                     font.pixelSize: Theme.font.normal
-                    font.weight: index % 2 === 0 ? Font.DemiBold : Font.Normal
+                    font.weight: Theme.weighted(index % 2 === 0 ? Font.DemiBold : Font.Normal, Theme.font.normal)
                     wrapMode: index % 2 === 1 ? Text.WrapAnywhere : Text.NoWrap
                     MouseArea {
                         anchors.fill: parent

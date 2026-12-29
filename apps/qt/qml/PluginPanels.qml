@@ -81,7 +81,7 @@ ColumnLayout {
                         text: card.modelData.panel.title
                         color: Theme.primaryText
                         font.pixelSize: Theme.font.normal
-                        font.weight: Font.DemiBold
+                        font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     }
                 }
 
@@ -102,7 +102,7 @@ ColumnLayout {
                                 text: block.modelData.heading
                                 color: Theme.m3onSurface
                                 font.pixelSize: Theme.font.title
-                                font.weight: Font.Bold
+                                font.weight: Theme.weighted(Font.Bold, Theme.font.title)
                                 wrapMode: Text.Wrap
                             }
                         }

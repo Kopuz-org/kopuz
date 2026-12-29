@@ -87,7 +87,7 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: !page.job && DownloadBatch.rows.length > 0
         implicitHeight: statusRow.implicitHeight + (Theme.material ? Theme.spacing.large * 2 : 0)
-        radius: Theme.material ? Theme.corner(24) : 0
+        radius: Theme.material ? Theme.corner(28) : 0
         color: Theme.material ? Theme.surfaceContainer : "transparent"
         RowLayout {
             id: statusRow
@@ -213,7 +213,7 @@ ScrollPage {
             text: section.title
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
-            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+            font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
             wrapMode: Text.Wrap
         }
         RowLayout { id: end }

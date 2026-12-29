@@ -74,7 +74,7 @@ ColumnLayout {
                 text: shelf.strapline.toUpperCase()
                 color: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.smaller
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.smaller)
                 elide: Text.ElideRight
             }
             AppText {
@@ -82,8 +82,7 @@ ColumnLayout {
                 text: shelf.title
                 color: Theme.m3onSurface
                 font.pixelSize: shelf.lead ? Theme.font.headline : Theme.font.title
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
-                font.letterSpacing: Theme.material ? -0.3 : 0
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, shelf.lead ? Theme.font.headline : Theme.font.title)
                 elide: Text.ElideRight
             }
         }
@@ -195,7 +194,7 @@ ColumnLayout {
                     width: shelf.tileWidth
                     height: width
                     color: Theme.surfaceContainerHigh
-                    radius: Theme.material ? Theme.corner(22) : Theme.rounding.normal
+                    radius: Theme.material ? Theme.corner(20) : Theme.rounding.normal
                     SequentialAnimation on opacity {
                         running: loading.visible && Theme.spatial
                         loops: Animation.Infinite

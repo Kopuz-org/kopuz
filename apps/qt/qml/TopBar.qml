@@ -155,7 +155,7 @@ Rectangle {
                 text: tab.label
                 color: tab.selected ? tab.ink : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.normal
-                font.weight: tab.selected ? Font.DemiBold : Font.Normal
+                font.weight: Theme.weighted(tab.selected ? Font.DemiBold : Font.Normal, Theme.font.normal)
             }
             Icon {
                 visible: tab.chevron

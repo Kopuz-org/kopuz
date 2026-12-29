@@ -26,6 +26,8 @@ Rectangle {
                 required property var modelData
                 required property int index
                 readonly property bool selected: modelData.value === group.value
+                readonly property color ink: Theme.material ? (selected ? Theme.m3onSecondary : Theme.m3onSecondaryContainer)
+                    : selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 property alias target: target
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -35,14 +37,13 @@ Rectangle {
                     objectName: "segmentBackground." + segment.index
                     anchors.fill: parent
                     anchors.margins: Theme.material ? 0 : 1
-                    color: segment.selected ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainerHigh : "transparent"
+                    color: Theme.material ? (segment.selected ? Theme.secondary : Theme.secondaryContainer) : segment.selected ? Theme.secondaryContainer : "transparent"
                     radius: Math.max(0, Theme.material ? group.radius : group.radius - 1)
                     readonly property int position: LayoutMirroring.enabled ? group.options.length - 1 - segment.index : segment.index
                     readonly property real inner: !Theme.material ? 0 : target.pressed ? Math.min(4, radius) : segment.selected ? radius : Math.min(8, radius)
-                    readonly property real outer: Theme.material && target.pressed ? Math.min(12, radius) : radius
-                    topLeftRadius: position === 0 ? outer : inner
+                    topLeftRadius: position === 0 ? radius : inner
                     bottomLeftRadius: topLeftRadius
-                    topRightRadius: position === group.options.length - 1 ? outer : inner
+                    topRightRadius: position === group.options.length - 1 ? radius : inner
                     bottomRightRadius: topRightRadius
                     Behavior on color {
                         ColorAnimation {
@@ -68,7 +69,7 @@ Rectangle {
                     StateLayer {
                         id: target
                         label: segment.modelData.label
-                        color: segment.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                        color: segment.ink
                         focusable: segment.selected || (!segment.index && !group.options.some(item => item.value === group.value))
                         Accessible.checked: segment.selected
                         Keys.onShortcutOverride: event => event.accepted = isPress(event) || Nav.boundary(event)
@@ -103,9 +104,9 @@ Rectangle {
                     spacing: 6
                     Icon {
                         name: "check"
-                        size: segment.selected ? 18 : 0
+                        size: segment.selected ? (Theme.material ? 20 : 18) : 0
                         visible: size > 0
-                        color: Theme.m3onSecondaryContainer
+                        color: segment.ink
                         Behavior on size { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
                     }
                     AppText {
@@ -114,7 +115,7 @@ Rectangle {
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignHCenter
                         text: segment.modelData.label
-                        color: segment.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                        color: segment.ink
                         font.pixelSize: Theme.font.normal
                         font.weight: Font.Medium
                     }

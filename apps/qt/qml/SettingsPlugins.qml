@@ -252,7 +252,7 @@ SettingsPane {
                                     text: row.plugin.name
                                     color: Theme.m3onSurface
                                     font.pixelSize: Theme.font.larger
-                                    font.weight: Font.DemiBold
+                                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
                                 }
                                 AppText {
                                     text: row.plugin.installedVersion || row.plugin.availableVersion || ""

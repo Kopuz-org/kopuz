@@ -66,7 +66,7 @@ SettingRow {
         Layout.fillWidth: true
         Layout.preferredWidth: Theme.font.normal * 12
         Layout.minimumWidth: Theme.spacing.large * 2
-        implicitHeight: 32
+        implicitHeight: 44
         activeFocusOnTab: true
         Accessible.role: Accessible.Slider
         Accessible.name: row.title
@@ -77,7 +77,7 @@ SettingRow {
 
         readonly property real keyFraction: row.to > row.from ? Math.max(row.step / (row.to - row.from), 0.01) : 0.05
         readonly property real handleX: row.fraction * width
-        readonly property real gap: 4
+        readonly property real gap: 6
         readonly property real activeEnd: Math.max(0, handleX - m3Handle.width / 2 - gap)
         readonly property real restStart: Math.min(width, handleX + m3Handle.width / 2 + gap)
 
@@ -125,14 +125,14 @@ SettingRow {
             color: Theme.secondaryContainer
 
             Rectangle {
-                visible: parent.width >= 14
+                visible: parent.width >= 12
                 width: 4
                 height: 4
                 radius: 2
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.right: parent.right
-                anchors.rightMargin: 6
-                color: Theme.primary
+                anchors.rightMargin: 4
+                color: Theme.m3onSecondaryContainer
             }
         }
 
@@ -150,8 +150,8 @@ SettingRow {
 
         Rectangle {
             id: m3Handle
-            width: dragArea.pressed ? 2 : 4
-            height: dragArea.pressed ? 32 : 28
+            width: dragArea.pressed || m3Slider.activeFocus && Desktop.keyboardNavigation ? 2 : 4
+            height: 44
             x: Math.max(0, Math.min(m3Slider.width - width, m3Slider.handleX - width / 2))
             anchors.verticalCenter: parent.verticalCenter
             radius: width / 2

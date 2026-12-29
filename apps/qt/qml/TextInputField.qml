@@ -16,31 +16,11 @@ Rectangle {
     function focusInput() { input.forceActiveFocus() }
 
     implicitWidth: 240
-    implicitHeight: Math.max(Theme.material ? 48 : 44, Theme.font.normal + 20)
-    radius: Theme.material ? Theme.corner(12) : Theme.rounding.small
-    topLeftRadius: Theme.material ? Theme.corner(12) : Theme.rounding.normal
+    implicitHeight: Math.max(Theme.material ? 56 : 44, Theme.font.normal + 20)
+    topLeftRadius: Theme.material ? Theme.corner(4) : Theme.rounding.normal
     topRightRadius: topLeftRadius
-    bottomLeftRadius: Theme.material ? Theme.corner(12) : 0
-    bottomRightRadius: bottomLeftRadius
     opacity: enabled ? 1 : 0.38
-    color: Theme.material ? (input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerHighest
-    border.width: Theme.material ? (input.activeFocus ? 2 : 1) : 0
-    border.color: input.activeFocus ? Theme.primaryIndicator : Theme.outline
-
-    Behavior on color {
-        ColorAnimation {
-            duration: Theme.anim.effects
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.curve.effects
-        }
-    }
-    Behavior on border.color {
-        ColorAnimation {
-            duration: Theme.anim.effects
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: Theme.curve.effects
-        }
-    }
+    color: Theme.surfaceContainerHighest
 
     TextField {
         id: input
@@ -55,7 +35,7 @@ Rectangle {
         selectionColor: Theme.alpha(Theme.primary, 0.4)
         selectedTextColor: Theme.m3onSurface
         font.family: Theme.interfaceFont
-        font.pixelSize: Theme.font.normal
+        font.pixelSize: Theme.material ? Theme.font.larger : Theme.font.normal
         echoMode: field.secret ? TextInput.Password : TextInput.Normal
         leftPadding: 0
         rightPadding: 0
@@ -67,10 +47,9 @@ Rectangle {
     }
 
     Rectangle {
-        visible: !Theme.material
         anchors.bottom: parent.bottom
         width: parent.width
         height: input.activeFocus ? 2 : 1
-        color: input.activeFocus ? Theme.primaryIndicator : Theme.outline
+        color: input.activeFocus ? Theme.primaryIndicator : Theme.material ? Theme.m3onSurfaceVariant : Theme.outline
     }
 }

@@ -98,7 +98,7 @@ Item {
         text: row.line.text
         font.family: Theme.interfaceFont
         font.pixelSize: row.size * (row.backing ? 0.72 : 1)
-        font.weight: row.backing ? Font.Medium : Font.DemiBold
+        font.weight: Theme.weighted(row.backing ? Font.Medium : Font.DemiBold, row.size * (row.backing ? 0.72 : 1))
         font.italic: row.opposite && !row.backing
         color: row.accent
         horizontalAlignment: row.alignment

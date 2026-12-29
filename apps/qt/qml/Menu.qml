@@ -7,6 +7,7 @@ Popup {
     readonly property int rowHeight: Math.max(Desktop.touchNavigation ? 52 : (Theme.material ? 44 : 42), Theme.font.normal + 22)
     property var entries: []
     property int current: -1
+    readonly property color selectedInk: Theme.material ? Theme.m3onTertiaryContainer : Theme.m3onSecondaryContainer
     readonly property PopupCount counter: PopupCount { shown: menu.visible }
     onEntriesChanged: current = -1
     onOpened: scroller.forceActiveFocus()
@@ -60,13 +61,15 @@ Popup {
     FontMetrics {
         id: metrics
         font.family: Theme.interfaceFont
-        font.pixelSize: Theme.font.normal
+        font.pixelSize: menu.labelSize
+        font.letterSpacing: Theme.tracking(menu.labelSize, Font.Normal)
     }
+    readonly property real labelSize: Theme.material ? Theme.font.larger : Theme.font.normal
     scale: Desktop.uiScale
     width: Math.min(Overlay.overlay ? (Overlay.overlay.width - 2 * margins) / Desktop.uiScale : 440, Desktop.touchNavigation ? 240 : 440,
         Math.max(248, ...entries.map(item => Math.ceil(metrics.advanceWidth(item.label || "")) + 48
             + (item.icon ? 32 : 0) + (item.checked ? 30 : 0) + (item.submenu ? 30 : 0))))
-    padding: 8
+    padding: Theme.material ? 4 : 8
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -81,11 +84,9 @@ Popup {
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
-    background: Rectangle {
+    background: Elevation {
         radius: Desktop.gnome && !Theme.material ? Desktop.radius : Theme.material ? Theme.corner(16) : Theme.rounding.normal
-        color: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-        border.width: 1
-        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
+        color: Theme.material ? Theme.surfaceContainerLow : Theme.surfaceContainer
     }
 
     property real maxHeight: Overlay.overlay ? (Overlay.overlay.height - 2 * margins) / Desktop.uiScale : 600
@@ -102,7 +103,7 @@ Popup {
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
         property Wheel wheel: Wheel { flick: scroller; inPopup: true }
-        ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.material ? Theme.surfaceContainerHigh : Theme.surfaceContainer }
+        ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.material ? Theme.surfaceContainerLow : Theme.surfaceContainer }
         focus: true
         Accessible.role: Accessible.PopupMenu
         Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Left, Qt.Key_Right].indexOf(event.key) >= 0
@@ -166,12 +167,16 @@ Popup {
             opacity: option.disabled ? 0.38 : 1
             Rectangle {
                 anchors.fill: parent
-                radius: Theme.material
-                    ? (entryArea.pressed ? Theme.corner(8) : option.checked ? Theme.corner(height / 2) : Theme.corner(12))
-                    : Theme.rounding.small
+                readonly property bool shaped: option.checked || entryArea.containsMouse || entryArea.pressed || menu.current === position
+                readonly property real inner: Theme.corner(shaped ? 12 : 4)
+                radius: Theme.material ? inner : Theme.rounding.small
+                topLeftRadius: Theme.material && position === 0 ? Theme.corner(12) : radius
+                topRightRadius: topLeftRadius
+                bottomLeftRadius: Theme.material && position === menu.entries.length - 1 ? Theme.corner(12) : radius
+                bottomRightRadius: bottomLeftRadius
                 border.width: Desktop.keyboardNavigation && menu.current === position ? 2 : 0
-                border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
-                color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
+                border.color: option.checked ? menu.selectedInk : Theme.primaryIndicator
+                color: option.checked ? (Theme.material ? Theme.tertiaryContainer : Theme.secondaryContainer) : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
                 Behavior on radius {
                     NumberAnimation {
                         duration: Theme.anim.fastSpatial
@@ -191,7 +196,7 @@ Popup {
                     focusable: false
                     disabled: !!option.disabled
                     radius: parent.radius
-                    color: option.checked ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                    color: option.checked ? menu.selectedInk : Theme.m3onSurface
                     label: option.label || ""
                     role: Accessible.MenuItem
                     onActivated: menu.run(position)
@@ -199,35 +204,34 @@ Popup {
             }
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: Theme.material ? 14 : 12
-                anchors.rightMargin: Theme.material ? 14 : 12
+                anchors.leftMargin: Theme.material ? 16 : 12
+                anchors.rightMargin: Theme.material ? 16 : 12
                 spacing: 12
                 ServiceIcon {
                     visible: !!option.icon
                     source: option.service || null
                     name: option.icon || ""
                     size: 20
-                    color: option.checked ? Theme.m3onSecondaryContainer : option.destructive ? Theme.error : Theme.m3onSurfaceVariant
+                    color: option.checked ? menu.selectedInk : option.destructive ? Theme.error : Theme.m3onSurfaceVariant
                 }
                 AppText {
                     Layout.fillWidth: true
                     text: option.label || ""
-                    color: option.checked ? Theme.m3onSecondaryContainer : option.destructive ? Theme.error : Theme.m3onSurface
-                    font.pixelSize: Theme.font.normal
-                    font.weight: Theme.material && option.checked ? Font.DemiBold : Font.Normal
+                    color: option.checked ? menu.selectedInk : option.destructive ? Theme.error : Theme.m3onSurface
+                    font.pixelSize: menu.labelSize
                     elide: Text.ElideRight
                 }
                 Icon {
                     visible: !!option.submenu
                     name: "chevron_right"
-                    size: 18
-                    color: option.checked ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+                    size: Theme.material ? 20 : 18
+                    color: option.checked ? menu.selectedInk : Theme.m3onSurfaceVariant
                 }
                 Icon {
                     visible: !!option.checked
                     name: "check"
-                    size: 18
-                    color: Theme.m3onSecondaryContainer
+                    size: Theme.material ? 20 : 18
+                    color: menu.selectedInk
                 }
             }
         }

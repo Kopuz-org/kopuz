@@ -327,7 +327,7 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.section === "about" && !!(page.about?.biography || page.about?.link)
         implicitHeight: bioContent.implicitHeight + (Theme.material ? Theme.spacing.extraLarge * 2 : 0)
-        radius: Theme.material ? Theme.corner(24) : 0
+        radius: Theme.material ? Theme.corner(28) : 0
         color: Theme.material ? Theme.surfaceContainer : "transparent"
         ColumnLayout {
             id: bioContent
@@ -341,7 +341,7 @@ ScrollPage {
                 text: Api.t("artist_about")
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
             }
             AppText {
                 Layout.fillWidth: true
@@ -379,7 +379,7 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.section === "about" && page.others.length > 0
         implicitHeight: similarContent.implicitHeight + (Theme.material ? Theme.spacing.extraLarge * 2 : 0)
-        radius: Theme.material ? Theme.corner(24) : 0
+        radius: Theme.material ? Theme.corner(28) : 0
         color: Theme.material ? Theme.surfaceContainer : "transparent"
         ColumnLayout {
             id: similarContent
@@ -393,7 +393,7 @@ ScrollPage {
                 text: Api.t("similar_artists")
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
             }
             Flow {
                 Layout.fillWidth: true

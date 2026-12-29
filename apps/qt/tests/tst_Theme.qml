@@ -142,7 +142,7 @@ TestCase {
             compare(Theme.font.smaller, 12)
             Theme.forced = "material"
             compare(Theme.unit, 5)
-            compare(Theme.rounding.normal, 17)
+            compare(Theme.rounding.normal, 16)
             compare(Theme.rounding.extraLarge, 32)
             compare(Theme.corner(24), 24)
         }
@@ -374,6 +374,21 @@ TestCase {
         verify(!Theme.followsCover)
     }
 
+    function test_material_scales() {
+        Store.configView = { config: {} }
+        Desktop.hints = { session: "KDE", pixels: 14 }
+        Theme.forced = "material"
+        const radii = [Theme.rounding.small, Theme.rounding.normal, Theme.rounding.large, Theme.rounding.extraLarge, Theme.paneRadius]
+        for (const radius of radii)
+            verify([4, 8, 12, 16, 20, 28, 32, 48].includes(radius), radius)
+        compare([Theme.font.small, Theme.font.smaller, Theme.font.normal, Theme.font.larger, Theme.font.title,
+            Theme.font.dialog, Theme.font.headline, Theme.font.display], [12, 12, 14, 16, 22, 24, 28, 36])
+        compare([Theme.anim.fastSpatial, Theme.anim.defaultSpatial, Theme.anim.slowSpatial], [350, 500, 650])
+        compare(Theme.scrimOpacity, 0.32)
+        compare(Theme.weighted(Font.ExtraBold, Theme.font.headline), Font.Medium)
+        compare(Theme.weighted(Font.Bold, Theme.font.normal), Font.Bold)
+        compare([Theme.pressedCorner(40), Theme.selectedCorner(40), Theme.pressedCorner(56), Theme.selectedCorner(56)], [8, 12, 12, 16])
+    }
     function test_default_palette_hierarchy_and_reduced_spectrum() {
         compare(Palettes.named["default"].bg, "#111113")
         compare(Palettes.named["default"].raised, "#18181b")

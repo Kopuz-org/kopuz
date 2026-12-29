@@ -89,10 +89,10 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.bottomMargin: Theme.material ? 2 : 0
-        readonly property real outer: Theme.corner(20)
+        readonly property real outer: Theme.corner(16)
         readonly property real inner: Theme.corner(4)
-        readonly property real activeRadius: Theme.corner(Math.min(24, height / 2))
-        readonly property real pressedRadius: Theme.corner(12)
+        readonly property real activeRadius: Theme.corner(16)
+        readonly property real pressedRadius: Theme.corner(16)
         radius: !Theme.material ? Theme.rounding.small : (row.current || row.selected) ? activeRadius : inner
         topLeftRadius: !Theme.material ? radius : area.pressed ? pressedRadius : (row.current || row.selected) ? activeRadius : row.first ? outer : inner
         topRightRadius: topLeftRadius
@@ -208,7 +208,7 @@ Item {
                     anchors.fill: parent
                     visible: !row.numbered && Store.config.showRowImages !== false
                     artwork: row.track.artwork || null
-                    radius: Math.max(0, Theme.rounding.small - 2)
+                    radius: Theme.material ? Theme.corner(8) : Math.max(0, Theme.rounding.small - 2)
                 }
 
                 AppText {
@@ -222,7 +222,7 @@ Item {
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: row.numbered ? width / 2 : Math.max(0, Theme.rounding.small - 2)
+                    radius: row.numbered ? width / 2 : Theme.material ? Theme.corner(8) : Math.max(0, Theme.rounding.small - 2)
                     color: row.numbered ? "transparent" : Theme.alpha(Theme.scrim, 0.45)
                     objectName: "playOverlay"
                     visible: row.showPlay || row.current
@@ -280,7 +280,7 @@ Item {
                     text: row.track.title || ""
                     color: row.current && !Theme.material ? Theme.primaryText : row.ink
                     font.pixelSize: Theme.font.larger
-                    font.weight: row.current ? Font.DemiBold : Font.Normal
+                    font.weight: Theme.weighted(row.current ? Font.DemiBold : Font.Normal, Theme.font.larger)
                     elide: Text.ElideRight
                 }
                 AppText {

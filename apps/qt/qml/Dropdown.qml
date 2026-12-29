@@ -50,20 +50,12 @@ Item {
         id: expressive
         Rectangle {
             id: surface
+            readonly property color ink: menuButton.expanded ? Theme.m3onSecondary : Theme.m3onSecondaryContainer
             implicitHeight: Math.max(Theme.toolbarButton, Theme.font.normal + 18)
             implicitWidth: textLabel.implicitWidth + 52
-            radius: area.pressed ? Theme.corner(10) : menuButton.expanded ? Theme.corner(12) : Theme.corner(height / 2)
-            color: menuButton.expanded ? Theme.secondaryContainer : area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-            border.width: menuButton.expanded ? 0 : 1
-            border.color: area.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
+            radius: area.pressed ? Theme.corner(8) : menuButton.expanded ? Theme.corner(12) : Theme.corner(height / 2)
+            color: menuButton.expanded ? Theme.secondary : Theme.secondaryContainer
             Behavior on color {
-                ColorAnimation {
-                    duration: Theme.anim.effects
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.curve.effects
-                }
-            }
-            Behavior on border.color {
                 ColorAnimation {
                     duration: Theme.anim.effects
                     easing.type: Easing.BezierSpline
@@ -81,7 +73,7 @@ Item {
                 id: area
                 radius: surface.radius
                 disabled: !menuButton.enabled
-                color: menuButton.expanded ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                color: surface.ink
                 label: menuButton.text
                 role: Accessible.ComboBox
                 onActivated: menuButton.clicked()
@@ -95,12 +87,13 @@ Item {
                 text: menuButton.text
                 elide: Text.ElideRight
                 font.weight: Font.Medium
-                color: menuButton.expanded ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                color: surface.ink
             }
             Arrow {
                 anchors.rightMargin: 12
-                color: menuButton.expanded ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
-                rotation: menuButton.expanded ? 180 : area.pressed ? 20 : 0
+                color: surface.ink
+                size: 20
+                rotation: menuButton.expanded ? 180 : 0
                 Behavior on rotation {
                     NumberAnimation {
                         duration: Theme.anim.fastSpatial

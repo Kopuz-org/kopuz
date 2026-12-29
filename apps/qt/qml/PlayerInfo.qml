@@ -111,7 +111,7 @@ RowLayout {
                 color: Theme.m3onSurface
                 opacity: info.reveal
                 font.pixelSize: Math.round(Theme.font.larger * info.factor)
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Math.round(Theme.font.larger * info.factor))
                 font.underline: titleLink.containsMouse && !!info.song?.albumId
                 elide: Text.ElideRight
                 SequentialAnimation on x {

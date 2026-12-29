@@ -126,7 +126,7 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 text: Api.text(card.modelData.name)
                                 color: Theme.m3onSurface
-                                font.weight: Font.DemiBold
+                                font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                                 elide: Text.ElideRight
                             }
                             AppText {

@@ -76,11 +76,11 @@ Item {
     }
 
     readonly property real s: hit / 24
-    readonly property real track: classic ? 4 : Math.max(4, Math.min(5, Math.round(4.4 * s * 2) / 2))
-    readonly property real handleHeight: large ? 42 : Math.max(20, Math.min(24, Math.round(22 * s)))
-    readonly property real gap: Math.max(4, Math.min(6, 5 * s))
-    readonly property real waveAmplitude: large ? 3.2 : Math.max(1.8, Math.min(3.2, 2.4 * s))
-    readonly property real wavelength: large ? 28 : Math.max(20, Math.min(32, 24 * s))
+    readonly property real track: classic ? 4 : 4
+    readonly property real handleHeight: large ? 44 : Math.max(20, Math.min(24, Math.round(22 * s)))
+    readonly property real gap: 6
+    readonly property real waveAmplitude: 3
+    readonly property real wavelength: 40
 
     implicitHeight: classic ? 16 : handleHeight + 2
     implicitWidth: 160
@@ -220,8 +220,8 @@ Item {
     Rectangle {
         id: handle
         visible: !slider.classic && !slider.scanning
-        width: area.pressed ? 2.5 : 4
-        height: area.pressed ? slider.handleHeight + 2 : slider.handleHeight
+        width: area.pressed || slider.activeFocus && Desktop.keyboardNavigation ? 2 : 4
+        height: slider.handleHeight
         x: slider.handleX - width / 2
         anchors.verticalCenter: parent.verticalCenter
         radius: width / 2

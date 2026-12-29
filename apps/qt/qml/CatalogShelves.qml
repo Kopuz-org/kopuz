@@ -58,7 +58,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: section.modelData.title || ""
                     font.pixelSize: Theme.font.title
-                    font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                    font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
                     elide: Text.ElideRight
                 }
                 TextButton {

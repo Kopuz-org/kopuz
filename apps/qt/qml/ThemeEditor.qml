@@ -216,7 +216,7 @@ Dialog {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: sample.implicitHeight + Theme.spacing.large * 2
-                radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+                radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
                 color: draft.vars.bg
                 border.width: 1
                 border.color: draft.vars.surface
@@ -238,7 +238,7 @@ Dialog {
                             Layout.fillWidth: true
                             text: draft.name || Api.t("my_custom_theme")
                             color: draft.vars.text
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                             elide: Text.ElideRight
                         }
                         AppText { text: Api.t("text-muted"); color: draft.vars["text-muted"] }
@@ -353,7 +353,7 @@ Dialog {
         color: Theme.material ? Theme.primaryText : Theme.m3onSurface
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing.small
-        font.weight: Theme.material ? Font.Bold : Font.DemiBold
+        font.weight: Theme.weighted(Theme.material ? Font.Bold : Font.DemiBold, Theme.font.larger)
         font.pixelSize: Theme.font.larger
     }
 }

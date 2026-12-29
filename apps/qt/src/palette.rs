@@ -3,12 +3,18 @@ use std::io::{Cursor, Read as _};
 use material_colors::color::Argb;
 use material_colors::dynamic_color::Variant;
 use material_colors::hct::Hct;
-use material_colors::image::{FilterType, Image, ImageReader};
+use material_colors::image::{AsPixels, FilterType, Image};
+use material_colors::quantize::{Quantizer, QuantizerCelebi};
+use material_colors::score::Score;
 use material_colors::theme::ThemeBuilder;
 
 const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
 const MAX_IMAGE_DIM: u32 = 8192;
 const MAX_DECODE_ALLOC: u64 = 128 * 1024 * 1024;
+/// Below this Material's own ranking treats a color as grey.
+const GREY_CHROMA: f64 = 5.0;
+/// Content keeps the source chroma, so a muted source needs Tonal Spot to stay visible.
+const MUTED_CHROMA: f64 = 15.0;
 
 pub fn from_image(bytes: &[u8]) -> Option<String> {
     Some(schemes(image_seed(bytes)?, Variant::Content))
@@ -32,7 +38,12 @@ fn image_seed(bytes: &[u8]) -> Option<Argb> {
         .ok()?;
     let mut image = Image::new(decoded.into_rgba8());
     image.resize(112, 112, FilterType::Triangle);
-    Some(ImageReader::extract_color(&image))
+    let colors = QuantizerCelebi::quantize(&image.as_pixels(), 128).color_to_count;
+    // Material falls back to Google Blue. A grey cover should stay grey.
+    let grey = Argb::from_u32(0xff808080);
+    Score::score(&colors, None, Some(grey), None)
+        .first()
+        .copied()
 }
 
 pub fn file_seed(path: &str) -> Option<String> {
@@ -100,35 +111,33 @@ pub fn copper() -> String {
 
 fn build(source: Argb, variant: Variant) -> material_colors::theme::Theme {
     ThemeBuilder::with_source(source)
-        .variant(if Hct::new(source).get_chroma() < 15.0 {
-            Variant::Monochrome
-        } else {
-            variant
+        .variant(match Hct::new(source).get_chroma() {
+            chroma if chroma < GREY_CHROMA => Variant::Monochrome,
+            chroma if chroma < MUTED_CHROMA => Variant::TonalSpot,
+            _ => variant,
         })
         .build()
 }
 
 fn schemes(source: Argb, variant: Variant) -> String {
-    let chroma = Hct::new(source).get_chroma();
-    let theme = build(source, variant);
-    let scheme = |scheme: material_colors::scheme::Scheme| {
-        scheme
-            .into_iter()
-            .map(|(name, color)| {
-                (
-                    camel(&name),
-                    serde_json::Value::from(color.to_hex_with_pound()),
-                )
-            })
-            .collect::<serde_json::Map<_, _>>()
+    let modes = |variant| {
+        let theme = build(source, variant).schemes;
+        serde_json::json!({ "dark": roles(theme.dark), "light": roles(theme.light) })
     };
-    serde_json::json!({
-        "source": source.to_hex_with_pound(),
-        "chroma": chroma,
-        "dark": scheme(theme.schemes.dark),
-        "light": scheme(theme.schemes.light),
-    })
-    .to_string()
+    let mut palette = modes(variant);
+    palette["source"] = source.to_hex_with_pound().into();
+    palette["chroma"] = Hct::new(source).get_chroma().into();
+    // Content containers match the cover's own strength, too loud for a whole Material interface.
+    palette["tonal"] = modes(Variant::TonalSpot);
+    palette.to_string()
+}
+
+fn roles(scheme: material_colors::scheme::Scheme) -> serde_json::Value {
+    scheme
+        .into_iter()
+        .map(|(name, color)| (camel(&name), color.to_hex_with_pound().into()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 fn camel(name: &str) -> String {
@@ -174,6 +183,27 @@ mod tests {
                     .is_some_and(|s| s.starts_with('#') && s.len() == 7)
             }));
         }
+    }
+
+    fn cover(color: [u8; 3]) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(16, 16, image::Rgb(color))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn muted_covers_keep_their_hue_and_grey_covers_stay_grey() {
+        let chroma = |color| {
+            let palette: serde_json::Value =
+                serde_json::from_str(&from_image(&cover(color)).unwrap()).unwrap();
+            let primary = palette["light"]["primary"].as_str().unwrap();
+            let argb = u32::from_str_radix(&primary[1..], 16).unwrap() | 0xff00_0000;
+            Hct::new(Argb::from_u32(argb)).get_chroma()
+        };
+        assert!(chroma([96, 84, 74]) > MUTED_CHROMA);
+        assert!(chroma([128, 128, 128]) < GREY_CHROMA);
     }
 
     #[test]

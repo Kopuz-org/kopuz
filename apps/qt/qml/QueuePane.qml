@@ -282,7 +282,7 @@ Item {
                     visible: queuePane.sections && (entry.at === queuePane.current || entry.at === queuePane.current + 1)
                     text: entry.at === queuePane.current ? Api.t("queue_now") : Api.t("queue_next_up") + " (" + QueueState.upcoming + ")"
                     color: Theme.material ? Theme.primaryText : Theme.m3onSurfaceVariant
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     padding: Theme.spacing.normal
                 }
                 QueueRow {
@@ -340,9 +340,9 @@ Item {
         anchors.right: parent.right
         anchors.margins: Theme.spacing.large
         visible: Theme.material && !queuePane.following && queuePane.current >= 0
-        width: 48
-        height: 48
-        radius: Theme.corner(jumpFabArea.pressed ? 12 : 16)
+        width: 56
+        height: 56
+        radius: Theme.corner(16)
         color: Theme.primaryContainer
         Behavior on radius {
             NumberAnimation {
@@ -363,14 +363,6 @@ Item {
             name: "graphic_eq"
             size: 24
             color: Theme.m3onPrimaryContainer
-            scale: Theme.spatial && jumpFabArea.pressed ? 0.94 : 1
-            Behavior on scale {
-                NumberAnimation {
-                    duration: Theme.anim.fastSpatial
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.curve.fastSpatial
-                }
-            }
         }
         Tooltip {
             text: Api.t("jump_to_current_song")

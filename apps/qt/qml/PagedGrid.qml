@@ -279,7 +279,7 @@ GridView {
                 text: modelData.letter
                 color: hit.containsMouse ? Theme.primaryText : Theme.m3onSurfaceVariant
                 font.pixelSize: Math.min(Theme.font.small, height - 2)
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Math.min(Theme.font.small, height - 2))
                 Accessible.role: Accessible.Button
                 Accessible.name: text
                 Accessible.onPressAction: grid.jump(modelData.offset || 0)

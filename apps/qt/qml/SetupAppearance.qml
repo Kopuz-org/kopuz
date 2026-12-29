@@ -156,7 +156,7 @@ ColumnLayout {
         implicitHeight: styles.columns === 1 ? caption.implicitHeight + 32 : Math.max(220, caption.implicitHeight + 164)
         Layout.fillHeight: true
         opacity: look.styleLock && !chosen ? 0.55 : 1
-        radius: Theme.material ? (cardArea.pressed ? Theme.corner(16) : Theme.corner(24)) : Theme.rounding.extraLarge
+        radius: Theme.material ? (cardArea.pressed ? Theme.corner(16) : Theme.corner(28)) : Theme.rounding.extraLarge
         color: Theme.material ? (chosen ? Theme.secondaryContainer : Theme.surfaceContainer) : Theme.surfaceContainerLow
         border.width: Theme.material ? (chosen ? 2 : 0) : (chosen ? 2 : 1)
         border.color: chosen ? Theme.primaryIndicator : Theme.outlineVariant
@@ -334,7 +334,7 @@ ColumnLayout {
                         wrapMode: Text.Wrap
                         color: Theme.material && card.chosen ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                         font.pixelSize: Theme.font.large
-                        font.weight: Font.Bold
+                        font.weight: Theme.weighted(Font.Bold, Theme.font.large)
                     }
                     AppText {
                         Layout.fillWidth: true

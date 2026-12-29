@@ -14,15 +14,15 @@ Item {
     property Item trailing: null
     signal clicked
 
-    implicitHeight: Math.max(subtitle ? 68 : 56, line.implicitHeight + 16)
+    implicitHeight: Math.max(subtitle ? (Theme.material ? 72 : 68) : 56, line.implicitHeight + (Theme.material ? 20 : 16))
 
     Rectangle {
         id: surface
         anchors.fill: parent
         readonly property real outer: Theme.corner(16)
         readonly property real inner: Theme.corner(4)
-        readonly property real selectedRadius: Theme.corner(20)
-        readonly property real pressedRadius: Theme.corner(12)
+        readonly property real selectedRadius: Theme.corner(16)
+        readonly property real pressedRadius: Theme.corner(16)
         radius: !Theme.material ? Theme.rounding.normal
             : item.segmented ? inner
             : area.pressed ? pressedRadius
@@ -91,7 +91,7 @@ Item {
         Icon {
             visible: item.icon.length > 0
             name: item.icon
-            size: 22
+            size: Theme.material ? 24 : 22
             color: item.highlighted ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
         }
         ColumnLayout {
@@ -102,7 +102,7 @@ Item {
                 text: item.title
                 color: item.highlighted ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 font.pixelSize: Theme.font.larger
-                font.weight: Theme.material && item.highlighted ? Font.DemiBold : Theme.material ? Font.Medium : Font.Normal
+                font.weight: Theme.weighted(Font.Normal, Theme.font.larger)
                 elide: Text.ElideRight
             }
             AppText {

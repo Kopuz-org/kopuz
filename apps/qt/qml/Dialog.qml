@@ -30,7 +30,7 @@ Popup {
     readonly property PopupCount counter: PopupCount { shown: dialog.visible }
 
     Overlay.modal: Rectangle {
-        color: Theme.alpha(Theme.scrim, 0.45)
+        color: Theme.alpha(Theme.scrim, Theme.scrimOpacity)
         Behavior on opacity {
             NumberAnimation {
                 duration: Theme.anim.effects
@@ -49,17 +49,17 @@ Popup {
         NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.fastEffects; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastEffects }
     }
 
-    background: Rectangle {
+    background: Elevation {
+        level: 3
         radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
-        border.width: Theme.material ? 1 : 0
-        border.color: Theme.alpha(Theme.outlineVariant, 0.3)
+        border.width: 0
     }
 
     contentItem: ColumnLayout {
         LayoutMirroring.enabled: Api.rtl
         LayoutMirroring.childrenInherit: true
-        spacing: Theme.material ? 20 : 16
+        spacing: 16
 
         Icon {
             Layout.alignment: Qt.AlignHCenter
@@ -79,8 +79,8 @@ Popup {
                 Layout.fillWidth: true
                 text: dialog.title
                 color: Theme.m3onSurface
-                font.pixelSize: Theme.material ? Theme.font.headline : Theme.font.title
-                font.weight: Theme.material ? Font.Medium : Font.DemiBold
+                font.pixelSize: Theme.font.dialog
+                font.weight: Theme.material ? Font.Normal : Font.DemiBold
                 horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
                 wrapMode: Text.Wrap
             }

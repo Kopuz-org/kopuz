@@ -36,9 +36,9 @@ Item {
     HoverHandler { id: hover }
     Rectangle {
         anchors.fill: parent
-        readonly property real outer: Theme.corner(22)
+        readonly property real outer: Theme.corner(16)
         readonly property real inner: Theme.corner(4)
-        readonly property real pressedRadius: Theme.corner(12)
+        readonly property real pressedRadius: Theme.corner(16)
         radius: Theme.material ? inner : Theme.rounding.normal
         topLeftRadius: !Theme.material ? radius : rowState.pressed ? pressedRadius : (row.firstRow || row.selected) ? outer : inner
         topRightRadius: topLeftRadius
@@ -92,7 +92,7 @@ Item {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             spacing: Theme.unit / 2
-            opacity: row.inactive ? 0.5 : 1
+            opacity: row.inactive ? (Theme.material ? 0.38 : 0.5) : 1
             AppText {
                 Layout.fillWidth: true
                 text: row.title

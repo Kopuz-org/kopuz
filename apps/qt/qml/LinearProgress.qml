@@ -21,8 +21,8 @@ Item {
 
     readonly property real trackHeight: 4
     readonly property real gap: shownFraction > 0.005 && shownFraction < 0.995 ? 4 : 0
-    readonly property real waveAmplitude: Theme.material && Theme.spatial ? 2.5 : 0
-    readonly property real wavelength: 24
+    readonly property real waveAmplitude: Theme.material && Theme.spatial ? 3 : 0
+    readonly property real wavelength: indeterminate ? 20 : 40
     property real phase: 0
     property real sweepProgress: 0
 
@@ -51,7 +51,8 @@ Item {
     function wavePoints(startX, endX) {
         const pts = []
         const mid = bar.height / 2
-        const amp = bar.waveAmplitude
+        // The wave flattens near both ends so the caps meet the track cleanly.
+        const amp = !bar.indeterminate && (bar.shownFraction < 0.1 || bar.shownFraction > 0.95) ? 0 : bar.waveAmplitude
         const k = Math.PI * 2 / bar.wavelength
         const x0 = Math.max(2, startX)
         const x1 = Math.min(bar.width - 2, endX)

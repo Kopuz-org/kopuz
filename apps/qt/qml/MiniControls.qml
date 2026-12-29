@@ -61,7 +61,7 @@ Rectangle {
                     text: mini.song?.title || Api.t("nothing_playing")
                     color: Theme.m3onSurface
                     font.pixelSize: Theme.font.larger
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
                     elide: Text.ElideRight
                 }
                 AppText {

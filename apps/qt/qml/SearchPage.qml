@@ -209,8 +209,7 @@ ScrollPage {
                 color: Theme.m3onSurface
                 text: page.query ? Api.t("discover_results_for", { query: page.query }) : Api.t("search")
                 font.pixelSize: Theme.font.headline
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
-                font.letterSpacing: Theme.material ? -0.4 : 0
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.headline)
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
@@ -313,7 +312,7 @@ ScrollPage {
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
             visible: modelData.items.length > 0
-            AppText { color: Theme.m3onSurface; text: group.modelData.title; font.pixelSize: Theme.font.title; font.weight: Theme.material ? Font.ExtraBold : Font.Bold }
+            AppText { color: Theme.m3onSurface; text: group.modelData.title; font.pixelSize: Theme.font.title; font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)}
             Flow {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
@@ -378,7 +377,7 @@ ScrollPage {
                 Layout.leftMargin: Theme.spacing.extraLarge
                 text: Api.t("tracks")
                 font.pixelSize: Theme.font.title
-                font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
             }
             TrackColumn {
                 tracks: page.tracks

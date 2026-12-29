@@ -37,7 +37,6 @@ Loader {
             readonly property bool focusVisible: Desktop.keyboardNavigation && toggle.activeFocus
             implicitWidth: 52
             implicitHeight: 32
-            opacity: control.enabled ? 1 : 0.38
             activeFocusOnTab: control.enabled
             Accessible.role: Accessible.CheckBox
             Accessible.name: control.label
@@ -67,9 +66,10 @@ Loader {
             Rectangle {
                 anchors.fill: parent
                 radius: height / 2
-                color: toggle.checked ? Theme.primary : Theme.surfaceContainerHighest
+                color: !control.enabled ? Theme.alpha(toggle.checked ? Theme.m3onSurface : Theme.surfaceContainerHighest, 0.12)
+                    : toggle.checked ? Theme.primary : Theme.surfaceContainerHighest
                 border.width: toggle.checked ? 0 : 2
-                border.color: Theme.outline
+                border.color: control.enabled ? Theme.outline : Theme.alpha(Theme.m3onSurface, 0.12)
                 Behavior on color {
                     ColorAnimation {
                         duration: Theme.anim.effects
@@ -121,7 +121,10 @@ Loader {
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property bool onRight: toggle.checked !== LayoutMirroring.enabled
                 x: onRight ? toggle.width - size - (32 - size) / 2 : (32 - size) / 2
-                color: toggle.checked ? Theme.m3onPrimary : Theme.outline
+                readonly property bool active: area.pressed || area.containsMouse || toggle.focusVisible
+                color: !control.enabled ? (toggle.checked ? Theme.surface : Theme.alpha(Theme.m3onSurface, 0.38))
+                    : toggle.checked ? (active ? Theme.primaryContainer : Theme.m3onPrimary)
+                    : active ? Theme.m3onSurfaceVariant : Theme.outline
                 Behavior on x {
                     NumberAnimation {
                         duration: Theme.anim.fastSpatial
@@ -148,7 +151,9 @@ Loader {
                     anchors.centerIn: parent
                     name: toggle.checked ? "check" : "close"
                     size: 16
-                    color: toggle.checked ? Theme.primary : Theme.surfaceContainerHighest
+                    opacity: control.enabled ? 1 : 0.38
+                    color: !toggle.checked ? Theme.surfaceContainerHighest : !control.enabled ? Theme.m3onSurface
+                        : thumb.active ? Theme.m3onPrimaryContainer : Theme.readable(Theme.m3onPrimaryContainer, Theme.m3onPrimary, 3)
                 }
             }
 

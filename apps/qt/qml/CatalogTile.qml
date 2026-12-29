@@ -53,7 +53,7 @@ Tile {
         anchors.top: parent.top
         anchors.topMargin: (tile.framed ? 8 : 0) + (tile.selected || tile.playing ? Theme.spacing.extraLarge + Theme.spacing.small * 2 : Theme.spacing.small)
         anchors.leftMargin: (tile.framed ? 8 : 0) + Theme.spacing.small
-        radius: Theme.material ? Theme.corner(6) : Theme.rounding.small
+        radius: Theme.material ? Theme.corner(4) : Theme.rounding.small
         color: Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHighest
         implicitWidth: badge.implicitWidth + Theme.spacing.small
         implicitHeight: badge.implicitHeight
@@ -63,7 +63,7 @@ Tile {
             id: badge
             anchors.centerIn: parent
             text: Api.t("explicit").slice(0, 1)
-            font.weight: Font.Bold
+            font.weight: Theme.weighted(Font.Bold, Theme.font.smaller)
             font.pixelSize: Theme.font.smaller
         }
     }

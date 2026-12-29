@@ -5,7 +5,7 @@ Item {
     id: loading
     property real size: 48
     property bool contained: false
-    property color color: contained ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
+    property color color: contained ? (Theme.material ? Theme.m3onPrimaryContainer : Theme.m3onSecondaryContainer) : Theme.primaryIndicator
 
     Accessible.role: Accessible.ProgressBar
     Accessible.name: Api.t("mac_loading")
@@ -17,20 +17,24 @@ Item {
     property real turn: 0
     property real morph: 0
 
+    // Soft burst, nine-sided cookie, pentagon, pill, sunny, four-sided cookie and oval.
+    readonly property int shapes: 7
     function shapeRadius(index, angle) {
-        switch (index % 6) {
+        switch (index % shapes) {
         case 0:
-            return 0.86 + 0.14 * Math.cos(angle * 8)
+            return 0.88 + 0.12 * Math.cos(angle * 10)
         case 1:
-            return 0.82 + 0.18 * Math.cos(angle * 4)
+            return 0.93 + 0.07 * Math.cos(angle * 9)
         case 2:
-            return 0.86 + 0.12 * Math.cos(angle * 5) + 0.02 * Math.cos(angle * 10)
+            return 0.91 + 0.07 * Math.cos(angle * 5) + 0.02 * Math.cos(angle * 10)
         case 3:
             return 0.82 + 0.18 * Math.cos(angle * 2) - 0.03 * Math.cos(angle * 4)
         case 4:
-            return 0.87 + 0.13 * Math.cos(angle * 7)
+            return 0.92 + 0.08 * Math.cos(angle * 8)
+        case 5:
+            return 0.86 + 0.14 * Math.cos(angle * 4)
         default:
-            return 0.94 + 0.06 * Math.cos(angle * 2 + Math.PI / 2)
+            return 0.88 + 0.12 * Math.cos(angle * 2 + Math.PI / 2)
         }
     }
 
@@ -52,6 +56,7 @@ Item {
         NumberAnimation { from: 3; to: 4; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
         NumberAnimation { from: 4; to: 5; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
         NumberAnimation { from: 5; to: 6; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
+        NumberAnimation { from: 6; to: 7; duration: 650; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasized }
     }
 
     NumberAnimation on turn {
@@ -59,14 +64,14 @@ Item {
         loops: Animation.Infinite
         from: 0
         to: 360
-        duration: Theme.material ? 3900 : 1300
+        duration: Theme.material ? 4550 : 1300
     }
 
     Rectangle {
         anchors.fill: parent
         visible: Theme.material && loading.contained
         radius: width / 2
-        color: Theme.secondaryContainer
+        color: Theme.primaryContainer
     }
 
     Shape {
@@ -97,10 +102,10 @@ Item {
                         return points
                     }
                     const steps = 72
-                    const baseRadius = loading.size * (loading.contained ? 0.36 : 0.44)
-                    const phase = ((loading.morph % 6) + 6) % 6
+                    const baseRadius = loading.size * 38 / 96
+                    const phase = loading.morph % loading.shapes
                     const first = Math.floor(phase)
-                    const next = (first + 1) % 6
+                    const next = (first + 1) % loading.shapes
                     const blend = phase - first
                     for (let step = 0; step <= steps; step++) {
                         const angle = step / steps * Math.PI * 2

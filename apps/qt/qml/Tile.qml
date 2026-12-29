@@ -62,7 +62,7 @@ Item {
         anchors.fill: parent
         color: tile.framed ? Theme.surfaceContainer : "transparent"
         radius: tile.asRow ? Theme.rounding.small
-            : tile.framed ? (rowArea.pressed ? Theme.corner(16) : Theme.corner(22))
+            : tile.framed ? (rowArea.pressed ? Theme.corner(16) : Theme.corner(20))
             : Theme.rounding.normal
         Behavior on radius {
             NumberAnimation {
@@ -121,16 +121,8 @@ Item {
         height: width
         artwork: tile.artwork
         icon: tile.icon
-        radius: tile.round ? width / 2 : tile.framed ? Theme.corner(14) : Theme.material ? Theme.rounding.large : Theme.rounding.normal
-        scale: !Theme.material || !Theme.spatial ? 1 : rowArea.pressed ? 0.98 : tile.hovered ? 1.015 : 1
+        radius: tile.round ? width / 2 : tile.framed ? Theme.corner(12) : Theme.material ? Theme.rounding.large : Theme.rounding.normal
 
-        Behavior on scale {
-            NumberAnimation {
-                duration: Theme.anim.defaultSpatial
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.curve.defaultSpatial
-            }
-        }
 
         Rectangle {
             id: playButton
@@ -243,7 +235,7 @@ Item {
             text: tile.title
             color: tile.playing || (tile.tintTitle && (tile.hovered || tile.focusedCard)) ? Theme.primaryText : Theme.m3onSurface
             font.pixelSize: Theme.font.larger
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
             elide: Text.ElideRight
             horizontalAlignment: tile.round && !tile.asRow ? Text.AlignHCenter : Text.AlignLeft
         }

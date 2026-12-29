@@ -51,11 +51,9 @@ Controls.Popup {
         }
     }
 
-    background: Rectangle {
-        radius: Theme.material ? Theme.corner(24) : Theme.rounding.large
+    background: Elevation {
+        radius: Theme.material ? Theme.corner(28) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
-        border.width: 1
-        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
     }
 
     property bool remote: false
@@ -251,7 +249,7 @@ Controls.Popup {
             Layout.fillWidth: true
             Layout.margins: Theme.spacing.normal
             text: Api.t(popup.remote ? "external_play_on" : "output_device")
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
             color: Theme.primaryText
         }
         Device {

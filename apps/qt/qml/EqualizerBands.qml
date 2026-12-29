@@ -99,7 +99,7 @@ Item {
                     text: (band.gain > 0 ? "+" : "") + band.gain.toFixed(band.gain % 1 === 0 ? 0 : 1)
                     color: Theme.material && (area.pressed || band.gain !== 0) ? Theme.primaryText : Theme.m3onSurfaceVariant
                     font.pixelSize: Theme.font.small
-                    font.weight: Theme.material && area.pressed ? Font.DemiBold : Font.Normal
+                    font.weight: Theme.weighted(Theme.material && area.pressed ? Font.DemiBold : Font.Normal, Theme.font.small)
                     font.features: { "tnum": 1 }
                 }
                 Item {

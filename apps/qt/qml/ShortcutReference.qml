@@ -45,7 +45,7 @@ Dialog {
                 AppText {
                     text: section.modelData.title
                     color: Theme.primaryText
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                 }
                 Repeater {
                     model: section.modelData.commands

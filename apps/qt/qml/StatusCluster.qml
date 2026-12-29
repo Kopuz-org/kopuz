@@ -29,7 +29,7 @@ GridLayout {
             anchors.centerIn: parent
             color: badge.alert ? Theme.m3onError : Theme.m3onPrimary
             font.pixelSize: Math.max(9, Theme.font.small - 2)
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Math.max(9, Theme.font.small - 2))
             text: badge.alert ? "!" : badge.count > 9 ? "9+" : String(badge.count)
         }
     }

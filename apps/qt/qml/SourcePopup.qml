@@ -25,14 +25,14 @@ AnchoredPopup {
                 color: Theme.m3onSurface
                 text: Api.t("sources") + "  " + Store.sources.length
                 font.pixelSize: Theme.font.large
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.large)
             }
         }
         Rectangle {
             visible: !!popup.active?.needsNetwork || popup.checking || popup.waiting
             Layout.fillWidth: true
             implicitHeight: statusRow.implicitHeight + (Theme.material ? 16 : 0)
-            radius: Theme.material ? Theme.corner(14) : 0
+            radius: Theme.material ? Theme.corner(12) : 0
             color: Theme.material ? (popup.disconnected ? Theme.errorContainer : Theme.surfaceContainer) : "transparent"
             RowLayout {
                 id: statusRow
@@ -173,7 +173,7 @@ AnchoredPopup {
                                     Layout.fillWidth: true
                                     text: row.modelData.name
                                     color: row.isActive && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                                    font.weight: row.isActive ? Font.DemiBold : Font.Normal
+                                    font.weight: Theme.weighted(row.isActive ? Font.DemiBold : Font.Normal, Theme.font.normal)
                                     elide: Text.ElideRight
                                 }
                                 AppText {

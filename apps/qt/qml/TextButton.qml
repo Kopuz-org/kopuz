@@ -25,19 +25,21 @@ Item {
             return kind === "filled" ? Theme.surface : kind === "text" ? Theme.primaryText : Theme.m3onSurface
         if (toggle && Theme.material) {
             if (kind === "filled")
-                return checked ? Theme.m3onPrimary : Theme.m3onSurface
+                return checked ? Theme.m3onPrimary : Theme.m3onSurfaceVariant
             if (kind === "tonal")
-                return checked ? Theme.m3onPrimary : Theme.m3onSecondaryContainer
+                return checked ? Theme.m3onSecondary : Theme.m3onSecondaryContainer
             if (kind === "outlined" && checked)
-                return Theme.m3onSecondaryContainer
+                return Theme.inverseOnSurface
         }
+        if (Theme.material && kind === "outlined")
+            return Theme.m3onSurfaceVariant
         return kind === "filled" ? Theme.m3onPrimary : kind === "tonal" ? Theme.m3onSecondaryContainer : Theme.primaryText
     }
 
     signal clicked
 
     implicitHeight: Math.max(height_, Theme.font.normal + 14)
-    implicitWidth: row.implicitWidth + (icon ? 40 : 48)
+    implicitWidth: row.implicitWidth + (Theme.material ? 32 : icon ? 40 : 48)
     opacity: off ? 0.38 : 1
 
     Rectangle {
@@ -45,8 +47,8 @@ Item {
         objectName: "textButtonSurface"
         anchors.fill: parent
         readonly property real round: Theme.corner(height / 2)
-        readonly property real pressedRadius: Theme.corner(Math.max(8, height / 4))
-        readonly property real checkedRadius: Theme.corner(Math.max(12, height * 0.3))
+        readonly property real pressedRadius: Theme.pressedCorner(height)
+        readonly property real checkedRadius: Theme.selectedCorner(height)
         readonly property bool startEdge: button.LayoutMirroring.enabled ? button.last : button.first
         readonly property bool endEdge: button.LayoutMirroring.enabled ? button.first : button.last
         property real join: area.pressed ? Theme.corner(4) : (button.toggle && button.checked ? round : Theme.corner(8))
@@ -60,16 +62,16 @@ Item {
         bottomRightRadius: topRightRadius
         color: {
             if (button.off && (button.kind === "filled" || button.kind === "tonal"))
-                return Theme.alpha(Theme.m3onSurface, 0.32)
+                return Theme.alpha(Theme.m3onSurface, Theme.material ? 0.26 : 0.32)
             if (!Theme.material && !Theme.system)
                 return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
             if (button.toggle && Theme.material) {
                 if (button.kind === "filled")
-                    return button.checked ? button.filledColor : Theme.surfaceContainerHigh
+                    return button.checked ? button.filledColor : Theme.surfaceContainer
                 if (button.kind === "tonal")
-                    return button.checked ? Theme.primary : Theme.secondaryContainer
+                    return button.checked ? Theme.secondary : Theme.secondaryContainer
                 if (button.kind === "outlined" && button.checked)
-                    return Theme.secondaryContainer
+                    return Theme.inverseSurface
             }
             return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.secondaryContainer : "transparent"
         }
@@ -120,7 +122,7 @@ Item {
             visible: button.icon.length > 0
             name: button.icon
             filled: !button.toggle || button.checked
-            size: 18
+            size: Theme.material ? 20 : 18
             color: button.content
         }
         AppText {
@@ -129,7 +131,7 @@ Item {
             text: button.text
             color: button.content
             font.pixelSize: Theme.font.normal
-            font.weight: Font.DemiBold
+            font.weight: Theme.material ? Font.Medium : Font.DemiBold
         }
     }
 }

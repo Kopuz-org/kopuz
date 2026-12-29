@@ -52,11 +52,9 @@ Controls.Popup {
         }
     }
 
-    background: Rectangle {
+    background: Elevation {
         radius: Theme.material ? Theme.corner(16) : Theme.rounding.large
         color: Theme.surfaceContainerHigh
-        border.width: 1
-        border.color: Theme.alpha(Theme.outlineVariant, Theme.material ? 0.35 : 0.6)
     }
 
     function show(anchor) {

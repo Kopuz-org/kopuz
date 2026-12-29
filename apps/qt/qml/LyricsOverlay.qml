@@ -54,7 +54,7 @@ Window {
             styleColor: Qt.rgba(0, 0, 0, 0.55)
             font.family: Theme.interfaceFont
             font.pixelSize: 34 * UiPrefs.values.lyricsSize / 100
-            font.weight: Font.Bold
+            font.weight: Theme.weighted(Font.Bold, 34 * UiPrefs.values.lyricsSize / 100)
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
@@ -76,7 +76,7 @@ Window {
             styleColor: Qt.rgba(0, 0, 0, 0.45)
             font.family: Theme.interfaceFont
             font.pixelSize: 20 * UiPrefs.values.lyricsSize / 100
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, 20 * UiPrefs.values.lyricsSize / 100)
             elide: Text.ElideRight
         }
     }

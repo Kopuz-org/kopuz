@@ -127,14 +127,14 @@ ScrollPage {
                     text: Api.t("home_continue")
                     color: Theme.primaryText
                     font.pixelSize: Theme.font.smaller
-                    font.weight: Font.Bold
+                    font.weight: Theme.weighted(Font.Bold, Theme.font.smaller)
                 }
                 AppText {
                     Layout.fillWidth: true
                     text: Store.track?.title || ""
                     color: Theme.m3onSurface
                     font.pixelSize: Theme.font.title
-                    font.weight: Font.Bold
+                    font.weight: Theme.weighted(Font.Bold, Theme.font.title)
                     elide: Text.ElideRight
                 }
                 AppText {

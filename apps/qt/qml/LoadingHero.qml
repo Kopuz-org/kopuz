@@ -25,7 +25,7 @@ Row {
         width: Math.min(UiPrefs.tileWidth, loading.width / 3)
         height: width
         color: Theme.surfaceContainerHigh
-        radius: loading.round ? width / 2 : Theme.material ? Theme.corner(24) : Theme.rounding.large
+        radius: loading.round ? width / 2 : Theme.material ? Theme.corner(28) : Theme.rounding.large
     }
     Column {
         anchors.verticalCenter: parent.verticalCenter

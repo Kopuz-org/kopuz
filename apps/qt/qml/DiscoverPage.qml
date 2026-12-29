@@ -118,8 +118,7 @@ ScrollPage {
             text: Api.t("discover")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.headline
-            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
-            font.letterSpacing: Theme.material ? -0.5 : 0
+            font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.headline)
             elide: Text.ElideRight
         }
         SearchTrigger {
@@ -217,7 +216,7 @@ ScrollPage {
             text: Api.t("browse_genres")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
-            font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+            font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.title)
         }
         AppText {
             Layout.fillWidth: true

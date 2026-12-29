@@ -43,7 +43,7 @@ Row {
             StateLayer {
                 id: action
                 objectName: "sort_" + cell.field
-                radius: Theme.material ? Theme.corner(10) : 0
+                radius: Theme.material ? Theme.corner(8) : 0
                 property real origin: 0
                 property bool moved: false
                 label: header.table.labels[cell.field]
@@ -94,7 +94,7 @@ Row {
                 text: action.label
                 elide: Text.ElideRight
                 font.pixelSize: Theme.font.smaller
-                font.weight: Theme.material ? (cell.sorted ? Font.DemiBold : Font.Medium) : Font.DemiBold
+                font.weight: Theme.weighted(Theme.material ? (cell.sorted ? Font.DemiBold : Font.Medium) : Font.DemiBold, Theme.font.smaller)
                 color: cell.sorted ? Theme.primaryText : Theme.m3onSurfaceVariant
             }
             Icon {

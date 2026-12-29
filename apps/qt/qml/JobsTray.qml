@@ -23,7 +23,7 @@ AnchoredPopup {
                 color: Theme.m3onSurface
                 text: Api.t("activity")
                 font.pixelSize: Theme.font.large
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.large)
             }
         }
         AppText {
@@ -96,7 +96,7 @@ AnchoredPopup {
                                 AppText {
                                     Layout.fillWidth: true
                                     color: Theme.m3onSurface
-                                    font.weight: Font.DemiBold
+                                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                                     text: Store.jobName(job.modelData.kind)
                                     elide: Text.ElideRight
                                 }

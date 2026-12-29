@@ -28,10 +28,10 @@ Item {
         id: surface
         anchors.fill: parent
         anchors.bottomMargin: Theme.material ? 2 : 0
-        readonly property real outer: Theme.corner(20)
+        readonly property real outer: Theme.corner(16)
         readonly property real inner: Theme.corner(4)
-        readonly property real activeRadius: Theme.corner(24)
-        readonly property real pressedRadius: Theme.corner(12)
+        readonly property real activeRadius: Theme.corner(16)
+        readonly property real pressedRadius: Theme.corner(16)
         radius: !Theme.material ? Theme.rounding.large : card.live ? activeRadius : inner
         topLeftRadius: !Theme.material ? radius : area.pressed ? pressedRadius : card.live ? activeRadius : card.first ? outer : inner
         topRightRadius: topLeftRadius
@@ -112,7 +112,7 @@ Item {
                 Layout.preferredHeight: Theme.toolbarButton + Theme.spacing.larger
                 Layout.preferredWidth: Layout.preferredHeight
                 artwork: card.station.artwork || null
-                radius: Theme.material ? Theme.corner(14) : Theme.rounding.normal
+                radius: Theme.material ? Theme.corner(8) : Theme.rounding.normal
                 icon: "radio"
             }
             ColumnLayout {
@@ -124,7 +124,7 @@ Item {
                         id: title
                         text: Api.label(card.station.name)
                         color: card.live && !Theme.material ? Theme.primaryText : card.ink
-                        font.weight: card.live && Theme.material ? Font.Bold : Font.DemiBold
+                        font.weight: Theme.weighted(card.live && Theme.material ? Font.Bold : Font.DemiBold, Theme.font.larger)
                         font.pixelSize: Theme.font.larger
                     }
                     Rectangle {
@@ -139,7 +139,7 @@ Item {
                             text: Api.t("radio_live")
                             color: Theme.material ? Theme.m3onPrimary : Theme.primaryText
                             font.pixelSize: Theme.material ? Theme.font.smaller : Theme.font.normal
-                            font.weight: Font.Bold
+                            font.weight: Theme.weighted(Font.Bold, Theme.material ? Theme.font.smaller : Theme.font.normal)
                         }
                     }
                     Loading {

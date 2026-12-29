@@ -190,7 +190,7 @@ SettingsPane {
             text: Api.t("sources")
             color: Theme.primaryText
             font.pixelSize: Theme.font.normal
-            font.weight: Font.DemiBold
+            font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
         }
         TextButton {
             kind: "tonal"
@@ -250,7 +250,7 @@ SettingsPane {
                             text: card.modelData.name
                             color: card.chosen ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                             font.pixelSize: Theme.font.larger
-                            font.weight: Font.DemiBold
+                            font.weight: Theme.weighted(Font.DemiBold, Theme.font.larger)
                             elide: Text.ElideRight
                         }
                         RowLayout {

@@ -82,15 +82,14 @@ ScrollPage {
                 text: Api.t("genre")
                 color: Theme.alpha(parent.parent.ink, 0.85)
                 font.pixelSize: Theme.font.normal
-                font.weight: Font.DemiBold
+                font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
             }
             AppText {
                 Layout.fillWidth: true
                 text: page.genre
                 color: parent.parent.ink
                 font.pixelSize: Theme.font.display
-                font.weight: Theme.material ? Font.Black : Font.Bold
-                font.letterSpacing: Theme.material ? -0.5 : 0
+                font.weight: Theme.weighted(Theme.material ? Font.Black : Font.Bold, Theme.font.display)
                 elide: Text.ElideRight
             }
             AppText {

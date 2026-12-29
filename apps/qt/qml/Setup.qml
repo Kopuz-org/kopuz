@@ -233,14 +233,14 @@ Rectangle {
                                     ? (railStep.current ? Theme.primaryText : Theme.m3onSurfaceVariant)
                                     : railStep.current ? Theme.m3onPrimary : Theme.m3onSurfaceVariant
                                 font.pixelSize: Theme.material ? Theme.font.smaller : Theme.font.normal
-                                font.weight: Font.DemiBold
+                                font.weight: Theme.weighted(Font.DemiBold, Theme.material ? Theme.font.smaller : Theme.font.normal)
                             }
                         }
                         AppText {
                             Layout.fillWidth: true
                             text: railStep.modelData
                             color: railStep.current ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText) : Theme.m3onSurfaceVariant
-                            font.weight: railStep.current ? Font.Bold : Font.Normal
+                            font.weight: Theme.weighted(railStep.current ? Font.Bold : Font.Normal, Theme.font.normal)
                             wrapMode: Text.Wrap
                         }
                     }
@@ -258,7 +258,7 @@ Rectangle {
                 AppText {
                     Layout.fillWidth: true
                     color: Theme.primaryText
-                    font.weight: Font.DemiBold
+                    font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     text: setup.step === 8 ? "" : Api.t("onboarding_step", {current:setup.stage+1,total:setup.steps.length})
                         + " · " + setup.steps[setup.stage]
                 }
@@ -392,7 +392,7 @@ Rectangle {
                             : setup.step === 8 ? Api.t("onboarding_ready_title") : setup.steps[setup.stage]
                         color: Theme.m3onSurface
                         font.pixelSize: Theme.font.headline
-                        font.weight: Theme.material ? Font.ExtraBold : Font.Bold
+                        font.weight: Theme.weighted(Theme.material ? Font.ExtraBold : Font.Bold, Theme.font.headline)
                     }
                     Note { visible: !setup.step; text: Api.t("onboarding_welcome_blurb"); font.pixelSize: Theme.font.large }
                     SettingsCard {

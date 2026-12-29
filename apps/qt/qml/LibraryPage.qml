@@ -495,7 +495,7 @@ Item {
                         anchors.leftMargin: Theme.spacing.small
                         text: parent.heading
                         color: Theme.primaryText
-                        font.weight: Font.DemiBold
+                        font.weight: Theme.weighted(Font.DemiBold, Theme.font.normal)
                     }
                 }
             }

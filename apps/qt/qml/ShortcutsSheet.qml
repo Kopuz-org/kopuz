@@ -139,7 +139,7 @@ Dialog {
                     visible: line.firstInGroup
                     text: line.modelData.group
                     color: Theme.primaryText
-                    font.weight: Theme.material ? Font.Bold : Font.DemiBold
+                    font.weight: Theme.weighted(Theme.material ? Font.Bold : Font.DemiBold, Theme.font.normal)
                     Layout.topMargin: Theme.spacing.normal
                 }
                 RowLayout {
@@ -152,7 +152,7 @@ Dialog {
                         readonly property real outer: Theme.corner(16)
                         readonly property real inner: Theme.corner(4)
                         readonly property real activeRadius: Theme.corner(20)
-                        readonly property real pressedRadius: Theme.corner(10)
+                        readonly property real pressedRadius: Theme.corner(8)
                         radius: !Theme.material ? Theme.rounding.small : line.active ? activeRadius : inner
                         topLeftRadius: !Theme.material ? radius : target.pressed ? pressedRadius : line.active ? activeRadius : line.firstInGroup ? outer : inner
                         topRightRadius: topLeftRadius
@@ -300,7 +300,7 @@ Dialog {
                 text: Api.t("qt_lists")
                 color: Theme.primaryText
                 font.pixelSize: Theme.font.normal
-                font.weight: Theme.material ? Font.Bold : Font.DemiBold
+                font.weight: Theme.weighted(Theme.material ? Font.Bold : Font.DemiBold, Theme.font.normal)
                 Layout.bottomMargin: 4
             }
             Repeater {

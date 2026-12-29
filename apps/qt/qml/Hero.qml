@@ -148,8 +148,8 @@ Item {
                     text: Theme.material ? hero.kicker : hero.kicker.toUpperCase()
                     color: Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText
                     font.pixelSize: Theme.font.smaller
-                    font.weight: Theme.material ? Font.DemiBold : Font.Bold
-                    font.letterSpacing: Theme.material ? 0.3 : 1
+                    font.weight: Theme.weighted(Theme.material ? Font.DemiBold : Font.Bold, Theme.font.smaller)
+                    plainSpacing: 1
                 }
             }
             AppText {
@@ -157,8 +157,7 @@ Item {
                 text: hero.title
                 color: Theme.m3onSurface
                 font.pixelSize: hero.narrow || Theme.sectioned || hero.pictureSize < hero.coverSize ? Theme.font.headline : Theme.font.display
-                font.weight: Font.Black
-                font.letterSpacing: Theme.material ? -0.5 : 0
+                font.weight: Theme.weighted(Font.Black, hero.narrow || Theme.sectioned || hero.pictureSize < hero.coverSize ? Theme.font.headline : Theme.font.display)
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -178,7 +177,7 @@ Item {
                 }
                 color: Theme.material && hero.openSubtitle ? Theme.primaryText : Theme.m3onSurface
                 font.pixelSize: Theme.font.large
-                font.weight: Theme.material ? Font.DemiBold : Font.Medium
+                font.weight: Theme.weighted(Theme.material ? Font.DemiBold : Font.Medium, Theme.font.large)
                 elide: Text.ElideRight
             }
             AppText {
