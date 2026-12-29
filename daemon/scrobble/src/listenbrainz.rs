@@ -44,8 +44,11 @@ pub fn is_valid_token(token: &str) -> bool {
 }
 
 /// The user the token belongs to, or `None` for a token ListenBrainz does not
-/// know.
+/// know. Non-UUID values are rejected without a network request.
 pub async fn validate_token(token: &str) -> Result<Option<String>, reqwest::Error> {
+    if !token.split_whitespace().last().is_some_and(is_uuid) {
+        return Ok(None);
+    }
     let json: serde_json::Value = client()
         .get(VALIDATE)
         .header("Authorization", crate::musicbrainz::auth_header(token))
@@ -141,6 +144,12 @@ mod tests {
     use super::*;
 
     const TOKEN: &str = "8f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b";
+
+    #[tokio::test]
+    async fn rejects_non_uuid_tokens_without_network() {
+        assert_eq!(validate_token("wrongtoken").await.expect("unasked"), None);
+        assert_eq!(validate_token(" ").await.expect("unasked"), None);
+    }
 
     #[test]
     fn needs_a_session_cookie() {

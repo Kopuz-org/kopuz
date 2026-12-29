@@ -80,31 +80,30 @@ pub async fn enqueue(
     }
 }
 
-/// Resubmit queued scrobbles. Per service, the first transient failure skips
-/// that service for the rest of this run (still unreachable); a permanent
-/// failure drops the row. Each delivered row is removed immediately, so an
-/// interrupted drain re-sends at most the one in-flight item instead of
-/// replaying everything already delivered — and `enqueue()` calls that arrive
-/// mid-drain simply insert new rows the current pass won't touch.
-pub async fn drain(db: &Db, creds: &Credentials) {
+/// Submit queued scrobbles newest-first so an old failing item does not block
+/// later listens. Per service, the first transient or auth failure skips that
+/// service for the rest of this run; permanent failures drop the row.
+/// Returns `true` if ListenBrainz refused the token.
+pub async fn drain(db: &Db, creds: &Credentials) -> bool {
     if utils::http::offline() {
-        return;
+        return false;
     }
     let rows = match db.scrobble_queue_all().await {
         Ok(rows) => rows,
         Err(e) => {
             tracing::warn!(error = %e, "failed to load scrobble queue");
-            return;
+            return false;
         }
     };
     if rows.is_empty() {
-        return;
+        return false;
     }
-    tracing::info!("draining scrobble queue ({} items)", rows.len());
+    tracing::debug!("draining scrobble queue ({} items)", rows.len());
 
     let mut give_up: Vec<ScrobbleService> = Vec::new();
+    let mut token_refused = false;
 
-    for row in &rows {
+    for row in rows.iter().rev() {
         let service = row.service;
         if give_up.contains(&service) {
             continue;
@@ -114,13 +113,19 @@ pub async fn drain(db: &Db, creds: &Credentials) {
             Outcome::Sent => {
                 tracing::info!(
                     service = service.label(),
-                    "resubmitted queued scrobble: {} - {}",
+                    "scrobbled: {} - {}",
                     row.artist,
                     row.title
                 );
                 true
             }
             Outcome::NoCredentials | Outcome::Transient => {
+                give_up.push(service);
+                false
+            }
+            Outcome::TokenRefused => {
+                tracing::warn!("ListenBrainz refused the token; queued listens retained");
+                token_refused = true;
                 give_up.push(service);
                 false
             }
@@ -144,11 +149,13 @@ pub async fn drain(db: &Db, creds: &Credentials) {
             tracing::warn!(error = %e, "failed to checkpoint scrobble queue");
         }
     }
+    token_refused
 }
 
 enum Outcome {
     Sent,
     Transient,
+    TokenRefused,
     Permanent(String),
     NoCredentials,
 }
@@ -204,17 +211,13 @@ async fn submit_one(
                 .map(|m| m.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
             let listen =
                 musicbrainz::make_listen(&item.artist, &item.title, album, info, item.listened_at);
-            match musicbrainz::submit_listens_once(token, vec![listen], "import").await {
+            match musicbrainz::submit_listens_once(token, vec![listen], "single").await {
                 Ok(()) => Outcome::Sent,
                 Err(e) if is_transient(&e) => Outcome::Transient,
-                // Retain queued listens when a token is invalid/expired so a typo
-                // or rotated credential never deletes the user's offline backlog.
-                Err(e)
-                    if matches!(
-                        e.status(),
-                        Some(reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
-                    ) =>
-                {
+                Err(e) if e.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {
+                    Outcome::TokenRefused
+                }
+                Err(e) if e.status() == Some(reqwest::StatusCode::FORBIDDEN) => {
                     Outcome::NoCredentials
                 }
                 Err(e) => Outcome::Permanent(e.to_string()),
