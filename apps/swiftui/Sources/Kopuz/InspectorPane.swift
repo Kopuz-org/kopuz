@@ -151,6 +151,9 @@ struct QueuePane<Header: View>: View {
     private var daemon: Daemon { .shared }
     @State private var items: [Kopuz_V1_QueueItem] = []
     @State private var slices = QueueSlices()
+    /// Where the playing song sits in `items` and the queue's length, while `items` are ahead of
+    /// the daemon after removing songs.
+    @State private var ahead: (current: UInt32?, length: UInt32)?
     @State private var selection: Set<UInt32> = []
     @State private var limit = Self.page
     @State private var historyLimit = Self.historyWindow
@@ -182,6 +185,8 @@ struct QueuePane<Header: View>: View {
     }
 
     private var current: UInt32? { daemon.queueIndex }
+    private var shownCurrent: UInt32? { ahead.map(\.current) ?? current }
+    private var shownLength: UInt32 { ahead?.length ?? daemon.queueLength }
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
     private static var historyWindow: UInt32 { 100 }
     /// How many upcoming songs the pane reads at first, and how many more each Load More adds.
@@ -239,6 +244,7 @@ struct QueuePane<Header: View>: View {
                     guard !Task.isCancelled else { return }
                     loadError = nil
                     items = window.items
+                    ahead = nil
                     loadedHistoryLimit = historyLimit
                     rebuildSlices()
                 } catch {
@@ -250,7 +256,7 @@ struct QueuePane<Header: View>: View {
     }
 
     private func rebuildSlices() {
-        slices.rebuild(items: items, current: current, queueLength: daemon.queueLength)
+        slices.rebuild(items: items, current: shownCurrent, queueLength: shownLength)
     }
 
     private func queue(slices: QueueSlices) -> some View {
@@ -525,6 +531,7 @@ struct QueuePane<Header: View>: View {
         let picked = items.filter { indexes.contains($0.index) }
         if picked.count == 1, let index = picked.first?.index, let item = picked.first {
             let last = items.map(\.index).max() ?? index
+            let current = shownCurrent
             let canMoveUp = index > 0 && index != current && index != current.map { $0 + 1 }
             let canMoveDown = index < last && index != current && index + 1 != current
             TrackMenu(track: item.track, play: { daemon.jump(to: index) }, edits: RowEdits(
@@ -562,15 +569,11 @@ struct QueuePane<Header: View>: View {
             updated.index = item.index - shifted
             return updated
         }
-        let effectiveCurrent: UInt32? = current.map { pos in
-            let below = UInt32(sortedRemoved.prefix { $0 < pos }.count)
-            return pos >= below ? pos - below : 0
-        }
-        slices.rebuild(
-            items: items,
-            current: effectiveCurrent,
-            queueLength: daemon.queueLength >= UInt32(removed.count) ? daemon.queueLength - UInt32(removed.count) : 0
+        ahead = (
+            shownCurrent.map { pos in pos - UInt32(sortedRemoved.prefix { $0 < pos }.count) },
+            shownLength - min(shownLength, UInt32(removed.count))
         )
+        rebuildSlices()
         selection = []
         guard let first = removed.first else { return }
         let what = removed.count == 1 ? first.track.title : counted(removed.count, "song")
@@ -639,7 +642,7 @@ struct QueuePane<Header: View>: View {
         for offset in reordered.indices {
             reordered[offset].index = base + UInt32(offset)
         }
-        items = items.filter { current != nil && $0.index <= (current ?? 0) } + reordered
+        items = items.filter { item in shownCurrent.map { item.index <= $0 } ?? false } + reordered
         rebuildSlices()
     }
 }
@@ -1163,14 +1166,14 @@ private struct SyncedLyrics: View {
     }
 
     private func style(_ index: Int) -> LyricLineView.Style {
-        guard let active else {
-            return .init(current: false, opacity: 0.48, scale: 0.98)
-        }
         if index == active {
             return .init(current: true, opacity: 1, scale: 1)
         }
         if backing.contains(index) {
             return .init(current: true, opacity: 0.8, scale: 1)
+        }
+        guard let active else {
+            return .init(current: false, opacity: 0.48, scale: 0.98)
         }
         let distance = abs(index - active)
         let passed = index < active

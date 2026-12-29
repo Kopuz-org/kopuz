@@ -181,10 +181,9 @@ struct PluginPanels: View {
                     var loaded: [String: [Track]] = [:]
                     for block in answer.blocks {
                         guard case .tracks(let list) = block.kind, !list.keys.isEmpty else { continue }
-                        guard let found = try? await api.getTracksByKeys(.with { $0.keys = list.keys }), !Task.isCancelled else {
-                            return nil
-                        }
-                        let byKey = Dictionary(found.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                        let found = (try? await api.getTracksByKeys(.with { $0.keys = list.keys }))?.items ?? []
+                        guard !Task.isCancelled else { return nil }
+                        let byKey = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
                         loaded[list.keys.joined(separator: "\u{1F}")] = list.keys.compactMap { byKey[$0] }
                     }
                     return (panel, answer.blocks, loaded)

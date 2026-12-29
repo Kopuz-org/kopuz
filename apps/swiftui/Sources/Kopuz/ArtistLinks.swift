@@ -6,10 +6,11 @@ struct ArtistLinks: View {
     let track: Track
     let open: (Route) -> Void
 
-    /// Where each credited artist's name stands in the billing.
+    /// Where each credited artist's name stands in the billing. One without a page still takes its
+    /// place, so a shorter name inside it is not linked.
     static func links(in billing: String, credits: [(key: String, name: String)]) -> [(range: Range<String.Index>, key: String, name: String)] {
         var found: [(range: Range<String.Index>, key: String, name: String)] = []
-        for credit in credits.sorted(by: { $0.name.count > $1.name.count }) where !credit.key.isEmpty && !credit.name.isEmpty {
+        for credit in credits.sorted(by: { $0.name.count > $1.name.count }) where !credit.name.isEmpty {
             var from = billing.startIndex
             while let range = billing.range(of: credit.name, options: .caseInsensitive, range: from..<billing.endIndex) {
                 from = range.upperBound
@@ -18,7 +19,7 @@ struct ArtistLinks: View {
                 break
             }
         }
-        return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
+        return found.filter { !$0.key.isEmpty }.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
     /// The pages behind `track`'s artists. A billing that spells none of them opens the first.
@@ -51,7 +52,7 @@ struct ArtistLinks: View {
 
     private var billing: AttributedString {
         let keyed = track.credits.filter { !$0.key.isEmpty }
-        let links = Self.links(in: track.artist, credits: keyed.map { ($0.key, $0.name) })
+        let links = Self.links(in: track.artist, credits: track.credits.map { ($0.key, $0.name) })
         var text = AttributedString(track.artist)
         if links.isEmpty {
             text.link = URL(string: "artist:/0")

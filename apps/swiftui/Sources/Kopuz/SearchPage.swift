@@ -9,6 +9,7 @@ struct SearchPage: View {
     @State private var filter: String?
     @State private var results: Kopuz_V1_SearchResults?
     @State private var lastQuery = ""
+    @State private var lastFilter: String?
     @State private var loading = false
     @State private var loadingMore = false
     @State private var error: String?
@@ -128,12 +129,15 @@ struct SearchPage: View {
             guard !Task.isCancelled else { return }
             results = answer
             lastQuery = targetQuery
+            lastFilter = targetFilter
             allSongs = false
             error = nil
             rebuildDerived()
         } catch {
             if !Task.isCancelled, !Daemon.cancelled(error) {
-                if results == nil {
+                if results == nil || queryChanged || targetFilter != lastFilter {
+                    results = nil
+                    rebuildDerived()
                     self.error = Daemon.describe(error)
                 } else {
                     daemon.raise(Notice(level: .error, text: Daemon.describe(error)))
@@ -434,7 +438,8 @@ struct SearchPage: View {
     }
 
     private func more() async {
-        guard !loadingMore, let current = results, current.hasContinuation else { return }
+        guard !loadingMore, query == lastQuery, filter == lastFilter,
+              let current = results, current.hasContinuation else { return }
         let (activeQuery, activeFilter, token) = (query, filter, current.continuation)
         loadingMore = true
         defer {

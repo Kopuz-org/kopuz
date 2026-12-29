@@ -319,6 +319,9 @@ private struct SourceDetail: View {
                         }
                         if !signedIn && signInKind == .browser {
                             BrowserSessionRows(service: source.service.id, busy: authenticating) { session in
+                                guard !authenticating else { return }
+                                authenticating = true
+                                defer { authenticating = false }
                                 _ = await daemon.perform { [id = source.id] in
                                     try await $0.importBrowserSession(.with {
                                         $0.id = id

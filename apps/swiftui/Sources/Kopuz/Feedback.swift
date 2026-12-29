@@ -40,7 +40,7 @@ final class Playback {
     /// The click the daemon has not answered yet, or has answered but not started sound for.
     private var pending: Request?
     /// The last plain list this app started, with its songs, so its page still knows it is playing.
-    private var list: (target: PlayTarget, keys: Set<String>)?
+    private(set) var list: (target: PlayTarget, keys: Set<String>)?
     @ObservationIgnored private var continuationTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTimeout: Task<Void, Never>?
     private var daemon: Daemon { .shared }
@@ -112,6 +112,11 @@ final class Playback {
         }
     }
 
+    /// The daemon refused the new queue, so the page behind the old one is still the one playing.
+    func restore(_ list: (target: PlayTarget, keys: Set<String>)?) {
+        if self.list == nil, pending == nil { self.list = list }
+    }
+
     func notifyDaemonStateChanged() {
         reconcilePending()
     }
@@ -160,8 +165,24 @@ final class Playback {
     /// instead of the queue starting over.
     func play(row index: Int, of tracks: [Track], in list: PlayTarget) {
         guard tracks.indices.contains(index) else { return }
-        let keys = tracks.map(\.key)
-        run(.track(tracks[index].key), shuffle: false, list: list) { [daemon] requestID in
+        play(list, from: tracks[index].key) { tracks }
+    }
+
+    /// Play every song `load` reads for `list`, for a page that shows only the first of them: from
+    /// the song `key` names, or from the top.
+    func play(
+        _ list: PlayTarget,
+        from key: String? = nil,
+        shuffle: Bool = false,
+        load: @escaping @MainActor () async -> [Track]?
+    ) {
+        run(key.map { .track($0) } ?? list, shuffle: shuffle, list: list) { [daemon] requestID in
+            guard let tracks = await load(), !tracks.isEmpty else { return nil }
+            let keys = tracks.map(\.key)
+            guard let key else {
+                return await daemon.start(.tracks(tracks), shuffle: shuffle ? true : nil, playbackRequestID: requestID) ? keys : nil
+            }
+            guard let index = keys.firstIndex(of: key) else { return nil }
             if let queue = try? await daemon.api?.getQueueSnapshot(.init()), queue.holds(keys) {
                 let done = await daemon.perform { try await $0.editQueue(.with {
                     $0.jumpPhysical = .with { $0.index = UInt32(index) }

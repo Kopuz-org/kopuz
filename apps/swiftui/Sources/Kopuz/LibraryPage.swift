@@ -1773,6 +1773,8 @@ private struct AlbumsBrowser: View {
     @State private var total: UInt32 = 0
     @State private var loadingInitial = false
     @State private var loadingMore = false
+    /// Counts first pages, so a later page read for an earlier listing is dropped.
+    @State private var loads = 0
     @State private var error: String?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
     @State private var gridWidth: CGFloat = 760
@@ -1907,7 +1909,7 @@ private struct AlbumsBrowser: View {
                                         .controlSize(.small)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 16)
-                                        .whileVisible("albums-\(sort.rawValue)-\(albums.count)") {
+                                        .whileVisible("albums-\(sort.rawValue)-\(albums.count)-\(loads)") {
                                             await loadMore()
                                         }
                                 }
@@ -1950,6 +1952,8 @@ private struct AlbumsBrowser: View {
             let page = try await firstPage
             let resolvedLetters = await letterIndex
             guard !Task.isCancelled, sort == currentSort else { return }
+            loads += 1
+            loadingMore = false
             albums = page.albums
             total = page.total
             letters = resolvedLetters?.letters ?? []
@@ -1966,14 +1970,15 @@ private struct AlbumsBrowser: View {
         guard !loadingInitial, !loadingMore, hasMore, let current = albums, let api = daemon.api else { return }
         let currentSort = sort
         loadingMore = true
-        defer { loadingMore = false }
+        let load = loads
+        defer { if load == loads { loadingMore = false } }
         do {
             let answer = try await api.getAlbums(.with {
                 $0.query.sort = [currentSort.order]
                 $0.page.offset = UInt32(current.count)
                 $0.page.limit = Self.pageSize
             })
-            guard !Task.isCancelled, sort == currentSort else { return }
+            guard !Task.isCancelled, sort == currentSort, load == loads else { return }
             total = answer.total
             if answer.albums.isEmpty {
                 total = UInt32(current.count)
@@ -1996,6 +2001,7 @@ private struct AlbumsBrowser: View {
     private func jump(to index: Int, proxy: ScrollViewProxy) async {
         guard let api = daemon.api else { return }
         let currentSort = sort
+        let load = loads
         while let current = albums, current.count <= index, current.count < Int(total) {
             let needed = min(Self.pageSize * 3, UInt32(index - current.count) + Self.pageSize)
             do {
@@ -2004,7 +2010,7 @@ private struct AlbumsBrowser: View {
                     $0.page.offset = UInt32(current.count)
                     $0.page.limit = needed
                 })
-                guard !Task.isCancelled, sort == currentSort else { return }
+                guard !Task.isCancelled, sort == currentSort, load == loads else { return }
                 total = answer.total
                 guard !answer.albums.isEmpty else { break }
                 let seen = Set(current.map(\.id))
@@ -2029,6 +2035,8 @@ private struct ArtistsBrowser: View {
     @State private var total: UInt32 = 0
     @State private var loadingInitial = false
     @State private var loadingMore = false
+    /// Counts first pages, so a later page read for an earlier listing is dropped.
+    @State private var loads = 0
     @State private var error: String?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
     @State private var gridWidth: CGFloat = 760
@@ -2161,7 +2169,7 @@ private struct ArtistsBrowser: View {
                                         .controlSize(.small)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 16)
-                                        .whileVisible("artists-\(sort.rawValue)-\(artists.count)") {
+                                        .whileVisible("artists-\(sort.rawValue)-\(artists.count)-\(loads)") {
                                             await loadMore()
                                         }
                                 }
@@ -2204,6 +2212,8 @@ private struct ArtistsBrowser: View {
             let page = try await firstPage
             let resolvedLetters = await letterIndex
             guard !Task.isCancelled, sort == currentSort else { return }
+            loads += 1
+            loadingMore = false
             artists = page.artists
             total = page.total
             letters = resolvedLetters?.letters ?? []
@@ -2220,14 +2230,15 @@ private struct ArtistsBrowser: View {
         guard !loadingInitial, !loadingMore, hasMore, let current = artists, let api = daemon.api else { return }
         let currentSort = sort
         loadingMore = true
-        defer { loadingMore = false }
+        let load = loads
+        defer { if load == loads { loadingMore = false } }
         do {
             let answer = try await api.getArtists(.with {
                 $0.query.sort = [currentSort.order]
                 $0.page.offset = UInt32(current.count)
                 $0.page.limit = Self.pageSize
             })
-            guard !Task.isCancelled, sort == currentSort else { return }
+            guard !Task.isCancelled, sort == currentSort, load == loads else { return }
             total = answer.total
             if answer.artists.isEmpty {
                 total = UInt32(current.count)
@@ -2250,6 +2261,7 @@ private struct ArtistsBrowser: View {
     private func jump(to index: Int, proxy: ScrollViewProxy) async {
         guard let api = daemon.api else { return }
         let currentSort = sort
+        let load = loads
         while let current = artists, current.count <= index, current.count < Int(total) {
             let needed = min(Self.pageSize * 3, UInt32(index - current.count) + Self.pageSize)
             do {
@@ -2258,7 +2270,7 @@ private struct ArtistsBrowser: View {
                     $0.page.offset = UInt32(current.count)
                     $0.page.limit = needed
                 })
-                guard !Task.isCancelled, sort == currentSort else { return }
+                guard !Task.isCancelled, sort == currentSort, load == loads else { return }
                 total = answer.total
                 guard !answer.artists.isEmpty else { break }
                 let seen = Set(current.map(\.key))
@@ -2469,12 +2481,14 @@ struct FolderGridCard: View {
 
 struct FavoritesPage: View {
     private var daemon: Daemon { .shared }
-    private static let list = PlayTarget.songs("favorites")
+    private static let filter = Kopuz_V1_TrackFilter.with { $0.favorite = true }
     private nonisolated static let pageSize: UInt32 = 150
 
     @State private var tracks: [Track]?
     @State private var total: UInt32 = 0
     @State private var loadingMore = false
+    /// Counts first pages, so a later page read for an earlier listing is dropped.
+    @State private var loads = 0
     @State private var error: String?
     @State private var attempt = 0
 
@@ -2489,9 +2503,9 @@ struct FavoritesPage: View {
                 PageHeader(verbatim: fluent("favorites")) {
                     if let tracks, !tracks.isEmpty {
                         PlayButtons(
-                            target: Self.list,
-                            play: { Playback.shared.play(Self.list, tracks: tracks) },
-                            shuffle: { Playback.shared.play(Self.list, tracks: tracks, shuffle: true) }
+                            target: .library(Self.filter),
+                            play: { Playback.shared.play(.library(Self.filter)) },
+                            shuffle: { Playback.shared.play(.library(Self.filter), shuffle: true) }
                         )
                     }
                 }
@@ -2514,7 +2528,7 @@ struct FavoritesPage: View {
                         separators: true,
                         deletable: daemon.capabilities.deleteFromDisk
                     ) {
-                        Playback.shared.play(row: $0, of: tracks, in: Self.list)
+                        Playback.shared.play(row: $0, of: tracks, from: .with { $0.filter = Self.filter })
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 4)
@@ -2524,7 +2538,7 @@ struct FavoritesPage: View {
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .whileVisible("favorites-\(tracks.count)") {
+                            .whileVisible("favorites-\(tracks.count)-\(loads)") {
                                 await loadMore()
                             }
                     }
@@ -2547,11 +2561,13 @@ struct FavoritesPage: View {
         guard let api = daemon.api else { return }
         do {
             let answer = try await api.getTracks(.with {
-                $0.filter.favorite = true
+                $0.filter = Self.filter
                 $0.page.offset = 0
                 $0.page.limit = Self.pageSize
             })
             guard !Task.isCancelled else { return }
+            loads += 1
+            loadingMore = false
             tracks = answer.items
             total = answer.total
             error = nil
@@ -2565,14 +2581,15 @@ struct FavoritesPage: View {
     private func loadMore() async {
         guard !loadingMore, hasMore, let current = tracks, let api = daemon.api else { return }
         loadingMore = true
-        defer { loadingMore = false }
+        let load = loads
+        defer { if load == loads { loadingMore = false } }
         do {
             let answer = try await api.getTracks(.with {
-                $0.filter.favorite = true
+                $0.filter = Self.filter
                 $0.page.offset = UInt32(current.count)
                 $0.page.limit = Self.pageSize
             })
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, load == loads else { return }
             total = answer.total
             let seen = Set(current.map(\.key))
             let fresh = answer.items.filter { !seen.contains($0.key) }

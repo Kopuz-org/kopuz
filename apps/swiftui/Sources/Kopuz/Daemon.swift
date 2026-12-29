@@ -780,6 +780,8 @@ final class Daemon {
             if done == nil {
                 if favorite { favorites.remove(key) } else { favorites.insert(key) }
                 await loadFavorites()
+            } else {
+                CatalogRatings.shared.set(favorite ? .like : .none, for: key)
             }
         }
     }
@@ -802,6 +804,7 @@ final class Daemon {
         shuffle: Bool? = nil,
         playbackRequestID: UUID? = nil
     ) async -> Bool {
+        let list = Playback.shared.list
         Playback.shared.notifyQueueReplaced(by: playbackRequestID)
         let mix = context.isMix
         if mix { raise(Notice(level: .info, text: String(localized: "Starting Station…"))) }
@@ -813,7 +816,10 @@ final class Daemon {
             $0.context = context
             if let index { $0.startIndex = UInt32(index) }
             if let shuffle { $0.shuffle = shuffle }
-        }) }) else { return false }
+        }) }) else {
+            Playback.shared.restore(list)
+            return false
+        }
         if replaced {
             raise(Notice(level: .info, text: fluent("queue_replaced")) { [weak self] in
                 self?.editQueue(.undoReplace(.init()))

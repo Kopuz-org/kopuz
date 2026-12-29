@@ -298,10 +298,8 @@ final class AppearanceStore {
         livePath = path
         liveTask?.cancel()
         liveTask = nil
-        guard let path else {
-            if !live.isEmpty { live = [:] }
-            return
-        }
+        if !live.isEmpty { live = [:] }
+        guard let path else { return }
         liveTask = Task {
             var last: Date?
             while !Task.isCancelled {

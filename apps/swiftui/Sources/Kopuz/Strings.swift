@@ -136,7 +136,7 @@ enum Strings {
         let current = await MainActor.run { mainCatalog.table.language }
         guard code != current else { return }
         let table = await Task.detached(priority: .utility) { loadTable(code: code) }.value
-        await MainActor.run { apply(table) }
+        await MainActor.run { if !Task.isCancelled { apply(table) } }
     }
 
     @MainActor private static func apply(_ table: Table) {

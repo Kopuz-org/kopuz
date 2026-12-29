@@ -86,10 +86,10 @@ struct ContentView: View {
         }
         .task(id: daemon.connected) {
             guard daemon.connected else { return }
-            async let prefs: Void = Preferences.shared.load()
+            await Preferences.shared.load()
             async let plugins: Void = Plugins.shared.load()
             async let hub: Void = Hub.shared.load()
-            _ = await (prefs, plugins, hub)
+            _ = await (plugins, hub)
             Shell.shared.validatePanels(available: !Plugins.shared.panels(for: .nowPlaying).isEmpty)
             Shell.shared.validateJam(available: Hub.shared.signedIn || Hub.shared.room != nil)
         }
@@ -838,6 +838,12 @@ struct SidebarIcon: View {
     }
 }
 
+/// The folder whose arrow the pointer is on, as a click there is not one on its row.
+@MainActor
+private enum FolderDisclosure {
+    static var hovered: String?
+}
+
 private struct FolderRow: View {
     let folder: Kopuz_V1_PlaylistFolderInfo
     let selected: Bool
@@ -865,6 +871,16 @@ private struct FolderRow: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside {
+                        FolderDisclosure.hovered = folder.id
+                    } else if FolderDisclosure.hovered == folder.id {
+                        FolderDisclosure.hovered = nil
+                    }
+                }
+                .onDisappear {
+                    if FolderDisclosure.hovered == folder.id { FolderDisclosure.hovered = nil }
+                }
                 .accessibilityLabel(expanded ? "Collapse folder" : "Expand folder")
             }
         }
@@ -1349,6 +1365,7 @@ private struct Reselection: NSViewRepresentable {
 
         private func mouseDownSeen(_ event: NSEvent) {
             guard let window, event.window === window, !event.modifierFlags.contains(.control),
+                  FolderDisclosure.hovered == nil,
                   bounds.contains(convert(event.locationInWindow, from: nil)),
                   let section = Shell.shared.section else { return }
             var hit = window.contentView?.superview?.hitTest(event.locationInWindow)

@@ -839,6 +839,7 @@ struct Scrubber: View {
     @GestureState private var isDragging = false
     @State private var committed = false
     @Environment(\.artworkAccent) private var accent
+    @Environment(\.themeColors) private var colors
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -866,7 +867,7 @@ struct Scrubber: View {
                         dark: scheme == .dark,
                         thickness: trackHeight,
                         thumbDiameter: thumbSize,
-                        accent: accent
+                        accent: accent ?? colors["progress"]
                     )
                 } else {
                     ZStack(alignment: .leading) {

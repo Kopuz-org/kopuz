@@ -61,15 +61,14 @@ private final class PalettePointer {
     var suppressHover = false
 
     func shouldSelect(at point: CGPoint) -> Bool {
-        defer { lastPoint = point }
-        guard let last = lastPoint else { return false }
-        let moved = hypot(point.x - last.x, point.y - last.y)
-        if suppressHover {
-            guard moved >= 4 else { return false }
-            suppressHover = false
-            return true
+        guard let last = lastPoint else {
+            lastPoint = point
+            return false
         }
-        return moved >= 2
+        guard hypot(point.x - last.x, point.y - last.y) >= (suppressHover ? 4 : 2) else { return false }
+        lastPoint = point
+        suppressHover = false
+        return true
     }
 }
 
@@ -109,6 +108,7 @@ struct PaletteView: View {
         let sourceCount: Int
         let activeSourceID: String?
         let recent: [String]
+        let pluginActions: [PluginAction]
     }
 
     private var recomputeKey: RecomputeKey {
@@ -127,7 +127,8 @@ struct PaletteView: View {
             playlistSignatures: daemon.playlists.map { "\($0.id)|\($0.name)" },
             sourceCount: daemon.sources.count,
             activeSourceID: daemon.activeSource?.id,
-            recent: palette.recent
+            recent: palette.recent,
+            pluginActions: Plugins.shared.actions
         )
     }
 

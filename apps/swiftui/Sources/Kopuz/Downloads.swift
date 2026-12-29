@@ -407,6 +407,7 @@ struct DownloadsPage: View {
         }
     }
 
+    /// An empty `active` stops the polling, so it is kept until the finished songs are read.
     private func load() async {
         guard let api = daemon.api else { return }
         async let statuses = try? api.getDownloadStatuses(.init())
@@ -421,6 +422,7 @@ struct DownloadsPage: View {
             history = historyList.entries.reversed()
         }
         let wanted = nextKeys + nextItems.map(\.key)
+        var found = true
         if !wanted.isEmpty {
             if let answer = try? await api.getTracksByKeys(.with { $0.keys = wanted }), !Task.isCancelled {
                 let byKey = Dictionary(answer.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
@@ -428,12 +430,14 @@ struct DownloadsPage: View {
                 if downloadList != nil {
                     kept = nextKeys.compactMap { byKey[$0] }
                 }
+            } else {
+                found = false
             }
         } else if downloadList != nil {
             kept = []
             activeTracks = [:]
         }
-        if statusList != nil {
+        if statusList != nil, found || !nextItems.isEmpty {
             active = nextItems
         }
         loaded = true

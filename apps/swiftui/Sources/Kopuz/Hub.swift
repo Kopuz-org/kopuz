@@ -913,6 +913,7 @@ struct JamPane: View {
     @State private var code = ""
     @State private var starting = false
     @State private var joining = false
+    @State private var leaveRequest: ConfirmRequest?
     @State private var leaving = false
     @State private var mutatingEntry: String?
 
@@ -1033,6 +1034,7 @@ struct JamPane: View {
                     Button(room.isHost ? "End Jam" : "Leave Jam", role: .destructive) { confirmLeave(room) }
                         .controlSize(.small)
                         .disabled(leaving)
+                        .confirmDialog($leaveRequest)
                 }
             }
             .padding(12)
@@ -1236,14 +1238,13 @@ struct JamPane: View {
 
     private func confirmLeave(_ room: Kopuz_V1_JamRoomState) {
         guard !leaving else { return }
-        ConfirmCenter.shared.ask(
+        leaveRequest = ConfirmRequest(
             room.isHost ? String(localized: "End this Jam?") : String(localized: "Leave this Jam?"),
             message: room.isHost
                 ? String(localized: "Leaving as host ends the Jam room for everyone.")
                 : String(localized: "Playback returns to your local queue."),
             confirmTitle: room.isHost ? String(localized: "End Jam") : String(localized: "Leave"),
-            destructive: true,
-            in: .main
+            destructive: true
         ) {
             leaving = true
             Task {

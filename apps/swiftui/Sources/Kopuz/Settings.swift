@@ -1299,6 +1299,14 @@ private struct DecibelSlider: View {
             }
         }
         .onDisappear { commitNow() }
+        .onChange(of: value) { if !isDragging { discard() } }
+    }
+
+    /// A preset picked meanwhile sets its own gain, which the waiting one must not replace.
+    private func discard() {
+        commitTask?.cancel()
+        previewTask?.cancel()
+        dragging = nil
     }
 
     private func preview(_ value: Float) {
@@ -1416,8 +1424,16 @@ private struct EqualizerBands: View {
         .padding(.vertical, 8)
         .disabled(!settings.enabled)
         .onDisappear { flushCommit() }
+        .onChange(of: settings.preset) { discard() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Equalizer bands")
+    }
+
+    /// A preset picked while an edit waits to be saved wins over it.
+    private func discard() {
+        commitTask?.cancel()
+        previewTask?.cancel()
+        dragging = nil
     }
 
     private enum CommitMode { case none, debounced, immediate }

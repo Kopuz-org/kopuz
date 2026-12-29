@@ -789,22 +789,32 @@ struct PlaylistPage: View {
     @State private var refreshing = false
     @State private var attempt = 0
     @State private var editChain: Task<Void, Never>?
+    @State private var pendingEdits = 0
+    /// Counts the times every edit had finished, when the page reads the playlist again.
+    @State private var settledEdits = 0
+    /// An edit was refused, so the rows no longer match the playlist until it is read again.
+    @State private var stale = false
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
     private var reorderable: Bool { daemon.capabilities.playlists == .reorder }
 
-    /// Edits run one after another, as each works on the `positions` the last one left.
-    private func enqueueEdit(_ work: @escaping @MainActor () async -> Void) {
+    /// Edits run one after another, as each works on the `positions` the last one left. Once one is
+    /// refused the rest are dropped, since their positions count on it.
+    private func enqueueEdit(_ work: @escaping @MainActor () async -> Bool) {
         let previous = editChain
+        pendingEdits += 1
         editChain = Task {
             await previous?.value
-            await work()
+            if !stale, await !work() { stale = true }
+            if pendingEdits == 1 { await daemon.loadPlaylists() }
+            pendingEdits -= 1
+            if pendingEdits == 0 { settledEdits += 1 }
         }
     }
 
     private func remove(at row: Int) {
-        guard var currentTracks = tracks,
+        guard !stale, var currentTracks = tracks,
               currentTracks.indices.contains(row),
               positions.indices.contains(row) else { return }
         let removedIndex = positions[row]
@@ -816,18 +826,17 @@ struct PlaylistPage: View {
         applyTracks(currentTracks)
 
         enqueueEdit {
-            _ = await daemon.perform { [id] in
+            await daemon.perform { [id] in
                 try await $0.removePlaylistTrack(.with {
                     $0.id = id
                     $0.index = UInt32(removedIndex)
                 })
-            }
-            await daemon.loadPlaylists()
+            } != nil
         }
     }
 
     private func move(from row: Int, to target: Int) {
-        guard row != target,
+        guard !stale, row != target,
               var currentTracks = tracks,
               currentTracks.indices.contains(row),
               currentTracks.indices.contains(target),
@@ -854,14 +863,13 @@ struct PlaylistPage: View {
         applyTracks(currentTracks)
 
         enqueueEdit {
-            _ = await daemon.perform { [id] in
+            await daemon.perform { [id] in
                 try await $0.reorderPlaylist(.with {
                     $0.id = id
                     $0.from = UInt32(fromIndex)
                     $0.to = UInt32(toIndex)
                 })
-            }
-            await daemon.loadPlaylists()
+            } != nil
         }
     }
 
@@ -967,10 +975,12 @@ struct PlaylistPage: View {
             summaryLine = ""
             error = nil
         }
-        .task(id: [AnyHashable(playlist), AnyHashable(daemon.generation(.tracks)), AnyHashable(daemon.sourcesLoaded), AnyHashable(attempt)]) {
-            guard let api = daemon.api else { return }
+        .task(id: [AnyHashable(playlist), AnyHashable(daemon.generation(.tracks)), AnyHashable(daemon.sourcesLoaded), AnyHashable(attempt), AnyHashable(settledEdits)]) {
+            guard pendingEdits == 0, let api = daemon.api else { return }
+            let settled = settledEdits
             guard let playlist else {
                 if daemon.sourcesLoaded {
+                    stale = false
                     positions = []
                     applyTracks([])
                     error = nil
@@ -979,7 +989,8 @@ struct PlaylistPage: View {
             }
             do {
                 let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, pendingEdits == 0, settled == settledEdits else { return }
+                stale = false
                 let byKey = Dictionary(resolved.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
                 let found = playlist.trackKeys.enumerated().compactMap { position, key in
                     byKey[key].map { (position, $0) }
@@ -988,7 +999,8 @@ struct PlaylistPage: View {
                 applyTracks(found.map(\.1))
                 error = nil
             } catch {
-                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil || stale {
+                    tracks = nil
                     self.error = Daemon.describe(error)
                 }
             }
@@ -1008,10 +1020,17 @@ struct PlaylistPage: View {
 /// The row being dragged. The drag itself carries only the track's key, which a playlist can hold twice.
 private final class PlaylistDragTracker: Sendable {
     static let shared = PlaylistDragTracker()
-    private let active = Mutex<(playlistID: String, index: Int, key: String)?>(nil)
+    private let active = Mutex<(playlistID: String, index: Int, key: String, drag: UUID)?>(nil)
 
+    /// SwiftUI doesn't say when a drag is cancelled, so the row is forgotten once the button is up
+    /// and a drop has had time to arrive.
     func begin(playlistID: String, index: Int, key: String) -> String {
-        active.withLock { $0 = (playlistID, index, key) }
+        let drag = UUID()
+        active.withLock { $0 = (playlistID, index, key, drag) }
+        Task { @MainActor in
+            repeat { try? await Task.sleep(for: .milliseconds(500)) } while NSEvent.pressedMouseButtons & 1 != 0
+            active.withLock { if $0?.drag == drag { $0 = nil } }
+        }
         return key
     }
 
@@ -1047,7 +1066,10 @@ private struct ReorderablePlaylistTracks: View {
     var play: (Int) -> Void
 
     private let entries: [Entry]
+    /// Songs the playlist holds more than once.
+    private let repeated: Set<String>
     @State private var listHover = TrackListHover()
+    @State private var queuedRow: Int?
     @State private var dropTarget: (index: Int, edge: VerticalAlignment)?
 
     private struct Entry: Identifiable {
@@ -1080,6 +1102,13 @@ private struct ReorderablePlaylistTracks: View {
             let id = seen == 0 ? track.key : "\(track.key)#\(seen)"
             return Entry(id: id, index: index, track: track)
         }
+        repeated = Set(counts.lazy.filter { $0.value > 1 }.map(\.key))
+    }
+
+    /// Whether the row is the one playing, if its song is. Once the playlist and the queue differ
+    /// only a song it holds once can be told.
+    private func isQueued(_ entry: Entry) -> Bool {
+        queuedRow.map { $0 == entry.index } ?? !repeated.contains(entry.track.key)
     }
 
     private func edits(for index: Int) -> RowEdits {
@@ -1097,6 +1126,7 @@ private struct ReorderablePlaylistTracks: View {
                 TrackRow(
                     track: entry.track,
                     index: entry.index,
+                    inPlayingList: isQueued(entry),
                     separator: entry.index < tracks.count - 1,
                     edits: edits(for: entry.index),
                     listHover: listHover,
@@ -1139,6 +1169,8 @@ private struct ReorderablePlaylistTracks: View {
                 }
             }
         }
+        .background { TrackListAnchor(hover: listHover) }
+        .queuedRow($queuedRow, playlistID: playlistID, tracks: tracks)
         .onChange(of: tracks.count) {
             dropTarget = nil
         }
@@ -1165,14 +1197,15 @@ private struct ReorderablePlaylistTracks: View {
             }
         }
         .focusable()
+        .focusEffectDisabled()
         .onKeyPress(.downArrow) {
             guard !tracks.isEmpty else { return .ignored }
-            listHover.selectedIndex = listHover.selectedIndex.map { min($0 + 1, tracks.count - 1) } ?? 0
+            listHover.step(1, count: tracks.count)
             return .handled
         }
         .onKeyPress(.upArrow) {
             guard !tracks.isEmpty else { return .ignored }
-            listHover.selectedIndex = listHover.selectedIndex.map { max($0 - 1, 0) } ?? 0
+            listHover.step(-1, count: tracks.count)
             return .handled
         }
         .onKeyPress(.return) {

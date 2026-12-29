@@ -162,12 +162,10 @@ private struct PanelRow: View {
                     pendingToggle = next
                     Task {
                         let ok = await send(next ? 1 : 0, "")
-                        if !ok || (control.value >= 0.5) == next {
-                            pendingToggle = nil
-                        } else {
+                        if ok, (control.value >= 0.5) != next {
                             try? await Task.sleep(for: .milliseconds(450))
-                            if pendingToggle == next { pendingToggle = nil }
                         }
+                        if pendingToggle == next { pendingToggle = nil }
                     }
                 }
             ))
@@ -182,12 +180,8 @@ private struct PanelRow: View {
                 dragging = nil
                 Task {
                     let ok = await send(value, "")
-                    if !ok {
-                        submitted = nil
-                    } else {
-                        try? await Task.sleep(for: .milliseconds(450))
-                        if submitted == value { submitted = nil }
-                    }
+                    if ok { try? await Task.sleep(for: .milliseconds(450)) }
+                    if submitted == value { submitted = nil }
                 }
             }
             if kind.step > 0 {
@@ -206,12 +200,10 @@ private struct PanelRow: View {
                     pendingChoice = next
                     Task {
                         let ok = await send(0, next)
-                        if !ok || control.text == next {
-                            pendingChoice = nil
-                        } else {
+                        if ok, control.text != next {
                             try? await Task.sleep(for: .milliseconds(450))
-                            if pendingChoice == next { pendingChoice = nil }
                         }
+                        if pendingChoice == next { pendingChoice = nil }
                     }
                 }
             )) {

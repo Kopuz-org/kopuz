@@ -17,8 +17,13 @@ final class SponsorSkip {
     private var song: Song?
     private var task: Task<Void, Never>?
 
+    /// Where skipping to `end` lands: the daemon keeps a seek 2 seconds short of the song's end.
+    nonisolated static func landing(_ end: UInt64, duration: UInt64) -> UInt64 {
+        min(end, duration > 2000 ? duration - 2000 : duration)
+    }
+
     /// The part of `segments` the playhead is in, all in milliseconds. One that runs past the song
-    /// belongs to another cut of the video.
+    /// belongs to another cut of the video, and one that lands behind the playhead is left to play.
     nonisolated static func current(
         _ segments: [Kopuz_V1_SponsorSegments.Segment],
         at position: UInt64,
@@ -26,7 +31,7 @@ final class SponsorSkip {
     ) -> Int? {
         guard duration > 0 else { return nil }
         return segments.firstIndex {
-            position >= $0.startMs && position + 150 < $0.endMs && $0.endMs <= duration + 500
+            position >= $0.startMs && position + 150 < landing($0.endMs, duration: duration) && $0.endMs <= duration + 500
         }
     }
 
@@ -48,13 +53,16 @@ final class SponsorSkip {
     }
 
     private func skip(in song: Song) async {
-        guard var segments = await segments(of: song.key) else { return }
+        guard var segments = await segments(of: song.key) else {
+            if !Task.isCancelled, self.song == song { self.song = nil }
+            return
+        }
         var failures = 0
         while !segments.isEmpty, !Task.isCancelled {
             let position = UInt64(max(0, daemon.position()) * 1000)
             let duration = UInt64(max(0, daemon.duration) * 1000)
             if daemon.advancing, let index = Self.current(segments, at: position, duration: duration) {
-                if await daemon.seek(toMs: min(segments[index].endMs, duration), token: song.token) {
+                if await daemon.seek(toMs: Self.landing(segments[index].endMs, duration: duration), token: song.token) {
                     segments.remove(at: index)
                     failures = 0
                 } else {

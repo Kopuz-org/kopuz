@@ -56,13 +56,15 @@ final class Pins {
         pins.contains { $0.kind == kind && $0.rawID == id }
     }
 
-    func load() async {
-        guard let panel = await readPanel() else { return }
+    @discardableResult
+    func load() async -> Bool {
+        guard let panel = await readPanel() else { return false }
         apply(panel)
+        return true
     }
 
-    /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and
-    /// reloads the stored list if saving fails.
+    /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once; if
+    /// saving fails it reloads the stored list, or takes the change back when that fails too.
     func toggle(_ pin: Pin) {
         let adding = !isPinned(pin.kind, pin.rawID)
         let source = daemon.activeSource?.id
@@ -70,20 +72,25 @@ final class Pins {
             var pin = pin
             pin.source = source
             stored.append(pin)
-        } else {
-            stored.removeAll { $0.kind == pin.kind && $0.rawID == pin.rawID && $0.belongs(to: source) }
+        }
+        let matches = { (held: Pin) in held.kind == pin.kind && held.rawID == pin.rawID && held.belongs(to: source) }
+        let removed = adding ? [] : stored.filter(matches)
+        if !adding { stored.removeAll(where: matches) }
+        let recover = { @MainActor [self] in
+            guard await !load() else { return }
+            if adding { stored.removeAll(where: matches) } else { stored += removed }
         }
         let previous = writeTask
         writeTask = Task {
             await previous?.value
             guard var panel = await readPanel() else {
-                await load()
+                await recover()
                 return
             }
             panel["pins"] = Self.changed(panel["pins"] as? [[String: Any]] ?? [], pin: pin, source: source, adding: adding)
             guard let data = try? JSONSerialization.data(withJSONObject: panel),
                   let json = String(data: data, encoding: .utf8) else {
-                await load()
+                await recover()
                 return
             }
             let saved = await daemon.perform { try await $0.setFrontendPrefs(.with {
@@ -94,7 +101,7 @@ final class Pins {
                 }]
             }) }
             if saved == nil {
-                await load()
+                await recover()
             }
         }
     }

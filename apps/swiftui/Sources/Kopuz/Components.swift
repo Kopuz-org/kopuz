@@ -372,6 +372,7 @@ final class TrackListHover {
     @ObservationIgnored let containerHighlight: Bool
     @ObservationIgnored private var lastIndex: Int?
     @ObservationIgnored private var pending: (y: CGFloat, count: Int)?
+    @ObservationIgnored fileprivate weak var rows: NSView?
 
     init(containerHighlight: Bool = false) {
         self.containerHighlight = containerHighlight
@@ -409,6 +410,13 @@ final class TrackListHover {
         }
     }
 
+    /// Move the selection with the arrow keys and keep it on screen.
+    func step(_ by: Int, count: Int) {
+        let next = selectedIndex.map { min(max($0 + by, 0), count - 1) } ?? 0
+        selectedIndex = next
+        rows?.scrollToVisible(NSRect(x: 0, y: CGFloat(next) * TrackRow.rowHeight, width: 1, height: TrackRow.rowHeight))
+    }
+
     func contextIndex(count: Int) -> Int? {
         if let hovered = hoveredIndex, hovered >= 0, hovered < count { return hovered }
         if let last = lastIndex, last >= 0, last < count { return last }
@@ -422,6 +430,73 @@ final class TrackListHover {
         let next = Self.hitIndex(y: pending.y, count: pending.count)
         lastIndex = next
         if hoveredIndex != next { hoveredIndex = next }
+    }
+}
+
+/// Sits behind a list's rows so the arrow keys can scroll to one: a `ScrollViewReader` would have
+/// to wrap the page's scroll view, which the list is only a part of.
+struct TrackListAnchor: NSViewRepresentable {
+    let hover: TrackListHover
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        hover.rows = view
+        return view
+    }
+
+    func updateNSView(_ view: AnchorView, context: Context) { hover.rows = view }
+
+    final class AnchorView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Which row of a playlist the queue is on, as a song in it twice is on two rows.
+private struct QueuedRow: ViewModifier {
+    private struct Key: Equatable {
+        let playlist: String
+        let revision: UInt64
+        let index: UInt32?
+        let epoch: Int
+        let context: Kopuz_V1_QueueContext?
+        let keys: [String]
+    }
+
+    private var daemon: Daemon { .shared }
+    @Binding var row: Int?
+    let playlistID: String?
+    let tracks: [Track]
+
+    private var key: Key? {
+        playlistID.map {
+            Key(
+                playlist: $0,
+                revision: daemon.queueRevision,
+                index: daemon.queueIndex,
+                epoch: daemon.queueEpoch,
+                context: daemon.context,
+                keys: tracks.map(\.key)
+            )
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: key) {
+            guard let playlistID else { return }
+            row = nil
+            let context = Kopuz_V1_QueueContext.playlist(playlistID)
+            guard daemon.context == context,
+                  let queue = try? await daemon.api?.getQueueSnapshot(.init()),
+                  !Task.isCancelled, queue.matches(context, tracks: tracks) else { return }
+            row = queue.physicalIndex
+        }
+    }
+}
+
+extension View {
+    func queuedRow(_ row: Binding<Int?>, playlistID: String?, tracks: [Track]) -> some View {
+        modifier(QueuedRow(row: row, playlistID: playlistID, tracks: tracks))
     }
 }
 
@@ -505,32 +580,6 @@ struct TrackRows: View {
     @State private var rowCache = IdentifiedRowCache()
     @FocusState private var listFocused: Bool
 
-    private struct QueueKey: Equatable {
-        let playlist: String
-        let revision: UInt64
-        let index: UInt32?
-        let epoch: Int
-        let context: Kopuz_V1_QueueContext?
-        let count: Int
-        let firstKey: String?
-        let lastKey: String?
-    }
-
-    private var queueKey: QueueKey? {
-        playlistID.map {
-            QueueKey(
-                playlist: $0,
-                revision: daemon.queueRevision,
-                index: daemon.queueIndex,
-                epoch: daemon.queueEpoch,
-                context: daemon.context,
-                count: tracks.count,
-                firstKey: tracks.first?.key,
-                lastKey: tracks.last?.key
-            )
-        }
-    }
-
     var body: some View {
         let rows = rowCache.resolve(tracks)
         LazyVStack(spacing: 0) {
@@ -549,11 +598,13 @@ struct TrackRows: View {
                 ) {
                     play(entry.index)
                 }
+                .draggable(entry.track.key)
             }
         }
         .background(alignment: .top) {
             TrackListHighlights(hover: listHover, count: tracks.count)
         }
+        .background { TrackListAnchor(hover: listHover) }
         .contentShape(.rect)
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
@@ -580,14 +631,12 @@ struct TrackRows: View {
         .focusEffectDisabled()
         .onKeyPress(.downArrow) {
             guard !tracks.isEmpty else { return .ignored }
-            let next = listHover.selectedIndex.map { min($0 + 1, tracks.count - 1) } ?? 0
-            listHover.selectedIndex = next
+            listHover.step(1, count: tracks.count)
             return .handled
         }
         .onKeyPress(.upArrow) {
             guard !tracks.isEmpty else { return .ignored }
-            let next = listHover.selectedIndex.map { max($0 - 1, 0) } ?? 0
-            listHover.selectedIndex = next
+            listHover.step(-1, count: tracks.count)
             return .handled
         }
         .onKeyPress(.return) {
@@ -595,15 +644,7 @@ struct TrackRows: View {
             play(index)
             return .handled
         }
-        .task(id: queueKey) {
-            guard let playlistID else { return }
-            queuedRow = nil
-            let context = Kopuz_V1_QueueContext.playlist(playlistID)
-            guard daemon.context == context,
-                  let queue = try? await daemon.api?.getQueueSnapshot(.init()),
-                  !Task.isCancelled, queue.matches(context, tracks: tracks) else { return }
-            queuedRow = queue.physicalIndex
-        }
+        .queuedRow($queuedRow, playlistID: playlistID, tracks: tracks)
     }
 
     private func edits(_ index: Int) -> RowEdits {

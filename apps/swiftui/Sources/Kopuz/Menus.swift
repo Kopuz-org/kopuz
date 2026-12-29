@@ -12,20 +12,23 @@ struct RowEdits {
     var delete = false
 }
 
-/// Likes and dislikes set here, so a reopened menu shows them.
+/// Likes and dislikes set here, so a reopened menu shows them. A song's like is its favorite, and
+/// its ref the song's key, so the heart sets it too.
 @MainActor @Observable
 final class CatalogRatings {
     static let shared = CatalogRatings()
     private var overrides: [String: Kopuz_V1_Rating] = [:]
 
     func rating(for actions: Kopuz_V1_CatalogActions) -> Kopuz_V1_Rating {
-        if actions.hasRateRef, let cached = overrides[actions.rateRef] { return cached }
+        if actions.hasRateRef, let cached = overrides[key(actions.rateRef)] { return cached }
         return actions.hasRating ? actions.rating : .none
     }
 
     func set(_ rating: Kopuz_V1_Rating, for ref: String) {
-        overrides[ref] = rating
+        overrides[key(ref)] = rating
     }
+
+    private func key(_ ref: String) -> String { "\(Daemon.shared.activeSource?.id ?? "")\u{1F}\(ref)" }
 }
 
 /// The one song menu: a row's context menu, its "more" button, the queue, the player and a
@@ -530,7 +533,8 @@ struct ArtistMenu: View {
             } else {
                 Button("Download All", systemImage: "arrow.down.circle") {
                     Task {
-                        let missing = (await songs()).filter { !$0.offline }.map(\.key)
+                        guard let songs = await daemon.artistTracks(key) else { return }
+                        let missing = songs.filter { !$0.offline }.map(\.key)
                         if missing.isEmpty {
                             daemon.raise(Notice(level: .info, text: String(localized: "All songs are already downloaded")))
                         } else {

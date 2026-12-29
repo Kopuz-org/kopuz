@@ -16,6 +16,8 @@ struct FoldersPage: View {
     @State private var tracks: [Track]?
     @State private var total: UInt32 = 0
     @State private var loadingMore = false
+    /// Counts first pages, so a later page read for an earlier listing is dropped.
+    @State private var loads = 0
     @State private var error: String?
     @State private var attempt = 0
 
@@ -89,9 +91,9 @@ struct FoldersPage: View {
                                 SectionHeader(title: "Songs") {
                                     let list = PlayTarget.songs("folder\u{1F}\(path)")
                                     PlayButtons(target: list) {
-                                        Playback.shared.play(list, tracks: tracks)
+                                        Playback.shared.play(list) { await allTracks(in: path) }
                                     } shuffle: {
-                                        Playback.shared.play(list, tracks: tracks, shuffle: true)
+                                        Playback.shared.play(list, shuffle: true) { await allTracks(in: path) }
                                     }
                                 }
                                 .padding(.horizontal, 28)
@@ -100,7 +102,9 @@ struct FoldersPage: View {
                                     separators: true,
                                     deletable: daemon.capabilities.deleteFromDisk
                                 ) {
-                                    Playback.shared.play(row: $0, of: tracks, in: .songs("folder\u{1F}\(path)"))
+                                    Playback.shared.play(.songs("folder\u{1F}\(path)"), from: tracks[$0].key) {
+                                        await allTracks(in: path)
+                                    }
                                 }
                                 .padding(.horizontal, 18)
 
@@ -109,7 +113,7 @@ struct FoldersPage: View {
                                         .controlSize(.small)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 14)
-                                        .whileVisible("folder-\(path)-\(tracks.count)") {
+                                        .whileVisible("folder-\(path)-\(tracks.count)-\(loads)") {
                                             await loadMore(for: path)
                                         }
                                 }
@@ -210,6 +214,8 @@ struct FoldersPage: View {
                 $0.page.limit = Self.pageSize
             })
             guard !Task.isCancelled else { return }
+            loads += 1
+            loadingMore = false
             tracks = answer.items
             total = answer.total
             error = nil
@@ -220,18 +226,33 @@ struct FoldersPage: View {
         }
     }
 
+    /// Every song in the folder, as the page may have read only the first of them.
+    private func allTracks(in path: String) async -> [Track]? {
+        if let tracks, !hasMore { return tracks }
+        return await daemon.perform { [prefix = Self.folderPrefix(for: path)] api in
+            try await readAll { page in
+                let answer = try await api.getFolderTracks(.with {
+                    $0.prefix = prefix
+                    $0.page = page
+                })
+                return (answer.items, answer.total)
+            }
+        }
+    }
+
     private func loadMore(for path: String) async {
         guard !loadingMore, hasMore, let current = tracks, let api = daemon.api else { return }
         let prefix = Self.folderPrefix(for: path)
         loadingMore = true
-        defer { loadingMore = false }
+        let load = loads
+        defer { if load == loads { loadingMore = false } }
         do {
             let answer = try await api.getFolderTracks(.with {
                 $0.prefix = prefix
                 $0.page.offset = UInt32(current.count)
                 $0.page.limit = Self.pageSize
             })
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, load == loads else { return }
             total = answer.total
             let seen = Set(current.map(\.key))
             let fresh = answer.items.filter { !seen.contains($0.key) }
@@ -256,6 +277,7 @@ final class SourceAccountsStore {
 
     private(set) var accounts: [Kopuz_V1_SourceAccount] = []
     @ObservationIgnored private var loadedKey = ""
+    @ObservationIgnored private var loadedSource = ""
     @ObservationIgnored private var loadTask: Task<Void, Never>?
 
     func ensureLoaded(sourceID: String?, supported: Bool, revision: Int) {
@@ -267,11 +289,15 @@ final class SourceAccountsStore {
         let key = "\(sourceID)-\(revision)"
         guard key != loadedKey else { return }
         loadedKey = key
+        if sourceID != loadedSource {
+            loadedSource = sourceID
+            if !accounts.isEmpty { accounts = [] }
+        }
         loadTask?.cancel()
         loadTask = Task {
             let fetched = await Daemon.shared.perform { try await $0.getSourceAccounts(.with { $0.id = sourceID }) }?.accounts
             guard !Task.isCancelled, self.loadedKey == key else { return }
-            if let fetched { self.accounts = fetched }
+            if let fetched { self.accounts = fetched } else { self.loadedKey = "" }
         }
     }
 
@@ -732,7 +758,7 @@ struct ArtistAboutView: View {
                     Text(about.biography)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 720, alignment: .leading)
-                        .lineLimit(expanded ? nil : 4)
+                        .lineLimit(expandable && !expanded ? 4 : nil)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     if expandable || (about.hasLink && URL(string: about.link) != nil) {

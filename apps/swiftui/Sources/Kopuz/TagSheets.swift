@@ -233,7 +233,8 @@ struct BatchMetadataEditor: View {
     @State private var initialized = false
     @State private var done = 0
     @State private var total = 0
-    @State private var completedKeys: Set<String> = []
+    /// The tags written so far, by song, as `tracks` keeps the ones the sheet opened with.
+    @State private var written: [String: (artist: String, album: String)] = [:]
     @State private var saving = false
     @State private var saveTask: Task<Void, Never>?
     @State private var error: String?
@@ -328,19 +329,31 @@ struct BatchMetadataEditor: View {
         return String(localized: "None")
     }
 
-    private var hasPendingChanges: Bool {
-        let nextArtist = editArtist ? artist.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let nextAlbum = editAlbum ? album.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        return tracks.contains { track in
-            guard !completedKeys.contains(track.key) else { return false }
-            let artistChanged = nextArtist.map { $0 != track.artist } ?? false
-            let albumChanged = nextAlbum.map { $0 != track.album } ?? false
-            return artistChanged || albumChanged
+    private var nextArtist: String? { editArtist ? artist.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+    private var nextAlbum: String? { editAlbum ? album.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+
+    /// What still has to be written, leaving out songs an earlier try already gave these tags.
+    private var patches: [Kopuz_V1_TrackMetadataPatch] {
+        tracks.compactMap { track in
+            let held = written[track.key] ?? (track.artist, track.album)
+            let artistChanged = nextArtist.map { $0 != held.artist } ?? false
+            let albumChanged = nextAlbum.map { $0 != held.album } ?? false
+            guard artistChanged || albumChanged else { return nil }
+            return .with {
+                $0.key = track.key
+                if let nextArtist, artistChanged {
+                    $0.artist = nextArtist
+                    $0.replaceArtist = true
+                }
+                if let nextAlbum, albumChanged {
+                    $0.album = nextAlbum
+                }
+            }
         }
     }
 
     private var canSave: Bool {
-        !saving && (editArtist || editAlbum) && hasPendingChanges
+        !saving && (editArtist || editAlbum) && !patches.isEmpty
     }
 
     private func cancelAndDismiss() {
@@ -356,39 +369,22 @@ struct BatchMetadataEditor: View {
         dismiss()
     }
 
-    /// Skips the songs already written when an earlier try failed partway.
     private func save() {
         guard canSave else { return }
         guard let api = daemon.api else {
             error = fluent("daemon_unreachable")
             return
         }
-        let nextArtist = editArtist ? artist.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let nextAlbum = editAlbum ? album.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        let patches = tracks.compactMap { track -> Kopuz_V1_TrackMetadataPatch? in
-            guard !completedKeys.contains(track.key) else { return nil }
-            let artistChanged = nextArtist.map { $0 != track.artist } ?? false
-            let albumChanged = nextAlbum.map { $0 != track.album } ?? false
-            guard artistChanged || albumChanged else { return nil }
-            return .with {
-                $0.key = track.key
-                if let nextArtist, artistChanged {
-                    $0.artist = nextArtist
-                    $0.replaceArtist = true
-                }
-                if let nextAlbum, albumChanged {
-                    $0.album = nextAlbum
-                }
-            }
-        }
+        let patches = patches
         guard !patches.isEmpty else {
             dismiss()
             return
         }
         saving = true
         error = nil
-        done = completedKeys.count
-        total = completedKeys.count + patches.count
+        let earlier = Set(written.keys).subtracting(patches.map(\.key)).count
+        done = earlier
+        total = earlier + patches.count
         saveTask = Task {
             defer { saving = false }
             for patch in patches {
@@ -397,15 +393,21 @@ struct BatchMetadataEditor: View {
                     // Its own task, so Cancel stops after this song: the daemon writes the file first
                     // and a dropped call would leave the library showing the old tags.
                     _ = try await Task { try await api.updateTrackMetadata(patch) }.value
-                    completedKeys.insert(patch.key)
-                    done = completedKeys.count
+                    if let track = tracks.first(where: { $0.key == patch.key }) {
+                        let held = written[patch.key] ?? (track.artist, track.album)
+                        written[patch.key] = (
+                            patch.replaceArtist ? patch.artist : held.artist,
+                            patch.hasAlbum ? patch.album : held.album
+                        )
+                    }
+                    done += 1
                 } catch {
                     if Task.isCancelled { return }
                     self.error = String(localized: "Saved \(done) of \(total) songs, then: \(Daemon.describe(error))")
                     return
                 }
             }
-            daemon.raise(Notice(level: .info, text: String(localized: "Updated \(counted(completedKeys.count, "song"))")))
+            daemon.raise(Notice(level: .info, text: String(localized: "Updated \(counted(written.count, "song"))")))
             dismiss()
         }
     }

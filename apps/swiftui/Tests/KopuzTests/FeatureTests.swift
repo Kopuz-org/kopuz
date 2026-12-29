@@ -20,6 +20,9 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     #expect(cues.active(at: 4000) == 2)
     #expect(cues.backing(at: 4999) == [3])
     #expect(cues.backing(at: 5000).isEmpty)
+    let early = LyricCues([line(0, end: 800, backing: true), line(1000)])
+    #expect(early.active(at: 500) == nil)
+    #expect(early.backing(at: 500) == [0])
     #expect(abs((cues.wait(at: 2, speed: 1) ?? 0) - 0.5) < 0.001)
     #expect(abs((cues.wait(at: 2, speed: 2) ?? 0) - 0.25) < 0.001)
     #expect(cues.wait(at: 6, speed: 1) == nil)
@@ -50,6 +53,21 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     let links = ArtistLinks.links(in: billing, credits: [("1", "Ann"), ("2", "Annabel"), ("", "Zed"), ("4", "Nobody")])
     #expect(links.map { String(billing[$0.range]) } == ["Ann", "Annabel"])
     #expect(links.map(\.key) == ["1", "2"])
+}
+
+@Test @MainActor func aNameInsideAnArtistWithoutAPageIsNotLinked() {
+    let billing = "Annabel & Ann feat. Zed"
+    let links = ArtistLinks.links(in: billing, credits: [("1", "Ann"), ("", "Annabel"), ("3", "Zed")])
+    #expect(links.map(\.key) == ["1", "3"])
+    #expect(links.first.map { billing.distance(from: billing.startIndex, to: $0.range.lowerBound) } == 10)
+}
+
+@Test func aSponsorAtTheEndNeverSkipsBackwards() {
+    let segments: [Kopuz_V1_SponsorSegments.Segment] = [.with { $0.startMs = 95_000; $0.endMs = 100_000 }]
+    #expect(SponsorSkip.landing(100_000, duration: 100_000) == 98_000)
+    #expect(SponsorSkip.landing(20_000, duration: 100_000) == 20_000)
+    #expect(SponsorSkip.current(segments, at: 95_000, duration: 100_000) == 0)
+    #expect(SponsorSkip.current(segments, at: 98_500, duration: 100_000) == nil)
 }
 
 @Test @MainActor func pinsStayWithTheirSource() {

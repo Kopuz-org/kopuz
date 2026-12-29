@@ -385,6 +385,8 @@ struct GenrePage: View {
     @State private var tracks: [Track]?
     @State private var total: UInt32 = 0
     @State private var loadingMore = false
+    /// Counts first pages, so a later page read for an earlier listing is dropped.
+    @State private var loads = 0
     @State private var error: String?
     @State private var attempt = 0
 
@@ -437,7 +439,7 @@ struct GenrePage: View {
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .whileVisible("genre-\(genre)-\(tracks.count)") {
+                            .whileVisible("genre-\(genre)-\(tracks.count)-\(loads)") {
                                 await loadMore()
                             }
                     }
@@ -465,6 +467,8 @@ struct GenrePage: View {
                 $0.page.limit = Self.pageSize
             })
             guard !Task.isCancelled else { return }
+            loads += 1
+            loadingMore = false
             tracks = answer.items
             total = answer.total
             error = nil
@@ -478,14 +482,15 @@ struct GenrePage: View {
     private func loadMore() async {
         guard !loadingMore, hasMore, let current = tracks, let api = daemon.api else { return }
         loadingMore = true
-        defer { loadingMore = false }
+        let load = loads
+        defer { if load == loads { loadingMore = false } }
         do {
             let answer = try await api.getGenreTracks(.with {
                 $0.genre = genre
                 $0.page.offset = UInt32(current.count)
                 $0.page.limit = Self.pageSize
             })
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, load == loads else { return }
             total = answer.total
             let seen = Set(current.map(\.key))
             let fresh = answer.items.filter { !seen.contains($0.key) }

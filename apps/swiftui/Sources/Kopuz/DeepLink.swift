@@ -126,6 +126,7 @@ struct LinkHandler: ViewModifier {
             }
             .alert("This link can’t be opened", isPresented: $invalidLink) {}
             .onChange(of: daemon.connected, initial: true) { drain() }
+            .onChange(of: daemon.sourcesLoaded) { drain() }
             .sheet(item: $offer) { offer in
                 AddSourceSheet(offer: offer) { id in daemon.selectSource(id) }
             }
@@ -134,8 +135,12 @@ struct LinkHandler: ViewModifier {
     private func drain() {
         guard daemon.connected else { return }
         let shell = Shell.shared
-        for link in pending {
+        let links = pending
+        pending.removeAll()
+        for link in links {
             switch link {
+            case .page(.discover) where !daemon.sourcesLoaded, .page(.folders) where !daemon.sourcesLoaded:
+                pending.append(link)
             case .page(let destination):
                 if destination == .discover, !daemon.capabilities.discover, daemon.capabilities.pages.isEmpty {
                     daemon.raise(Notice(level: .info, text: String(localized: "Discover isn't available on this source")))
@@ -178,6 +183,5 @@ struct LinkHandler: ViewModifier {
                 offer = source
             }
         }
-        pending.removeAll()
     }
 }

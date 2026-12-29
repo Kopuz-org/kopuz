@@ -26,7 +26,12 @@ struct SidebarLayoutTests {
             .pinned,
             .playlists,
         ])
-        #expect(!layout.blocks(.init()).contains { $0 == .pages([.discover]) })
+        let bare = layout.blocks(.init()).flatMap { block -> [SidebarItem] in
+            if case .pages(let items) = block { return items }
+            return []
+        }
+        #expect(bare.contains(.home))
+        #expect(!bare.contains(.discover) && !bare.contains(.folders))
     }
 
     @Test func hidingTheGapJoinsTheGroups() {
