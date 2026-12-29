@@ -1141,6 +1141,10 @@ pub struct Playback {
     #[serde(default)]
     #[garde(skip)]
     pub exclusive_output: bool,
+    /// Route macOS shared output through AVAudioEngine so Spatialize Stereo works.
+    #[serde(default)]
+    #[garde(skip)]
+    pub spatialize_stereo: bool,
     #[serde(default)]
     #[garde(skip)]
     pub stream_quality: StreamQuality,
@@ -1170,6 +1174,7 @@ impl Default for Playback {
             sample_rate_mode: SampleRateMode::System,
             output_device: None,
             exclusive_output: false,
+            spatialize_stereo: false,
             stream_quality: StreamQuality::High,
             autoplay_radio: false,
             skip_explicit: false,

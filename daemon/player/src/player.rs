@@ -349,6 +349,10 @@ impl Player {
         self.engine.send(Command::SetExclusiveOutput(exclusive));
     }
 
+    pub fn set_spatialize_stereo(&self, enabled: bool) {
+        self.engine.send(Command::SetSpatializeStereo(enabled));
+    }
+
     pub fn update_metadata(&mut self, token: u64, meta: NowPlayingMeta) {
         if let Some((_, incoming)) = self
             .incoming

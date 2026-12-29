@@ -5020,3 +5020,58 @@ fn paused_seek_with_closed_output_clears_drift_and_rejects_stale_seeked() {
 
     engine.shutdown();
 }
+
+#[test]
+fn a_32bit_stereo_flac_ffmpeg_cannot_convert_is_refused() {
+    let (_sink, engine) = spawn_engine();
+    let mut bytes = b"fLaC\x80\x00\x00\x22".to_vec();
+    bytes.extend([0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0, 0]);
+    let packed: u64 = (48_000 << 44) | (1 << 41) | (31 << 36) | 4_096;
+    bytes.extend(packed.to_be_bytes());
+    bytes.extend([0; 16]);
+    bytes.extend([0xFF, 0xF8, 0xCA, 0x8E, 0x00, 0xe0]);
+    bytes.extend([0; 64]);
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "flac",
+        ))
+    });
+
+    let failure = try_load_with(
+        &engine,
+        1,
+        factory,
+        Duration::from_secs(1),
+        Transition::Immediate,
+    )
+    .expect_err("refused");
+    assert!(failure.message.contains("ffmpeg"), "{failure}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_seek_onto_the_end_plays_the_last_moments_instead_of_failing() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, _) = wav_factory(1.0);
+    load(&engine, 1, factory, Duration::from_millis(3_005));
+    engine.send(Command::Seek {
+        position: Duration::from_secs(3),
+        token: None,
+    });
+    wait_until("audio", || sink.pull(512).iter().any(|s| *s != 0.0));
+    wait_until("phase Ended", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "{seen:?}"
+    );
+    engine.shutdown();
+}

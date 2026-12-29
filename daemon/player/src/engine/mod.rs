@@ -8,7 +8,9 @@
 
 mod actor;
 mod deck;
+mod downmix;
 mod filter;
+mod macos_spatial;
 mod mix;
 mod resample;
 mod rt;
@@ -219,6 +221,8 @@ pub enum Command {
     SetOutputDevice(Option<String>),
     /// Hold the chosen device's hardware path alone at each track's rate, rebuilding a live stream.
     SetExclusiveOutput(bool),
+    /// Route macOS shared output through AVAudioEngine for Spatialize Stereo.
+    SetSpatializeStereo(bool),
     /// Play into `sink`, a target away from this machine, until `PlayHere` or the target reports itself lost.
     PlayOn {
         target: TargetLink,

@@ -2297,6 +2297,7 @@ message ConfigEdit {
     bool discord_presence_own_cover_only = 114;
     bool stay_awake = 115;
     bool launch_at_login = 116;
+    bool spatialize_stereo = 117;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2449,6 +2450,7 @@ enum SettingKey {
   SETTING_KEY_DISCORD_PRESENCE_OWN_COVER_ONLY = 114;
   SETTING_KEY_STAY_AWAKE = 115;
   SETTING_KEY_LAUNCH_AT_LOGIN = 116;
+  SETTING_KEY_SPATIALIZE_STEREO = 117;
 }
 
 message GetFrontendPrefsRequest {
@@ -2843,6 +2845,7 @@ message Config {
   optional bool discord_presence_own_cover_only = 114;
   bool stay_awake = 115;
   bool launch_at_login = 116;
+  optional bool spatialize_stereo = 117;
 }
 
 enum DiscordNameTemplate {

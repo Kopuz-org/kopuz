@@ -26,6 +26,7 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             PlaybackKey::SampleRateMode => SettingKey::SampleRateMode,
             PlaybackKey::OutputDevice => SettingKey::OutputDevice,
             PlaybackKey::ExclusiveOutput => SettingKey::ExclusiveOutput,
+            PlaybackKey::SpatializeStereo => SettingKey::SpatializeStereo,
             PlaybackKey::StreamQuality => SettingKey::StreamQuality,
             PlaybackKey::AutoplayRadio => SettingKey::AutoplayRadio,
             PlaybackKey::SkipExplicit => SettingKey::SkipExplicit,
@@ -136,6 +137,7 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::SampleRateMode => K::Playback(PlaybackKey::SampleRateMode),
         SettingKey::OutputDevice => K::Playback(PlaybackKey::OutputDevice),
         SettingKey::ExclusiveOutput => K::Playback(PlaybackKey::ExclusiveOutput),
+        SettingKey::SpatializeStereo => K::Playback(PlaybackKey::SpatializeStereo),
         SettingKey::StreamQuality => K::Playback(PlaybackKey::StreamQuality),
         SettingKey::AutoplayRadio => K::Playback(PlaybackKey::AutoplayRadio),
         SettingKey::SkipExplicit => K::Playback(PlaybackKey::SkipExplicit),
@@ -255,6 +257,7 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             }
             Pb::OutputDevice(value) => Edit::OutputDevice(OptionalString { value }),
             Pb::ExclusiveOutput(value) => Edit::ExclusiveOutput(value),
+            Pb::SpatializeStereo(value) => Edit::SpatializeStereo(value),
             Pb::StreamQuality(value) => Edit::StreamQuality(stream_quality_to_proto(value) as i32),
             Pb::AutoplayRadio(value) => Edit::AutoplayRadio(value),
             Pb::SkipExplicit(value) => Edit::SkipExplicit(value),
@@ -415,6 +418,7 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         }
         Edit::OutputDevice(value) => Se::Playback(Pb::OutputDevice(value.value)),
         Edit::ExclusiveOutput(value) => Se::Playback(Pb::ExclusiveOutput(value)),
+        Edit::SpatializeStereo(value) => Se::Playback(Pb::SpatializeStereo(value)),
         Edit::StreamQuality(value) => {
             Se::Playback(Pb::StreamQuality(stream_quality_from_proto(value)))
         }

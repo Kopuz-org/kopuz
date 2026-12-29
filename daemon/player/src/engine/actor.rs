@@ -311,6 +311,7 @@ enum OutputRebuild {
         prev_device: Option<String>,
         prev_exclusive: bool,
     },
+    Settings,
     Move {
         frozen_latency: Option<Duration>,
     },
@@ -387,6 +388,7 @@ struct Actor {
     /// Last configured local output device/exclusivity, for rollback on failed manual switch.
     preferred_device: Option<String>,
     exclusive_output: bool,
+    spatialize_stereo: bool,
 
     rt_tx: Option<Sender<RtCmd>>,
     retire_rx: Option<Receiver<Retired>>,
@@ -457,6 +459,7 @@ impl Actor {
             sample_rate_mode: config::SampleRateMode::System,
             preferred_device,
             exclusive_output,
+            spatialize_stereo: false,
             rt_tx: None,
             retire_rx: None,
             current: None,
@@ -757,6 +760,20 @@ impl Actor {
                             prev_device,
                             prev_exclusive,
                         });
+                    }
+                }
+            }
+            Command::SetSpatializeStereo(enabled) => {
+                let changed = self.spatialize_stereo != enabled;
+                self.spatialize_stereo = enabled;
+                match &mut self.parked {
+                    Some(parked) => parked.set_spatialize_stereo(enabled),
+                    None => {
+                        self.sink.set_spatialize_stereo(enabled);
+                        if changed && cfg!(target_os = "macos") && self.sink.config().is_some() {
+                            self.last_output_rebuild = None;
+                            self.rebuild_output(OutputRebuild::Settings);
+                        }
                     }
                 }
             }
@@ -2049,6 +2066,14 @@ impl Actor {
                 prev_device,
                 prev_exclusive,
             } => (false, false, None, Some((prev_device, prev_exclusive))),
+            OutputRebuild::Settings => (
+                false,
+                false,
+                Some(Duration::from_micros(
+                    self.sink.output_latency_micros().load(Ordering::Relaxed),
+                )),
+                None,
+            ),
             OutputRebuild::Move { frozen_latency } => (false, true, frozen_latency, None),
         };
         // The dead stream's callback can emit a burst of errors; rebuild once.
