@@ -1791,3 +1791,4 @@ customize_panels = Tùy chỉnh thanh trên cùng
 customize_panels_description = Sắp xếp lại điều hướng, tìm kiếm, nguồn và nút điều khiển trên thanh trên cùng.
 panel_slot_navigation = Điều hướng
 panel_slot_controls = Điều khiển
+copy_kopuz_link = Sao chép liên kết Kopuz

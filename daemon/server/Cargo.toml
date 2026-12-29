@@ -61,6 +61,7 @@ flate2 = { workspace = true }
 tar = { workspace = true }
 pinyin = { workspace = true }
 any_ascii = { workspace = true }
+unicode-normalization = { workspace = true }
 unicode-script = { workspace = true }
 
 [build-dependencies]

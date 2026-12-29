@@ -1865,3 +1865,4 @@ customize_panels = تخصيص الشريط العلوي
 customize_panels_description = إعادة ترتيب التنقل والبحث والمصادر وعناصر التحكم في الشريط العلوي.
 panel_slot_navigation = التنقل
 panel_slot_controls = عناصر التحكم
+copy_kopuz_link = نسخ رابط Kopuz

@@ -641,6 +641,19 @@ impl api::LibraryApi for GrpcApi {
         Ok(url.url)
     }
 
+    async fn share_link(&self, kind: api::CatalogItemKind, id: String) -> Result<String, ApiError> {
+        let link = self
+            .client()
+            .get_share_link(Request::new(proto::ShareLinkRequest {
+                kind: convert::catalog_item_kind_to_proto(kind) as i32,
+                id,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(link.url)
+    }
+
     async fn catalog(&self, continuation: Option<String>) -> Result<api::CatalogPage, ApiError> {
         let page = self
             .client()

@@ -1832,3 +1832,4 @@ customize_panels = Anpassa det övre fältet
 customize_panels_description = Ändra ordningen på navigering, sök, källor och kontroller i det övre fältet.
 panel_slot_navigation = Navigering
 panel_slot_controls = Kontroller
+copy_kopuz_link = Kopiera Kopuz-länk

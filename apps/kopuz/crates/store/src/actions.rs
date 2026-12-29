@@ -4,8 +4,10 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use api::ApiError;
-use api::{KopuzApi, NoticeLevel, QueueContext, QueueEdit, QueueMode, SetQueueRequest};
+use api::{
+    ApiError, CatalogItemKind, KopuzApi, NoticeLevel, QueueContext, QueueEdit, QueueMode,
+    SetQueueRequest,
+};
 use gpui_kit::App;
 use link::Link;
 
@@ -283,6 +285,22 @@ pub fn share_album(browse_id: Option<String>, first_key: Option<String>, cx: &mu
                 Notices::info(i18n::t("share_copied"), cx);
             }
             Ok(None) => Notices::error(i18n::t("share_no_album_page"), cx),
+            Err(error) => Notices::failed(&error, cx),
+        });
+    })
+    .detach();
+}
+
+/// Copy a link that finds this track or album on whatever source its reader uses.
+pub fn copy_kopuz_link(kind: CatalogItemKind, id: String, cx: &mut App) {
+    let call = Link::global(cx).call(move |api| async move { api.share_link(kind, id).await });
+    cx.spawn(async move |cx| {
+        let link = call.await;
+        cx.update(|cx| match link {
+            Ok(link) => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
+                Notices::info(i18n::t("share_copied"), cx);
+            }
             Err(error) => Notices::failed(&error, cx),
         });
     })

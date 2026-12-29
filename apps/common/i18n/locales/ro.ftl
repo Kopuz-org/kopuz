@@ -1862,3 +1862,4 @@ customize_panels = Personalizează bara de sus
 customize_panels_description = Schimbă ordinea navigării, căutării, surselor și comenzilor din bara de sus.
 panel_slot_navigation = Navigare
 panel_slot_controls = Comenzi
+copy_kopuz_link = Copiază linkul Kopuz

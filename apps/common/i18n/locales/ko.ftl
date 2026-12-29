@@ -1797,3 +1797,4 @@ customize_panels = 상단 바 사용자 지정
 customize_panels_description = 상단 바에서 탐색, 검색, 소스, 컨트롤의 순서를 바꿉니다.
 panel_slot_navigation = 탐색
 panel_slot_controls = 컨트롤
+copy_kopuz_link = Kopuz 링크 복사

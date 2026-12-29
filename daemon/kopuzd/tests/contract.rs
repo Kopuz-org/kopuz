@@ -4924,3 +4924,70 @@ async fn the_offline_filter_agrees_on_both_transports() {
         pair.wire.artists(artists, everything).await
     );
 }
+
+async fn one_scanned_file(pair: &Pair, name: &str) -> (std::path::PathBuf, String) {
+    let music = pair._dir.path().join("music");
+    let file = music.join(name);
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("music dir");
+    std::fs::write(&file, wav_bytes(1)).expect("write audio");
+    pair.wire
+        .set_source_settings(
+            "local".into(),
+            vec![api::FieldValue::new(
+                "directories",
+                api::encode_directories(&[music.to_string_lossy().into_owned()]),
+            )],
+        )
+        .await
+        .expect("point the library at the temp dir");
+    run_scan(pair).await;
+    let key = pair
+        .wire
+        .tracks(TrackFilter::default(), Page::default())
+        .await
+        .expect("tracks")
+        .items
+        .into_iter()
+        .find(|track| track.key.ends_with(name))
+        .expect("the scanned file")
+        .key;
+    (file, key)
+}
+
+/// A link made for a song or its album carries only names, and opening it finds and plays the same song.
+#[tokio::test]
+async fn a_share_link_opens_what_it_was_made_for() {
+    let pair = spawn_pair().await;
+    let (_, key) = one_scanned_file(&pair, "Long Player.wav").await;
+    let album = pair
+        .wire
+        .tracks_by_keys(vec![key.clone()])
+        .await
+        .expect("row")
+        .remove(0)
+        .album_id;
+    let album_song = format!("/lib/{album}-0");
+    for (kind, id, plays) in [
+        (api::CatalogItemKind::Track, key.clone(), key),
+        (api::CatalogItemKind::Album, album, album_song),
+    ] {
+        let link = pair.wire.share_link(kind, id.clone()).await.expect("link");
+        assert_eq!(pair.local.share_link(kind, id).await, Ok(link.clone()));
+        assert!(link.starts_with("kopuz://s/1/"), "{link}");
+        pair.wire.open_listen_link(link).await.expect("open");
+        let queue = pair
+            .wire
+            .queue_window(Page::default())
+            .await
+            .expect("queue");
+        assert_eq!(queue.items[0].track.key, plays);
+    }
+    let refused = pair
+        .wire
+        .share_link(api::CatalogItemKind::Playlist, "p".into())
+        .await;
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::InvalidInput)
+    );
+}

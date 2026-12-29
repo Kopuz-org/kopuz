@@ -65,6 +65,7 @@ service Kopuz {
   // Only requested when the listener enables SponsorBlock.
   rpc GetSponsorSegments(TrackRef) returns (SponsorSegments);
   rpc GetAlbumWebUrl(AlbumWebUrlRequest) returns (WebUrl);
+  rpc GetShareLink(ShareLinkRequest) returns (ShareLink);
   rpc GetCatalog(CatalogRequest) returns (CatalogPage);
   rpc GetCatalogDetail(CatalogDetailRequest) returns (CatalogDetail);
   rpc GetForYou(GetForYouRequest) returns (ForYou);
@@ -1015,6 +1016,15 @@ message AlbumWebUrlRequest {
 // Absent when the source has no page for the row.
 message WebUrl {
   optional string url = 1;
+}
+
+message ShareLinkRequest {
+  CatalogItemKind kind = 1;
+  string id = 2;
+}
+
+message ShareLink {
+  string url = 1;
 }
 
 message RefreshArtistArtworkRequest {

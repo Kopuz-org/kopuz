@@ -1878,3 +1878,4 @@ customize_panels = Dostosuj górny pasek
 customize_panels_description = Zmienia kolejność nawigacji, wyszukiwania, źródeł i sterowania na górnym pasku.
 panel_slot_navigation = Nawigacja
 panel_slot_controls = Sterowanie
+copy_kopuz_link = Kopiuj link Kopuz

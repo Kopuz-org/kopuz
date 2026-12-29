@@ -164,6 +164,11 @@ pub enum Command {
         #[arg(long)]
         synced: bool,
     },
+    /// Print a link that finds the current track (or a given track key) on another Kopuz's source.
+    Share {
+        /// Track key; defaults to the currently playing track.
+        key: Option<String>,
+    },
     /// List a window of the playback queue.
     Queue(PageArgs),
     /// Manage and play playlists.
@@ -567,6 +572,13 @@ pub async fn execute(
                 "synced": !lyrics.synced.is_empty(),
                 "lyrics": format_lyrics(&lyrics, synced),
             }))
+        }
+        Command::Share { key } => {
+            let key = resolve_target_track_key(api, key).await?;
+            let link = api
+                .share_link(api::CatalogItemKind::Track, key.clone())
+                .await?;
+            Ok(json!({ "key": key, "link": link }))
         }
         Command::Playlist { command } => execute_playlist(api, command).await,
         Command::Queue(page) => {
@@ -1139,6 +1151,7 @@ mod tests {
             vec!["kopuzctl", "completions", "fish"],
             vec!["kopuzctl", "completions", "powershell"],
             vec!["kopuzctl", "lyrics", "--synced"],
+            vec!["kopuzctl", "share"],
             vec!["kopuzctl", "like", "--toggle"],
             vec!["kopuzctl", "shuffle", "on"],
             vec!["kopuzctl", "repeat", "track"],

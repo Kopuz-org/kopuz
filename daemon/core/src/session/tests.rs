@@ -142,7 +142,7 @@ impl QueueMaterializer for StubLibrary {
     }
 }
 
-fn test_track(key: &String) -> Track {
+pub(crate) fn test_track(key: &String) -> Track {
     let duration = if key.starts_with("radio:") {
         u64::MAX
     } else if key.contains("short") {

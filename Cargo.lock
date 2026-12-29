@@ -3607,6 +3607,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
+ "urlencoding",
  "uuid 1.30.0",
 ]
 
@@ -3938,6 +3939,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "unicode-normalization",
  "unicode-script",
  "urlencoding",
  "uuid 1.30.0",

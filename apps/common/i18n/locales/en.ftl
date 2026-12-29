@@ -1839,3 +1839,4 @@ customize_panels = Customize panels
 customize_panels_description = Reorder navigation, search, sources and controls in the top bar.
 panel_slot_navigation = Navigation
 panel_slot_controls = Controls
+copy_kopuz_link = Copy Kopuz link

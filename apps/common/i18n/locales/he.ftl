@@ -1846,3 +1846,4 @@ customize_panels = התאמת הסרגל העליון
 customize_panels_description = שינוי הסדר של הניווט, החיפוש, המקורות והפקדים בסרגל העליון.
 panel_slot_navigation = ניווט
 panel_slot_controls = פקדים
+copy_kopuz_link = העתקת קישור Kopuz

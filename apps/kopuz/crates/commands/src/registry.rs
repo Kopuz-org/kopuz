@@ -1,6 +1,6 @@
 //! The list. Order here is the order a menu draws and the order the palette falls back to.
 
-use api::{PlaylistCapability, Rating};
+use api::{CatalogItemKind, PlaylistCapability, Rating};
 use components::format::{t, t_with};
 use components::icons;
 use gpui_kit::App;
@@ -395,6 +395,24 @@ static COMMANDS: &[Command] = &[
         action: None,
     },
     Command {
+        id: "track.copy_kopuz_link",
+        labels: &["copy_kopuz_link"],
+        label: |_, _| t("copy_kopuz_link"),
+        icon: Some(icons::LINK),
+        group: Group::Navigate,
+        section: Section::Go,
+        keys: NO_KEYS,
+        danger: false,
+        applies: TRACKS,
+        available: one_track,
+        run: |target, _, cx| {
+            if let Some(key) = ops::first_key(&target) {
+                actions::copy_kopuz_link(CatalogItemKind::Track, key, cx);
+            }
+        },
+        action: None,
+    },
+    Command {
         id: "track.view_metadata",
         labels: &["view_metadata"],
         label: |_, _| t("view_metadata"),
@@ -714,6 +732,24 @@ static COMMANDS: &[Command] = &[
                     store::DownloadsModel::global(cx)
                         .update(cx, |downloads, cx| downloads.set_offline(keys, false, cx))
                 });
+            }
+        },
+        action: None,
+    },
+    Command {
+        id: "album.copy_kopuz_link",
+        labels: &["copy_kopuz_link"],
+        label: |_, _| t("copy_kopuz_link"),
+        icon: Some(icons::LINK),
+        group: Group::Navigate,
+        section: Section::Go,
+        keys: NO_KEYS,
+        danger: false,
+        applies: ALBUM,
+        available: yes,
+        run: |target, _, cx| {
+            if let Some(id) = ops::album_id(&target) {
+                actions::copy_kopuz_link(CatalogItemKind::Album, id, cx);
             }
         },
         action: None,

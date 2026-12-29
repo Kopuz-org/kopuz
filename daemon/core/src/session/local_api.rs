@@ -729,8 +729,14 @@ impl api::PlayerApi for LocalApi {
         if let Some(code) = crate::hub::jam::parse_jam_link(&link) {
             return self.hub_jam()?.join(code).await.map(|_| ());
         }
-        let played =
-            crate::listen_link::play(&link, self.sources()?, self.catalog()?, &self.session).await;
+        let played = crate::listen_link::play(
+            &link,
+            self.sources()?,
+            self.library()?,
+            self.catalog()?,
+            &self.session,
+        )
+        .await;
         let (level, code) = match &played {
             Ok(()) => (api::NoticeLevel::Info, "listen_link_playing"),
             Err(refusal) => (api::NoticeLevel::Error, refusal.notice),
@@ -976,6 +982,10 @@ impl api::LibraryApi for LocalApi {
 
     async fn album_web_url(&self, id: String) -> Result<Option<String>, ApiError> {
         self.library()?.album_web_url(&id).await
+    }
+
+    async fn share_link(&self, kind: api::CatalogItemKind, id: String) -> Result<String, ApiError> {
+        crate::listen_link::share(kind, &id, self.library()?, self.catalog()?).await
     }
 
     async fn refresh_artist_artwork(

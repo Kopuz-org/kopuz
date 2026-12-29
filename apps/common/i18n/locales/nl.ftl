@@ -1836,3 +1836,4 @@ customize_panels = Bovenbalk aanpassen
 customize_panels_description = De volgorde van navigatie, zoeken, bronnen en bediening in de bovenbalk wijzigen.
 panel_slot_navigation = Navigatie
 panel_slot_controls = Bediening
+copy_kopuz_link = Kopuz-link kopiëren

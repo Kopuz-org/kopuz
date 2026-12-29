@@ -1797,3 +1797,4 @@ customize_panels = 自定义顶栏
 customize_panels_description = 调整顶栏中导航、搜索、来源和控件的顺序。
 panel_slot_navigation = 导航
 panel_slot_controls = 控件
+copy_kopuz_link = 复制 Kopuz 链接

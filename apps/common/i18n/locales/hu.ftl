@@ -1798,3 +1798,4 @@ customize_panels = Felső sáv testreszabása
 customize_panels_description = A navigáció, a keresés, a források és a vezérlők sorrendje a felső sávban.
 panel_slot_navigation = Navigáció
 panel_slot_controls = Vezérlők
+copy_kopuz_link = Kopuz-hivatkozás másolása

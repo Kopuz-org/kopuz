@@ -1838,3 +1838,4 @@ customize_panels = Προσαρμογή επάνω γραμμής
 customize_panels_description = Αλλαγή σειράς πλοήγησης, αναζήτησης, πηγών και χειριστηρίων στην επάνω γραμμή.
 panel_slot_navigation = Πλοήγηση
 panel_slot_controls = Χειριστήρια
+copy_kopuz_link = Αντιγραφή συνδέσμου Kopuz

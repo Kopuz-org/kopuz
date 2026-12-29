@@ -1879,3 +1879,4 @@ customize_panels = Настроить верхнюю панель
 customize_panels_description = Изменить порядок навигации, поиска, источников и управления на верхней панели.
 panel_slot_navigation = Навигация
 panel_slot_controls = Управление
+copy_kopuz_link = Копировать ссылку Kopuz
