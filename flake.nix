@@ -71,13 +71,44 @@
       checks = forAllSystems (
         system:
         let
-          packages = removeAttrs self.packages.${system} [ "default" ];
+          pkgs = pkgsForEach system;
+          checks =
+            removeAttrs self.packages.${system} [ "default" ]
+            // import ./packaging/nix/module-checks.nix {
+              inherit self pkgs;
+              inherit (nixpkgs) lib;
+            };
         in
-        packages
+        checks
         // {
-          default = (pkgsForEach system).linkFarmFromDrvs "kopuz-checks" (builtins.attrValues packages);
+          default = pkgs.linkFarmFromDrvs "kopuz-checks" (builtins.attrValues checks);
         }
       );
+
+      overlays = {
+        kopuz =
+          _final: prev:
+          let
+            packages = self.packages.${prev.stdenv.hostPlatform.system} or { };
+          in
+          nixpkgs.lib.optionalAttrs (packages ? kopuzd) {
+            inherit (packages) kopuzd;
+          }
+          // nixpkgs.lib.optionalAttrs (packages ? kopuz) {
+            inherit (packages) kopuz;
+          };
+        default = self.overlays.kopuz;
+      };
+
+      nixosModules = {
+        kopuz = import ./packaging/nix/nixos-module.nix self;
+        default = self.nixosModules.kopuz;
+      };
+
+      homeManagerModules = {
+        kopuz = import ./packaging/nix/home-manager-module.nix self;
+        default = self.homeManagerModules.kopuz;
+      };
 
       # Provides the default formatter for 'nix fmt'. For maximum compatibility, nixfmt
       # has been selected here. The -tree variant is a wrapper script that formats all

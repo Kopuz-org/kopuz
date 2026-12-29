@@ -141,8 +141,8 @@ craneLib.buildPackage (
 
     postInstall = ''
       ln -s ${kopuzd}/bin/kopuzd ${kopuzd}/bin/kopuzctl $out/bin/
-      mkdir -p $out/share/systemd/user
-      ln -s ${kopuzd}/share/systemd/user/kopuzd.service $out/share/systemd/user/kopuzd.service
+      mkdir -p $out/share
+      ln -s ${kopuzd}/share/* $out/share/
 
       install -Dm644 data/moe.kopuz.kopuz.desktop $out/share/applications/moe.kopuz.kopuz.desktop
       substituteInPlace $out/share/applications/moe.kopuz.kopuz.desktop \
