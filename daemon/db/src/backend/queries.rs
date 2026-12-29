@@ -369,14 +369,30 @@ fn escape_like(s: &str) -> String {
         .replace('_', "\\_")
 }
 
+/// Normalize a folder prefix to a `LIKE` pattern with a trailing path-separator
+/// boundary so `/Music/Rock` does not match sibling `/Music/Rockabilly`.
+fn folder_like_pattern(prefix: &str) -> String {
+    let mut pattern = escape_like(prefix);
+    if !prefix.is_empty() && !prefix.ends_with('/') && !prefix.ends_with('\\') {
+        if prefix.contains('\\') && !prefix.contains('/') {
+            pattern.push_str("\\\\");
+        } else {
+            pattern.push('/');
+        }
+    }
+    pattern.push('%');
+    pattern
+}
+
 pub async fn folder_tracks(
     pool: &SqlitePool,
     source: &Source,
     prefix: &str,
 ) -> Result<Vec<Track>, DbError> {
     let src = source.as_str();
-    // Local track_key IS the path. Escape LIKE metachars so a folder named "100%" doesn't widen the match.
-    let pattern = format!("{}%", escape_like(prefix));
+    // Local track_key IS the path. Escape LIKE metachars and enforce a trailing
+    // separator boundary so sibling prefixes (e.g. Rock vs Rockabilly) don't collide.
+    let pattern = folder_like_pattern(prefix);
     let rows = sqlx::query_as!(
         TrackRow,
         r#"SELECT t.rowid_pk AS "rowid_pk!", t.track_key, t.service,
@@ -1232,20 +1248,23 @@ fn album_filter(query: &AlbumQuery) -> Clauses {
     c
 }
 
-/// Every album title `query` selects, in its order, for the jump rail's letter offsets.
+/// Every album sort label (`title` or `artist`) `query` selects, in its order, for the jump rail's letter offsets.
 pub async fn album_sort_titles(
     pool: &SqlitePool,
     query: &AlbumQuery,
 ) -> Result<Vec<String>, DbError> {
     let c = album_filter(query);
-    let dir = query
-        .sort
-        .first()
-        .map_or("ASC", |sort| direction(sort.direction));
+    let (column, dir) = match query.sort.first() {
+        Some(sort) if sort.field == config::AlbumSortField::Artist => {
+            ("al.artist", direction(sort.direction))
+        }
+        Some(sort) => ("al.title", direction(sort.direction)),
+        None => ("al.title", "ASC"),
+    };
     let sql = format!(
-        "SELECT al.title FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk \
+        "SELECT {column} FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk \
           WHERE al.source = ?1{} \
-          ORDER BY al.title COLLATE LOCALE {dir}, al.artist COLLATE LOCALE ASC, \
+          ORDER BY {column} COLLATE LOCALE {dir}, al.artist COLLATE LOCALE ASC, \
                    al.title COLLATE LOCALE ASC, al.rowid_pk ASC",
         c.sql
     );
@@ -2211,6 +2230,97 @@ mod tests {
             liked
                 .iter()
                 .any(|(key, at)| key == "/new.flac" && *at >= before)
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_tracks_enforce_trailing_separator_boundary() {
+        let pool = mem_pool().await;
+        let source = Source::default();
+        let tracks = [
+            track("/Music/Rock/song.flac", "Ada", &["Ada"], "al-1"),
+            track("/Music/Rock/Live/encore.flac", "Ada", &["Ada"], "al-1"),
+            track("/Music/Rockabilly/twang.flac", "Boris", &["Boris"], "al-2"),
+            track("/Music/Rock.flac", "Cyd", &["Cyd"], "al-3"),
+            track(r"C:\Music\Rock\win.flac", "Ada", &["Ada"], "al-4"),
+            track(r"C:\Music\Rockabilly\win.flac", "Boris", &["Boris"], "al-5"),
+        ];
+        super::super::writes::upsert_tracks(&pool, &source, &tracks)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            keys(folder_tracks(&pool, &source, "/Music/Rock").await.unwrap()),
+            ["/Music/Rock/Live/encore.flac", "/Music/Rock/song.flac"]
+        );
+        assert_eq!(
+            keys(folder_tracks(&pool, &source, "/Music/Rock/").await.unwrap()),
+            ["/Music/Rock/Live/encore.flac", "/Music/Rock/song.flac"]
+        );
+        assert_eq!(
+            keys(
+                folder_tracks(&pool, &source, r"C:\Music\Rock")
+                    .await
+                    .unwrap()
+            ),
+            [r"C:\Music\Rock\win.flac"]
+        );
+    }
+
+    #[tokio::test]
+    async fn album_sort_titles_match_albums_page_for_artist_and_title_sorts() {
+        let pool = mem_pool().await;
+        let source = Source::default();
+        let make = |id: &str, title: &str, artist: &str| Album {
+            title: title.into(),
+            ..album(id, artist, None)
+        };
+        let rows = [
+            make("a1", "Zebra", "Ada"),
+            make("a2", "Alpha", "Cyd"),
+            make("a3", "Middle", "Boris"),
+        ];
+        super::super::writes::upsert_albums(&pool, &source, &rows)
+            .await
+            .unwrap();
+
+        let by_artist_asc = AlbumQuery {
+            source: source.clone(),
+            sort: vec![config::SortCriterion::new(
+                config::AlbumSortField::Artist,
+                config::SortDirection::Asc,
+            )],
+            ..Default::default()
+        };
+        assert_eq!(
+            album_sort_titles(&pool, &by_artist_asc).await.unwrap(),
+            ["Ada", "Boris", "Cyd"]
+        );
+
+        let by_artist_desc = AlbumQuery {
+            source: source.clone(),
+            sort: vec![config::SortCriterion::new(
+                config::AlbumSortField::Artist,
+                config::SortDirection::Desc,
+            )],
+            ..Default::default()
+        };
+        assert_eq!(
+            album_sort_titles(&pool, &by_artist_desc).await.unwrap(),
+            ["Cyd", "Boris", "Ada"]
+        );
+
+        let by_title_asc = AlbumQuery {
+            source,
+            sort: vec![config::SortCriterion::new(
+                config::AlbumSortField::Title,
+                config::SortDirection::Asc,
+            )],
+            ..Default::default()
+        };
+        assert_eq!(
+            album_sort_titles(&pool, &by_title_asc).await.unwrap(),
+            ["Alpha", "Middle", "Zebra"]
         );
     }
 }
