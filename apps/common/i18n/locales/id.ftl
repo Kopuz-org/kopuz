@@ -1755,3 +1755,13 @@ interface_sheet_controls_policy_description = Pilih apakah kontrol di pemutar la
 interface_sheet_controls_always_shown = Selalu tampil
 interface_sheet_controls_always_hidden = Selalu tersembunyi
 automatic = Otomatis
+
+block_ai_music = Blokir musik buatan AI
+block_ai_music_description = Lewati otomatis trek yang ditandai sebagai buatan AI di antrian dan radio.
+yes = Ya
+offline_availability = Ketersediaan luring
+downloaded = Diunduh
+cached = Di cache
+song_credits = Artis yang dicantumkan
+in_playlists = Di daftar putar
+start_track_radio = Mulai radio dari trek

@@ -4884,6 +4884,61 @@ async fn skipping_explicit_tracks_leaves_them_out_of_a_new_queue() {
 }
 
 #[tokio::test]
+async fn starting_a_blocked_ai_track_is_refused_rather_than_moved_on() {
+    let harness = harness(|config| config.playback.block_ai_music = true);
+    let keys = ["track-0", "track-1 [AI]", "track-2"];
+    let mut request = replace(&keys);
+    request.start_index = Some(1);
+    let refused = harness
+        .api
+        .set_queue(request)
+        .await
+        .expect_err("the chosen track is blocked");
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert!(refused.message.contains("AI-generated"));
+    assert!(queue_titles(&harness.api).await.is_empty());
+
+    let mut request = replace(&["track-1 [AI]", "track-2"]);
+    request.start_index = None;
+    harness.api.set_queue(request).await.expect("no row picked");
+    assert_eq!(queue_titles(&harness.api).await, ["track-2"]);
+}
+
+#[test]
+fn detects_ai_generated_markers_without_false_positives() {
+    let make = |title: &str, artist: &str, album: &str| Track {
+        title: title.into(),
+        artist: artist.into(),
+        album: album.into(),
+        artists: vec![artist.into()],
+        ..test_track(&"k".to_string())
+    };
+    for (title, artist, album) in [
+        ("Neon Rain (AI Generated)", "Synth", "Album"),
+        ("Midnight", "Suno AI Collective", "EP"),
+        ("Classic [AI Cover]", "Someone", "Covers"),
+        ("Neon Rain [AI]", "Synth", "Album"),
+        ("Neon Rain (AI)", "Synth", "Album"),
+    ] {
+        assert!(
+            super::is_ai_generated(&make(title, artist, album)),
+            "{title} / {artist}"
+        );
+    }
+    for (title, artist, album) in [
+        ("愛 (Ai)", "Ai", "Album"),
+        ("ai (ai)", "Ai", "Album"),
+        ("Sail Away", "Weird Al Yankovic", "Mainstream"),
+        ("Airmail Special", "Alice in Chains", "Rainier Fog"),
+    ] {
+        assert!(
+            !super::is_ai_generated(&make(title, artist, album)),
+            "{title} / {artist}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn skipping_explicit_tracks_steps_over_ones_already_queued() {
     let PlaybackSettingsHarness {
         harness, session, ..

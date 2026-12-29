@@ -1796,3 +1796,13 @@ interface_sheet_controls_policy_description = Välj om uppspelningskontrollerna 
 interface_sheet_controls_always_shown = Visa alltid
 interface_sheet_controls_always_hidden = Dölj alltid
 automatic = Automatiskt
+
+block_ai_music = Blockera AI-genererad musik
+block_ai_music_description = Hoppa automatiskt över låtar som är märkta som AI-genererade i köer och radio.
+yes = Ja
+offline_availability = Tillgänglig offline
+downloaded = Nedladdad
+cached = Cachad
+song_credits = Medverkande artister
+in_playlists = I spellistor
+start_track_radio = Starta låtradio

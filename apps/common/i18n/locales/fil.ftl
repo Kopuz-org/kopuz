@@ -1756,3 +1756,13 @@ interface_sheet_controls_policy_description = Piliin kung laging nakikita, lumal
 interface_sheet_controls_always_shown = Laging ipakita
 interface_sheet_controls_always_hidden = Laging itago
 automatic = Awtomatiko
+
+block_ai_music = I-block ang musikang gawa ng AI
+block_ai_music_description = Awtomatikong laktawan sa queue at radyo ang mga track na minarkahang gawa ng AI.
+yes = Oo
+offline_availability = Magagamit offline
+downloaded = Na-download
+cached = Naka-cache
+song_credits = Mga nakasaad na artista
+in_playlists = Nasa mga playlist
+start_track_radio = Simulan ang radyo ng track

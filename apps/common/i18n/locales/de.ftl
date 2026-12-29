@@ -1767,3 +1767,13 @@ interface_sheet_controls_policy_description = Ob die Wiedergabetasten im Vollbil
 interface_sheet_controls_always_shown = Immer anzeigen
 interface_sheet_controls_always_hidden = Immer ausblenden
 automatic = Automatisch
+
+block_ai_music = KI-generierte Musik blockieren
+block_ai_music_description = Als KI-generiert markierte Titel in Warteschlangen und Radios automatisch überspringen.
+yes = Ja
+offline_availability = Offline verfügbar
+downloaded = Heruntergeladen
+cached = Zwischengespeichert
+song_credits = Beteiligte Künstler
+in_playlists = In Playlists
+start_track_radio = Titelradio starten

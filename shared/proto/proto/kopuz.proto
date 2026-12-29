@@ -2343,6 +2343,7 @@ message ConfigEdit {
     bool stay_awake = 115;
     bool launch_at_login = 116;
     bool spatialize_stereo = 117;
+    bool block_ai_music = 118;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2496,6 +2497,7 @@ enum SettingKey {
   SETTING_KEY_STAY_AWAKE = 115;
   SETTING_KEY_LAUNCH_AT_LOGIN = 116;
   SETTING_KEY_SPATIALIZE_STEREO = 117;
+  SETTING_KEY_BLOCK_AI_MUSIC = 118;
 }
 
 message GetFrontendPrefsRequest {
@@ -2891,6 +2893,7 @@ message Config {
   bool stay_awake = 115;
   bool launch_at_login = 116;
   optional bool spatialize_stereo = 117;
+  optional bool block_ai_music = 118;
 }
 
 enum DiscordNameTemplate {

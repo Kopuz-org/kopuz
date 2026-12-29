@@ -1762,3 +1762,13 @@ interface_sheet_controls_policy_description = A teljes képernyős lejátszó go
 interface_sheet_controls_always_shown = Mindig látszik
 interface_sheet_controls_always_hidden = Mindig rejtve
 automatic = Automatikus
+
+block_ai_music = MI által készített zene tiltása
+block_ai_music_description = Az MI által készítettként megjelölt dalok automatikus kihagyása a sorokban és a rádiókban.
+yes = Igen
+offline_availability = Elérhetőség offline
+downloaded = Letöltve
+cached = Gyorsítótárazva
+song_credits = Feltüntetett előadók
+in_playlists = Lejátszási listákon
+start_track_radio = Rádió indítása a dalból

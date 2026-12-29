@@ -1791,3 +1791,13 @@ interface_sheet_controls_policy_description = Scegli se i controlli di riproduzi
 interface_sheet_controls_always_shown = Sempre visibili
 interface_sheet_controls_always_hidden = Sempre nascosti
 automatic = Automatico
+
+block_ai_music = Blocca la musica generata dall'IA
+block_ai_music_description = Salta automaticamente nelle code e nelle radio le tracce segnalate come generate dall'IA.
+yes = Sì
+offline_availability = Disponibilità offline
+downloaded = Scaricato
+cached = In cache
+song_credits = Artisti accreditati
+in_playlists = Nelle playlist
+start_track_radio = Avvia la radio della traccia

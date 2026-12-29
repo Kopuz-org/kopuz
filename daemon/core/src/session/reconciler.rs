@@ -497,7 +497,11 @@ impl Session {
     /// The queue position that plays next, skipping what cannot play.
     pub(super) fn peek_next_index(&mut self) -> Option<usize> {
         let gate = self.offline_gate();
-        let playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let playable = super::playable(
+            self.settings.playback.skip_explicit,
+            self.settings.playback.block_ai_music,
+            gate.as_ref(),
+        );
         match self.model.peek_next_where(playable) {
             NextOutcome::Play(idx) => Some(idx),
             _ => None,
@@ -506,7 +510,11 @@ impl Session {
 
     pub(super) fn peek_next_auto_skip_index(&mut self) -> Option<usize> {
         let gate = self.offline_gate();
-        let base_playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let base_playable = super::playable(
+            self.settings.playback.skip_explicit,
+            self.settings.playback.block_ai_music,
+            gate.as_ref(),
+        );
         let failed = &self.auto_skip_failed;
         match self
             .model

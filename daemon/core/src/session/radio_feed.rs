@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use super::*;
 
 pub(super) const RADIO_LOW_WATER: usize = 5;
+/// Pages in a row the filters may empty before the radio ends.
+pub(super) const MAX_BARREN_PAGES: u8 = 5;
 
 pub(super) struct RadioFeed {
     /// Tells a page that lands after its feed was replaced from one for this feed.
@@ -13,6 +15,8 @@ pub(super) struct RadioFeed {
     /// Every cursor this feed has asked with. A source handing one back again
     /// would page the same batch forever.
     spent: HashSet<String>,
+    /// How many pages in a row held only tracks the filters drop.
+    barren: u8,
     fetch: Option<JoinHandle<()>>,
     /// The queue ran out while a page was on its way; play on once it lands.
     resume: bool,
@@ -55,6 +59,7 @@ impl Session {
                 id: self.next_feed_id,
                 cursor,
                 spent: HashSet::new(),
+                barren: 0,
                 fetch: None,
                 resume: false,
                 failures: 0,
@@ -153,36 +158,41 @@ impl Session {
             }
         };
         feed.spent.insert(cursor);
-        let mut fresh = fresh_tracks(self.model.items(), page.tracks);
-        let had_unfiltered_new = !fresh.is_empty();
-        if self.settings.playback.skip_explicit {
-            fresh.retain(|track| !track.explicit);
-        }
-        let next = page.more.filter(|more| !feed.spent.contains(more));
+        let unseen = fresh_tracks(self.model.items(), page.tracks);
+        let repeats = unseen.is_empty();
+        let fresh: Vec<_> = unseen
+            .into_iter()
+            .filter(playable(
+                self.settings.playback.skip_explicit,
+                self.settings.playback.block_ai_music,
+                None,
+            ))
+            .collect();
+        feed.barren = if fresh.is_empty() {
+            feed.barren.saturating_add(1)
+        } else {
+            0
+        };
+        let next = page
+            .more
+            .filter(|more| feed.barren < MAX_BARREN_PAGES && !feed.spent.contains(more));
+        let resume = std::mem::take(&mut feed.resume);
         tracing::debug!(
             added = fresh.len(),
             more = next.is_some(),
             "radio topped up the queue"
         );
-        // If explicit filtering removed every new track on this page, keep paging
-        // to the unseen cursor (and keep `feed.resume` intact) instead of ending
-        // the radio prematurely.
-        if fresh.is_empty()
-            && had_unfiltered_new
-            && let Some(next) = next
-        {
-            feed.cursor = next;
-            self.top_up_radio();
-            return;
-        }
-        let resume = std::mem::take(&mut feed.resume);
-        // A page with nothing new is a source going round in circles.
-        match (next, fresh.is_empty()) {
+        match (next, repeats) {
             (Some(next), false) => feed.cursor = next,
             _ => self.set_radio_feed(None),
         }
         if fresh.is_empty() {
             self.queue_dirty = true;
+            if resume {
+                self.resume_radio_when_extended();
+            } else {
+                self.top_up_radio();
+            }
             return;
         }
         self.model.add(fresh);

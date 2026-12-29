@@ -1810,3 +1810,13 @@ interface_sheet_controls_policy_description = האם פקדי הניגון במ�
 interface_sheet_controls_always_shown = תמיד גלויים
 interface_sheet_controls_always_hidden = תמיד מוסתרים
 automatic = אוטומטי
+
+block_ai_music = חסימת מוזיקה שנוצרה ב-AI
+block_ai_music_description = דילוג אוטומטי בתורים וברדיו על שירים שסומנו כיצירות AI.
+yes = כן
+offline_availability = זמינות לא מקוונת
+downloaded = הורד
+cached = שמור במטמון
+song_credits = אמנים בקרדיטים
+in_playlists = ברשימות השמעה
+start_track_radio = הפעלת רדיו לפי שיר

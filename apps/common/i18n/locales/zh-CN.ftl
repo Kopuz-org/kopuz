@@ -1761,3 +1761,13 @@ interface_sheet_controls_policy_description = 选择全屏播放器中的播放�
 interface_sheet_controls_always_shown = 始终显示
 interface_sheet_controls_always_hidden = 始终隐藏
 automatic = 自动
+
+block_ai_music = 屏蔽 AI 生成的音乐
+block_ai_music_description = 在队列和电台中自动跳过标记为 AI 生成的曲目。
+yes = 是
+offline_availability = 离线可用
+downloaded = 已下载
+cached = 已缓存
+song_credits = 署名艺术家
+in_playlists = 所在播放列表
+start_track_radio = 开始曲目电台
