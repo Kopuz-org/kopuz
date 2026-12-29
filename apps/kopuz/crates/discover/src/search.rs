@@ -77,7 +77,8 @@ pub(crate) struct CatalogSearch {
 
 impl CatalogSearch {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        let shelves = cx.new(|cx| Shelves::new(cx).searching(true));
+        let scroll = ScrollHandle::new();
+        let shelves = cx.new(|cx| Shelves::new(scroll.clone(), cx).searching(true));
         let subscriptions = vec![cx.subscribe(&shelves, |this, _, show: &ShowFilter, cx| {
             this.pick(show.0.clone(), cx)
         })];
@@ -94,7 +95,7 @@ impl CatalogSearch {
             stalled: None,
             error: None,
             asks: Asks::default(),
-            scroll: ScrollHandle::new(),
+            scroll,
             _load: None,
             _more: None,
             _subscriptions: subscriptions,

@@ -85,7 +85,7 @@ impl CatalogPage {
 
     fn build(id: String, embedded: bool, scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
         let feed = id.is_empty();
-        let shelves = cx.new(|cx| Shelves::new(cx).offer_more(!feed));
+        let shelves = cx.new(|cx| Shelves::new(scroll.clone(), cx).offer_more(!feed));
         let subscriptions = vec![cx.subscribe(&shelves, |this, _, more: &MoreOf, cx| {
             this.top_up_shelf(more.0, cx)
         })];
