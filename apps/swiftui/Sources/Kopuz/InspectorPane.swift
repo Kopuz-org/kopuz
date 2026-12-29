@@ -154,13 +154,23 @@ struct QueuePane<Header: View>: View {
     @State private var selection: Set<UInt32> = []
     @State private var limit = Self.page
     @State private var historyLimit = Self.historyWindow
-    @State private var followedIndex: UInt32?
+    /// The history limit `items` were read with.
+    @State private var loadedHistoryLimit = Self.historyWindow
+    @State private var scrolling: Task<Void, Never>?
     @State private var loadError: String?
     @State private var loadAttempt = 0
     @AppStorage("queue.history") private var showsHistory = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     private enum Anchor: Hashable { case now, next }
+
+    /// The song the rows are built around and where they start. Read from the rows, not the player,
+    /// as the list can only scroll to a row it has.
+    private struct Follow: Equatable {
+        let now: UInt32?
+        let first: UInt32?
+        let historyLimit: UInt32
+    }
 
     private struct LoadKey: Equatable {
         let revision: UInt64
@@ -228,6 +238,7 @@ struct QueuePane<Header: View>: View {
                     guard !Task.isCancelled else { return }
                     loadError = nil
                     items = window.items
+                    loadedHistoryLimit = historyLimit
                     rebuildSlices()
                 } catch {
                     if !Task.isCancelled, !Daemon.cancelled(error) {
@@ -249,6 +260,7 @@ struct QueuePane<Header: View>: View {
         let remaining = slices.remaining
         let completelyEmpty = daemon.track == nil && upcoming.isEmpty && history.isEmpty && loadError == nil
         let anchor: Anchor = nowPlaying != nil ? .now : .next
+        let placement: UnitPoint = showsHistory ? .center : .top
         return ScrollViewReader { proxy in
             List(selection: $selection) {
                 if showsHistory {
@@ -320,21 +332,15 @@ struct QueuePane<Header: View>: View {
             .contentMargins(.bottom, remaining > upcoming.count || (loadError != nil && !items.isEmpty) ? 0 : 12, for: .scrollContent)
             .onAppear {
                 if !items.isEmpty {
-                    followedIndex = current
-                    scroll(proxy, to: anchor, placement: .top, animated: false)
+                    scroll(proxy, to: anchor, placement: placement, animated: false)
                 }
             }
-            .onChange(of: "\(current.map(String.init) ?? "")-\(items.first?.index ?? 0)-\(items.count)") { _, _ in
-                guard !items.isEmpty else {
-                    followedIndex = nil
-                    return
-                }
-                guard current == nil || nowPlaying != nil else { return }
-                let initial = followedIndex == nil
-                if initial || followedIndex != current {
-                    followedIndex = current
-                    scroll(proxy, to: anchor, placement: .top, animated: !initial)
-                }
+            .onChange(of: Follow(now: nowPlaying?.index, first: items.first?.index, historyLimit: loadedHistoryLimit)) { old, new in
+                guard !items.isEmpty, current == nil || nowPlaying != nil else { return }
+                let skipped = old.now != new.now
+                let shifted = showsHistory && old.first != new.first && old.historyLimit == new.historyLimit
+                guard skipped || shifted else { return }
+                scroll(proxy, to: anchor, placement: placement, animated: skipped && old.now != nil)
             }
             .onChange(of: showsHistory) { _, expanded in
                 guard !items.isEmpty else { return }
@@ -399,15 +405,19 @@ struct QueuePane<Header: View>: View {
         }
     }
 
+    /// Scrolls again once the rows settle: a skip moves many rows between History and Playing Next,
+    /// and a scroll made meanwhile can end short of the song.
     private func scroll(_ proxy: ScrollViewProxy, to target: Anchor, placement: UnitPoint, animated: Bool) {
-        DispatchQueue.main.async {
-            if animated && !reduceMotion {
-                withAnimation(.smooth(duration: 0.25)) {
-                    proxy.scrollTo(target, anchor: placement)
-                }
-            } else {
+        scrolling?.cancel()
+        scrolling = Task {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(animated && !reduceMotion ? .smooth(duration: 0.25) : nil) {
                 proxy.scrollTo(target, anchor: placement)
             }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            proxy.scrollTo(target, anchor: placement)
         }
     }
 
