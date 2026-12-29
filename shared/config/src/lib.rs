@@ -1205,6 +1205,129 @@ fn default_scrobble_threshold_percent() -> u8 {
     DEFAULT_SCROBBLE_THRESHOLD_PERCENT
 }
 
+/// How the top activity header ("Listening to …") is formatted on Discord.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DiscordNameTemplate {
+    #[default]
+    Kopuz,
+    Provider,
+    Music,
+    TrackTitle,
+    Artist,
+    AlbumArtist,
+    ArtistTitle,
+}
+
+impl DiscordNameTemplate {
+    pub const ALL: &'static [Self] = &[
+        Self::Kopuz,
+        Self::Provider,
+        Self::Music,
+        Self::TrackTitle,
+        Self::Artist,
+        Self::AlbumArtist,
+        Self::ArtistTitle,
+    ];
+
+    pub fn activity_name(
+        self,
+        show_source: bool,
+        provider_name: &str,
+        title: &str,
+        artist: &str,
+        hide_details: bool,
+    ) -> Option<String> {
+        if hide_details {
+            return Some(match self {
+                Self::Music => "Music".to_string(),
+                Self::Provider => provider_name.to_string(),
+                _ if show_source => format!("Kopuz - on {provider_name}"),
+                _ => "Kopuz".to_string(),
+            });
+        }
+        match self {
+            Self::Kopuz => show_source.then(|| format!("Kopuz - on {provider_name}")),
+            Self::Provider => Some(provider_name.to_string()),
+            Self::Music => Some("Music".to_string()),
+            Self::TrackTitle => (!title.trim().is_empty()).then(|| title.to_string()),
+            Self::Artist | Self::AlbumArtist => {
+                (!artist.trim().is_empty()).then(|| artist.to_string())
+            }
+            Self::ArtistTitle => match (artist.trim().is_empty(), title.trim().is_empty()) {
+                (false, false) => Some(format!("{artist} - {title}")),
+                (true, false) => Some(title.to_string()),
+                (false, true) => Some(artist.to_string()),
+                (true, true) => None,
+            },
+        }
+    }
+
+    pub const fn value_str(self) -> &'static str {
+        match self {
+            Self::Kopuz => "kopuz",
+            Self::Provider => "provider",
+            Self::Music => "music",
+            Self::TrackTitle => "track_title",
+            Self::Artist => "artist",
+            Self::AlbumArtist => "album_artist",
+            Self::ArtistTitle => "artist_title",
+        }
+    }
+
+    pub fn from_value_str(value: &str) -> Self {
+        match value {
+            "provider" => Self::Provider,
+            "music" => Self::Music,
+            "track_title" => Self::TrackTitle,
+            "artist" => Self::Artist,
+            "album_artist" => Self::AlbumArtist,
+            "artist_title" => Self::ArtistTitle,
+            _ => Self::Kopuz,
+        }
+    }
+}
+
+/// Which small badge icon is overlaid on the Discord activity cover.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum DiscordSmallBadge {
+    #[default]
+    Off,
+    ArtistPhoto,
+    #[serde(alias = "ProviderIcon")]
+    KopuzIcon,
+}
+
+impl DiscordSmallBadge {
+    pub const ALL: &'static [Self] = &[Self::Off, Self::ArtistPhoto, Self::KopuzIcon];
+
+    pub const fn value_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::ArtistPhoto => "artist",
+            Self::KopuzIcon => "kopuz",
+        }
+    }
+
+    pub fn from_value_str(value: &str) -> Self {
+        match value {
+            "artist" => Self::ArtistPhoto,
+            "kopuz" => Self::KopuzIcon,
+            _ => Self::Off,
+        }
+    }
+}
+
+fn optional_http_urls(value: &str, ctx: &()) -> garde::Result {
+    for entry in value
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        http_url(entry, ctx)?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct Integrations {
@@ -1222,6 +1345,30 @@ pub struct Integrations {
     #[serde(default = "default_discord_presence_listen_button")]
     #[garde(skip)]
     pub discord_presence_listen_button: Option<bool>,
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_name_template: DiscordNameTemplate,
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_small_badge: DiscordSmallBadge,
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub discord_presence_show_album: bool,
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_hide_details: bool,
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_hide_remote: bool,
+    #[serde(default = "default_true")]
+    #[garde(skip)]
+    pub discord_presence_provider_links: bool,
+    #[serde(default)]
+    #[garde(skip)]
+    pub discord_presence_own_cover_only: bool,
+    #[serde(default)]
+    #[garde(custom(optional_http_urls))]
+    pub discord_presence_cover_server: String,
     #[serde(default = "default_radio_registries")]
     #[garde(skip)]
     pub radio_registries: Vec<RegistryEntry>,
@@ -1249,6 +1396,14 @@ impl Default for Integrations {
             discord_presence_source: Some(true),
             discord_presence_upload_cover: Some(false),
             discord_presence_listen_button: Some(true),
+            discord_presence_name_template: DiscordNameTemplate::default(),
+            discord_presence_small_badge: DiscordSmallBadge::default(),
+            discord_presence_show_album: true,
+            discord_presence_hide_details: false,
+            discord_presence_hide_remote: false,
+            discord_presence_provider_links: true,
+            discord_presence_own_cover_only: false,
+            discord_presence_cover_server: String::new(),
             radio_registries: default_radio_registries(),
             scrobble_threshold_percent: default_scrobble_threshold_percent(),
             scrobble_four_minute_rule: true,

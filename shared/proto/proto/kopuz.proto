@@ -1188,6 +1188,7 @@ message SourceCapabilities {
   bool artist_radio = 41;
   // A mix of several tracks.
   bool mix_radio = 42;
+  bool listen_links = 43;
 }
 
 message SearchFilter {
@@ -2286,6 +2287,14 @@ message ConfigEdit {
     StringList scrobble_skip_providers = 104;
     StringList lyrics_providers = 105;
     RomanizeScripts romanize_scripts = 106;
+    DiscordNameTemplate discord_presence_name_template = 107;
+    DiscordSmallBadge discord_presence_small_badge = 108;
+    bool discord_presence_show_album = 109;
+    bool discord_presence_hide_details = 110;
+    bool discord_presence_hide_remote = 111;
+    bool discord_presence_provider_links = 112;
+    string discord_presence_cover_server = 113;
+    bool discord_presence_own_cover_only = 114;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2428,6 +2437,14 @@ enum SettingKey {
   SETTING_KEY_SCROBBLE_SKIP_PROVIDERS = 104;
   SETTING_KEY_LYRICS_PROVIDERS = 105;
   SETTING_KEY_ROMANIZE_SCRIPTS = 106;
+  SETTING_KEY_DISCORD_PRESENCE_NAME_TEMPLATE = 107;
+  SETTING_KEY_DISCORD_PRESENCE_SMALL_BADGE = 108;
+  SETTING_KEY_DISCORD_PRESENCE_SHOW_ALBUM = 109;
+  SETTING_KEY_DISCORD_PRESENCE_HIDE_DETAILS = 110;
+  SETTING_KEY_DISCORD_PRESENCE_HIDE_REMOTE = 111;
+  SETTING_KEY_DISCORD_PRESENCE_PROVIDER_LINKS = 112;
+  SETTING_KEY_DISCORD_PRESENCE_COVER_SERVER = 113;
+  SETTING_KEY_DISCORD_PRESENCE_OWN_COVER_ONLY = 114;
 }
 
 message GetFrontendPrefsRequest {
@@ -2774,6 +2791,33 @@ message Config {
   StringList scrobble_skip_providers = 104;
   StringList lyrics_providers = 105;
   RomanizeScripts romanize_scripts = 106;
+  DiscordNameTemplate discord_presence_name_template = 107;
+  DiscordSmallBadge discord_presence_small_badge = 108;
+  optional bool discord_presence_show_album = 109;
+  optional bool discord_presence_hide_details = 110;
+  optional bool discord_presence_hide_remote = 111;
+  optional bool discord_presence_provider_links = 112;
+  optional string discord_presence_cover_server = 113;
+  optional bool discord_presence_own_cover_only = 114;
+}
+
+enum DiscordNameTemplate {
+  DISCORD_NAME_TEMPLATE_UNSPECIFIED = 0;
+  DISCORD_NAME_TEMPLATE_KOPUZ = 1;
+  DISCORD_NAME_TEMPLATE_PROVIDER = 2;
+  DISCORD_NAME_TEMPLATE_MUSIC = 3;
+  DISCORD_NAME_TEMPLATE_TRACK_TITLE = 4;
+  DISCORD_NAME_TEMPLATE_ARTIST = 5;
+  DISCORD_NAME_TEMPLATE_ALBUM_ARTIST = 6;
+  DISCORD_NAME_TEMPLATE_ARTIST_TITLE = 7;
+}
+
+enum DiscordSmallBadge {
+  DISCORD_SMALL_BADGE_UNSPECIFIED = 0;
+  DISCORD_SMALL_BADGE_OFF = 1;
+  reserved 2;
+  DISCORD_SMALL_BADGE_ARTIST_PHOTO = 3;
+  DISCORD_SMALL_BADGE_KOPUZ_ICON = 4;
 }
 
 message RomanizeScripts {

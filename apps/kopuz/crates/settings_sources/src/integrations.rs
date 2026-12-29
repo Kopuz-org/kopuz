@@ -3,22 +3,23 @@
 use std::collections::{HashMap, HashSet};
 
 use api::schema::FieldValue;
-use api::{BrowserProfile, ConnectKind, IntegrationInfo, IntegrationPanel, Table};
+use api::{AlbumInfo, BrowserProfile, ConnectKind, IntegrationInfo, IntegrationPanel, Table};
 use components::format::{t, t_with, text};
 use components::settings::Choice;
 use components::{
     Disclosure, FieldChanged, IntegrationPanelView, Loading, PanelFilter, SchemaForm, act_on_panel,
     icons, style,
 };
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled, Subscription, Task, WeakEntity, Window, div,
+    Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use link::Link;
-use store::{ConfigModel, Notice, Notices, Query};
+use store::{ConfigModel, Notice, Notices, PlayerModel, Query};
 
 use crate::ui;
 
@@ -36,11 +37,16 @@ fn write_settings(
     cx: &mut App,
 ) {
     let key = value.key.clone();
+    let submitted = value.value.clone();
     let call = Link::global(cx)
         .call(move |api| async move { api.set_integration_settings(id, vec![value]).await });
     window
         .spawn(cx, async move |cx| match call.await {
             Ok(_) => {
+                form.update_in(cx, |form, window, cx| {
+                    form.clear_secret(&key, &submitted, window, cx);
+                })
+                .ok();
                 cx.update(|_, cx| query.update(cx, |query, cx| query.refresh(cx)))
                     .ok();
             }
@@ -73,6 +79,9 @@ pub struct Integrations {
     collapsed: bool,
     /// The integrations whose folded form is open.
     opened: HashSet<String>,
+    /// The playing song's album, whose artist the Discord preview can name.
+    album: Entity<Query<Option<AlbumInfo>>>,
+    album_id: Option<String>,
     panels: Entity<Query<Vec<IntegrationPanel>>>,
     views: HashMap<String, Entity<IntegrationPanelView>>,
     /// Runs while the page draws; each tick asks for a draw, so one that brings none means the page is hidden.
@@ -84,6 +93,8 @@ pub struct Integrations {
 impl Integrations {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = ConfigModel::global(cx);
+        let player = PlayerModel::global(cx);
+        let sources = store::SourcesModel::global(cx);
         let query = cx.new(|cx| {
             Query::new(
                 &[Table::Servers],
@@ -93,6 +104,7 @@ impl Integrations {
         });
         let panels =
             cx.new(|cx| Query::new(&[], |api| async move { api.integration_panels().await }, cx));
+        let album = cx.new(|cx| Query::held(&[Table::Albums], None, cx));
         let subscriptions = vec![
             cx.observe_in(&panels, window, |this, _, window, cx| {
                 this.sync_panels(window, cx)
@@ -101,11 +113,20 @@ impl Integrations {
                 this.sync_forms(window, cx)
             }),
             cx.observe_in(&config, window, |this, _, window, cx| {
-                this.sync_forms(window, cx)
+                this.query.update(cx, |query, cx| query.refresh(cx));
+                this.sync_forms(window, cx);
             }),
+            cx.observe(&player, |this, _, cx| {
+                this.follow_album(cx);
+                cx.notify();
+            }),
+            cx.observe(&album, |_, _, cx| cx.notify()),
+            cx.observe(&sources, |_, _, cx| cx.notify()),
         ];
-        // The listing may already be cached, in which case no observer would ever fire.
-        cx.defer_in(window, |this, window, cx| this.sync_forms(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            this.sync_forms(window, cx);
+            this.follow_album(cx);
+        });
         Self {
             query,
             forms: HashMap::new(),
@@ -115,12 +136,37 @@ impl Integrations {
             heading: "connectivity",
             collapsed: false,
             opened: HashSet::new(),
+            album,
+            album_id: None,
             panels,
             views: HashMap::new(),
             poll: None,
             drawn: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Read the playing song's album again when the song moves to another one.
+    fn follow_album(&mut self, cx: &mut Context<Self>) {
+        let playing = PlayerModel::global(cx)
+            .read(cx)
+            .track()
+            .map(|track| track.album_id.clone())
+            .filter(|id| !id.is_empty());
+        if playing == self.album_id {
+            return;
+        }
+        self.album_id = playing.clone();
+        self.album.update(cx, |album, cx| match playing {
+            Some(id) => album.set_fetch(
+                move |api| {
+                    let id = id.clone();
+                    async move { api.album(id).await }
+                },
+                cx,
+            ),
+            None => album.hold(None, cx),
+        });
     }
 
     fn listed(&self, cx: &App) -> Vec<IntegrationInfo> {
@@ -451,9 +497,23 @@ impl Integrations {
         let busy = self.connecting.contains(&id);
         let collapsed = self.collapsed;
         let opened = self.opened.contains(&id);
+        let show_paused = integration
+            .fields
+            .iter()
+            .find(|field| field.key == "paused")
+            .and_then(|field| field.value.as_deref())
+            .is_some_and(|value| value == "true");
         let body = v_flex()
             .w_full()
             .gap_2()
+            .when(id == "discord", |row| {
+                let album = self.album.read(cx).value().and_then(Option::as_ref);
+                let album_artist = album
+                    .filter(|album| Some(&album.id) == self.album_id.as_ref())
+                    .map(|album| album.artist.as_str())
+                    .filter(|artist| !artist.trim().is_empty());
+                row.child(discord_preview(show_paused, album_artist, cx))
+            })
             .children(self.forms.get(&id).map(|held| held.form.clone()))
             .children(
                 self.views
@@ -514,7 +574,7 @@ impl Integrations {
             .when(integration.connect == ConnectKind::BrowserProfile, |row| {
                 row.child(self.browser_row(&id, &name, cx))
             })
-            .when(configured, |row| {
+            .when(configured && id != "discord", |row| {
                 let id = id.clone();
                 row.child(
                     h_flex().child(components::phone::touch_height(
@@ -581,6 +641,213 @@ impl Render for Integrations {
                 ),
         )
     }
+}
+
+/// Live preview of how the Discord Rich Presence card renders with the current settings.
+fn discord_preview(
+    show_paused: bool,
+    album_artist: Option<&str>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let cfg = ConfigModel::global(cx)
+        .read(cx)
+        .config()
+        .integrations
+        .clone();
+    let player = PlayerModel::global(cx).read(cx);
+    let track = player.track();
+    let playing = player.is_playing();
+    let elsewhere = player
+        .external()
+        .is_some_and(|external| external.device.is_some());
+    let suppressed_remote = cfg.discord_presence_hide_remote && elsewhere;
+    let enabled =
+        cfg.discord_presence.unwrap_or(true) && !suppressed_remote && (playing || show_paused);
+
+    let shown = |sample: &'static str, tag: fn(&api::TrackInfo) -> &str, blank: &'static str| {
+        track.map_or(sample, |track| match tag(track).trim() {
+            "" => blank,
+            tag => tag,
+        })
+    };
+    let title = shown("Time", |t| &t.title, "Listening to music");
+    let artist = shown("Pink Floyd", |t| &t.artist, "Kopuz");
+    let album = shown("The Dark Side of the Moon", |t| &t.album, "");
+    let sources = store::SourcesModel::global(cx).read(cx);
+    let service = sources
+        .active()
+        .and_then(|source| config::MusicService::from_id(&source.service.id));
+    let source_name = config::MusicService::card_name(service);
+    let provider_button = track
+        .and_then(|track| track.uid.split_once(':'))
+        .zip(service)
+        .filter(|((prefix, id), service)| {
+            cfg.discord_presence_provider_links
+                && prefix.eq_ignore_ascii_case(service.id())
+                && service.song_url(id).is_some()
+        })
+        .map(|(_, service)| format!("Open on {}", service.display_name()));
+    let listen_button = cfg.discord_presence_listen_button.unwrap_or(true)
+        && track.is_some()
+        && sources.capabilities().listen_links;
+
+    let (raw_title, raw_artist) = track.map_or(("Time", "Pink Floyd"), |track| {
+        (track.title.as_str(), track.artist.as_str())
+    });
+    let named_artist = match cfg.discord_presence_name_template {
+        config::DiscordNameTemplate::AlbumArtist => album_artist.unwrap_or(raw_artist),
+        _ => raw_artist,
+    };
+    let name = cfg.discord_presence_name_template.activity_name(
+        cfg.discord_presence_source.unwrap_or(true),
+        source_name,
+        raw_title,
+        named_artist,
+        cfg.discord_presence_hide_details,
+    );
+    let header = format!("Listening to {}", name.as_deref().unwrap_or("Kopuz"));
+
+    let (line1, who) = if cfg.discord_presence_hide_details {
+        ("Listening to music", "Kopuz")
+    } else {
+        (title, artist)
+    };
+    let line1 = line1.to_string();
+    let line2 = if playing {
+        who.to_string()
+    } else {
+        format!("{who} • Paused")
+    };
+    let show_album = cfg.discord_presence_show_album && !album.is_empty();
+    let line3 = (!cfg.discord_presence_hide_details && show_album).then(|| album.to_string());
+    let has_badge = match cfg.discord_presence_small_badge {
+        config::DiscordSmallBadge::Off => false,
+        config::DiscordSmallBadge::ArtistPhoto => !cfg.discord_presence_hide_details,
+        config::DiscordSmallBadge::KopuzIcon => true,
+    };
+
+    let depends = line3.is_some()
+        || (has_badge
+            && cfg.discord_presence_small_badge == config::DiscordSmallBadge::ArtistPhoto);
+
+    let surface = cx.theme().muted;
+    let border = cx.theme().border;
+    let muted = cx.theme().muted_foreground;
+    let fg = cx.theme().foreground;
+    let accent = cx.theme().primary;
+
+    v_flex()
+        .w_full()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .bg(surface.opacity(0.45))
+        .border_1()
+        .border_color(border)
+        .when(!enabled, |card| card.opacity(0.45))
+        .child(
+            h_flex()
+                .gap_3()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(muted)
+                        .child(t("theme_live_preview")),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(header),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    div()
+                        .relative()
+                        .size(px(52.))
+                        .rounded_md()
+                        .bg(accent.opacity(0.2))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icons::icon(icons::MUSIC).text_color(accent))
+                        .when(has_badge, |cover| {
+                            cover.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(-3.))
+                                    .right(px(-3.))
+                                    .size(px(18.))
+                                    .rounded_full()
+                                    .bg(accent)
+                                    .border_2()
+                                    .border_color(cx.theme().background),
+                            )
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .truncate()
+                                .text_color(fg)
+                                .child(line1),
+                        )
+                        .child(div().text_xs().truncate().text_color(muted).child(line2))
+                        .children(line3.map(|album| {
+                            div().text_xs().truncate().text_color(muted).child(album)
+                        })),
+                ),
+        )
+        .when(depends, |card| {
+            card.child(ui::hint(t("discord_presence_preview_public"), cx))
+        })
+        .when(
+            !cfg.discord_presence_hide_details && (listen_button || provider_button.is_some()),
+            |card| {
+                card.child(
+                    h_flex()
+                        .gap_2()
+                        .when(listen_button, |row| {
+                            row.child(
+                                div()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(surface)
+                                    .text_xs()
+                                    .text_color(fg)
+                                    .child("Listen on Kopuz"),
+                            )
+                        })
+                        .children(provider_button.map(|label| {
+                            div()
+                                .px_2p5()
+                                .py_1()
+                                .rounded_md()
+                                .bg(surface)
+                                .text_xs()
+                                .text_color(fg)
+                                .child(label)
+                        })),
+                )
+            },
+        )
 }
 
 #[cfg(test)]

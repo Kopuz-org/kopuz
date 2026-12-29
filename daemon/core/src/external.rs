@@ -85,6 +85,7 @@ pub struct ExternalReport {
     /// The track reached its end; counts a listen exactly once, and advances
     /// the queue the way the engine's own end-of-track does.
     pub completed: bool,
+    /// The device elsewhere it plays on; `None` on this computer.
     pub device: Option<String>,
     /// Cover for the reported track, which the library may not hold.
     pub cover_url: Option<String>,
