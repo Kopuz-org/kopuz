@@ -95,6 +95,14 @@ fn normalize(path: PathBuf) -> PathBuf {
     parts.into_iter().collect()
 }
 
+// FSEvents reports resolved paths, also for a file that does not exist yet.
+fn resolve(file: &Path) -> Option<PathBuf> {
+    file.ancestors().find_map(|dir| {
+        let rest = file.strip_prefix(dir).ok()?;
+        Some(dir.canonicalize().ok()?.join(rest))
+    })
+}
+
 fn targets(paths: &[PathBuf]) -> HashSet<PathBuf> {
     let mut files = HashSet::new();
     for path in paths {
@@ -102,11 +110,11 @@ fn targets(paths: &[PathBuf]) -> HashSet<PathBuf> {
         if let Ok(target) = file.read_link()
             && let Some(parent) = file.parent()
         {
-            files.insert(normalize(parent.join(target)));
-        }
-        if let Ok(target) = file.canonicalize() {
+            let target = normalize(parent.join(target));
+            files.extend(resolve(&target));
             files.insert(target);
         }
+        files.extend(resolve(&file));
         files.insert(file);
     }
     files
@@ -323,6 +331,21 @@ mod tests {
         let expected = temp.path().join("a").join("wal").join("colors.json");
         let watched = targets(&[link]);
         assert!(watched.contains(&expected));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolves_symlinked_parents_of_missing_files() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("real")).unwrap();
+        symlink("real", root.join("alias")).unwrap();
+        symlink("wal/colors.json", root.join("real/theme.json")).unwrap();
+        let watched = targets(&[root.join("alias/theme.json")]);
+        assert!(watched.contains(&root.join("alias/wal/colors.json")));
+        assert!(watched.contains(&root.join("real/wal/colors.json")));
     }
 
     #[tokio::test]
