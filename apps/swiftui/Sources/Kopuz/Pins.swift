@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// Albums, artists, playlists and folders pinned to the sidebar. They live where the GPUI app
 /// keeps them, in the daemon's preferences for frontend "gpui" under "panel", so both apps share
 /// one list. Every change reads the stored panel again and writes it back with only the pins
-/// changed, keeping the GPUI app's other panel settings.
+/// changed, keeping the GPUI app's other panel settings. A pin shows on the source it was made on;
+/// one stored before pins named their source shows on all of them.
 @MainActor @Observable
 final class Pins {
     static let shared = Pins()
@@ -16,16 +17,20 @@ final class Pins {
         var kind: Kind
         var rawID: String
         var name: String
+        var source: String?
 
-        enum CodingKeys: String, CodingKey { case kind, rawID = "id", name }
+        enum CodingKeys: String, CodingKey { case kind, rawID = "id", name, source }
 
-        init(kind: Kind, id: String, name: String) {
+        init(kind: Kind, id: String, name: String, source: String? = nil) {
             self.kind = kind
             rawID = id
             self.name = name
+            self.source = source
         }
 
-        var id: String { "\(kind.rawValue)|\(rawID)" }
+        var id: String { "\(kind.rawValue)|\(rawID)|\(source ?? "")" }
+
+        func belongs(to active: String?) -> Bool { source == nil || source == active }
         var symbol: String {
             switch kind {
             case .album: "square.stack"
@@ -39,7 +44,9 @@ final class Pins {
     nonisolated static let frontend = "gpui"
     nonisolated static let key = "panel"
 
-    private(set) var pins: [Pin] = []
+    private var stored: [Pin] = []
+    /// The pins of the active source.
+    var pins: [Pin] { stored.filter { $0.belongs(to: daemon.activeSource?.id) } }
     /// The GPUI app's "show pinned" switch, honoured here too.
     private(set) var shown = true
     private var daemon: Daemon { .shared }
@@ -58,10 +65,13 @@ final class Pins {
     /// reloads the stored list if saving fails.
     func toggle(_ pin: Pin) {
         let adding = !isPinned(pin.kind, pin.rawID)
+        let source = daemon.activeSource?.id
         if adding {
-            pins.append(pin)
+            var pin = pin
+            pin.source = source
+            stored.append(pin)
         } else {
-            pins.removeAll { $0.id == pin.id }
+            stored.removeAll { $0.kind == pin.kind && $0.rawID == pin.rawID && $0.belongs(to: source) }
         }
         let previous = writeTask
         writeTask = Task {
@@ -70,10 +80,7 @@ final class Pins {
                 await load()
                 return
             }
-            var stored = panel["pins"] as? [[String: Any]] ?? []
-            stored.removeAll { $0["kind"] as? String == pin.kind.rawValue && $0["id"] as? String == pin.rawID }
-            if adding { stored.append(["kind": pin.kind.rawValue, "id": pin.rawID, "name": pin.name]) }
-            panel["pins"] = stored
+            panel["pins"] = Self.changed(panel["pins"] as? [[String: Any]] ?? [], pin: pin, source: source, adding: adding)
             guard let data = try? JSONSerialization.data(withJSONObject: panel),
                   let json = String(data: data, encoding: .utf8) else {
                 await load()
@@ -92,9 +99,24 @@ final class Pins {
         }
     }
 
+    /// The stored list with `pin` added to or removed from `source`; every other source keeps its own.
+    static func changed(_ list: [[String: Any]], pin: Pin, source: String?, adding: Bool) -> [[String: Any]] {
+        var list = list.filter {
+            let held = $0["source"] as? String
+            return $0["kind"] as? String != pin.kind.rawValue || $0["id"] as? String != pin.rawID
+                || (held != nil && held != source)
+        }
+        if adding {
+            var entry = ["kind": pin.kind.rawValue, "id": pin.rawID, "name": pin.name]
+            entry["source"] = source
+            list.append(entry)
+        }
+        return list
+    }
+
     private func apply(_ panel: [String: Any]) {
         let pins = Self.pins(in: panel)
-        if pins != self.pins { self.pins = pins }
+        if pins != stored { stored = pins }
         let shown = panel["show_pins"] as? Bool ?? true
         if shown != self.shown { self.shown = shown }
     }
@@ -110,7 +132,7 @@ final class Pins {
     private static func pins(in panel: [String: Any]) -> [Pin] {
         (panel["pins"] as? [[String: Any]] ?? []).compactMap { pin in
             guard let kind = (pin["kind"] as? String).flatMap(Pin.Kind.init), let id = pin["id"] as? String else { return nil }
-            return Pin(kind: kind, id: id, name: pin["name"] as? String ?? id)
+            return Pin(kind: kind, id: id, name: pin["name"] as? String ?? id, source: pin["source"] as? String)
         }
     }
 }
