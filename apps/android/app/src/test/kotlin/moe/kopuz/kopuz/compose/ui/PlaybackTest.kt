@@ -8,7 +8,6 @@ import kopuz.v1.KopuzOuterClass as K
 import moe.kopuz.kopuz.compose.RefreshKind
 import moe.kopuz.kopuz.compose.markedGenerated
 import moe.kopuz.kopuz.compose.refreshForTable
-import moe.kopuz.kopuz.compose.shouldSkip
 import org.junit.Assert.*
 import org.junit.Test
 
