@@ -187,10 +187,11 @@ struct QueuePane<Header: View>: View {
     /// How many upcoming songs the pane reads at first, and how many more each Load More adds.
     private static var page: UInt32 { 200 }
 
+    /// The top bar is always there, if empty: one that joins once the history loads rebuilds the
+    /// list, which then opens at its top instead of at the playing song.
     var body: some View {
-        let hasTopBar = Header.self != EmptyView.self || !slices.history.isEmpty
         queue(slices: slices)
-            .modifier(OptionalBar(edge: .top, shown: hasTopBar, floating: floating) {
+            .modifier(OptionalBar(edge: .top, shown: true, floating: floating) {
                 VStack(spacing: 0) {
                     header
                     if !slices.history.isEmpty {
