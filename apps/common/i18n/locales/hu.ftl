@@ -1755,9 +1755,6 @@ qt_upload = Érvénytelen feltöltés
 qt_method = Ismeretlen szolgáltatásmetódus: { $method }
 qt_stream = Az adatfolyam válasz nélkül véget ért
 qt_cache = Nincs gyorsítótármappa
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

@@ -1860,9 +1860,6 @@ qt_upload = Некоректне надсилання
 qt_method = Невідомий метод служби: { $method }
 qt_stream = Потік завершився без відповіді
 qt_cache = Немає теки кешу
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

@@ -21,14 +21,7 @@ SettingsPane {
     property int exportRequest: 0
     property int read: 0
     property int syncRead: 0
-    readonly property var providers: [
-        {id:"HUB_OAUTH_PROVIDER_APPLE", label:Api.t("qt_apple")},
-        {id:"HUB_OAUTH_PROVIDER_GOOGLE", label:Api.t("qt_google")},
-        {id:"HUB_OAUTH_PROVIDER_FACEBOOK", label:Api.t("qt_facebook")}
-    ]
     readonly property string account: JSON.stringify([Hub.signedIn, Hub.isPublic, Store.config.hubUrl, Hub.status?.hubUrl, Hub.status?.user?.userId])
-    readonly property string linked: (Hub.status?.user?.linkedIdentities || []).map(identity =>
-        providers.find(row => row.id === identity.provider)?.label).filter(Boolean).join(", ")
     readonly property string syncSummary: !Store.config.hubSyncEnabled ? Api.t("hub_sync_status_off")
         : !Hub.signedIn ? Api.t("source_signed_out") : !key?.present ? Api.t("hub_key_needed")
         : sync?.syncing ? Api.t("hub_sync_status_syncing")
@@ -122,12 +115,11 @@ SettingsPane {
         working = true
         revealPassword = false
         error = ""
-        Api.call(name, request, result => {
+        Api.call(name, request, () => {
             if (pane) {
                 pane.working = false
                 secret.text = ""
             }
-            if (result.linkedExistingAccount) Store.raise(Api.t("hub_linked_existing_account"))
             Hub.load()
         }, failure => {
             if (!pane) return
@@ -260,23 +252,6 @@ SettingsPane {
                     onClicked: pane.submit()
                 }
             }
-            Flow {
-                objectName: "hubProviders"
-                visible: !Hub.isPublic
-                Layout.fillWidth: true
-                Layout.preferredHeight: implicitHeight
-                spacing: Theme.spacing.small
-                Repeater {
-                    model: pane.providers
-                    delegate: TextButton {
-                        required property var modelData
-                        kind: "outlined"
-                        text: Api.t("hub_continue_with",{provider:modelData.label})
-                        disabled: pane.working
-                        onClicked: pane.auth("HubOauthLogin",{provider:modelData.id})
-                    }
-                }
-            }
         }
         SettingRow {
             visible: Hub.signedIn
@@ -292,12 +267,6 @@ SettingsPane {
                     Api.call("HubLogout", {}, () => Hub.load())
                 }
             }
-        }
-        SettingRow {
-            objectName: "hubIdentities"
-            visible: Hub.signedIn && !Hub.isPublic && !!pane.linked
-            title: Api.t("hub_linked_accounts")
-            subtitle: pane.linked
         }
     }
     SettingsCard {

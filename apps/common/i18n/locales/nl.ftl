@@ -1780,9 +1780,6 @@ qt_upload = Ongeldige upload
 qt_method = Onbekende daemonmethode: { $method }
 qt_stream = Stream beëindigd zonder antwoord
 qt_cache = Geen cachemap
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

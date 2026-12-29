@@ -13,7 +13,7 @@ TestCase {
     Component { id: settings; SettingsAccount { anchors.fill: parent } }
     Component { id: jamView; JamCard { width: 700 } }
     readonly property var styles: [{tag:"kopuz"},{tag:"material"}]
-    readonly property var user: ({userId:"one",displayName:"Taylor",linkedIdentities:[{provider:"HUB_OAUTH_PROVIDER_APPLE"}]})
+    readonly property var user: ({userId:"one",displayName:"Taylor"})
     function last(name) {
         const call = Api.waiting.filter(item => item.name === name).pop()
         verify(!!call, name)
@@ -35,10 +35,7 @@ TestCase {
         Theme.forced = data.tag
         const pane = createTemporaryObject(settings,test)
         compare(pane.syncSummary,"source_signed_out")
-        const providers = findChild(pane,"hubProviders")
-        verify(providers.visible)
         Store.configView = {config:{hubUrl:"https://public-sync.kopuz.moe"}}
-        verify(!providers.visible)
         compare(pane.syncSummary,"hub_sync_status_off")
         const secret = findChild(pane,"hubPassword")
         verify(secret.secret)
@@ -60,10 +57,8 @@ TestCase {
         Theme.forced = data.tag
         Hub.status = {signedIn:true,user}
         const pane = createTemporaryObject(settings,test)
-        compare(pane.linked, Api.t("qt_apple"))
         verify(findChild(pane,"hubJam").visible)
         verify(findChild(pane,"hubPasskeys").visible)
-        verify(findChild(pane,"hubIdentities").visible)
         compare(pane.syncSummary,"hub_key_needed")
         last("GetHubAccountKeyStatus").done({present:true,fingerprint:"example"})
         last("GetHubSyncStatus").done({pendingOps:2})
@@ -92,7 +87,6 @@ TestCase {
         Store.configView = {config:{hubUrl:"https://public-sync.kopuz.moe",hubSyncEnabled:true}}
         verify(!findChild(pane,"hubJam").visible)
         verify(!findChild(pane,"hubPasskeys").visible)
-        verify(!findChild(pane,"hubIdentities").visible)
         compare(pane.key,null)
     }
     SignalSpy { id: confirmation; target: Nav; signalName: "promptRequested" }

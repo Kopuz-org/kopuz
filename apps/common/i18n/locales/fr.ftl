@@ -1788,9 +1788,6 @@ qt_upload = Envoi non valide
 qt_method = Méthode du service inconnue : { $method }
 qt_stream = Flux terminé sans réponse
 qt_cache = Aucun dossier de cache
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

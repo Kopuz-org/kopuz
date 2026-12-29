@@ -1783,9 +1783,6 @@ qt_upload = Μη έγκυρη μεταφόρτωση
 qt_method = Άγνωστη μέθοδος υπηρεσίας: { $method }
 qt_stream = Η ροή έληξε χωρίς απάντηση
 qt_cache = Δεν υπάρχει φάκελος προσωρινής μνήμης
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

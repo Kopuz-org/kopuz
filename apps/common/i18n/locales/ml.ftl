@@ -1788,9 +1788,6 @@ qt_upload = അസാധുവായ അപ്‌ലോഡ്
 qt_method = അജ്ഞാത സേവന രീതി: { $method }
 qt_stream = മറുപടിയില്ലാതെ സ്ട്രീം അവസാനിച്ചു
 qt_cache = കാഷ് ഡയറക്ടറി ഇല്ല
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

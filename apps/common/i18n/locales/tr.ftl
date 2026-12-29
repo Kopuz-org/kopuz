@@ -1744,9 +1744,6 @@ qt_upload = Geçersiz yükleme
 qt_method = Bilinmeyen hizmet yöntemi: { $method }
 qt_stream = Akış yanıt olmadan sona erdi
 qt_cache = Önbellek dizini yok
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

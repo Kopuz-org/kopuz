@@ -1843,9 +1843,6 @@ qt_upload = Nieprawidłowy plik do wysłania
 qt_method = Nieznana metoda usługi: { $method }
 qt_stream = Strumień zakończył się bez odpowiedzi
 qt_cache = Brak katalogu pamięci podręcznej
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

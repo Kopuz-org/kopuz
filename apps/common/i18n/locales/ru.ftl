@@ -1867,9 +1867,6 @@ qt_upload = Некорректная загрузка
 qt_method = Неизвестный метод службы: { $method }
 qt_stream = Поток завершён без ответа
 qt_cache = Нет папки кеша
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

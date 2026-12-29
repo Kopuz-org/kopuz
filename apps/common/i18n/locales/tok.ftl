@@ -1760,9 +1760,6 @@ qt_upload = pana lipu li pakala
 qt_method = nasin ilo pi sona ala: { $method }
 qt_stream = linja li pini li toki ala
 qt_cache = poki awen li lon ala
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 
