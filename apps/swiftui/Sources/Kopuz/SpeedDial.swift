@@ -88,13 +88,21 @@ struct SpeedDial: View {
     }
 
     private var random: some View {
-        let play = { if let pick = picks.randomElement() { start(pick) } }
+        let target = PlayTarget.songs("speed-dial-random")
+        let play = {
+            let capabilities = daemon.capabilities
+            if capabilities.hasRandomPlaylist {
+                Playback.shared.shuffle(target, .playlistRadio(capabilities.randomPlaylist))
+            } else if let pick = picks.randomElement() {
+                start(pick)
+            }
+        }
         return RowCard(
             title: fluent("speed_dial_random"),
             subtitle: fluent("shuffle"),
             artwork: nil,
             symbol: "dice",
-            target: .songs("speed-dial-random"),
+            target: target,
             play: play,
             open: play
         )

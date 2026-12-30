@@ -90,6 +90,8 @@ pub struct SourceCapabilities {
     pub playlist_radio: bool,
     /// The playlist holding the account's favorites; a playlist radio of it is the favorites radio.
     pub favorites_playlist: Option<String>,
+    /// A playlist radio of it plays a random pick of what the source thinks the account likes.
+    pub random_playlist: Option<String>,
     /// Playing a search result starts a track radio from it rather than
     /// queueing the results.
     pub search_radio: bool,

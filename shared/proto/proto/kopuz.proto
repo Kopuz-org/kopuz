@@ -1188,6 +1188,8 @@ message SourceCapabilities {
   bool artist_radio = 41;
   // A mix of several tracks.
   bool mix_radio = 42;
+  // A playlist radio of it plays a random pick of what the source thinks the account likes.
+  optional string random_playlist = 43;
 }
 
 message SearchFilter {

@@ -301,6 +301,10 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
             .favorites_playlist()
             .filter(|_| caps.radio.playlist)
             .map(str::to_string),
+        random_playlist: source
+            .random_playlist()
+            .filter(|_| caps.radio.playlist)
+            .map(str::to_string),
         search_radio: caps.radio.track && caps.radio.search,
         playlists: match caps.playlists {
             PlaylistOps::None => PlaylistCapability::None,
