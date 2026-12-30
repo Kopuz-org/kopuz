@@ -12,6 +12,11 @@ Item {
     property int toggleSerial: 0
     property bool opening: false
     property var playbackToken: null
+    /** During a crossfade the outgoing song stays on screen, so positions carry its token. */
+    property var visibleToken: null
+    property real stateRevision: 0
+    property real stateAt: 0
+    property bool catchingUp: false
     property var buffered: []
     readonly property bool canSeek: !!track && !opening && durationMs > 0 && track.seekable !== false
     readonly property string shuffleLabel: Api.t(shuffle ? "shuffle_on" : "shuffle_off")
@@ -271,6 +276,8 @@ Item {
             store.handle(event)
         }
         function onConnectedChanged() {
+            store.stateRevision = store.stateAt = 0
+            store.catchingUp = false
             if (Daemon.connected) {
                 store.retract("daemon_gone")
                 store.reload()
@@ -311,7 +318,10 @@ Item {
             if (playbackToken !== null && event.buffered.token === playbackToken)
                 buffered = event.buffered.ranges || []
         } else if (event.position) {
-            setAnchor(event.position.positionMs || 0, event.position.atMs || 0, !!event.position.playing)
+            if ((event.position.token || 0) === visibleToken)
+                setAnchor(event.position.positionMs || 0, event.position.atMs || 0, !!event.position.playing)
+            else
+                catchUp()
         } else if (event.queueChanged) {
             if (event.queueChanged.rev !== queueRevision)
                 queueRevision = event.queueChanged.rev
@@ -386,8 +396,27 @@ Item {
         }
     }
 
+    function catchUp() {
+        if (catchingUp)
+            return
+        catchingUp = true
+        Api.call("GetPlayerState", {}, state => {
+            store.catchingUp = false
+            store.show(state)
+        }, error => {
+            store.catchingUp = false
+            Api.diagnostic("GetPlayerState")(error)
+        })
+    }
+
     function show(state) {
+        const revision = state.rev || 0
+        if (revision < stateRevision || revision === stateRevision && state.nowMs < stateAt)
+            return
+        stateRevision = revision
+        stateAt = state.nowMs || 0
         const token = state.intent?.loading?.token ?? state.intent?.committed?.token ?? null
+        visibleToken = state.fading ? state.fading.fromToken || 0 : token
         const row = state.fading?.row || state.row || null
         if (row?.key !== track?.key || token !== playbackToken)
             playbackError = lastPlaybackError = ""
