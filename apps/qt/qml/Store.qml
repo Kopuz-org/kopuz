@@ -206,6 +206,13 @@ Item {
 
     readonly property real durationMs: track && track.durationMs ? track.durationMs : 0
 
+    /** The position goes last: whoever follows it reads the other two. */
+    function setAnchor(ms, at, playing) {
+        anchorAt = at
+        anchorPlaying = playing
+        anchorMs = ms
+    }
+
     property bool clockSet: false
     function positionMs() {
         let ms = anchorMs
@@ -268,8 +275,7 @@ Item {
                 store.retract("daemon_gone")
                 store.reload()
             } else {
-                store.anchorMs = store.positionMs()
-                store.anchorPlaying = false
+                store.setAnchor(store.positionMs(), store.anchorAt, false)
                 store.playing = false
                 store.opening = false
                 store.switchingTo = ""
@@ -305,9 +311,7 @@ Item {
             if (playbackToken !== null && event.buffered.token === playbackToken)
                 buffered = event.buffered.ranges || []
         } else if (event.position) {
-            anchorMs = event.position.positionMs || 0
-            anchorAt = event.position.atMs || 0
-            anchorPlaying = !!event.position.playing
+            setAnchor(event.position.positionMs || 0, event.position.atMs || 0, !!event.position.playing)
         } else if (event.queueChanged) {
             if (event.queueChanged.rev !== queueRevision)
                 queueRevision = event.queueChanged.rev
@@ -394,9 +398,7 @@ Item {
             clockSet = true
         }
         const anchor = state.position || {}
-        anchorMs = anchor.ms || 0
-        anchorAt = anchor.atMs || 0
-        anchorPlaying = !!anchor.playing
+        setAnchor(anchor.ms || 0, anchor.atMs || 0, !!anchor.playing)
         if ((state.external !== undefined) !== external)
             external = state.external !== undefined
         opening = !!state.intent?.loading
@@ -713,8 +715,7 @@ Item {
     function previous() { Api.call("Previous", {}) }
 
     function seek(ms) {
-        anchorMs = Math.max(0, durationMs > 0 ? Math.min(durationMs, ms) : ms)
-        anchorAt = Date.now() + clockOffset
+        setAnchor(Math.max(0, durationMs > 0 ? Math.min(durationMs, ms) : ms), Date.now() + clockOffset, anchorPlaying)
         Api.call("Seek", { positionMs: Math.round(anchorMs) })
     }
 
@@ -987,10 +988,8 @@ Item {
     property var playlistFolders: []
 
     function setSpeed(value) {
-        if (anchorPlaying) {
-            anchorMs = positionMs()
-            anchorAt = Date.now() + clockOffset
-        }
+        if (anchorPlaying)
+            setAnchor(positionMs(), Date.now() + clockOffset, true)
         speed = value
         Api.call("SetSpeed", { speed: value })
     }
