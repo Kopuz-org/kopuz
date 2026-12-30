@@ -42,8 +42,24 @@
 
   <screenshots>
     <screenshot type="default">
-      <caption>The main interface</caption>
-      <image>https://github.com/user-attachments/assets/ca88f0c0-15d7-4a4d-8e81-78a61a70084f</image>
+      <caption>Pick up where you left off</caption>
+      <image>https://raw.githubusercontent.com/Kopuz-org/kopuz-website/71b961963ecb074c822661338452d8a448ac3887/public/kopuz-home.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Browse all your music in one library</caption>
+      <image>https://raw.githubusercontent.com/Kopuz-org/kopuz-website/71b961963ecb074c822661338452d8a448ac3887/public/kopuz-library.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Play your playlists</caption>
+      <image>https://raw.githubusercontent.com/Kopuz-org/kopuz-website/71b961963ecb074c822661338452d8a448ac3887/public/kopuz-playlist.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Follow along with synced lyrics</caption>
+      <image>https://raw.githubusercontent.com/Kopuz-org/kopuz-website/71b961963ecb074c822661338452d8a448ac3887/public/kopuz-lyrics.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Search and control playback from the keyboard</caption>
+      <image>https://raw.githubusercontent.com/Kopuz-org/kopuz-website/71b961963ecb074c822661338452d8a448ac3887/public/kopuz-search.png</image>
     </screenshot>
   </screenshots>
 
