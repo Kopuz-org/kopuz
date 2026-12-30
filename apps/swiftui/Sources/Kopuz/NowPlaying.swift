@@ -85,6 +85,9 @@ struct NowPlayingView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+            PointerShield()
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
         }
         .ignoresSafeArea(.all)
         .animation(Self.motion(reduced: reduceMotion), value: side)
@@ -106,6 +109,21 @@ struct NowPlayingView: View {
         } else {
             ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
         }
+    }
+}
+
+/// Takes the clicks and scrolls nothing in front of it wants, so they do not reach the page behind.
+/// The window can still be dragged by it.
+private struct PointerShield: NSViewRepresentable {
+    func makeNSView(context: Context) -> Shield { Shield() }
+    func updateNSView(_ view: Shield, context: Context) {}
+
+    final class Shield: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {}
+        override func rightMouseDown(with event: NSEvent) {}
+        override func otherMouseDown(with event: NSEvent) {}
+        override func scrollWheel(with event: NSEvent) {}
     }
 }
 
