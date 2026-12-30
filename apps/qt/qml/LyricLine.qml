@@ -25,7 +25,7 @@ Item {
         id: body
         width: Math.max(0, row.width - 2 * row.inset)
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
+        anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.unit
         opacity: (row.backing ? 0.8 : 1) * (1 - Math.min(0.35, row.distance * 0.06) * Math.min(1, row.depth))
         layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software && row.depth > 0 && row.distance > 0

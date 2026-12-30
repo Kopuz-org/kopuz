@@ -10,6 +10,7 @@ TestCase {
     visible: true
     when: windowShown
     Component { id: panel; LyricsView { anchors.fill: parent } }
+    Component { id: single; LyricLine { width: 400; size: 28; now: 0; distance: 0; accent: "white"; paired: false } }
     function init() {
         Store.configView = { config: { reduceAnimations: true } }
         Store.track = { key: "song", durationMs: 200000 }
@@ -46,6 +47,15 @@ TestCase {
         compare(LyricTimeline.cursor(line, 300), 2)
         compare(LyricTimeline.cursor(line, 775), 5.5)
         compare(LyricTimeline.cursor(line, 2000), 7)
+    }
+    function test_highlight_centered_data() { return [{tag: "lead", background: false}, {tag: "backing", background: true}] }
+    function test_highlight_centered(data) {
+        const line = { startMs: 0, until: 1000, text: "Line", chunks: [], background: data.background }
+        const row = createTemporaryObject(single, test, { line })
+        const words = findChild(row, "lyricText")
+        const above = words.mapToItem(row, 0, 0).y
+        verify(above > 0)
+        fuzzyCompare(above, row.height - above - words.height, 1)
     }
     function test_missing() {
         Store.track = { key: "instrumental" }
