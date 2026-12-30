@@ -838,7 +838,7 @@ smart_crossfade_description = Redă piesele unui album fără tranziție și în
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
-sample_rate_mode_description = Resample to the system rate, or follow each track's own.
+sample_rate_mode_description = Convertește la rata sistemului, o urmează pe cea a fiecărei piese sau păstrează o rată fixă.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
 language_auto = System default
@@ -1347,7 +1347,7 @@ output_target_lost_paused = The speaker stopped responding. Playback moved back 
 output_target_lost_stopped = The speaker stopped responding and playback stopped.
 output_target_refused = The speaker didn't accept the audio, so playback stayed where it was.
 exclusive_output = Exclusive mode
-exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+exclusive_output_description = Redă direct pe dispozitivul ales, la rata de eșantionare a fiecărei piese și fără mixarea sistemului. Între timp, nimic altceva nu poate reda pe el. Pe Linux cu PipeWire, eliberează mai întâi placa cu pw-reserve.
 pin_to_sidebar = Fixează în bara laterală
 unpin_from_sidebar = Anulează fixarea din bara laterală
 pinned = Fixate
@@ -1690,3 +1690,28 @@ log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
 log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
 log_collection_enable = Enable log collection
 log_collection_keep_disabled = Keep disabled
+sample_rate_mode_fixed = Rată de eșantionare fixă
+fixed_sample_rate = Rată de ieșire fixă
+fixed_sample_rate_description = Rata de eșantionare la care se redă totul.
+audio_buffer_frames = Dimensiunea bufferului audio
+audio_buffer_frames_description = Dimensiunea bufferului de ieșire în cadre. Valorile mici reduc latența, cele mari previn întreruperile pe sisteme solicitate.
+audio_buffer_auto = Automat
+audio_buffer_frames_count =
+    { $count ->
+        [one] { $count } cadru
+        [few] { $count } cadre
+       *[other] { $count } de cadre
+    }
+signal_path = Traseul semnalului
+signal_path_bit_perfect = Bit-perfect
+signal_path_lossless = Fără pierderi
+signal_path_processed = Procesat
+signal_path_source = Sursă
+signal_path_resampler = Reeșantionare
+signal_path_dsp = DSP și volum
+signal_path_output = Ieșire hardware
+signal_path_bypassed = Ocolit
+output_mode_shared = Mixer partajat
+output_mode_wasapi_exclusive = WASAPI exclusiv
+output_mode_coreaudio_hog = CoreAudio în mod Hog
+output_mode_alsa_hardware = ALSA direct la hardware

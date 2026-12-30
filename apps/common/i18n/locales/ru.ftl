@@ -849,7 +849,7 @@ smart_crossfade_description = Воспроизводит треки одного
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
-sample_rate_mode_description = Resample to the system rate, or follow each track's own.
+sample_rate_mode_description = Пересчитывать в частоту системы, следовать частоте каждого трека или держать одну постоянную.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
 language_auto = System default
@@ -1359,7 +1359,7 @@ output_target_lost_paused = The speaker stopped responding. Playback moved back 
 output_target_lost_stopped = The speaker stopped responding and playback stopped.
 output_target_refused = The speaker didn't accept the audio, so playback stayed where it was.
 exclusive_output = Exclusive mode
-exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+exclusive_output_description = Воспроизводит напрямую на выбранном устройстве, с частотой дискретизации каждого трека и без системного микширования. Ничто другое в это время на нём играть не может. В Linux с PipeWire сначала освободите карту с помощью pw-reserve.
 pin_to_sidebar = Закрепить на боковой панели
 unpin_from_sidebar = Открепить с боковой панели
 pinned = Закреплённое
@@ -1707,3 +1707,28 @@ log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
 log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
 log_collection_enable = Enable log collection
 log_collection_keep_disabled = Keep disabled
+sample_rate_mode_fixed = Постоянная частота дискретизации
+fixed_sample_rate = Постоянная частота вывода
+fixed_sample_rate_description = Частота дискретизации, с которой всё воспроизводится.
+audio_buffer_frames = Размер аудиобуфера
+audio_buffer_frames_description = Размер буфера вывода в кадрах. Меньшие значения снижают задержку, большие предотвращают обрывы на загруженной системе.
+audio_buffer_auto = Автоматически
+audio_buffer_frames_count =
+    { $count ->
+        [one] { $count } кадр
+        [few] { $count } кадра
+       *[other] { $count } кадров
+    }
+signal_path = Путь сигнала
+signal_path_bit_perfect = Bit-perfect
+signal_path_lossless = Без потерь
+signal_path_processed = С обработкой
+signal_path_source = Источник
+signal_path_resampler = Передискретизация
+signal_path_dsp = DSP и громкость
+signal_path_output = Аппаратный вывод
+signal_path_bypassed = Не используется
+output_mode_shared = Общий микшер
+output_mode_wasapi_exclusive = WASAPI, монопольный режим
+output_mode_coreaudio_hog = CoreAudio, режим Hog
+output_mode_alsa_hardware = ALSA напрямую к устройству

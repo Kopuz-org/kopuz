@@ -5,18 +5,18 @@ mod logs;
 mod replay_gain;
 
 use api::schema::FieldSpec;
-use components::format::{t, t_with};
+use components::format::{self, t, t_with};
 use components::settings::{
     Choice, SettingRow, SliderRow, on_slider_change, section, set_slider, slider_state, toggle_row,
 };
 use components::{
     Callout, CalloutTone, EmptyState, FieldChanged, Loading, Lockable as _, SchemaForm, icons,
-    style,
+    signal_path, style,
 };
 use config::{
-    ChannelMode, DeviceChangeBehavior, LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit,
-    OfflineQuality, PlaybackEdit, ReplayGainMode, SampleRateMode, SettingsEdit, StreamQuality,
-    SystemEdit,
+    AUDIO_BUFFER_FRAMES_OPTIONS, ChannelMode, DeviceChangeBehavior, FIXED_SAMPLE_RATES,
+    LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit, OfflineQuality, PlaybackEdit, ReplayGainMode,
+    SampleRateMode, SettingsEdit, StreamQuality, SystemEdit,
 };
 use equalizer::Equalizer;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -391,6 +391,8 @@ impl PlaybackSettings {
         let channel_mode = config.playback.channel_mode;
         let device_change = config.playback.device_change_behavior;
         let sample_rate = config.playback.sample_rate_mode;
+        let fixed_sample_rate = config.playback.fixed_sample_rate;
+        let audio_buffer_frames = config.playback.audio_buffer_frames;
         let output_device = config.playback.output_device.clone();
         let devices_failed = self.output_devices.read(cx).error().is_some();
         let listed = self
@@ -400,11 +402,15 @@ impl PlaybackSettings {
             .map_or(&[][..], Vec::as_slice);
         let devices = output_device_options(listed, output_device.as_deref());
         let exclusive = config.playback.exclusive_output;
-        // Only a device the daemon can hold alone offers it; one left on stays so it can be turned off.
         let offers_exclusive = exclusive
-            || listed
-                .iter()
-                .any(|device| device.exclusive && Some(&device.id) == output_device.as_ref());
+            || listed.iter().any(|device| {
+                device.exclusive
+                    && match output_device.as_ref() {
+                        Some(id) => &device.id == id,
+                        None => device.is_default,
+                    }
+            });
+        let signal_path = PlayerModel::global(cx).read(cx).state().signal_path.clone();
         let autoplay_radio = config.playback.autoplay_radio;
         let skip_sponsors = store::layout(cx).player.skip_sponsors;
         let fading = config.playback.crossfade_seconds > 0;
@@ -616,6 +622,49 @@ impl PlaybackSettings {
                     )
                     .shown(cx),
             )
+            .when(sample_rate == SampleRateMode::Fixed, |section| {
+                section.children(
+                    SettingRow::new(t("fixed_sample_rate"))
+                        .bind("fixed_sample_rate", cx)
+                        .description(t("fixed_sample_rate_description"))
+                        .setting(
+                            Choice::listed(
+                                "fixed_sample_rate",
+                                fixed_sample_rate,
+                                FIXED_SAMPLE_RATES.iter().copied(),
+                                format::sample_rate,
+                            )
+                            .lock(exclusive)
+                            .on_change(ConfigModel::writer(|rate| {
+                                SettingsEdit::Playback(PlaybackEdit::FixedSampleRate(rate))
+                            })),
+                        )
+                        .shown(cx),
+                )
+            })
+            .children(
+                SettingRow::new(t("audio_buffer_frames"))
+                    .bind("audio_buffer_frames", cx)
+                    .description(t("audio_buffer_frames_description"))
+                    .setting(
+                        Choice::listed(
+                            "audio_buffer_frames",
+                            audio_buffer_frames,
+                            buffer_frames_options(audio_buffer_frames),
+                            format_buffer_frames,
+                        )
+                        .on_change(ConfigModel::writer(|frames| {
+                            SettingsEdit::Playback(PlaybackEdit::AudioBufferFrames(frames))
+                        })),
+                    )
+                    .shown(cx),
+            )
+            .when_some(signal_path, |section, path| {
+                section.children(components::settings::when_unfiltered(
+                    gutter(div().py_2(), cx).child(signal_path_card(&path, cx)),
+                    cx,
+                ))
+            })
             .children(self.replay_gain(gain, cx))
             .children(
                 SettingRow::new(t("equalizer"))
@@ -886,5 +935,128 @@ fn sample_rate_label(mode: SampleRateMode) -> SharedString {
     t(match mode {
         SampleRateMode::System => "sample_rate_mode_system",
         SampleRateMode::Source => "sample_rate_mode_source",
+        SampleRateMode::Fixed => "sample_rate_mode_fixed",
     })
+}
+
+/// The usual sizes, and the one in force when a settings file sets another.
+fn buffer_frames_options(current: u32) -> Vec<u32> {
+    let mut sizes = AUDIO_BUFFER_FRAMES_OPTIONS.to_vec();
+    if !sizes.contains(&current) {
+        sizes.push(current);
+        sizes.sort_unstable();
+    }
+    sizes
+}
+
+fn format_buffer_frames(frames: u32) -> SharedString {
+    if frames == 0 {
+        t("audio_buffer_auto")
+    } else {
+        t_with("audio_buffer_frames_count", &[("count", frames.into())])
+    }
+}
+
+/// The parts that are known, side by side.
+fn joined<const N: usize>(parts: [String; N]) -> String {
+    let known: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    known.join(" · ")
+}
+
+fn signal_path_card(path: &api::SignalPath, cx: &App) -> impl IntoElement {
+    let fg = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let surface = cx.theme().secondary;
+    let source_summary = joined([
+        path.source_codec.clone(),
+        path.source_bit_depth
+            .map(|bits| format!("{bits}-bit"))
+            .unwrap_or_default(),
+        format::sample_rate(path.source_sample_rate).to_string(),
+        format!("{} ch", path.source_channels.max(1)),
+    ]);
+
+    let resampler_summary = match path.resampled_to {
+        Some(target) => format!(
+            "Sinc ({} → {})",
+            format::sample_rate(path.source_sample_rate),
+            format::sample_rate(target)
+        ),
+        None => t("signal_path_bypassed").to_string(),
+    };
+
+    let mut dsp_parts = Vec::new();
+    if path.eq_active {
+        dsp_parts.push("EQ".to_string());
+    }
+    if let Some(db) = path.replay_gain_db {
+        dsp_parts.push(format!("ReplayGain {db:+.1} dB"));
+    }
+    if path.channel_mode != ChannelMode::Stereo {
+        dsp_parts.push(channel_mode_label(path.channel_mode).to_string());
+    }
+    if (path.speed - 1.0).abs() >= 1e-3 {
+        dsp_parts.push(format!("{:.2}x", path.speed));
+    }
+    if (path.volume - 1.0).abs() >= 1e-3 {
+        dsp_parts.push(format!(
+            "{} {:.0}%",
+            t("volume"),
+            (path.volume * 100.0).clamp(0.0, 100.0)
+        ));
+    }
+    let dsp_summary = if dsp_parts.is_empty() {
+        t("signal_path_bypassed").to_string()
+    } else {
+        dsp_parts.join(" · ")
+    };
+
+    let output_summary = joined([
+        path.output_device.clone(),
+        signal_path::output_mode_label(path.output_mode).to_string(),
+        path.output_format.clone(),
+        format::sample_rate(path.output_sample_rate).to_string(),
+        match path.buffer_frames {
+            0 => String::new(),
+            frames => format_buffer_frames(frames).to_string(),
+        },
+    ]);
+
+    let stage = |label: SharedString, value: String| {
+        h_flex()
+            .w_full()
+            .justify_between()
+            .gap_3()
+            .child(div().text_xs().text_color(muted).child(label))
+            .child(div().text_xs().text_color(fg).truncate().child(value))
+    };
+
+    v_flex()
+        .w_full()
+        .gap_1p5()
+        .p_3()
+        .rounded_lg()
+        .bg(surface)
+        .border_1()
+        .border_color(border)
+        .child(signal_path::header(path, cx))
+        .child(stage(t("signal_path_source"), source_summary))
+        .child(stage(t("signal_path_resampler"), resampler_summary))
+        .child(stage(t("signal_path_dsp"), dsp_summary))
+        .child(stage(t("signal_path_output"), output_summary))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffer_size_from_the_settings_file_is_listed() {
+        assert_eq!(
+            buffer_frames_options(480),
+            [0, 128, 256, 480, 512, 1024, 2048, 4096, 8192]
+        );
+        assert_eq!(buffer_frames_options(512), AUDIO_BUFFER_FRAMES_OPTIONS);
+    }
 }

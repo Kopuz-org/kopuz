@@ -133,6 +133,68 @@ pub enum OutputKind {
     Cast,
 }
 
+/// How the daemon's audio sink accesses the output hardware.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputMode {
+    #[default]
+    Shared,
+    WasapiExclusive,
+    CoreAudioHog,
+    AlsaHardware,
+}
+
+/// Live audio pipeline snapshot for the currently playing track.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SignalPath {
+    pub source_codec: String,
+    pub source_sample_rate: u32,
+    pub source_bit_depth: Option<u32>,
+    pub source_channels: u32,
+    pub resampled_to: Option<u32>,
+    pub replay_gain_db: Option<f32>,
+    pub eq_active: bool,
+    pub channel_mode: config::ChannelMode,
+    pub speed: f32,
+    pub volume: f32,
+    pub output_device: String,
+    pub output_mode: OutputMode,
+    pub output_sample_rate: u32,
+    pub output_channels: u32,
+    pub output_bit_depth: Option<u32>,
+    pub output_format: String,
+    pub buffer_frames: u32,
+    pub bit_perfect: bool,
+}
+
+impl SignalPath {
+    /// Whether a lossless source reaches the output whole: no channel or low
+    /// bit of it dropped, and nothing reshaping it on the way but the volume.
+    /// The pipeline is f32, which holds a 32-bit float sample whole but no more
+    /// than 24 bits of an integer one.
+    pub fn is_lossless(&self) -> bool {
+        let codec = self.source_codec.to_ascii_uppercase();
+        let lossless_codec = matches!(
+            codec.as_str(),
+            "FLAC" | "ALAC" | "PCM" | "PCM FLOAT" | "WAV" | "AIFF" | "DSD" | "WAVPACK" | "APE"
+        );
+        let float_source = codec == "PCM FLOAT";
+        let format_preserves = !float_source
+            || self.output_format.eq_ignore_ascii_case("F32")
+            || self.output_format.eq_ignore_ascii_case("F64");
+        let pipeline_bits = if float_source { 32 } else { 24 };
+        lossless_codec
+            && format_preserves
+            && self.source_channels <= self.output_channels
+            && self.source_bit_depth.unwrap_or(16)
+                <= self.output_bit_depth.unwrap_or(32).min(pipeline_bits)
+            && self.resampled_to.is_none()
+            && !self.eq_active
+            && self.replay_gain_db.is_none()
+            && self.channel_mode == config::ChannelMode::Stereo
+            && (self.speed - 1.0).abs() < 1e-3
+    }
+}
+
 /// The device the daemon's own player sends audio to now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OutputRoute {
@@ -179,6 +241,8 @@ pub struct PlayerState {
     pub output_latency_ms: Option<u64>,
     /// Where this daemon's player sends audio; absent while it has no device or plays elsewhere through `external`.
     pub output: Option<OutputRoute>,
+    /// Live audio chain from decoded source through DSP to hardware output.
+    pub signal_path: Option<SignalPath>,
     pub speed: f32,
     pub sleep: Option<SleepTimer>,
 }
@@ -265,4 +329,64 @@ pub struct VideoChunk {
     /// The whole stream's length, when the source says.
     pub total: Option<u64>,
     pub bytes: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SignalPath;
+
+    #[test]
+    fn a_path_that_drops_channels_or_bits_is_not_lossless() {
+        let whole = SignalPath {
+            source_codec: "FLAC".into(),
+            source_bit_depth: Some(24),
+            source_channels: 2,
+            output_channels: 2,
+            output_bit_depth: Some(32),
+            speed: 1.0,
+            ..Default::default()
+        };
+        assert!(whole.is_lossless());
+        let surround = SignalPath {
+            source_channels: 6,
+            ..whole.clone()
+        };
+        assert!(!surround.is_lossless());
+        let shallow = SignalPath {
+            output_bit_depth: Some(16),
+            ..whole.clone()
+        };
+        assert!(!shallow.is_lossless());
+        let deep = SignalPath {
+            source_bit_depth: Some(32),
+            ..whole.clone()
+        };
+        assert!(!deep.is_lossless());
+        let float_f32 = SignalPath {
+            source_codec: "PCM float".into(),
+            output_format: "F32".into(),
+            ..deep.clone()
+        };
+        assert!(float_f32.is_lossless());
+        let float_f64 = SignalPath {
+            output_format: "F64".into(),
+            ..float_f32.clone()
+        };
+        assert!(float_f64.is_lossless());
+        let float_s32 = SignalPath {
+            output_format: "S32".into(),
+            ..float_f32.clone()
+        };
+        assert!(!float_s32.is_lossless());
+        let double = SignalPath {
+            source_bit_depth: Some(64),
+            ..float_f32
+        };
+        assert!(!double.is_lossless());
+        let lossy = SignalPath {
+            source_codec: "HE-AAC".into(),
+            ..whole
+        };
+        assert!(!lossy.is_lossless());
+    }
 }

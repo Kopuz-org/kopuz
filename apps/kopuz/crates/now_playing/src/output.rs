@@ -1,8 +1,8 @@
 //! Where this app's audio goes: the daemon's current output route and the outputs it can switch to.
 
-use api::{OutputDevice, OutputKind, OutputRoute};
-use components::format::{t, t_with};
-use components::{DeviceRow, Loading, icons};
+use api::{OutputDevice, OutputKind, OutputRoute, SignalPath};
+use components::format::{sample_rate, t, t_with};
+use components::{DeviceRow, Loading, icons, signal_path};
 use config::{PlaybackEdit, SettingsEdit};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
@@ -79,6 +79,7 @@ impl NowPlaying {
     ) -> impl IntoElement + use<> {
         let player = PlayerModel::global(cx).read(cx);
         let route = player.state().output.clone();
+        let signal_path = player.state().signal_path.clone();
         let elsewhere = player
             .external()
             .and_then(|external| external.device.clone());
@@ -120,6 +121,9 @@ impl NowPlaying {
                             .max_h(window.viewport_size().height * PANEL_SHARE)
                             .overflow_y_scroll()
                             .gap_3()
+                            .when_some(signal_path.clone(), |list, path| {
+                                list.child(signal_path_badge(&path, cx))
+                            })
                             .child(output_list(
                                 route.as_ref(),
                                 chosen.clone(),
@@ -195,6 +199,43 @@ fn route_off_this_machine(route: Option<&OutputRoute>, outputs: &[OutputDevice])
 /// An unchanged setting reaches no one, so a target is left by name instead.
 fn leaves_by_name(changed: bool, elsewhere: bool) -> bool {
     elsewhere && !changed
+}
+
+fn signal_path_badge(path: &SignalPath, cx: &App) -> impl IntoElement {
+    let fg = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
+    let border = cx.theme().border;
+    let surface = cx.theme().secondary;
+    let src = match path.source_bit_depth {
+        Some(bits) => format!(
+            "{} {bits}-bit/{}",
+            path.source_codec,
+            sample_rate(path.source_sample_rate)
+        ),
+        None => format!(
+            "{} {}",
+            path.source_codec,
+            sample_rate(path.source_sample_rate)
+        ),
+    };
+    let dst = format!(
+        "{} · {} · {}",
+        signal_path::output_mode_label(path.output_mode),
+        path.output_format,
+        sample_rate(path.output_sample_rate)
+    );
+
+    v_flex()
+        .w(PANEL_WIDTH)
+        .gap_1()
+        .p_2p5()
+        .rounded_md()
+        .bg(surface)
+        .border_1()
+        .border_color(border)
+        .child(signal_path::header(path, cx))
+        .child(div().text_xs().text_color(fg).truncate().child(src))
+        .child(div().text_xs().text_color(muted).truncate().child(dst))
 }
 
 #[allow(clippy::too_many_arguments)]
