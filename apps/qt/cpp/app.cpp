@@ -110,7 +110,8 @@ void applyMacTitlebar(QObject *root)
         root->setProperty("topPadding", 0.0);
 #endif
     auto *window = qobject_cast<QWindow *>(root);
-    if (!window)
+    /* winId() creates a missing native window, and one closing still sends events here without end. */
+    if (!window || !window->handle())
         return;
     auto *view = reinterpret_cast<id>(window->winId());
     if (!view)
