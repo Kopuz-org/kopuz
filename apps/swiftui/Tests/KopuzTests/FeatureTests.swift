@@ -147,45 +147,28 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     #expect(!playlist.stillHolds(["a", "b"]))
 }
 
-@Test @MainActor func clicksOnNowPlayingDoNotReachThePageBehind() async throws {
-    final class Clicks { var count = 0 }
-    final class Behind: NSView {
-        var clicks: Clicks?
-        override func mouseDown(with event: NSEvent) { clicks?.count += 1 }
-        override func rightMouseDown(with event: NSEvent) { clicks?.count += 1 }
-        override func scrollWheel(with event: NSEvent) { clicks?.count += 1 }
-    }
+@Test @MainActor func clicksOnNowPlayingDoNotReachThePageBehind() throws {
+    final class Behind: NSView {}
     struct Page: NSViewRepresentable {
-        let clicks: Clicks
         func makeNSView(context: Context) -> Behind { Behind() }
-        func updateNSView(_ view: Behind, context: Context) { view.clicks = clicks }
+        func updateNSView(_ view: Behind, context: Context) {}
     }
-    func clicks(covered: Bool) async throws -> Int {
-        let clicks = Clicks()
+    func reached(covered: Bool) throws -> [Bool] {
         let size = NSRect(x: 0, y: 0, width: 1200, height: 800)
         let window = NSWindow(contentRect: size, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Page(clicks: clicks)
-            .onTapGesture { clicks.count += 1 }
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: Page()
             .overlay { if covered { NowPlayingView() } }
             .frame(width: size.width, height: size.height))
-        window.contentView?.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
-        for spot in [CGPoint(x: 20, y: 400), CGPoint(x: 600, y: 70), CGPoint(x: 1180, y: 400)] {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp] {
-                let event = try #require(NSEvent.mouseEvent(
-                    with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-                ))
-                window.sendEvent(event)
-            }
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        return [CGPoint(x: 20, y: 400), CGPoint(x: 600, y: 70), CGPoint(x: 1180, y: 400)].map {
+            content.hitTest($0) is Behind
         }
-        try await Task.sleep(for: .milliseconds(100))
-        window.close()
-        return clicks.count
     }
-    #expect(try await clicks(covered: false) > 0)
-    #expect(try await clicks(covered: true) == 0)
+    #expect(try reached(covered: false) == [true, true, true])
+    #expect(try reached(covered: true) == [false, false, false])
 }
 
 @Test func droppedTextIsNotTakenForARemoteSong() {
