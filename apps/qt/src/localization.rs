@@ -48,6 +48,7 @@ fn qml_uses_fluent_for_visible_strings() {
             if matches!(
                 (name.as_str(), found.get(1).map(|s| s.as_str())),
                 ("Nav.qml", Some("https://"))
+                    | ("SettingsAdvanced.qml", Some("https://logs.kopuz.moe"))
                     | ("Commands.qml", Some("kopuz://"))
                     | (
                         "SettingsHyprland.qml",
