@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 extension EnvironmentValues {
@@ -31,6 +32,13 @@ private struct FullScreenReader: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                NotificationCenter.default.removeObserver(self)
+            }
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
@@ -49,21 +57,25 @@ private struct FullScreenReader: NSViewRepresentable {
     }
 }
 
+/// The Window menu opens both from `KopuzApp`, so the items their scenes add are removed.
 struct PlayerWindows: Scene {
     var body: some Scene {
         Window("Mini Player", id: "mini") {
             MiniPlayer()
                 .modifier(AppAppearance())
-                .background(MiniPlayerSpace())
+                .background(FullScreenCompanion(movableByBackground: true))
         }
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .windowLevel(.floating)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
 
         Window("Now Playing", id: "presentation") {
             NowPlayingView(separateWindow: true)
                 .modifier(AppAppearance())
+                .preferredColorScheme(.dark)
                 .modifier(WindowLayout())
                 .frame(minWidth: 800, minHeight: 560)
                 .background(OtherDisplay())
@@ -72,15 +84,25 @@ struct PlayerWindows: Scene {
         .defaultSize(width: 1120, height: 720)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 }
 
-/// A floating level alone leaves the mini player on the desktop behind a full-screen window.
-struct MiniPlayerSpace: NSViewRepresentable {
-    func makeNSView(context: Context) -> Marker { Marker() }
+/// Opens the window over a full-screen one. Otherwise macOS leaves full screen for the desktop.
+struct FullScreenCompanion: NSViewRepresentable {
+    var movableByBackground = false
+
+    func makeNSView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.movableByBackground = movableByBackground
+        return marker
+    }
+
     func updateNSView(_ view: Marker, context: Context) {}
 
     final class Marker: NSView {
+        var movableByBackground = false
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
@@ -90,6 +112,7 @@ struct MiniPlayerSpace: NSViewRepresentable {
             behavior.subtract([.fullScreenPrimary, .fullScreenNone, .canJoinAllSpaces])
             behavior.formUnion([.fullScreenAuxiliary, .moveToActiveSpace])
             window.collectionBehavior = behavior
+            if movableByBackground { window.isMovableByWindowBackground = true }
         }
     }
 }
@@ -97,56 +120,184 @@ struct MiniPlayerSpace: NSViewRepresentable {
 private struct MiniPlayer: View {
     private var daemon: Daemon { .shared }
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var scrub: Double?
+    @State private var hoveringCover = false
 
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+
+    /// Both lines of text keep their height when nothing plays, so the window keeps its size.
     var body: some View {
         let track = daemon.track
-        VStack(spacing: 8) {
+        let artwork = track?.hasArtwork == true ? track?.artwork : nil
+        VStack(spacing: 4) {
             HStack(spacing: 12) {
-                Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
-                    .cover(64, radius: 6)
-                    .accessibilityHidden(true)
-                VStack(spacing: 4) {
-                    Text(track?.title ?? String(localized: "Not Playing")).font(.headline)
-                    if let track { Text(track.artist).foregroundStyle(.secondary) }
-                    Transport(modes: false)
+                Button {
+                    openNowPlaying()
+                } label: {
+                    Artwork(ref: artwork, size: 64)
+                        .cover(64, radius: 8)
+                        .overlay {
+                            if track != nil && hoveringCover {
+                                ZStack {
+                                    Color.black.opacity(0.35)
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                                .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                                .transition(.opacity)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
                 }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                Menu("More", systemImage: "ellipsis.circle") {
-                    Button("Show Library") {
-                        Shell.shared.select(.library)
-                        openWindow(id: "main")
+                .buttonStyle(.plain)
+                .contentShape(.rect(cornerRadius: 8, style: .continuous))
+                .disabled(track == nil)
+                .onHover { hoveringCover = $0 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveringCover)
+                .help(track != nil ? "Open Now Playing" : "Not Playing")
+                .accessibilityLabel(track != nil ? "Open Now Playing" : "Not playing")
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(track?.title ?? String(localized: "Not Playing"))
+                            .font(.headline)
+                            .foregroundStyle(track == nil ? .secondary : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
+                        if let track {
+                            FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key), size: 22)
+                                .font(.system(size: 12, weight: .medium))
+                                .fixedSize()
+                        }
                     }
-                    Divider()
-                    PlaybackOptions()
+                    .frame(minHeight: 22)
+                    Text(subtitle(for: track))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(minHeight: 16, alignment: .leading)
+                    HStack(spacing: 4) {
+                        Transport(modes: false, size: .compact)
+                        Spacer(minLength: 4)
+                        ActivePlaybackBadge(inPlayer: false)
+                        Button(
+                            daemon.muted ? "Unmute" : "Mute",
+                            systemImage: daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+                        ) {
+                            daemon.toggleMute()
+                        }
+                        .buttonStyle(CircleGlyphButtonStyle(size: 26))
+                        .font(.system(size: 11, weight: .medium))
+                        .help(daemon.muted ? "Unmute" : "Mute")
+                        Menu {
+                            Button("Show Library") {
+                                Shell.shared.fullPlayer = false
+                                openWindow(id: "main")
+                            }
+                            if let track {
+                                Divider()
+                                TrackMenu(track: track, play: nil)
+                            }
+                            Divider()
+                            PlaybackOptions(showIntegrations: false)
+                        } label: {
+                            MiniMenuIcon()
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("More")
+                        .accessibilityLabel("More")
+                    }
+                    .padding(.top, 2)
                 }
-                .labelStyle(.iconOnly)
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             SeekLine(scrub: $scrub)
                 .frame(height: 16)
         }
-        .padding(12)
-        .frame(width: 330)
+        .padding(.horizontal, 12)
+        .padding(.top, 28)
+        .padding(.bottom, 8)
+        .frame(width: 344)
         .disabled(!daemon.connected)
+    }
+
+    private func subtitle(for track: Track?) -> String {
+        if let scrub, daemon.duration > 0 {
+            return "\(Duration.seconds(scrub).clock) / \(Duration.seconds(daemon.duration).clock)"
+        }
+        guard let artist = track?.artist, !artist.isEmpty else { return " " }
+        return artist
+    }
+
+    private func openNowPlaying() {
+        if let existing = NSApp.windows.first(where: {
+            $0.isVisible && $0.identifier?.rawValue.hasPrefix("presentation") == true
+        }) {
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        Shell.shared.fullPlayer = true
+        openWindow(id: "main")
     }
 }
 
-/// Place a newly opened presentation on a second screen when available.
+private struct MiniMenuIcon: View {
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(hovering && enabled ? .primary : .secondary)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(Color.primary.opacity(hovering && enabled ? 0.1 : 0)))
+            .contentShape(.circle)
+            .onHover { hovering = $0 }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: hovering)
+    }
+}
+
+/// Opens the presentation window on a second screen, when there is one.
 private struct OtherDisplay: NSViewRepresentable {
     func makeNSView(context: Context) -> Marker { Marker() }
     func updateNSView(_ view: Marker, context: Context) {}
 
     final class Marker: NSView {
+        private var placed = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window,
-                  let screen = NSScreen.screens.first(where: { $0 != NSApp.mainWindow?.screen }),
-                  NSScreen.screens.count > 1 else { return }
-            window.setFrame(screen.visibleFrame, display: true)
+            guard !placed,
+                  let window,
+                  let mainScreen = NSApp.mainWindow?.screen,
+                  NSScreen.screens.count > 1,
+                  let screen = NSScreen.screens.first(where: { $0 != mainScreen }) else { return }
+            placed = true
+            let visible = screen.visibleFrame
+            let width = min(window.frame.width, visible.width)
+            let height = min(window.frame.height, visible.height)
+            let origin = CGPoint(
+                x: visible.midX - width / 2,
+                y: visible.midY - height / 2
+            )
+            window.setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: true)
         }
     }
 }
@@ -156,32 +307,50 @@ private struct OtherDisplay: NSViewRepresentable {
 struct WindowButtonInset: NSViewRepresentable {
     @Binding var inset: CGFloat
     var fullScreen = false
+    var leadingMargin: CGFloat = 16
 
     func makeNSView(context: Context) -> Reader { Reader() }
 
     func updateNSView(_ view: Reader, context: Context) {
         view.inset = $inset
+        let changed = view.fullScreen != fullScreen || view.leadingMargin != leadingMargin
         view.fullScreen = fullScreen
-        view.needsLayout = true
-        DispatchQueue.main.async { [weak view] in view?.measure() }
+        view.leadingMargin = leadingMargin
+        if changed {
+            view.needsLayout = true
+            DispatchQueue.main.async { [weak view] in view?.measure() }
+        }
     }
 
     final class Reader: NSView {
         var inset: Binding<CGFloat>?
         var fullScreen = false
+        var leadingMargin: CGFloat = 16
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                NotificationCenter.default.removeObserver(self)
+            }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
             center.removeObserver(self)
             if let window {
-                for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                for name in [
+                    NSWindow.didEnterFullScreenNotification,
+                    NSWindow.didExitFullScreenNotification,
+                    NSWindow.didResizeNotification,
+                ] {
                     center.addObserver(self, selector: #selector(refresh(_:)), name: name, object: window)
                 }
             }
             needsLayout = true
+            DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
         @objc private func refresh(_ notification: Notification?) {
@@ -193,6 +362,7 @@ struct WindowButtonInset: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.measure() }
         }
 
+        /// In window coordinates, so sliding in from the bottom doesn't count as clear of the traffic lights.
         func measure() {
             guard let window, let inset else { return }
             if fullScreen || window.styleMask.contains(.fullScreen) {
@@ -200,12 +370,13 @@ struct WindowButtonInset: NSViewRepresentable {
                 return
             }
             var clearance: CGFloat = 0
+            let windowHeight = window.frame.height
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 guard let button = window.standardWindowButton(kind),
                       button.window === window, !button.isHiddenOrHasHiddenAncestor, button.alphaValue > 0 else { continue }
-                let frame = convert(button.bounds, from: button)
-                if frame.intersects(bounds) {
-                    clearance = max(clearance, frame.maxX - bounds.minX + 12)
+                let buttonFrame = button.convert(button.bounds, to: nil)
+                if windowHeight - buttonFrame.minY <= 64 {
+                    clearance = max(clearance, max(0, buttonFrame.maxX + 12 - leadingMargin))
                 }
             }
             if inset.wrappedValue != clearance { inset.wrappedValue = clearance }
@@ -214,15 +385,15 @@ struct WindowButtonInset: NSViewRepresentable {
 }
 
 /// In full screen, AppKit floats an empty child toolbar window over the top 52pt of the screen
-/// even when the toolbar is hidden, swallowing clicks on Now Playing's top controls. Let mouse
-/// events pass through that child window while Now Playing is active in full screen, and restore
-/// it the moment Now Playing closes or exits full screen.
+/// even when the toolbar is hidden, swallowing clicks on Now Playing's top controls. Clicks pass
+/// through it while Now Playing is open, except over the traffic lights.
 struct FullScreenToolbarPassThrough: NSViewRepresentable {
     let active: Bool
 
     func makeNSView(context: Context) -> Probe { Probe() }
 
     func updateNSView(_ probe: Probe, context: Context) {
+        guard probe.active != active || (active && !probe.isAttached) else { return }
         probe.active = active
         probe.apply()
     }
@@ -232,27 +403,53 @@ struct FullScreenToolbarPassThrough: NSViewRepresentable {
     }
 
     final class Probe: NSView {
+        private struct TrackedToolbar {
+            weak var window: NSWindow?
+            let previousIgnoresMouseEvents: Bool
+            var observations: [NSKeyValueObservation]
+            var observers: [NSObjectProtocol]
+        }
+
         var active = false
-        private var restorations: [() -> Void] = []
-        private var observer: NSObjectProtocol?
+        var isAttached: Bool { !trackedToolbars.isEmpty }
+        private var trackedToolbars: [TrackedToolbar] = []
+        private var windowObservers: [NSObjectProtocol] = []
+        private var mouseMonitor: Any?
+        private var yieldToTrafficLights = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil {
+                teardown()
+            }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             teardown()
             guard let window else { return }
-            observer = NotificationCenter.default.addObserver(
-                forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.apply() }
-            }
+            let center = NotificationCenter.default
+            windowObservers = [
+                center.addObserver(
+                    forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.apply() }
+                },
+                center.addObserver(
+                    forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.restore() }
+                },
+            ]
             apply()
         }
 
         func teardown() {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
+            let center = NotificationCenter.default
+            for observer in windowObservers { center.removeObserver(observer) }
+            windowObservers.removeAll()
             restore()
         }
 
@@ -272,30 +469,124 @@ struct FullScreenToolbarPassThrough: NSViewRepresentable {
             if targets.isEmpty {
                 if retry {
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.active, self.restorations.isEmpty else { return }
+                        guard let self, self.active, self.trackedToolbars.isEmpty else { return }
                         self.apply(retry: false)
                     }
                 }
                 return
             }
+
+            let center = NotificationCenter.default
             for toolbar in targets {
                 let previous = toolbar.ignoresMouseEvents
                 toolbar.ignoresMouseEvents = true
-                let observation = toolbar.observe(\.ignoresMouseEvents) { win, _ in
+                let mouseObs = toolbar.observe(\.ignoresMouseEvents) { [weak self] win, _ in
                     MainActor.assumeIsolated {
-                        if !win.ignoresMouseEvents { win.ignoresMouseEvents = true }
+                        guard let self else { return }
+                        if !self.yieldToTrafficLights && !win.ignoresMouseEvents {
+                            win.ignoresMouseEvents = true
+                        }
                     }
                 }
-                restorations.append { [weak toolbar] in
-                    observation.invalidate()
-                    toolbar?.ignoresMouseEvents = previous
+                let alphaObs = toolbar.observe(\.alphaValue) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.updateYield() }
+                }
+                let moveObservers = [
+                    NSWindow.didMoveNotification,
+                    NSWindow.didResizeNotification,
+                    NSWindow.didChangeOcclusionStateNotification,
+                ].map { name in
+                    center.addObserver(forName: name, object: toolbar, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.updateYield() }
+                    }
+                }
+                trackedToolbars.append(TrackedToolbar(
+                    window: toolbar,
+                    previousIgnoresMouseEvents: previous,
+                    observations: [mouseObs, alphaObs],
+                    observers: moveObservers
+                ))
+            }
+
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.mouseMoved, .mouseEntered, .mouseExited, .leftMouseDragged]
+            ) { [weak self] event in
+                MainActor.assumeIsolated { self?.updateYield() }
+                return event
+            }
+            updateYield()
+        }
+
+        func restore() {
+            if let mouseMonitor {
+                NSEvent.removeMonitor(mouseMonitor)
+                self.mouseMonitor = nil
+            }
+            yieldToTrafficLights = false
+            let center = NotificationCenter.default
+            for entry in trackedToolbars {
+                for observation in entry.observations { observation.invalidate() }
+                for observer in entry.observers { center.removeObserver(observer) }
+                entry.window?.ignoresMouseEvents = entry.previousIgnoresMouseEvents
+            }
+            trackedToolbars.removeAll()
+        }
+
+        private func updateYield() {
+            guard active, !trackedToolbars.isEmpty else {
+                yieldToTrafficLights = false
+                return
+            }
+            let pointer = NSEvent.mouseLocation
+            let overTrafficLights = trackedToolbars.contains { entry in
+                guard let toolbar = entry.window,
+                      let rect = Self.revealedTrafficLightRect(in: toolbar, hostWindow: window) else {
+                    return false
+                }
+                return rect.contains(pointer)
+            }
+            yieldToTrafficLights = overTrafficLights
+            let desired = !overTrafficLights
+            for entry in trackedToolbars {
+                guard let toolbar = entry.window else { continue }
+                if toolbar.ignoresMouseEvents != desired {
+                    toolbar.ignoresMouseEvents = desired
                 }
             }
         }
 
-        func restore() {
-            for undo in restorations { undo() }
-            restorations.removeAll()
+        private static func revealedTrafficLightRect(in toolbar: NSWindow, hostWindow: NSWindow?) -> CGRect? {
+            guard toolbar.isVisible, toolbar.alphaValue > 0.05 else { return nil }
+            guard let visibleBounds = hostWindow?.frame ?? toolbar.screen?.frame else { return nil }
+            guard toolbar.frame.intersects(visibleBounds), toolbar.frame.minY < visibleBounds.maxY - 4 else {
+                return nil
+            }
+            var unionRect = CGRect.null
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                let button = toolbar.standardWindowButton(kind)
+                    ?? hostWindow?.standardWindowButton(kind).flatMap { $0.window === toolbar ? $0 : nil }
+                guard let button,
+                      !button.isHiddenOrHasHiddenAncestor,
+                      button.alphaValue > 0.05,
+                      Self.ancestorsVisible(button) else { continue }
+                let visible = button.visibleRect
+                guard visible.width >= 4, visible.height >= 4 else { continue }
+                let inWindow = button.convert(visible, to: nil)
+                let inScreen = toolbar.convertToScreen(inWindow)
+                guard inScreen.intersects(visibleBounds), inScreen.maxY <= visibleBounds.maxY + 1 else { continue }
+                unionRect = unionRect.union(inScreen)
+            }
+            guard !unionRect.isNull else { return nil }
+            return unionRect.insetBy(dx: -4, dy: -4)
+        }
+
+        private static func ancestorsVisible(_ view: NSView) -> Bool {
+            var current = view.superview
+            while let ancestor = current {
+                if ancestor.isHidden || ancestor.alphaValue <= 0.05 { return false }
+                current = ancestor.superview
+            }
+            return true
         }
     }
 }

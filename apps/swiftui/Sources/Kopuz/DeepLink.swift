@@ -3,6 +3,7 @@ import SwiftUI
 
 enum DeepLink: Equatable {
     case page(Destination)
+    case library(LibraryTab)
     case detail(Route)
     case settings(String?)
     case search(String)
@@ -25,17 +26,28 @@ enum DeepLink: Equatable {
             let aliases = ["audio": "sound", "connectivity": "advanced", "library": "general", "hub": "account"]
             let tab = aliases[path[1]] ?? path[1]
             guard ["general", "appearance", "playback", "sound", "lyrics", "sources", "account",
-                   "integrations", "plugins", "shortcuts", "advanced"].contains(tab) else { return nil }
+                   "extensions", "integrations", "plugins", "shortcuts", "advanced"].contains(tab) else { return nil }
             self = .settings(tab)
         case ("open", 1) where path[0] == "search": self = .search("")
         case ("open", 1):
-            let pages: [String: Destination] = [
-                "home": .home, "library": .library, "discover": .discover, "radio": .radio,
-                "favorites": .favorites, "activity": .stats, "downloads": .downloads, "downloader": .downloads,
-                "albums": .albums, "artists": .artists, "playlists": .playlists,
+            let libraryTabs: [String: LibraryTab] = [
+                "songs": .songs, "albums": .albums, "artists": .artists, "playlists": .playlists,
             ]
-            guard let page = pages[path[0]] else { return nil }
-            self = .page(page)
+            if let tab = libraryTabs[path[0]] {
+                self = .library(tab)
+            } else {
+                let pages: [String: Destination] = [
+                    "home": .home, "library": .library, "discover": .discover, "radio": .radio,
+                    "favorites": .favorites, "activity": .stats, "downloads": .downloads, "downloader": .downloads,
+                    "genres": .genres, "folders": .folders,
+                ]
+                guard let page = pages[path[0]] else { return nil }
+                self = .page(page)
+            }
+        case ("songs", 0): self = .library(.songs)
+        case ("albums", 0): self = .library(.albums)
+        case ("artists", 0): self = .library(.artists)
+        case ("playlists", 0): self = .library(.playlists)
         case ("album", 1): self = .detail(.album(id: path[0], title: ""))
         case ("artist", 1): self = .detail(.artist(key: path[0], name: ""))
         case ("playlist", 1): self = .detail(.playlist(path[0]))
@@ -72,11 +84,18 @@ enum DeepLink: Equatable {
 }
 
 struct SourceOffer: Equatable, Identifiable {
-    var id: String { service }
+    let id = UUID()
     let service: String
     let username: String
     let password: String
     let values: [String: String]
+
+    static func == (lhs: SourceOffer, rhs: SourceOffer) -> Bool {
+        lhs.service == rhs.service
+            && lhs.username == rhs.username
+            && lhs.password == rhs.password
+            && lhs.values == rhs.values
+    }
 
     func answers(for fields: [FieldSpec]) -> FormAnswers {
         var result = FormAnswers(fields)
@@ -106,7 +125,8 @@ struct LinkHandler: ViewModifier {
                 drain()
             }
             .alert("This link can’t be opened", isPresented: $invalidLink) {}
-            .onChange(of: daemon.connected) { drain() }
+            .onChange(of: daemon.connected, initial: true) { drain() }
+            .onChange(of: daemon.sourcesLoaded) { drain() }
             .sheet(item: $offer) { offer in
                 AddSourceSheet(offer: offer) { id in daemon.selectSource(id) }
             }
@@ -115,34 +135,53 @@ struct LinkHandler: ViewModifier {
     private func drain() {
         guard daemon.connected else { return }
         let shell = Shell.shared
-        for link in pending {
+        let links = pending
+        pending.removeAll()
+        for link in links {
             switch link {
-            case .page(let destination): shell.select(destination)
-            case .detail(let route): shell.open(route)
+            case .page(.discover) where !daemon.sourcesLoaded, .page(.folders) where !daemon.sourcesLoaded:
+                pending.append(link)
+            case .page(let destination):
+                if destination == .discover, !daemon.capabilities.discover, daemon.capabilities.pages.isEmpty {
+                    daemon.raise(Notice(level: .info, text: String(localized: "Discover isn't available on this source")))
+                } else if destination == .folders, !daemon.capabilities.scanFolders {
+                    daemon.raise(Notice(level: .info, text: String(localized: "Folders aren't available on this source")))
+                } else {
+                    shell.select(destination)
+                }
+            case .library(let tab):
+                shell.openLibrary(tab)
+            case .detail(let route):
+                shell.openFromLink(route)
             case .settings(let tab):
                 if let tab { UserDefaults.standard.set(tab, forKey: "settings.tab") }
                 openSettings()
             case .search(let text):
-                shell.fullPlayer = false
-                shell.query = text
-                if text.isEmpty { shell.focusSearch.toggle() }
-                shell.path = []
-            case .play(let context): daemon.play(context)
+                shell.searchFromLink(text)
+            case .play(let context):
+                daemon.play(context)
             case .queue(let key):
-                Task { _ = await daemon.perform { try await $0.setQueue(.with {
-                    $0.mode = .append
-                    $0.context.tracks.keys = [key]
-                }) } }
+                Task {
+                    if await daemon.perform({ try await $0.setQueue(.with {
+                        $0.mode = .append
+                        $0.context.tracks.keys = [key]
+                    }) }) != nil {
+                        daemon.raise(Notice(level: .info, text: String(localized: "Added to Queue")))
+                    }
+                }
             case .listen(let url):
                 Task { _ = await daemon.perform { try await $0.openListenLink(.with { $0.link = url }) } }
             case .jam(let code):
                 Task {
-                    _ = await daemon.perform { try await $0.jamJoin(.with { $0.inviteCode = code }) }
-                    await Hub.shared.loadJam()
+                    if await daemon.perform({ try await $0.jamJoin(.with { $0.inviteCode = code }) }) != nil {
+                        await Hub.shared.loadJam()
+                        daemon.raise(Notice(level: .info, text: String(localized: "Joined Jam \(code)")))
+                        Shell.shared.openJam()
+                    }
                 }
-            case .addSource(let source): offer = source
+            case .addSource(let source):
+                offer = source
             }
         }
-        pending.removeAll()
     }
 }

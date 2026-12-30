@@ -1,144 +1,665 @@
 import AppKit
 import KopuzProto
 import SwiftUI
+import Synchronization
 
-/// Covers from `GetArtwork`, cached by target and version so a changed cover is fetched again and
-/// an unchanged one never is. Concurrent asks for one cover share a single request. Each cover is
-/// resampled once to the exact pixel size it is drawn at, so small art stays sharp instead of
-/// being shrunk on the fly by the renderer.
+/// Covers from `GetArtwork` and HTTP thumbnails, fetched, decoded off the main thread and cached.
 @MainActor
 final class ArtworkStore {
     static let shared = ArtworkStore()
 
     /// The daemon's thumbnail edge; a cover drawn larger than this asks for the original.
     static let thumbnailPixels: CGFloat = 400
+    /// Up to this size the corners and hairline are drawn into the bitmap; clipping every row's cover
+    /// makes scrolling stutter.
+    static let bakedThumbnailMaxPoints: CGFloat = 150
+    /// Covers this small appear without a fade.
+    static let rowThumbnailMaxPoints: CGFloat = 48
 
-    private let sources = NSCache<NSString, NSData>()
-    private let images = NSCache<NSString, NSImage>()
-    private var pending: [String: Fetch] = [:]
-    /// Covers that came back empty, and when, so scrolling past them does not ask again at once.
-    private var missing: [String: ContinuousClock.Instant] = [:]
+    private static let missingTTL: Duration = .seconds(120)
+    private static let maxMissingEntries = 512
 
-    /// One request shared by every view waiting on a cover. Rows scrolled past give up on it, and
-    /// once none is left waiting the request is cancelled so it does not hold up the visible ones.
-    @MainActor
-    private final class Fetch {
-        let task: Task<Data?, Never>
-        var waiters = 0
+    private nonisolated static let limiter = LIFODecodeLimiter(limit: 4)
+    private nonisolated static let decodeQueue = DispatchQueue(
+        label: "moe.kopuz.artwork.decode",
+        qos: .utility,
+        attributes: .concurrent
+    )
 
-        init(task: Task<Data?, Never>) { self.task = task }
+    private enum EntityKey: Hashable, Sendable {
+        case track(String)
+        case album(String)
+        case playlist(String)
+        case catalog(String)
+        case station(String)
+        case artistKey(String)
+        case account(String)
+        case url(URL)
+        case none
+
+        init(_ target: Kopuz_V1_ArtworkTarget) {
+            switch target.entity {
+            case .track(let key): self = .track(key)
+            case .album(let id): self = .album(id)
+            case .playlist(let id): self = .playlist(id)
+            case .catalog(let id): self = .catalog(id)
+            case .station(let id): self = .station(id)
+            case .artistKey(let key): self = .artistKey(key)
+            case .account(let id): self = .account(id)
+            case nil: self = .none
+            }
+        }
+    }
+
+    private struct SourceKey: Hashable, Sendable {
+        let entity: EntityKey
+        let version: UInt64
+        let full: Bool
+    }
+
+    /// `bakedStyle` is 0 for a plain cover, -1 for a circle, otherwise the corner radius in half points.
+    private struct ImageKey: Hashable, Sendable {
+        let source: SourceKey
+        let bucket: Int
+        let scaleX10: Int
+        let bakedStyle: Int
+        let darkHairline: Bool
+    }
+
+    private enum BakeMode: Sendable {
+        case none
+        case rounded(pixels: Int, radiusPixels: CGFloat, circle: Bool, darkHairline: Bool)
+    }
+
+    private enum FetchOutcome: Sendable {
+        case bytes(Data)
+        case empty
+        case failed
+    }
+
+    private final class AtomicFlag: Sendable {
+        private let state = Mutex(false)
+
+        func set() {
+            state.withLock { $0 = true }
+        }
+
+        var isSet: Bool {
+            state.withLock { $0 }
+        }
+
+        /// True only for the first caller.
+        func testAndSet() -> Bool {
+            state.withLock { current in
+                if current { return false }
+                current = true
+                return true
+            }
+        }
+    }
+
+    /// One fetch shared by every view waiting for it, cancelled when the last one releases it.
+    private nonisolated final class Fetch: Sendable {
+        let task: Task<FetchOutcome, Never>
+        private let waiters = Mutex(0)
+
+        init(task: Task<FetchOutcome, Never>) {
+            self.task = task
+        }
+
+        func acquire() {
+            waiters.withLock { $0 += 1 }
+        }
 
         func release() {
-            waiters -= 1
-            if waiters <= 0 { task.cancel() }
+            let shouldCancel = waiters.withLock { count -> Bool in
+                count -= 1
+                return count <= 0
+            }
+            if shouldCancel { task.cancel() }
         }
     }
 
-    init() {
-        sources.countLimit = 400
-        sources.totalCostLimit = 96 << 20
-        images.countLimit = 1200
-        images.totalCostLimit = 192 << 20
+    /// Limits how many covers decode at once. The newest request goes first, as it is the one on screen.
+    private final class LIFODecodeLimiter: Sendable {
+        private struct State: Sendable {
+            var running = 0
+            var waiters: [(id: UInt64, continuation: CheckedContinuation<Bool, Never>)] = []
+            var nextID: UInt64 = 1
+        }
+
+        private let limit: Int
+        private let state = Mutex(State())
+
+        init(limit: Int) { self.limit = limit }
+
+        func acquire() async -> Bool {
+            if Task.isCancelled { return false }
+            let queuedID: UInt64? = state.withLock { s in
+                if s.running < limit {
+                    s.running += 1
+                    return nil
+                }
+                let id = s.nextID
+                s.nextID &+= 1
+                return id
+            }
+            guard let id = queuedID else { return true }
+
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let immediate: Bool? = state.withLock { s in
+                        if Task.isCancelled { return false }
+                        if s.running < limit {
+                            s.running += 1
+                            return true
+                        }
+                        s.waiters.append((id, continuation))
+                        return nil
+                    }
+                    if let immediate { continuation.resume(returning: immediate) }
+                }
+            } onCancel: {
+                let cancelled = state.withLock { s -> CheckedContinuation<Bool, Never>? in
+                    guard let index = s.waiters.firstIndex(where: { $0.id == id }) else { return nil }
+                    return s.waiters.remove(at: index).continuation
+                }
+                cancelled?.resume(returning: false)
+            }
+        }
+
+        func release() {
+            let next = state.withLock { s -> CheckedContinuation<Bool, Never>? in
+                if !s.waiters.isEmpty {
+                    return s.waiters.removeLast().continuation
+                }
+                s.running = max(0, s.running - 1)
+                return nil
+            }
+            next?.resume(returning: true)
+        }
     }
 
-    /// A cover already decoded at this size, so a view coming back on screen draws it at once.
-    func cached(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat) -> NSImage? {
-        images.object(forKey: Self.key(for: ref, hq: hq, pixels: pixels, scale: scale).image)
+    /// Unlike `NSCache` it evicts only at its limits, so covers don't flicker in long scrolls.
+    private final class LRUCache<Key: Hashable, Value> {
+        private final class Node {
+            let key: Key
+            var value: Value
+            var cost: Int
+            var prev: Node?
+            var next: Node?
+
+            init(key: Key, value: Value, cost: Int) {
+                self.key = key
+                self.value = value
+                self.cost = cost
+            }
+        }
+
+        private let countLimit: Int
+        private let costLimit: Int
+        private var map: [Key: Node] = [:]
+        private var head: Node?
+        private var tail: Node?
+        private var totalCost = 0
+
+        init(countLimit: Int, costLimit: Int) {
+            self.countLimit = countLimit
+            self.costLimit = costLimit
+            map.reserveCapacity(min(countLimit, 256))
+        }
+
+        func object(forKey key: Key) -> Value? {
+            guard let node = map[key] else { return nil }
+            moveToHead(node)
+            return node.value
+        }
+
+        func setObject(_ value: Value, forKey key: Key, cost: Int) {
+            let clampedCost = max(0, cost)
+            if let existing = map[key] {
+                totalCost += clampedCost - existing.cost
+                existing.value = value
+                existing.cost = clampedCost
+                moveToHead(existing)
+            } else {
+                let node = Node(key: key, value: value, cost: clampedCost)
+                map[key] = node
+                totalCost += clampedCost
+                insertAtHead(node)
+            }
+            evictIfNeeded()
+        }
+
+        private func insertAtHead(_ node: Node) {
+            node.prev = nil
+            node.next = head
+            head?.prev = node
+            head = node
+            if tail == nil { tail = node }
+        }
+
+        private func moveToHead(_ node: Node) {
+            guard head !== node else { return }
+            remove(node)
+            insertAtHead(node)
+        }
+
+        private func remove(_ node: Node) {
+            let prev = node.prev
+            let next = node.next
+            if let prev { prev.next = next } else { head = next }
+            if let next { next.prev = prev } else { tail = prev }
+            node.prev = nil
+            node.next = nil
+        }
+
+        private func evictIfNeeded() {
+            while (map.count > countLimit || totalCost > costLimit), let victim = tail {
+                remove(victim)
+                map.removeValue(forKey: victim.key)
+                totalCost -= victim.cost
+            }
+        }
     }
 
-    /// Built by hand: interpolating the protobuf message formats it as text, which is slow enough
-    /// to show when every visible row asks for its cover on each redraw.
-    private static func key(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat) -> (source: String, image: NSString, bucket: Int) {
+    private let sources = LRUCache<SourceKey, Data>(countLimit: 400, costLimit: 96 << 20)
+    private let images = LRUCache<ImageKey, NSImage>(countLimit: 1200, costLimit: 192 << 20)
+    private var pending: [SourceKey: Fetch] = [:]
+    /// Covers the source doesn't have. Failed requests are not kept here.
+    private var missing: [SourceKey: ContinuousClock.Instant] = [:]
+
+    static func bucket(for pixels: CGFloat) -> Int {
+        max(32, Int((pixels / 32).rounded(.up)) * 32)
+    }
+
+    /// A daemon cover already decoded at this size, so a view coming back on screen draws at once.
+    func cached(
+        for ref: Kopuz_V1_ArtworkRef,
+        hq: Bool,
+        pixels: CGFloat,
+        scale: CGFloat,
+        bakedRadius: CGFloat? = nil,
+        bakedCircle: Bool = false,
+        darkHairline: Bool = false
+    ) -> NSImage? {
+        let (_, imageKey, _) = Self.makeKeys(
+            for: ref, hq: hq, pixels: pixels, scale: scale,
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+        )
+        return images.object(forKey: imageKey)
+    }
+
+    /// An HTTP thumbnail already decoded at this size.
+    func cached(
+        for url: URL,
+        pixels: CGFloat,
+        scale: CGFloat,
+        bakedRadius: CGFloat? = nil,
+        bakedCircle: Bool = false,
+        darkHairline: Bool = false
+    ) -> NSImage? {
+        let (_, imageKey, _) = Self.makeKeys(
+            for: url, pixels: pixels, scale: scale,
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+        )
+        return images.object(forKey: imageKey)
+    }
+
+    func image(
+        for ref: Kopuz_V1_ArtworkRef,
+        hq: Bool,
+        pixels: CGFloat,
+        scale: CGFloat,
+        api: KopuzClient?,
+        bakedRadius: CGFloat? = nil,
+        bakedCircle: Bool = false,
+        darkHairline: Bool = false
+    ) async -> NSImage? {
         let full = hq || pixels > Self.thumbnailPixels
-        let target = switch ref.target.entity {
-        case .track(let key): "t:" + key
-        case .album(let id): "a:" + id
-        case .playlist(let id): "p:" + id
-        case .catalog(let id): "c:" + id
-        case .station(let id): "s:" + id
-        case .artistKey(let key): "r:" + key
-        case .account(let id): "u:" + id
-        case nil: "-"
-        }
-        let source = "\(target)|\(ref.version)|\(full ? 1 : 0)"
-        let bucket = Int((pixels / 32).rounded(.up)) * 32
-        return (source, "\(source)|\(bucket)|\(scale)" as NSString, bucket)
+        let (sourceKey, imageKey, bucket) = Self.makeKeys(
+            for: ref, hq: hq, pixels: pixels, scale: scale,
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+        )
+        if let image = images.object(forKey: imageKey) { return image }
+        guard let data = await data(for: ref, full: full, key: sourceKey, api: api), !Task.isCancelled else { return nil }
+        let safeScale = max(1, scale)
+        let mode: BakeMode = (bakedRadius != nil || bakedCircle)
+            ? .rounded(
+                pixels: Int(max(1, pixels.rounded())),
+                radiusPixels: (bakedRadius ?? 0) * safeScale,
+                circle: bakedCircle,
+                darkHairline: darkHairline
+            )
+            : .none
+        return await decodeAndCache(
+            data: data,
+            imageKey: imageKey,
+            bucket: bucket,
+            bakeMode: mode,
+            scale: safeScale
+        )
     }
 
-    func image(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat, api: KopuzClient?) async -> NSImage? {
+    func image(
+        for url: URL,
+        pixels: CGFloat,
+        scale: CGFloat,
+        bakedRadius: CGFloat? = nil,
+        bakedCircle: Bool = false,
+        darkHairline: Bool = false
+    ) async -> NSImage? {
+        let (sourceKey, imageKey, bucket) = Self.makeKeys(
+            for: url, pixels: pixels, scale: scale,
+            bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+        )
+        if let image = images.object(forKey: imageKey) { return image }
+        guard let data = await data(for: url, key: sourceKey), !Task.isCancelled else { return nil }
+        let safeScale = max(1, scale)
+        let mode: BakeMode = (bakedRadius != nil || bakedCircle)
+            ? .rounded(
+                pixels: Int(max(1, pixels.rounded())),
+                radiusPixels: (bakedRadius ?? 0) * safeScale,
+                circle: bakedCircle,
+                darkHairline: darkHairline
+            )
+            : .none
+        return await decodeAndCache(
+            data: data,
+            imageKey: imageKey,
+            bucket: bucket,
+            bakeMode: mode,
+            scale: safeScale
+        )
+    }
+
+    private static func makeKeys(
+        for ref: Kopuz_V1_ArtworkRef,
+        hq: Bool,
+        pixels: CGFloat,
+        scale: CGFloat,
+        bakedRadius: CGFloat?,
+        bakedCircle: Bool,
+        darkHairline: Bool
+    ) -> (source: SourceKey, image: ImageKey, bucket: Int) {
         let full = hq || pixels > Self.thumbnailPixels
-        let (source, key, bucket) = Self.key(for: ref, hq: hq, pixels: pixels, scale: scale)
-        if let image = images.object(forKey: key) { return image }
-        guard let data = await data(for: ref, full: full, key: source, api: api), !Task.isCancelled else { return nil }
-        let image = await Task.detached(priority: .userInitiated) {
-            Self.resample(data, pixels: CGFloat(bucket), scale: scale)
-        }.value
-        if let image {
-            let cost = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
-            images.setObject(image, forKey: key, cost: cost)
-        }
+        let source = SourceKey(entity: EntityKey(ref.target), version: ref.version, full: full)
+        let bucket = Self.bucket(for: pixels)
+        let bakedStyle = bakedCircle ? -1 : bakedRadius.map { max(1, Int(($0 * 2).rounded())) } ?? 0
+        let hasHairline = bakedStyle != 0
+        let imageKey = ImageKey(
+            source: source,
+            bucket: bakedStyle != 0 ? Int(max(1, pixels.rounded())) : bucket,
+            scaleX10: Int((max(1, scale) * 10).rounded()),
+            bakedStyle: bakedStyle,
+            darkHairline: hasHairline ? darkHairline : false
+        )
+        return (source, imageKey, bucket)
+    }
+
+    private static func makeKeys(
+        for url: URL,
+        pixels: CGFloat,
+        scale: CGFloat,
+        bakedRadius: CGFloat?,
+        bakedCircle: Bool,
+        darkHairline: Bool
+    ) -> (source: SourceKey, image: ImageKey, bucket: Int) {
+        let source = SourceKey(entity: .url(url), version: 0, full: false)
+        let bucket = Self.bucket(for: pixels)
+        let bakedStyle = bakedCircle ? -1 : bakedRadius.map { max(1, Int(($0 * 2).rounded())) } ?? 0
+        let hasHairline = bakedStyle != 0
+        let imageKey = ImageKey(
+            source: source,
+            bucket: bakedStyle != 0 ? Int(max(1, pixels.rounded())) : bucket,
+            scaleX10: Int((max(1, scale) * 10).rounded()),
+            bakedStyle: bakedStyle,
+            darkHairline: hasHairline ? darkHairline : false
+        )
+        return (source, imageKey, bucket)
+    }
+
+    private func decodeAndCache(
+        data: Data,
+        imageKey: ImageKey,
+        bucket: Int,
+        bakeMode: BakeMode,
+        scale: CGFloat
+    ) async -> NSImage? {
+        let safeScale = max(1, scale)
+        guard let cgImage = await Self.decode(
+            data,
+            pixels: CGFloat(bucket),
+            bakeMode: bakeMode,
+            scale: safeScale
+        ), !Task.isCancelled else { return nil }
+        let image = NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: CGFloat(cgImage.width) / safeScale, height: CGFloat(cgImage.height) / safeScale)
+        )
+        let cost = cgImage.width * cgImage.height * 4
+        images.setObject(image, forKey: imageKey, cost: cost)
         return image
     }
 
-    private func data(for ref: Kopuz_V1_ArtworkRef, full: Bool, key: String, api: KopuzClient?) async -> Data? {
-        if let data = sources.object(forKey: key as NSString) { return data as Data }
+    private func data(for ref: Kopuz_V1_ArtworkRef, full: Bool, key: SourceKey, api: KopuzClient?) async -> Data? {
+        await sharedFetch(key: key) {
+            guard let api, let request = Self.request(for: ref.target, hq: full) else { return nil }
+            return Task<FetchOutcome, Never> {
+                do {
+                    let bytes = try await api.getArtwork(request) { response in
+                        var data = Data()
+                        for try await chunk in response.messages {
+                            try Task.checkCancellation()
+                            data.append(chunk.data)
+                        }
+                        return data
+                    }
+                    return bytes.isEmpty ? .empty : .bytes(bytes)
+                } catch {
+                    return .failed
+                }
+            }
+        }
+    }
+
+    private func data(for url: URL, key: SourceKey) async -> Data? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        return await sharedFetch(key: key) {
+            Task<FetchOutcome, Never> {
+                do {
+                    let (data, response) = try await URLSession.shared.data(from: url)
+                    if let http = response as? HTTPURLResponse {
+                        if http.statusCode == 404 || http.statusCode == 410 { return .empty }
+                        guard (200..<300).contains(http.statusCode) else { return .failed }
+                    }
+                    return data.isEmpty ? .empty : .bytes(data)
+                } catch {
+                    return .failed
+                }
+            }
+        }
+    }
+
+    private func sharedFetch(key: SourceKey, makeTask: () -> Task<FetchOutcome, Never>?) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        if let cached = sources.object(forKey: key) { return cached }
         let fetch: Fetch
         if let shared = pending[key], !shared.task.isCancelled {
             fetch = shared
         } else {
-            if let since = missing[key], since.duration(to: .now) < .seconds(120) { return nil }
-            guard let api, let request = Self.request(for: ref.target, hq: full) else { return nil }
-            fetch = Fetch(task: Task<Data?, Never> {
-                try? await api.getArtwork(request) { response in
-                    var data = Data()
-                    for try await chunk in response.messages {
-                        data.append(chunk.data)
-                    }
-                    return data
-                }
-            })
+            if let since = missing[key] {
+                if since.duration(to: .now) < Self.missingTTL { return nil }
+                missing[key] = nil
+            }
+            guard let task = makeTask() else { return nil }
+            fetch = Fetch(task: task)
             pending[key] = fetch
             Task {
-                let data = await fetch.task.value
+                let outcome = await fetch.task.value
                 if pending[key] === fetch { pending[key] = nil }
-                if let data, !data.isEmpty {
-                    sources.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+                switch outcome {
+                case .bytes(let data):
+                    sources.setObject(data, forKey: key, cost: data.count)
                     missing[key] = nil
-                } else if !fetch.task.isCancelled {
-                    missing[key] = .now
+                case .empty:
+                    if !fetch.task.isCancelled { recordMissing(key) }
+                case .failed:
+                    break
                 }
             }
         }
-        fetch.waiters += 1
-        let data = await withTaskCancellationHandler {
+        fetch.acquire()
+        let released = AtomicFlag()
+        let outcome = await withTaskCancellationHandler {
             await fetch.task.value
         } onCancel: {
-            Task { @MainActor in fetch.release() }
+            if released.testAndSet() { fetch.release() }
         }
-        if !Task.isCancelled { fetch.waiters -= 1 }
-        return data
+        if released.testAndSet() { fetch.release() }
+        if case .bytes(let data) = outcome { return data }
+        return nil
     }
 
-    /// Decode and shrink with ImageIO so the short edge covers `pixels`, keeping the image's own
-    /// orientation, then hand SwiftUI a bitmap it can draw one to one.
-    private nonisolated static func resample(_ data: Data, pixels: CGFloat, scale: CGFloat) -> NSImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+    private func recordMissing(_ key: SourceKey) {
+        if missing.count >= Self.maxMissingEntries {
+            let now = ContinuousClock.now
+            missing = missing.filter { $0.value.duration(to: now) < Self.missingTTL }
+            if missing.count >= Self.maxMissingEntries { missing.removeAll(keepingCapacity: true) }
+        }
+        missing[key] = .now
+    }
+
+    private nonisolated static func decode(
+        _ data: Data,
+        pixels: CGFloat,
+        bakeMode: BakeMode,
+        scale: CGFloat
+    ) async -> CGImage? {
+        guard await limiter.acquire() else { return nil }
+        let cancelled = AtomicFlag()
+        let image: CGImage?
+        if Task.isCancelled {
+            image = nil
+        } else {
+            image = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    decodeQueue.async {
+                        if cancelled.isSet {
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                        let raw = Self.resample(data, pixels: pixels)
+                        guard let raw else {
+                            continuation.resume(returning: nil)
+                            return
+                        }
+                        switch bakeMode {
+                        case .none:
+                            continuation.resume(returning: raw)
+                        case .rounded(let size, let radiusPixels, let circle, let darkHairline):
+                            continuation.resume(returning: Self.bakeThumbnail(
+                                raw,
+                                size: size,
+                                cornerRadius: radiusPixels,
+                                circle: circle,
+                                darkHairline: darkHairline,
+                                scale: scale
+                            ))
+                        }
+                    }
+                }
+            } onCancel: {
+                cancelled.set()
+            }
+        }
+        limiter.release()
+        return image
+    }
+
+    /// Shrinks while decoding, so the short edge covers `pixels`.
+    private nonisolated static func resample(_ data: Data, pixels: CGFloat) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(
+            data as CFData,
+            [kCGImageSourceShouldCache: false] as CFDictionary
+        ) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = (properties?[kCGImagePropertyPixelWidth] as? CGFloat) ?? pixels
         let height = (properties?[kCGImagePropertyPixelHeight] as? CGFloat) ?? pixels
         let short = max(1, min(width, height))
         let long = max(width, height)
-        let edge = min(long, ceil(pixels * long / short))
+        let edge = max(1, min(long, ceil(pixels * long / short)))
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: Int(edge),
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return NSImage(data: data)
-        }
-        return NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale))
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Crops to a square and draws the rounded corners, or circle, and the hairline into the bitmap.
+    private nonisolated static func bakeThumbnail(
+        _ source: CGImage,
+        size: Int,
+        cornerRadius: CGFloat,
+        circle: Bool,
+        darkHairline: Bool,
+        scale: CGFloat
+    ) -> CGImage? {
+        let edge = max(1, size)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: edge,
+                  height: edge,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else { return source }
+
+        let bounds = CGRect(x: 0, y: 0, width: edge, height: edge)
+        let r = min(cornerRadius, CGFloat(edge) * 0.5)
+        let clipPath: CGPath = circle
+            ? CGPath(ellipseIn: bounds, transform: nil)
+            : Path(roundedRect: bounds, cornerRadius: r, style: .continuous).cgPath
+
+        ctx.addPath(clipPath)
+        ctx.clip()
+        ctx.interpolationQuality = .high
+        drawAspectFill(source, in: ctx, edge: CGFloat(edge))
+
+        let strokeWidth = max(0.5, 0.5 * scale)
+        let insetRect = bounds.insetBy(dx: strokeWidth * 0.5, dy: strokeWidth * 0.5)
+        let insetRadius = max(0, r - strokeWidth * 0.5)
+        let strokePath: CGPath = circle
+            ? CGPath(ellipseIn: insetRect, transform: nil)
+            : Path(roundedRect: insetRect, cornerRadius: insetRadius, style: .continuous).cgPath
+        ctx.addPath(strokePath)
+        let strokeColor = darkHairline
+            ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.10)
+            : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.09)
+        ctx.setStrokeColor(strokeColor)
+        ctx.setLineWidth(strokeWidth)
+        ctx.strokePath()
+
+        return ctx.makeImage() ?? source
+    }
+
+    private nonisolated static func drawAspectFill(_ source: CGImage, in ctx: CGContext, edge: CGFloat) {
+        let srcW = CGFloat(source.width)
+        let srcH = CGFloat(source.height)
+        let fillScale = max(edge / max(1, srcW), edge / max(1, srcH))
+        let drawW = srcW * fillScale
+        let drawH = srcH * fillScale
+        let drawRect = CGRect(
+            x: (edge - drawW) * 0.5,
+            y: (edge - drawH) * 0.5,
+            width: drawW,
+            height: drawH
+        )
+        ctx.draw(source, in: drawRect)
     }
 
     private static func request(for target: Kopuz_V1_ArtworkTarget, hq: Bool) -> Kopuz_V1_ArtworkRequest? {
@@ -158,153 +679,271 @@ final class ArtworkStore {
     }
 }
 
-/// A cover, or a placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
-    /// What a load depends on; hashing the ref directly is far cheaper than describing it.
-    private struct Load: Hashable {
-        let ref: Kopuz_V1_ArtworkRef?
+    private enum Source: Hashable {
+        case ref(Kopuz_V1_ArtworkRef, hq: Bool)
+        case url(URL)
+    }
+
+    private struct LoadKey: Hashable {
+        let source: Source?
         let bucket: Int
         let scale: CGFloat
+        let darkHairline: Bool
     }
 
     private var daemon: Daemon { .shared }
     @Environment(\.displayScale) private var scale
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-    let ref: Kopuz_V1_ArtworkRef?
-    var symbol = "music.note"
-    var hq = false
-    /// Off where the cover is only a source of color, so a missing one draws nothing.
-    var showsPlaceholder = true
-    /// The square edge it is drawn at, where known: a flexible cover has to measure itself, which
-    /// costs a second layout for every cover a scroll brings in.
+
+    private let source: Source?
+    let symbol: String
+    let showsPlaceholder: Bool
     var size: CGFloat?
+    /// Set for small covers, whose corners are part of the bitmap.
+    fileprivate var bakedRadius: CGFloat?
+    fileprivate var bakedCircle = false
+
     @State private var image: NSImage?
-    @State private var shown: Kopuz_V1_ArtworkRef?
-    @State private var pixels: CGFloat = 0
-    @State private var held = Held()
-    /// Set while a cover fades in over its placeholder.
+    @State private var shown: Source?
+    @State private var imageBucket: Int = 0
+    @State private var imageDarkHairline: Bool = false
     @State private var fading = false
     @State private var visible = true
 
+    init(
+        ref: Kopuz_V1_ArtworkRef?,
+        symbol: String = "music.note",
+        hq: Bool = false,
+        showsPlaceholder: Bool = true,
+        size: CGFloat? = nil
+    ) {
+        self.source = ref.map { .ref($0, hq: hq) }
+        self.symbol = symbol
+        self.showsPlaceholder = showsPlaceholder
+        self.size = size
+    }
+
+    init(
+        url: URL?,
+        symbol: String = "music.note",
+        showsPlaceholder: Bool = true,
+        size: CGFloat? = nil
+    ) {
+        self.source = url.map(Source.url)
+        self.symbol = symbol
+        self.showsPlaceholder = showsPlaceholder
+        self.size = size
+    }
+
+    private var isBakedThumbnail: Bool {
+        bakedRadius != nil || bakedCircle
+    }
+
+    private var isSmallThumbnail: Bool {
+        size.map { $0 <= ArtworkStore.rowThumbnailMaxPoints } ?? false
+    }
+
     var body: some View {
         if let size {
-            drawing(CGSize(width: size, height: size))
-                .clipped()
+            if isBakedThumbnail {
+                drawing(CGSize(width: size, height: size))
+            } else {
+                drawing(CGSize(width: size, height: size))
+                    .clipped()
+            }
         } else {
             GeometryReader { proxy in drawing(proxy.size) }
                 .clipped()
         }
     }
 
+    private var darkHairline: Bool {
+        isBakedThumbnail && colorScheme == .dark
+    }
+
     private func drawing(_ size: CGSize) -> some View {
-        let targetPixels = max(max(size.width, size.height) * scale, pixels)
-        let drawn = (shown == ref ? image : nil) ?? ref.flatMap {
-            ArtworkStore.shared.cached(for: $0, hq: hq, pixels: targetPixels, scale: scale)
+        let targetPixels = max(size.width, size.height) * scale
+        let bucket = isBakedThumbnail ? Int(max(1, targetPixels.rounded())) : ArtworkStore.bucket(for: targetPixels)
+        let dark = darkHairline
+        let cached = source.flatMap { cachedImage(for: $0, pixels: targetPixels, darkHairline: dark) }
+        let stateMatch = shown == source && image != nil && (!isBakedThumbnail || imageDarkHairline == dark)
+        let drawn: NSImage? = if stateMatch && imageBucket >= bucket {
+            image
+        } else {
+            cached ?? (shown == source ? image : nil)
         }
-        // Only spawn a load task when the image is missing, needs a larger bucket, or is mid-fade:
-        // a cached cover scrolling back in skips structured-concurrency task setup entirely.
-        let needsTask = fading || (ref != nil && (drawn == nil || (shown == ref && pixels < targetPixels)))
-        // The image is always there and only the placeholder comes and goes, so a list of loaded
-        // covers carries no conditional layer, transition or hidden placeholder per cover.
-        return Image(nsImage: drawn.map(held.keep) ?? Self.blank)
+        let needsSync = (image != nil || shown != nil)
+            && (shown != source || imageBucket < bucket || (isBakedThumbnail && imageDarkHairline != dark))
+        let needsTask = fading || needsSync || (source != nil && drawn == nil)
+
+        return Image(nsImage: drawn ?? Self.blank)
             .resizable()
             .interpolation(.medium)
             .scaledToFill()
             .frame(width: size.width, height: size.height)
-            .opacity(visible || shown != ref ? 1 : 0)
+            .opacity(visible || shown != source ? 1 : 0)
             .background {
-                if drawn == nil || fading, showsPlaceholder { placeholder(size: size) }
+                if drawn == nil || fading, showsPlaceholder {
+                    placeholder(size: size)
+                }
                 if needsTask {
                     Color.clear
-                        .task(id: Load(ref: ref, bucket: Int((targetPixels / 32).rounded(.up)), scale: scale)) {
-                            await load(targetPixels)
+                        .task(id: LoadKey(source: source, bucket: bucket, scale: scale, darkHairline: dark)) {
+                            await load(targetPixels: targetPixels, bucket: bucket, darkHairline: dark)
                         }
                 }
             }
     }
 
-    private func load(_ target: CGFloat) async {
-        // A load cancelled in the middle of its fade leaves its cover hidden.
+    private func cachedImage(for source: Source, pixels: CGFloat, darkHairline: Bool) -> NSImage? {
+        switch source {
+        case .ref(let ref, let hq):
+            ArtworkStore.shared.cached(
+                for: ref, hq: hq, pixels: pixels, scale: scale,
+                bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+            )
+        case .url(let url):
+            ArtworkStore.shared.cached(
+                for: url, pixels: pixels, scale: scale,
+                bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+            )
+        }
+    }
+
+    private func load(targetPixels: CGFloat, bucket: Int, darkHairline: Bool) async {
         if fading || !visible {
             fading = false
             visible = true
         }
-        guard let ref else {
-            if image != nil || shown != nil {
+        guard let source else {
+            if image != nil || shown != nil || imageBucket != 0 {
                 image = nil
                 shown = nil
+                imageBucket = 0
+                imageDarkHairline = false
             }
             return
         }
-        guard target > 0, ArtworkStore.shared.cached(for: ref, hq: hq, pixels: target, scale: scale) == nil else { return }
-        let wasDrawn = shown == ref && image != nil
-        let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: target, scale: scale, api: daemon.api)
-        guard !Task.isCancelled, loaded != nil || shown != ref else { return }
-        // Only a cover that arrives over the placeholder fades in; a cached or resized one swaps
-        // without a flash, and one landing mid-scroll without keeping the page animating.
-        let fade = !wasDrawn && loaded != nil && !reduceMotion && !ScrollActivity.active
+        guard targetPixels > 0 else { return }
+
+        if let cached = cachedImage(for: source, pixels: targetPixels, darkHairline: darkHairline) {
+            image = cached
+            shown = source
+            imageBucket = bucket
+            imageDarkHairline = darkHairline
+            return
+        }
+
+        let wasDrawn = shown == source && image != nil
+        if shown != source {
+            image = nil
+            shown = nil
+            imageBucket = 0
+            imageDarkHairline = false
+        }
+
+        let loaded: NSImage? = switch source {
+        case .ref(let ref, let hq):
+            await ArtworkStore.shared.image(
+                for: ref, hq: hq, pixels: targetPixels, scale: scale, api: daemon.api,
+                bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+            )
+        case .url(let url):
+            await ArtworkStore.shared.image(
+                for: url, pixels: targetPixels, scale: scale,
+                bakedRadius: bakedRadius, bakedCircle: bakedCircle, darkHairline: darkHairline
+            )
+        }
+        guard !Task.isCancelled else { return }
+        guard loaded != nil || shown != source else { return }
+
+        let fade = !isSmallThumbnail && !wasDrawn && loaded != nil && !reduceMotion && !ScrollActivity.active
         image = loaded
-        shown = ref
-        pixels = target
+        shown = source
+        imageBucket = loaded != nil ? bucket : 0
+        imageDarkHairline = darkHairline
         fading = fade
         visible = !fade
         guard fade else { return }
-        // The hidden cover has to be drawn once before showing it can animate.
-        guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { return }
-        withAnimation(.easeOut(duration: 0.22)) { visible = true }
-        guard (try? await Task.sleep(for: .milliseconds(240))) != nil else { return }
+        guard (try? await Task.sleep(for: .milliseconds(20))) != nil else {
+            fading = false
+            visible = true
+            return
+        }
+        withAnimation(.easeOut(duration: 0.2)) { visible = true }
+        guard (try? await Task.sleep(for: .milliseconds(220))) != nil else {
+            fading = false
+            visible = true
+            return
+        }
         fading = false
     }
 
     private static let blank = NSImage(size: NSSize(width: 1, height: 1))
 
-    /// Keeps a cover drawn straight from the cache alive while it is on screen, so the cache
-    /// dropping it does not blank the view. Not observed: holding it must not redraw anything.
-    private final class Held {
-        private var image: NSImage?
-        func keep(_ image: NSImage) -> NSImage {
-            self.image = image
-            return image
-        }
-    }
-
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 
-    /// A soft grey wash with the glyph, reading as a deliberate blank cover in light and dark.
+    @ViewBuilder
     private func placeholder(size: CGSize) -> some View {
-        LinearGradient(
-            colors: [Color(nsColor: .systemGray).opacity(0.22), Color(nsColor: .systemGray).opacity(0.38)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .overlay {
-            Image(systemName: symbol)
-                .font(.system(size: max(10, min(size.width, size.height) * 0.32), weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
+        let glyph = Image(systemName: symbol)
+            .font(.system(size: max(10, min(size.width, size.height) * 0.32), weight: .medium))
+            .foregroundStyle(.secondary)
+        if bakedCircle {
+            Circle()
+                .fill(.quaternary)
+                .overlay { glyph }
+                .overlay { Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+        } else if let bakedRadius {
+            RoundedRectangle(cornerRadius: bakedRadius, style: .continuous)
+                .fill(.quaternary)
+                .overlay { glyph }
+                .overlay {
+                    RoundedRectangle(cornerRadius: bakedRadius, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                }
+        } else {
+            Rectangle().fill(.quaternary).overlay { glyph }
         }
     }
 }
 
 extension Artwork {
-    /// `cover`, telling the artwork its size so it does not have to measure it.
-    func cover(_ size: CGFloat? = nil, radius: CGFloat = 8) -> some View {
-        var sized = self
-        sized.size = size
-        return sized.modifier(CoverShape(size: size, radius: radius))
+    private func withLayout(size: CGFloat?, bakedRadius: CGFloat?, bakedCircle: Bool) -> Artwork {
+        var copy = self
+        copy.size = size
+        copy.bakedRadius = bakedRadius
+        copy.bakedCircle = bakedCircle
+        return copy
+    }
+
+    /// Sizes and rounds the cover. Up to `bakedThumbnailMaxPoints` the bitmap already has its corners.
+    @ViewBuilder
+    func cover(_ size: CGFloat? = nil, radius: CGFloat = 8, circle: Bool = false) -> some View {
+        let resolvedSize = size ?? self.size
+        if let resolvedSize, resolvedSize <= ArtworkStore.bakedThumbnailMaxPoints {
+            withLayout(size: resolvedSize, bakedRadius: circle ? nil : radius, bakedCircle: circle)
+                .frame(width: resolvedSize, height: resolvedSize)
+        } else {
+            withLayout(size: resolvedSize, bakedRadius: nil, bakedCircle: false)
+                .modifier(CoverShape(size: resolvedSize, radius: radius, circle: circle))
+        }
     }
 }
 
 extension View {
-    /// A square cover with the continuous corners and hairline edge macOS uses for album art.
-    func cover(_ size: CGFloat? = nil, radius: CGFloat = 8) -> some View {
-        modifier(CoverShape(size: size, radius: radius))
+    /// `cover` for views that aren't an `Artwork`, such as a mosaic. The name differs so that an
+    /// `.overlay` before `.cover` on an `Artwork` doesn't silently pick this one.
+    func coverFrame(_ size: CGFloat? = nil, radius: CGFloat = 8, circle: Bool = false) -> some View {
+        modifier(CoverShape(size: size, radius: radius, circle: circle))
     }
 }
 
 private struct CoverShape: ViewModifier {
     let size: CGFloat?
     let radius: CGFloat
+    let circle: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -317,7 +956,7 @@ private struct CoverShape: ViewModifier {
 
     @ViewBuilder
     private func shaped<C: View>(_ square: C) -> some View {
-        if radius >= 500 {
+        if circle {
             square
                 .clipShape(.circle)
                 .overlay {

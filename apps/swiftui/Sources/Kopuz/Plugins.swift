@@ -34,30 +34,38 @@ final class Plugins {
 
     /// Run an action, asking first for the text it wants when it names a question, and show
     /// what it answers.
-    func run(_ action: PluginAction, tracks: [String] = [], album: String? = nil, artist: String? = nil) {
-        var input: String?
-        if action.hasAsk {
-            guard let answer = ask(action.label, action.ask) else { return }
-            input = answer
-        }
-        let request = Kopuz_V1_RunPluginActionRequest.with {
-            $0.plugin = action.plugin
-            $0.id = action.id
-            $0.trackKeys = tracks
-            if let album { $0.albumID = album }
-            if let artist { $0.artistKey = artist }
-            if let input { $0.input = input }
-        }
+    func run(
+        _ action: PluginAction,
+        tracks: [String] = [],
+        album: String? = nil,
+        artist: String? = nil,
+        onComplete: (@MainActor () -> Void)? = nil
+    ) {
         Task {
+            var input: String?
+            if action.hasAsk {
+                guard let answer = await askSheet(action.label, action.ask) else { return }
+                input = answer
+            }
+            let request = Kopuz_V1_RunPluginActionRequest.with {
+                $0.plugin = action.plugin
+                $0.id = action.id
+                $0.trackKeys = tracks
+                if let album { $0.albumID = album }
+                if let artist { $0.artistKey = artist }
+                if let input { $0.input = input }
+            }
             let daemon = Daemon.shared
             guard let answer = await daemon.perform({ try await $0.runPluginAction(request) }) else { return }
             if answer.hasMessage, !answer.message.isEmpty {
                 daemon.raise(Notice(level: .info, text: answer.message))
             }
+            onComplete?()
         }
     }
 
-    private func ask(_ title: String, _ question: String) -> String? {
+    /// Asks for text in a sheet on the window.
+    private func askSheet(_ title: String, _ question: String) async -> String? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = question
@@ -66,7 +74,20 @@ final class Plugins {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { response in
+                guard response == .alertFirstButtonReturn else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: text.isEmpty ? nil : field.stringValue)
+            }
+        }
     }
 }
 
@@ -99,52 +120,86 @@ struct PluginPanels: View {
     let target: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target
     var compact = false
     @State private var rendered: [PluginPanel: ([Kopuz_V1_PanelBlock], [String: [Track]])] = [:]
+    @State private var renderedTarget: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target?
+    @State private var refreshToken = 0
 
     var body: some View {
         let panels = plugins.panels(for: place)
-        let active = panels.compactMap { panel -> (PluginPanel, [Kopuz_V1_PanelBlock], [String: [Track]])? in
-            guard let entry = rendered[panel], !entry.0.isEmpty else { return nil }
-            return (panel, entry.0, entry.1)
-        }
+        let active: [(PluginPanel, [Kopuz_V1_PanelBlock], [String: [Track]])] =
+            renderedTarget == target
+                ? panels.compactMap { panel in
+                    guard let entry = rendered[panel], !entry.0.isEmpty else { return nil }
+                    return (panel, entry.0, entry.1)
+                }
+                : []
         Group {
             if !active.isEmpty {
                 VStack(alignment: .leading, spacing: compact ? 16 : 22) {
                     ForEach(active, id: \.0) { panel, blocks, tracks in
-                        PluginPanelView(panel: panel, target: target, compact: compact, blocks: blocks, tracks: tracks)
+                        PluginPanelView(
+                            panel: panel,
+                            target: target,
+                            compact: compact,
+                            blocks: blocks,
+                            tracks: tracks
+                        ) {
+                            refreshToken += 1
+                        }
                     }
                 }
             }
         }
-        .task(id: "\(panels.map { "\($0.plugin):\($0.id)" }.joined(separator: ","))-\(String(describing: target))") {
+        .task(id: "\(daemon.connected)-\(panels.map { "\($0.plugin):\($0.id)" }.joined(separator: ","))-\(String(describing: target))-\(refreshToken)") {
             await renderAll(panels)
         }
     }
 
     private func renderAll(_ panels: [PluginPanel]) async {
+        if renderedTarget != target {
+            rendered = [:]
+            renderedTarget = nil
+        }
         guard let api = daemon.api, !panels.isEmpty else {
             rendered = [:]
+            renderedTarget = target
             return
         }
-        var next: [PluginPanel: ([Kopuz_V1_PanelBlock], [String: [Track]])] = [:]
-        for panel in panels {
-            guard !Task.isCancelled else { return }
-            let request = Kopuz_V1_RenderPluginPanelRequest.with {
-                $0.plugin = panel.plugin
-                $0.id = panel.id
-                $0.target = target
+        let targetValue = target
+        let next = await withTaskGroup(
+            of: (PluginPanel, [Kopuz_V1_PanelBlock], [String: [Track]])?.self,
+            returning: [PluginPanel: ([Kopuz_V1_PanelBlock], [String: [Track]])].self
+        ) { group in
+            for panel in panels {
+                group.addTask {
+                    guard !Task.isCancelled else { return nil }
+                    let request = Kopuz_V1_RenderPluginPanelRequest.with {
+                        $0.plugin = panel.plugin
+                        $0.id = panel.id
+                        $0.target = targetValue
+                    }
+                    guard let answer = try? await api.renderPluginPanel(request), !Task.isCancelled else { return nil }
+                    var loaded: [String: [Track]] = [:]
+                    for block in answer.blocks {
+                        guard case .tracks(let list) = block.kind, !list.keys.isEmpty else { continue }
+                        let found = (try? await api.getTracksByKeys(.with { $0.keys = list.keys }))?.items ?? []
+                        guard !Task.isCancelled else { return nil }
+                        let byKey = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                        loaded[list.keys.joined(separator: "\u{1F}")] = list.keys.compactMap { byKey[$0] }
+                    }
+                    return (panel, answer.blocks, loaded)
+                }
             }
-            guard let answer = try? await api.renderPluginPanel(request), !Task.isCancelled else { continue }
-            var loaded: [String: [Track]] = [:]
-            for block in answer.blocks {
-                guard case .tracks(let list) = block.kind, !list.keys.isEmpty else { continue }
-                let found = try? await api.getTracksByKeys(.with { $0.keys = list.keys })
-                guard !Task.isCancelled else { return }
-                loaded[list.keys.joined(separator: ",")] = found?.items ?? []
+            var collected: [PluginPanel: ([Kopuz_V1_PanelBlock], [String: [Track]])] = [:]
+            for await result in group {
+                if let (panel, blocks, loaded) = result {
+                    collected[panel] = (blocks, loaded)
+                }
             }
-            next[panel] = (answer.blocks, loaded)
+            return collected
         }
         guard !Task.isCancelled else { return }
         rendered = next
+        renderedTarget = targetValue
     }
 }
 
@@ -154,6 +209,7 @@ private struct PluginPanelView: View {
     let compact: Bool
     let blocks: [Kopuz_V1_PanelBlock]
     let tracks: [String: [Track]]
+    let onActionComplete: @MainActor () -> Void
 
     private var padding: CGFloat { compact ? 14 : 28 }
 
@@ -161,6 +217,8 @@ private struct PluginPanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label(panel.title, systemImage: "puzzlepiece.extension")
                 .font(compact ? .headline : .title2.bold())
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, padding)
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 self.block(block)
@@ -173,16 +231,18 @@ private struct PluginPanelView: View {
         switch block.kind {
         case .heading(let heading):
             Text(heading)
-                .font(.headline)
+                .font(compact ? .subheadline.weight(.semibold) : .headline)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, padding)
         case .text(let text):
             Text(text)
+                .font(compact ? .callout : .body)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, padding)
         case .tracks(let list):
-            let found = tracks[list.keys.joined(separator: ",")] ?? []
+            let found = tracks[list.keys.joined(separator: "\u{1F}")] ?? []
             if !found.isEmpty {
                 TrackRows(tracks: found, showsAlbum: !compact) {
                     Playback.shared.play(row: $0, of: found, in: .songs("plugin"))
@@ -191,7 +251,7 @@ private struct PluginPanelView: View {
             }
         case .action(let button):
             Button(button.label) { runAction(button.action) }
-                .glassButton()
+                .chromeButton()
                 .padding(.horizontal, padding)
         case nil:
             EmptyView()
@@ -206,11 +266,20 @@ private struct PluginPanelView: View {
                 $0.label = panel.title
             }
         switch target {
-        case .albumID(let album): Plugins.shared.run(action, album: album)
-        case .artistKey(let artist): Plugins.shared.run(action, artist: artist)
-        case .trackKey(let track): Plugins.shared.run(action, tracks: [track])
+        case .albumID(let album): Plugins.shared.run(action, album: album, onComplete: onActionComplete)
+        case .artistKey(let artist): Plugins.shared.run(action, artist: artist, onComplete: onActionComplete)
+        case .trackKey(let track): Plugins.shared.run(action, tracks: [track], onComplete: onActionComplete)
         }
     }
+}
+
+private struct PendingPluginInstall: Identifiable {
+    let id = UUID()
+    let plugin: Kopuz_V1_PluginInfo
+    let network: [String]
+    /// New hosts, and the grants below for what more the plugin may do.
+    let addedHosts: [String]
+    let isUpdate: Bool
 }
 
 /// The plugin catalog: what is installed, what the marketplace offers, and updates waiting.
@@ -219,15 +288,31 @@ struct PluginsSettings: View {
     @State private var catalog: Kopuz_V1_PluginCatalog?
     @State private var loadError: String?
     @State private var busy: Set<String> = []
+    @State private var pendingInstall: PendingPluginInstall?
 
     var body: some View {
         SettingsForm {
+            if let loadError {
+                Section {
+                    HStack(spacing: 12) {
+                        Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button("Retry") { Task { await load() } }
+                    }
+                }
+            }
             if let catalog {
                 if catalog.hasMarketplaceError {
                     Section {
-                        Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 12) {
+                            Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                            Button("Retry") { Task { await load() } }
+                        }
                     }
                 }
                 let installed = catalog.plugins.filter { $0.hasInstalledVersion }
@@ -243,60 +328,79 @@ struct PluginsSettings: View {
                         ForEach(available, id: \.id) { row($0) }
                     }
                 }
-            } else if let loadError {
+            } else if loadError == nil {
                 Section {
-                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Retry") { Task { await load() } }
+                    ProgressView().frame(maxWidth: .infinity)
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .sheet(item: $pendingInstall) { request in
+            PluginConsentSheet(request: request) {
+                performInstall(request.plugin, network: request.network)
             }
         }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await load() }
     }
 
     private func row(_ plugin: Kopuz_V1_PluginInfo) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let ver = version(plugin)
+        let homepageURL = plugin.hasHomepage ? URL(string: plugin.homepage) : nil
+        return HStack(alignment: .top, spacing: 12) {
             Image(systemName: plugin.integration ? "link" : "puzzlepiece.extension.fill")
-                .font(.title2)
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.tint)
-                .frame(width: 28)
+                .frame(width: 30, height: 30)
+                .background(.tint.opacity(0.12), in: .rect(cornerRadius: 7, style: .continuous))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(plugin.name).font(.headline)
+                    Text(plugin.name)
+                        .font(.headline)
+                        .lineLimit(1)
                     if plugin.origin == .official {
                         Image(systemName: "checkmark.seal.fill")
                             .foregroundStyle(.tint)
                             .help("Official plugin")
+                            .accessibilityLabel("Official plugin")
                     }
-                    Text(version(plugin))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if !ver.isEmpty {
+                        Text(ver)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 if !plugin.description_p.isEmpty {
                     Text(plugin.description_p)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if !plugin.sandboxed {
+                    Label("Not sandboxed", systemImage: "exclamationmark.shield.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.orange)
+                }
                 let reach = permissions(plugin)
                 if !reach.isEmpty {
                     Text(reach.joined(separator: " · "))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 10) {
-                    if !plugin.author.isEmpty {
-                        Text(plugin.author).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if plugin.hasHomepage, let url = URL(string: plugin.homepage) {
-                        Link("Website", destination: url).font(.caption)
+                if !plugin.author.isEmpty || homepageURL != nil {
+                    HStack(spacing: 10) {
+                        if !plugin.author.isEmpty {
+                            Text(plugin.author).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let homepageURL {
+                            Link("Website", destination: homepageURL).font(.caption)
+                        }
                     }
                 }
             }
-            Spacer()
+            Spacer(minLength: 8)
             buttons(plugin)
+                .fixedSize()
         }
         .padding(.vertical, 4)
     }
@@ -308,20 +412,29 @@ struct PluginsSettings: View {
         } else if plugin.hasInstalledVersion {
             VStack(alignment: .trailing, spacing: 6) {
                 if plugin.hasUpdate {
-                    Button("Update") { install(plugin, network: plugin.update.network, added: plugin.update.addedHosts) }
-                        .glassButton(prominent: true)
+                    Button("Update") {
+                        requestInstall(plugin, network: plugin.update.network, added: plugin.update.addedHosts, isUpdate: true)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
                 if !plugin.system {
                     Button("Uninstall", role: .destructive) { uninstall(plugin) }
                 }
             }
         } else {
-            Button("Install") { install(plugin, network: plugin.network, added: plugin.network) }
+            Button("Install") {
+                requestInstall(plugin, network: plugin.network, added: plugin.network, isUpdate: false)
+            }
         }
     }
 
     private func version(_ plugin: Kopuz_V1_PluginInfo) -> String {
-        if plugin.hasInstalledVersion { return plugin.installedVersion }
+        if plugin.hasInstalledVersion {
+            if plugin.hasUpdate, !plugin.update.version.isEmpty, plugin.update.version != plugin.installedVersion {
+                return "\(plugin.installedVersion) → \(plugin.update.version)"
+            }
+            return plugin.installedVersion
+        }
         return plugin.hasAvailableVersion ? plugin.availableVersion : ""
     }
 
@@ -334,8 +447,16 @@ struct PluginsSettings: View {
         if plugin.readsAudio { parts.append(String(localized: "Reads audio")) }
         if plugin.controlsPlayback { parts.append(String(localized: "Controls playback")) }
         if plugin.keepsStorage { parts.append(String(localized: "Keeps its own data")) }
-        if !plugin.sandboxed { parts.append(String(localized: "Not sandboxed")) }
         return parts
+    }
+
+    private func needsConsent(_ plugin: Kopuz_V1_PluginInfo, added: [String], isUpdate: Bool) -> Bool {
+        if !added.isEmpty || !plugin.sandboxed { return true }
+        if !isUpdate {
+            return plugin.readsFolders || plugin.readsAudio || plugin.readsLibrary
+                || plugin.controlsPlayback || plugin.keepsStorage
+        }
+        return false
     }
 
     private func load() async {
@@ -350,15 +471,16 @@ struct PluginsSettings: View {
         }
     }
 
-    private func install(_ plugin: Kopuz_V1_PluginInfo, network: [String], added: [String]) {
-        if !added.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Allow \(plugin.name) to connect to the internet?")
-            alert.informativeText = String(localized: "It will reach \(added.joined(separator: ", ")).")
-            alert.addButton(withTitle: String(localized: "Allow"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+    private func requestInstall(_ plugin: Kopuz_V1_PluginInfo, network: [String], added: [String], isUpdate: Bool) {
+        if needsConsent(plugin, added: added, isUpdate: isUpdate) {
+            pendingInstall = PendingPluginInstall(plugin: plugin, network: network, addedHosts: added, isUpdate: isUpdate)
+        } else {
+            performInstall(plugin, network: network)
         }
+    }
+
+    private func performInstall(_ plugin: Kopuz_V1_PluginInfo, network: [String]) {
+        guard !busy.contains(plugin.id) else { return }
         busy.insert(plugin.id)
         let id = plugin.id
         Task {
@@ -373,19 +495,130 @@ struct PluginsSettings: View {
     }
 
     private func uninstall(_ plugin: Kopuz_V1_PluginInfo) {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Uninstall \(plugin.name)?")
-        alert.addButton(withTitle: String(localized: "Uninstall"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        busy.insert(plugin.id)
         let id = plugin.id
-        Task {
-            defer { busy.remove(id) }
-            _ = await daemon.perform { try await $0.uninstallPlugin(.with { $0.id = id }) }
-            await load()
-            await Plugins.shared.load()
+        guard !busy.contains(id) else { return }
+        ConfirmCenter.shared.ask(
+            String(localized: "Uninstall \(plugin.name)?"),
+            message: String(localized: "Its actions, panels, and settings will be removed from Kopuz."),
+            confirmTitle: String(localized: "Uninstall"),
+            destructive: true,
+            in: .settings
+        ) {
+            busy.insert(id)
+            Task {
+                defer { busy.remove(id) }
+                _ = await daemon.perform { try await $0.uninstallPlugin(.with { $0.id = id }) }
+                await load()
+                await Plugins.shared.load()
+            }
+        }
+    }
+}
+
+/// What an update newly asks to do. The daemon lists these among its new hosts.
+enum PluginGrant: String, CaseIterable {
+    case playback = "$playback:control"
+    case library = "$library:read"
+    case audio = "$audio:read"
+    case storage = "$storage:own"
+    case folders = "$folders:read"
+
+    static func hosts(in added: [String]) -> [String] {
+        added.filter { PluginGrant(rawValue: $0) == nil }
+    }
+}
+
+private struct PluginConsentSheet: View {
+    let request: PendingPluginInstall
+    let onAllow: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let plugin = request.plugin
+        let hosts = PluginGrant.hosts(in: request.addedHosts)
+        let asks = { (grant: PluginGrant) in request.addedHosts.contains(grant.rawValue) }
+        let readsFolders = plugin.readsFolders || asks(.folders)
+        let readsAudio = plugin.readsAudio || asks(.audio)
+        let readsLibrary = plugin.readsLibrary || asks(.library)
+        let controlsPlayback = plugin.controlsPlayback || asks(.playback)
+        let keepsStorage = plugin.keepsStorage || asks(.storage)
+        let hasPermissions = !hosts.isEmpty || readsFolders || readsAudio || readsLibrary || controlsPlayback || keepsStorage
+        SheetScaffold(
+            verbatim: request.isUpdate
+                ? String(localized: "Update \(plugin.name)?")
+                : String(localized: "Install \(plugin.name)?"),
+            subtitle: String(localized: "Review the permissions this plugin requests before continuing."),
+            width: 440,
+            height: plugin.sandboxed ? 340 : 400,
+            minHeight: 280
+        ) {
+            GroupedSettingsForm {
+                if !plugin.sandboxed {
+                    Section {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .foregroundStyle(.orange)
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Runs outside the plugin sandbox")
+                                Text("This plugin executes native code with full access to your user account.")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                if hasPermissions {
+                    Section("Permissions") {
+                        if !hosts.isEmpty {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "network")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(request.isUpdate ? "New network hosts" : "Network access")
+                                    Text(hosts.joined(separator: ", "))
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        if readsFolders {
+                            Label("Reads files in your selected music folders", systemImage: "folder")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if readsAudio {
+                            Label("Reads decoded audio from library tracks", systemImage: "waveform")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if readsLibrary {
+                            Label("Reads your library tracks, playlists, and favorites", systemImage: "music.note.list")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if controlsPlayback {
+                            Label("Controls playback and modifies your queue", systemImage: "play.circle")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if keepsStorage {
+                            Label("Stores persistent plugin data locally", systemImage: "internaldrive")
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+        } actions: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button(request.isUpdate ? "Allow and Update" : "Allow and Install") {
+                dismiss()
+                onAllow()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
         }
     }
 }

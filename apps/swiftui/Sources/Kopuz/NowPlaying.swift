@@ -1,11 +1,13 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 
 /// The playing song filling the window: large artwork over its own colors, transport under it,
-/// and the lyrics or queue beside it.
+/// and the lyrics, queue, jam, or plugin panels beside it.
 struct NowPlayingView: View {
     var separateWindow = false
     private var daemon: Daemon { .shared }
+    private var hub: Hub { .shared }
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -15,34 +17,41 @@ struct NowPlayingView: View {
         reduced ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35)
     }
 
+    /// Always dark and without the theme's tint, as it sits on the cover's colors.
     var body: some View {
         @Bindable var shell = Shell.shared
-        let side = shell.nowPlayingSide == .panels && Plugins.shared.panels(for: .nowPlaying).isEmpty
-            ? nil : shell.nowPlayingSide
+        let hasPanels = !Plugins.shared.panels(for: .nowPlaying).isEmpty
+        let hasJam = hub.canUseJam
+        let side: Pane? = switch shell.nowPlayingSide {
+        case .panels where !hasPanels: nil
+        case .jam where !hasJam: nil
+        case let value: value
+        }
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
         GeometryReader { proxy in
             let metrics = Metrics(size: proxy.size, split: side != nil)
             HStack(spacing: metrics.gap) {
-                PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
-                    .frame(width: metrics.column, height: metrics.height)
-                    .overlay(alignment: .top) {
-                        CutPicker()
-                            .frame(height: Metrics.controlHeight)
-                            .offset(y: Metrics.controlInset - Metrics.top)
-                    }
-                    .transaction { if reduceMotion { $0.animation = nil } }
+                PlayerColumn(
+                    track: track,
+                    artwork: artwork,
+                    metrics: metrics,
+                    separateWindow: separateWindow,
+                    reduceMotion: reduceMotion
+                )
+                .frame(width: metrics.column, height: metrics.height)
+                .transaction { if reduceMotion { $0.animation = nil } }
                 if let side {
                     ZStack {
                         switch side {
                         case .lyrics: LyricsPane(large: true).transition(.opacity)
                         case .queue: QueuePane(floating: true).transition(.opacity)
+                        case .jam: JamPane().transition(.opacity)
                         case .panels: panels(track).transition(.opacity)
                         }
                     }
-                    // Switching between lyrics and the queue crossfades in place; showing or
-                    // hiding the column slides it with the artwork's resize.
-                    .environment(\.colorScheme, .dark)
+                    // Switching panes crossfades in place; showing or hiding the column slides
+                    // it with the artwork's resize.
                     .animation(.easeInOut(duration: 0.2), value: side)
                     .frame(width: metrics.column, height: metrics.height)
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
@@ -54,23 +63,20 @@ struct NowPlayingView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .overlay {
-            NowPlayingControls(side: $shell.nowPlayingSide, separateWindow: separateWindow)
-                .padding(.horizontal, 16)
-                .padding(.vertical, Metrics.controlInset)
-        }
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let notice = daemon.notice {
-                    NoticeToast(notice: notice)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, Metrics.controlInset)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onTapGesture { daemon.notice = nil }
-                }
-            }
-            .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
+            NowPlayingControls(
+                side: $shell.nowPlayingSide,
+                separateWindow: separateWindow,
+                hasJam: hasJam,
+                hasPanels: hasPanels
+            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, Metrics.controlInset)
         }
         .environment(\.colorScheme, .dark)
+        .environment(\.glassTint, nil)
+        .environment(\.artworkAccent, nil)
+        .environment(\.themeColors, [:])
+        .tint(.white)
         .background {
             FullScreenToolbarPassThrough(active: fullScreen && (separateWindow || shell.fullPlayer))
                 .allowsHitTesting(false)
@@ -78,6 +84,9 @@ struct NowPlayingView: View {
             CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            PointerShield()
+                .ignoresSafeArea()
                 .accessibilityHidden(true)
         }
         .ignoresSafeArea(.all)
@@ -103,6 +112,21 @@ struct NowPlayingView: View {
     }
 }
 
+/// Takes the clicks and scrolls nothing in front of it wants, so they do not reach the page behind.
+/// The window can still be dragged by it.
+private struct PointerShield: NSViewRepresentable {
+    func makeNSView(context: Context) -> Shield { Shield() }
+    func updateNSView(_ view: Shield, context: Context) {}
+
+    final class Shield: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {}
+        override func rightMouseDown(with event: NSEvent) {}
+        override func otherMouseDown(with event: NSEvent) {}
+        override func scrollWheel(with event: NSEvent) {}
+    }
+}
+
 /// Sizes the cover from the window, so it fills its half on a large window and the controls
 /// under it still fit on the smallest one.
 private struct Metrics {
@@ -112,7 +136,7 @@ private struct Metrics {
     static let top: CGFloat = 58
     static let bottom: CGFloat = 54
     /// Everything stacked under the cover: info (up to 4 lines), seek bar, transport and the gaps between them.
-    static let chrome: CGFloat = 24 + 76 + 16 + 32 + 12 + 64
+    static let chrome: CGFloat = 24 + 86 + 16 + 38 + 12 + 64
 
     let margin: CGFloat
     let gap: CGFloat
@@ -132,50 +156,57 @@ private struct Metrics {
     }
 }
 
-/// The cover with the song, seek bar, transport and volume under it, all aligned to the cover's
-/// edges.
+/// The cover with the song, seek bar, and transport under it, all aligned to the cover's edges.
 private struct PlayerColumn: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    @Environment(\.openWindow) private var openWindow
     let track: Track?
     let artwork: Kopuz_V1_ArtworkRef?
     let metrics: Metrics
+    let separateWindow: Bool
     let reduceMotion: Bool
 
+    /// A video gets the cover's height, so the controls under it stay where they are.
     var body: some View {
         let cover = metrics.cover
         // The transport needs about 260pt; below that the text runs a little past the cover.
         let width = max(cover, 260)
+        let isVideo = daemon.capabilities.musicVideos && track?.cut == .video
         VStack(spacing: 0) {
             ZStack {
-                if daemon.capabilities.musicVideos, let track, track.cut == .video {
-                    MusicVideo(key: track.key, bounds: CGSize(width: width, height: cover))
+                if isVideo, let track {
+                    MusicVideo(key: track.key, bounds: CGSize(width: width, height: cover), artwork: artwork)
                         .id(track.key)
                 } else {
-                    Artwork(ref: artwork, hq: true)
+                    Artwork(ref: artwork, hq: true, size: cover)
                         .cover(cover, radius: min(max(cover * 0.025, 10), 16))
+                        .scaleEffect(daemon.playing ? 1 : 0.95)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
                 }
             }
+            .frame(width: width, height: cover)
             .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
                 if let track = daemon.track { TrackMenu(track: track, play: nil) }
             }
-            .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
-            .scaleEffect(daemon.playing ? 1 : 0.95)
-            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
             .padding(.bottom, 24)
             info
                 .frame(minHeight: 48)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 16)
             LargeSeekBar()
-                .environment(\.colorScheme, .dark)
-                .frame(height: 32)
+                .frame(height: 38)
                 .padding(.bottom, 12)
-            LargeTransport()
-                .environment(\.colorScheme, .dark)
+            Transport(modes: true, size: .large)
                 .frame(height: 64)
         }
         .frame(width: width)
+    }
+
+    private func navigate(_ action: () -> Void) {
+        if separateWindow { openWindow(id: "main") }
+        action()
     }
 
     private var info: some View {
@@ -184,39 +215,46 @@ private struct PlayerColumn: View {
                 Text(track?.title ?? String(localized: "Not Playing"))
                     .font(.system(size: cover >= 380 ? 20 : 17, weight: .semibold))
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if let track {
-                    Button(track.artist) { shell.openArtist(of: track) }
-                        .buttonStyle(.plain)
+                    ArtistLinks(track: track) { route in navigate { shell.open(route) } }
                         .font(.system(size: cover >= 380 ? 17 : 15))
-                        .foregroundStyle(.white.opacity(0.65))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .tint(.white.opacity(0.78))
                         .lineLimit(1)
-                        .help("Go to Artist")
+                        .truncationMode(.tail)
+                        .help(track.artist)
                     if !track.albumID.isEmpty, !track.album.isEmpty {
-                        Button(track.album) { shell.openAlbum(of: track) }
+                        Button(track.album) { navigate { shell.openAlbum(of: track) } }
                             .buttonStyle(.plain)
                             .font(.system(size: cover >= 380 ? 15 : 13))
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(.white.opacity(0.64))
                             .lineLimit(1)
+                            .truncationMode(.tail)
                             .help("Go to Album")
                     }
                     if let from = shell.playingFrom, from.route != .album(id: track.albumID, title: track.album) {
-                        Button("\(fluent("playing_from")) \(from.name)") { shell.open(from.route) }
+                        Button("\(fluent("playing_from")) \(from.name)") { navigate { shell.open(from.route) } }
                             .buttonStyle(.plain)
                             .font(.system(size: cover >= 380 ? 13 : 12))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(.white.opacity(0.56))
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let track {
+                ActivePlaybackBadge(inPlayer: true)
+                    .fixedSize()
                 FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key), size: 30, circle: true)
                     .font(.system(size: 13, weight: .semibold))
+                    .fixedSize()
                 Menu {
                     TrackMenu(track: track, play: nil)
                     Divider()
-                    PlaybackOptions(inPlayer: true)
+                    PlaybackOptions(inPlayer: true, showIntegrations: false)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .bold))
@@ -239,9 +277,10 @@ private struct PlayerColumn: View {
 
 private struct NowPlayingControls: View {
     private var shell: Shell { .shared }
-    private var daemon: Daemon { .shared }
     @Binding var side: Pane?
     let separateWindow: Bool
+    let hasJam: Bool
+    let hasPanels: Bool
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
     @State private var windowButtonInset: CGFloat = 0
@@ -250,7 +289,7 @@ private struct NowPlayingControls: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 12) {
                 HStack(spacing: 0) {
                     Button("Close Now Playing", systemImage: "xmark") { close() }
                         .keyboardShortcut(.cancelAction)
@@ -261,12 +300,12 @@ private struct NowPlayingControls: View {
                     }
                     .help("Open Mini Player")
                 }
-                .buttonStyle(GlyphButton(size: 32, onGlass: true))
+                .buttonStyle(CircleGlyphButtonStyle(size: 32, tone: .onGlass))
                 .padding(2)
                 .glassCapsule()
-                Spacer()
+                Spacer(minLength: 8)
                 HStack(spacing: 6) {
-                    output
+                    AudioOutputMenu(height: 32, idle: .primary)
                     Divider().frame(height: 16)
                     VolumeRow().frame(width: 152)
                 }
@@ -276,8 +315,11 @@ private struct NowPlayingControls: View {
                 .glassCapsule()
             }
             .padding(direction == .leftToRight ? .leading : .trailing, windowButtonInset)
+            .overlay(alignment: .center) {
+                CutPicker()
+            }
             .background {
-                WindowButtonInset(inset: $windowButtonInset, fullScreen: fullScreen)
+                WindowButtonInset(inset: $windowButtonInset, fullScreen: fullScreen, leadingMargin: 16)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -285,7 +327,11 @@ private struct NowPlayingControls: View {
             HStack(spacing: 2) {
                 ForEach(panes) { pane in
                     toggle(pane)
-                        .buttonStyle(GlyphButton(size: 32, onGlass: true, lit: side == pane ? .soft : nil))
+                        .buttonStyle(CircleGlyphButtonStyle(
+                            size: 32,
+                            tone: .onGlass,
+                            lit: side == pane ? .soft : nil
+                        ))
                 }
             }
             .padding(2)
@@ -297,63 +343,24 @@ private struct NowPlayingControls: View {
         .foregroundStyle(.primary)
     }
 
-    private var output: some View {
-        AudioOutputMenu(height: 32, idle: .primary)
-    }
-
     private func close() {
         if separateWindow { dismissWindow(id: "presentation") }
         else { shell.fullPlayer = false }
     }
 
     private var panes: [Pane] {
-        [.lyrics, .queue] + (Plugins.shared.panels(for: .nowPlaying).isEmpty ? [] : [.panels])
+        var list: [Pane] = [.lyrics, .queue]
+        if hasJam { list.append(.jam) }
+        if hasPanels { list.append(.panels) }
+        return list
     }
 
     private func toggle(_ pane: Pane) -> some View {
         Button(pane.title, systemImage: pane == .lyrics ? "quote.bubble.fill" : pane.symbol) {
             side = side == pane ? nil : pane
         }
-        .help(side == pane ? "Hide \(Text(pane.title))" : "Show \(Text(pane.title))")
+        .help(side == pane ? "Hide \(pane.title)" : "Show \(pane.title)")
         .accessibilityAddTraits(side == pane ? .isSelected : [])
-    }
-}
-
-/// A round glyph button for the dark Now Playing surface: a faint circle under the pointer, a
-/// smaller scale while pressed. `strong` fills the circle white and cuts the glyph out of it,
-/// which stays legible on a cover of any color where the accent would not.
-private struct GlyphButton: ButtonStyle {
-    enum Lit { case soft, strong }
-
-    var size: CGFloat
-    var onGlass = false
-    var lit: Lit?
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .labelStyle(.iconOnly)
-            .foregroundStyle(onGlass ? AnyShapeStyle(.primary) : AnyShapeStyle(lit == .strong ? Color.black.opacity(0.78) : Color.white))
-            .frame(width: size, height: size)
-            .background {
-                Circle().fill((onGlass ? Color.primary : Color.white).opacity(fill(pressed: configuration.isPressed)))
-            }
-            .contentShape(.circle)
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .opacity(enabled ? 1 : 0.35)
-            .onHover { hovering = $0 }
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-            .animation(.snappy(duration: 0.15), value: hovering)
-            .animation(.snappy(duration: 0.2), value: lit)
-    }
-
-    private func fill(pressed: Bool) -> Double {
-        switch lit {
-        case .strong: pressed ? 0.75 : 0.92
-        case .soft: pressed ? 0.3 : 0.22
-        case nil: pressed ? 0.2 : hovering && enabled ? 0.12 : 0
-        }
     }
 }
 
@@ -363,66 +370,40 @@ private struct LargeSeekBar: View {
 
     var body: some View {
         let duration = daemon.duration
-        VStack(spacing: 4) {
+        let position = scrub ?? daemon.position()
+        let hasTrack = daemon.track != nil
+        VStack(spacing: 2) {
             Scrubber(
                 label: "Position",
-                value: duration > 0 ? (scrub ?? daemon.position()) / duration : 0,
+                value: duration > 0 ? position / duration : 0,
                 rate: scrub == nil && daemon.advancing && duration > 0 ? daemon.speed / duration : 0,
                 thickness: 5,
+                playhead: duration > 0 ? { daemon.spokenPlayhead(scrub: scrub) } : nil,
                 change: { scrub = $0 * duration },
                 commit: {
                     daemon.seek(to: $0 * duration)
                     scrub = nil
+                },
+                cancel: { scrub = nil },
+                step: { delta in
+                    guard duration > 0 else { return }
+                    daemon.seek(to: min(max(0, daemon.position() + delta * 10), duration))
                 }
             )
-            .frame(height: 14)
+            .frame(height: 20)
             .disabled(duration <= 0 || daemon.track?.seekable == false)
-            TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen)) { _ in
-                let position = scrub ?? daemon.position()
-                HStack {
-                    Text(Duration.seconds(position).clock)
-                    Spacer()
-                    Text("-" + Duration.seconds(max(0, duration - position)).clock)
-                }
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.6))
-            }
+            IsolatedPlayheadClock(
+                mode: .elapsedAndRemaining,
+                scrub: scrub,
+                inView: Shell.shared.onScreen,
+                fontSize: 11,
+                weight: .medium,
+                color: Color.white.opacity(0.6),
+                visible: hasTrack
+            )
+            .frame(height: 14)
         }
         .onChange(of: daemon.track?.key) { scrub = nil }
-    }
-}
-
-private struct LargeTransport: View {
-    private var daemon: Daemon { .shared }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
-                .buttonStyle(GlyphButton(size: 34, lit: daemon.shuffle ? .strong : nil))
-                .font(.system(size: 14, weight: .semibold))
-                .help(daemon.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On")
-            Spacer(minLength: 4)
-            Button("Previous", systemImage: "backward.end.fill") { daemon.previous() }
-                .buttonStyle(GlyphButton(size: 52))
-                .font(.system(size: 26))
-            Spacer(minLength: 4)
-            Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
-                .buttonStyle(GlyphButton(size: 64))
-                .font(.system(size: 38))
-                .contentTransition(.symbolEffect(.replace))
-            Spacer(minLength: 4)
-            Button("Next", systemImage: "forward.end.fill") { daemon.next() }
-                .buttonStyle(GlyphButton(size: 52))
-                .font(.system(size: 26))
-            Spacer(minLength: 4)
-            Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
-                .buttonStyle(GlyphButton(size: 34, lit: daemon.loop == .queue || daemon.loop == .track ? .strong : nil))
-                .font(.system(size: 14, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .help("Repeat")
-        }
-        .labelStyle(.iconOnly)
-        .disabled(daemon.track == nil)
     }
 }
 
@@ -430,24 +411,32 @@ private struct VolumeRow: View {
     private var daemon: Daemon { .shared }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.fill") {
+        HStack(spacing: 8) {
+            Button(
+                daemon.muted ? "Unmute" : "Mute",
+                systemImage: daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.fill"
+            ) {
                 daemon.toggleMute()
             }
             .buttonStyle(.plain)
             .labelStyle(.iconOnly)
-            .frame(width: 18)
+            .frame(width: 18, height: 24)
+            .contentShape(.rect)
             .contentTransition(.symbolEffect(.replace))
             .help(daemon.muted ? "Unmute" : "Mute")
             Scrubber(
                 label: "Volume",
                 value: Double(daemon.muted ? 0 : daemon.volume),
+                accessibilityValueText: daemon.muted ? "Muted" : "\(Int((Double(daemon.volume) * 100).rounded()))%",
                 change: { daemon.setVolume(Float($0)) },
-                commit: { daemon.setVolume(Float($0)) }
+                commit: { daemon.setVolume(Float($0)) },
+                step: { delta in
+                    daemon.setVolume(Float(min(max(Double(daemon.muted ? 0 : daemon.volume) + delta * 0.05, 0), 1)))
+                }
             )
-            .frame(height: 18)
+            .frame(height: 20)
             Image(systemName: "speaker.wave.3.fill")
-                .frame(width: 22)
+                .frame(width: 20)
                 .accessibilityHidden(true)
         }
         .font(.system(size: 12))
@@ -466,13 +455,23 @@ struct CoverWash: View {
     @State private var elapsed: TimeInterval = 0
     @State private var since: Date?
 
-    @MainActor private static var cache: [Kopuz_V1_ArtworkRef: [Color]] = [:]
+    private final class PaletteEntry: NSObject {
+        let colors: [Color]
+        init(_ colors: [Color]) { self.colors = colors }
+    }
+
+    @MainActor private static let cache: NSCache<NSString, PaletteEntry> = {
+        let cache = NSCache<NSString, PaletteEntry>()
+        cache.countLimit = 128
+        return cache
+    }()
     private static let fallback = Array(repeating: Color(white: 0.16), count: 16)
 
     init(ref: Kopuz_V1_ArtworkRef?, animate: Bool) {
         self.ref = ref
         self.animate = animate
-        _colors = State(initialValue: ref.flatMap { Self.cache[$0] } ?? Self.fallback)
+        let initial = ref.flatMap { Self.cache.object(forKey: Self.cacheKey(for: $0))?.colors }
+        _colors = State(initialValue: initial ?? Self.fallback)
     }
 
     var body: some View {
@@ -485,7 +484,7 @@ struct CoverWash: View {
             .animation(.easeInOut(duration: 0.8), value: colors)
         }
         .overlay {
-            LinearGradient(colors: [.black.opacity(0.12), .black.opacity(0.38)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.44)], startPoint: .top, endPoint: .bottom)
         }
         .background(.black)
         .onChange(of: animate && Shell.shared.onScreen, initial: true) { _, running in
@@ -501,16 +500,33 @@ struct CoverWash: View {
                 colors = Self.fallback
                 return
             }
-            if let cached = Self.cache[ref] {
-                colors = cached
+            let key = Self.cacheKey(for: ref)
+            if let cached = Self.cache.object(forKey: key) {
+                colors = cached.colors
                 return
             }
             guard let image = await ArtworkStore.shared.image(for: ref, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api),
-                  let sampled = Self.sample(image)
-            else { return }
-            Self.cache[ref] = sampled
+                  let sampled = Self.sample(image) else {
+                if !Task.isCancelled { colors = Self.fallback }
+                return
+            }
+            Self.cache.setObject(PaletteEntry(sampled), forKey: key)
             colors = sampled
         }
+    }
+
+    private static func cacheKey(for ref: Kopuz_V1_ArtworkRef) -> NSString {
+        let target: String = switch ref.target.entity {
+        case .track(let key): "t:" + key
+        case .album(let id): "a:" + id
+        case .playlist(let id): "p:" + id
+        case .catalog(let id): "c:" + id
+        case .station(let id): "s:" + id
+        case .artistKey(let key): "r:" + key
+        case .account(let id): "u:" + id
+        case nil: "-"
+        }
+        return "\(target)|\(ref.version)" as NSString
     }
 
     private func time(at date: Date) -> TimeInterval {
@@ -536,7 +552,7 @@ struct CoverWash: View {
     }
 
     /// The cover averaged down to 4x4, more saturated and no brighter than mid grey-white.
-    static func sample(_ image: NSImage) -> [Color]? {
+    nonisolated static func sample(_ image: NSImage) -> [Color]? {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -557,7 +573,7 @@ struct CoverWash: View {
             return Color(
                 hue: hue,
                 saturation: min(saturation * 1.35, 1),
-                brightness: min(max(brightness, 0.14), 0.62)
+                brightness: min(max(brightness, 0.14), 0.55)
             )
         }
     }
@@ -569,33 +585,52 @@ struct PlaylistNamePrompt: View {
     @Environment(\.dismiss) private var dismiss
     let prompt: Prompt
     @State private var name = ""
+    @State private var saving = false
+    @State private var error: String?
+    @State private var task: Task<Void, Never>?
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title)
-                .font(.headline)
-            TextField("Name", text: $name, prompt: Text("Playlist Name"))
-                .textFieldStyle(.roundedBorder)
-                .labelsHidden()
-                .focused($focused)
-                .onSubmit(submit)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button(isNew ? "Create" : "Rename", action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(trimmed.isEmpty)
+        SheetScaffold(
+            title: title,
+            subtitle: subtitle,
+            error: error,
+            busy: saving,
+            width: 380,
+            height: subtitle == nil ? 184 : 204
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Name", text: $name, prompt: Text("Playlist Name"))
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .focused($focused)
+                    .onSubmit(submit)
             }
-            .controlSize(.regular)
+            .padding(18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        } actions: {
+            if saving {
+                ProgressView().controlSize(.small)
+            }
+            Button("Cancel", role: .cancel) {
+                task?.cancel()
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
+            Button(isNew ? "Create" : "Rename", action: submit)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSubmit)
         }
-        .padding(20)
-        .frame(minWidth: 360, idealWidth: 380)
+        .onExitCommand {
+            guard !saving else { return }
+            task?.cancel()
+            dismiss()
+        }
         .onAppear {
             if case .rename(let playlist) = prompt { name = playlist.name }
             focused = true
         }
+        .onDisappear { task?.cancel() }
     }
 
     private var isNew: Bool {
@@ -605,127 +640,60 @@ struct PlaylistNamePrompt: View {
 
     private var title: LocalizedStringKey {
         switch prompt {
-        case .newPlaylist(let tracks) where !tracks.isEmpty: "New Playlist with \(counted(tracks.count, "song"))"
         case .newPlaylist: "New Playlist"
         case .rename: "Rename Playlist"
         }
     }
 
-    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+    private var subtitle: String? {
+        switch prompt {
+        case .newPlaylist(let tracks) where !tracks.isEmpty:
+            String(localized: "Includes \(counted(tracks.count, "song"))")
+        case .newPlaylist, .rename:
+            nil
+        }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canSubmit: Bool {
+        guard !saving, !trimmed.isEmpty else { return false }
+        if case .rename(let playlist) = prompt {
+            return trimmed != playlist.name
+        }
+        return true
+    }
 
     private func submit() {
-        guard !trimmed.isEmpty else { return }
-        switch prompt {
-        case .newPlaylist(let tracks): daemon.createPlaylist(trimmed, with: tracks)
-        case .rename(let playlist): daemon.rename(playlist, to: trimmed)
+        guard canSubmit else { return }
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
         }
-        dismiss()
-    }
-}
-
-/// A song's tags, written back to the file through the daemon.
-struct MetadataEditor: View {
-    private var daemon: Daemon { .shared }
-    @Environment(\.dismiss) private var dismiss
-    let track: Track
-    @State private var title = ""
-    @State private var artist = ""
-    @State private var album = ""
-    @State private var number = ""
-    @State private var disc = ""
-    @State private var saving = false
-    @State private var error: String?
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                    .cover(56, radius: 6)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)")
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Form {
-                TextField("Title:", text: $title)
-                    .focused($focused)
-                TextField("Artist:", text: $artist)
-                TextField("Album:", text: $album)
-                TextField("Track:", text: $number, prompt: Text("None"))
-                    .frame(width: 140)
-                TextField("Disc:", text: $disc, prompt: Text("None"))
-                    .frame(width: 140)
-            }
-            .formStyle(.columns)
-            .onSubmit(save)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
-                if saving {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave)
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 440, idealWidth: 460)
-        .onAppear {
-            title = track.title
-            artist = track.artist
-            album = track.album
-            number = track.hasTrackNumber ? "\(track.trackNumber)" : ""
-            disc = track.hasDiscNumber ? "\(track.discNumber)" : ""
-            focused = true
-        }
-    }
-
-    private var canSave: Bool {
-        !saving && !title.trimmingCharacters(in: .whitespaces).isEmpty
-            && [number, disc].allSatisfy { $0.isEmpty || UInt32($0) != nil }
-    }
-
-    private func save() {
-        guard canSave else { return }
+        let value = trimmed
         saving = true
-        let patch = Kopuz_V1_TrackMetadataPatch.with {
-            $0.key = track.key
-            if title != track.title { $0.title = title }
-            if artist != track.artist {
-                $0.artist = artist
-                $0.replaceArtist = true
-            }
-            if album != track.album { $0.album = album }
-            if let value = UInt32(number) { $0.trackNumber = value } else if number.isEmpty, track.hasTrackNumber { $0.clearTrackNumber_p = true }
-            if let value = UInt32(disc) { $0.discNumber = value } else if disc.isEmpty, track.hasDiscNumber { $0.clearDiscNumber_p = true }
-        }
-        Task {
+        error = nil
+        task = Task {
+            defer { saving = false }
             do {
-                guard let api = daemon.api else {
-                    self.error = fluent("daemon_unreachable")
-                    saving = false
-                    return
+                switch prompt {
+                case .newPlaylist(let tracks):
+                    _ = try await api.createPlaylist(.with {
+                        $0.name = value
+                        $0.keys = tracks.map(\.key)
+                    })
+                case .rename(let playlist):
+                    _ = try await api.renamePlaylist(.with {
+                        $0.id = playlist.id
+                        $0.name = value
+                    })
                 }
-                _ = try await api.updateTrackMetadata(patch)
+                guard !Task.isCancelled else { return }
+                await daemon.loadPlaylists()
                 dismiss()
             } catch {
-                self.error = Daemon.describe(error)
+                if !Task.isCancelled { self.error = Daemon.describe(error) }
             }
-            saving = false
         }
     }
 }
@@ -750,6 +718,7 @@ struct NoticeToast: View {
                     Daemon.shared.notice = nil
                 }
                 .buttonStyle(.link)
+                .fixedSize()
                 .padding(.leading, 6)
             }
         }
@@ -758,7 +727,6 @@ struct NoticeToast: View {
         .padding(.trailing, 18)
         .padding(.vertical, 10)
         .glassCapsule()
-        .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.updatesFrequently)
     }

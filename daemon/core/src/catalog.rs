@@ -757,7 +757,7 @@ impl CatalogService {
             .start_playlist_radio(id)
             .await
             .map_err(source_error)?;
-        Ok(self.listed_page(&*source, page))
+        self.mix_page(&*source, page)
     }
 
     pub async fn album_radio(&self, id: &str) -> Result<RadioPage, ApiError> {
