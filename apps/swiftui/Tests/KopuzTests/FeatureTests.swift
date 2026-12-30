@@ -187,3 +187,11 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     #expect(try await clicks(covered: false) > 0)
     #expect(try await clicks(covered: true) == 0)
 }
+
+@Test func droppedTextIsNotTakenForARemoteSong() {
+    let songs = DraggedSongs()
+    let indexed = Kopuz_V1_TrackInfo.with { $0.key = "42" }
+    #expect(songs.begin("remote") == "remote")
+    #expect(songs.tracks(["remote", "42", "hello"], found: [indexed], remote: true).map(\.key) == ["remote", "42"])
+    #expect(songs.tracks(["remote", "42"], found: [indexed], remote: false).map(\.key) == ["42"])
+}

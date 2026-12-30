@@ -181,8 +181,6 @@ struct MetadataEditor: View {
         !saving && validationMessage == nil && hasChanges
     }
 
-    /// Writes in a task of its own, so closing the sheet does not drop the call: the daemon writes the
-    /// file first, and the library would keep the old tags.
     private func save() {
         guard canSave else { return }
         guard let api = daemon.api else {
@@ -214,7 +212,7 @@ struct MetadataEditor: View {
             defer { saving = false }
             do {
                 guard !Task.isCancelled else { return }
-                _ = try await Task { try await api.updateTrackMetadata(patch) }.value
+                try await daemon.writeTags(patch, api: api)
                 guard !Task.isCancelled else { return }
                 dismiss()
             } catch {
@@ -349,9 +347,8 @@ struct BatchMetadataEditor: View {
                     $0.artist = nextArtist
                     $0.replaceArtist = true
                 }
-                if let nextAlbum, albumChanged || nextAlbum.isEmpty {
-                    $0.album = nextAlbum
-                }
+                let sentAlbum = nextAlbum ?? held.album
+                if albumChanged || sentAlbum.isEmpty { $0.album = sentAlbum }
             }
         }
     }
@@ -394,9 +391,7 @@ struct BatchMetadataEditor: View {
             for patch in patches {
                 if Task.isCancelled { return }
                 do {
-                    // Its own task, so Cancel stops after this song: the daemon writes the file first
-                    // and a dropped call would leave the library showing the old tags.
-                    _ = try await Task { try await api.updateTrackMetadata(patch) }.value
+                    try await daemon.writeTags(patch, api: api)
                     if let track = tracks.first(where: { $0.key == patch.key }) {
                         let held = written[patch.key] ?? (track.artist, track.album)
                         written[patch.key] = (

@@ -974,7 +974,7 @@ private struct SongsTableView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
             guard rows.indices.contains(row) else { return nil }
-            return rows[row].track.key as NSString
+            return DraggedSongs.shared.begin(rows[row].track.key) as NSString
         }
 
         func tableViewColumnDidResize(_ notification: Notification) {

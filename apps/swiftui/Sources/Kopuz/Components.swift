@@ -598,7 +598,7 @@ struct TrackRows: View {
                 ) {
                     play(entry.index)
                 }
-                .draggable(entry.track.key)
+                .draggable(DraggedSongs.shared.begin(entry.track.key))
             }
         }
         .background(alignment: .top) {
@@ -745,7 +745,7 @@ struct TrackRow: View {
             base
                 .scrollQuietHover($localHover)
                 .onDisappear { localHover = false }
-                .draggable(track.key)
+                .draggable(DraggedSongs.shared.begin(track.key))
                 .contextMenu {
                     TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
                     if track.hasArtwork {
@@ -2011,12 +2011,33 @@ struct RowCard: View {
     }
 }
 
+/// The keys of songs dragged from this app. A song a source lists need not be in the library, and
+/// its bare key looks like any other text dropped from elsewhere.
+final class DraggedSongs: Sendable {
+    static let shared = DraggedSongs()
+    private let keys = Mutex<Set<String>>([])
+
+    func begin(_ key: String) -> String {
+        keys.withLock { _ = $0.insert(key) }
+        return key
+    }
+
+    /// The songs `dropped` names: those `found` in the library and, with `remote`, others of this app's.
+    func tracks(_ dropped: [String], found: [Track], remote: Bool) -> [Track] {
+        let library = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let dragged = keys.withLock { $0 }
+        return dropped.compactMap { key in
+            library[key] ?? (remote && dragged.contains(key) ? .with { $0.key = key } : nil)
+        }
+    }
+}
+
 private struct SongDrag: ViewModifier {
     let key: String?
 
     func body(content: Content) -> some View {
         if let key {
-            content.draggable(key)
+            content.draggable(DraggedSongs.shared.begin(key))
         } else {
             content
         }

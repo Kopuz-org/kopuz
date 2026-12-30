@@ -1037,9 +1037,10 @@ struct PlaylistPage: View {
     /// The daemon plays its own copy of the playlist, so a row waits for the edits before it.
     private func play(_ row: Int, of rows: [Track]) {
         let edits = pendingEdits > 0 ? editChain : nil
+        let source = daemon.sourceMark
         Playback.shared.play(row: row, of: rows, from: .playlist(id)) {
             await edits?.value
-            return !stale
+            return !stale && daemon.sourceMark == source
         }
     }
 }
@@ -1159,7 +1160,9 @@ private struct ReorderablePlaylistTracks: View {
                     listHover: listHover,
                     play: { play(entry.index) }
                 )
-                .draggable(PlaylistDragTracker.shared.begin(playlistID: playlistID, index: entry.index, key: entry.track.key))
+                .draggable(DraggedSongs.shared.begin(
+                    PlaylistDragTracker.shared.begin(playlistID: playlistID, index: entry.index, key: entry.track.key)
+                ))
                 .overlay(alignment: .top) {
                     if let target = dropTarget, target.index == entry.index, target.edge == .top {
                         insertionLine

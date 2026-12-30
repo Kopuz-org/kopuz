@@ -63,6 +63,9 @@ final class Daemon {
     /// Bumped when everything is reread, so the queue reloads even if its revision is unchanged.
     private(set) var queueEpoch = 0
     @ObservationIgnored private var sourceSwitches = 0
+    @ObservationIgnored private var tagWrite: Task<Void, any Error>?
+    /// Changes as soon as another source is asked for, before the daemon has moved to it.
+    var sourceMark: String { "\(sourceSwitches) \(activeSource?.id ?? "")" }
     /// Bumped when the settings files change, so the settings window rereads them.
     private(set) var configRevision = 0
     /// Jobs running now, by id: library scans and syncs, downloads.
@@ -974,12 +977,11 @@ final class Daemon {
     /// Adds what `load` reads, unless the source changes first: another source can hold a playlist of
     /// the same id.
     func add(to playlist: Playlist, _ load: @escaping @MainActor () async -> [Track]) {
-        let source = activeSource?.id
-        let switches = sourceSwitches
+        let source = sourceMark
         Task {
             let tracks = await load()
             guard !tracks.isEmpty else { return }
-            guard activeSource?.id == source, sourceSwitches == switches else {
+            guard sourceMark == source else {
                 raise(.init(level: .error, text: String(localized: "The source changed before the songs were added.")))
                 return
             }
@@ -987,21 +989,30 @@ final class Daemon {
         }
     }
 
-    /// Adds the songs dropped on `playlist`. A remote song need not be in the library.
+    /// Adds the songs dropped on `playlist`.
     @discardableResult
     func drop(_ keys: [String], on playlist: Playlist) -> Bool {
         let clean = keys.filter { !$0.isEmpty && !$0.contains("\n") && !$0.contains("\r") }
         guard !clean.isEmpty else { return false }
-        guard capabilities.scanFolders else {
-            let remote = clean.filter { $0.contains(":") && !$0.contains(" ") }
-            guard !remote.isEmpty else { return false }
-            add(remote.map { key in .with { $0.key = key } }, to: playlist)
-            return true
-        }
+        let remote = !capabilities.scanFolders
         add(to: playlist) { [self] in
-            await perform { try await $0.getTracksByKeys(.with { $0.keys = clean }) }?.items ?? []
+            guard let found = await perform({ try await $0.getTracksByKeys(.with { $0.keys = clean }) }) else { return [] }
+            return DraggedSongs.shared.tracks(clean, found: found.items, remote: remote)
         }
         return true
+    }
+
+    /// Writes one song's tags, after any write before it: the daemon starts from the tags it has, so
+    /// two at once could leave the older edit. Cancelling the caller does not drop the call, as the
+    /// file is written before the library.
+    func writeTags(_ patch: Kopuz_V1_TrackMetadataPatch, api: KopuzClient) async throws {
+        let previous = tagWrite
+        let write = Task {
+            _ = await previous?.result
+            _ = try await api.updateTrackMetadata(patch)
+        }
+        tagWrite = write
+        try await write.value
     }
 
     func rename(_ playlist: Playlist, to name: String) {
