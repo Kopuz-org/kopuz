@@ -78,6 +78,30 @@ SettingsPane {
     }
 
     SettingsCard {
+        title: Api.t("mac_diagnostics")
+        SettingSwitch {
+            title: Api.t("log_collection")
+            subtitle: Api.t("log_collection_description")
+            setting: "logCollectionEnabled"
+        }
+        SettingRow {
+            title: Api.t("log_collection_url")
+            subtitle: Api.t("log_collection_url_description")
+            setting: "logCollectionUrl"
+            TextInputField {
+                objectName: "logCollectionUrl"
+                Layout.preferredWidth: 280
+                text: Store.config.logCollectionUrl || ""
+                placeholder: "https://logs.kopuz.moe"
+                onCommitted: value => {
+                    Store.setConfig("logCollectionUrl", value.trim())
+                    text = Qt.binding(() => Store.config.logCollectionUrl || "")
+                }
+            }
+        }
+    }
+
+    SettingsCard {
         title: Api.t("track_version")
         SettingRow {
             readonly property string info: Daemon.buildInfo()

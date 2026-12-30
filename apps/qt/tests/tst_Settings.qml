@@ -146,6 +146,14 @@ TestCase {
         compare(copy.signalArguments[0][0], Daemon.buildInfo())
         compare(Store.notice, "playback_details_copied")
     }
+    function test_log_collection() {
+        const view = createTemporaryObject(advanced,test)
+        Store.setConfig("logCollectionEnabled", false)
+        compare(Api.waiting.pop().request.edits, [{logCollectionEnabled:{value:false}}])
+        compare(Store.config.logCollectionEnabled, false)
+        findChild(view,"logCollectionUrl").committed(" https://logs.example ")
+        compare(Api.waiting.pop().request.edits, [{logCollectionUrl:"https://logs.example"}])
+    }
     function test_languageAndCache() {
         const view = createTemporaryObject(language,test)
         compare(findChild(view,"settingsLanguage").current.label,"language_auto")

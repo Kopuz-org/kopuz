@@ -101,6 +101,11 @@ SettingsPane {
                 { value: "off", label: Api.t("interface_motion_off") }
             ]
         }
+        SettingSwitch {
+            title: Api.t("interface_snow")
+            subtitle: Api.t("interface_snow_description")
+            preference: "snow"
+        }
         SettingChoice {
             title: Api.t("interface_accent")
             value: Theme.accentMode

@@ -48,6 +48,7 @@ const OPTIONS: &[(&str, &str, Kind)] = &[
     ("appearance.font", "font", Text),
     ("appearance.scale", "scale", Number(80, 140)),
     ("appearance.motion", "motion", Choice("full reduced off")),
+    ("appearance.snow", "snow", Flag),
     ("appearance.corner_radius", "cornerRadius", Number(-1, 36)),
     ("appearance.spacing", "spacingUnit", Number(0, 12)),
     (

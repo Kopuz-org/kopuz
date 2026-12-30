@@ -1011,6 +1011,8 @@ ApplicationWindow {
             }
             const position = prefs.find(pref => pref.key === "nav_position")
             openRequests.ready = true
+            if (!shot.path)
+                snow.start(new Date())
             if (window.navPinned || revision !== Nav.positionRevision)
                 return
             if (position)
@@ -1296,6 +1298,17 @@ ApplicationWindow {
 
     EditInfoDialog {
         id: editor
+    }
+
+    LogConsent {
+        ready: Store.connected && window.setupComplete && !window.setupOpen && !Daemon.page && !Nav.mini
+    }
+
+    Snow {
+        id: snow
+        parent: scene
+        anchors.fill: parent
+        z: 35
     }
 
     FolderDialog {

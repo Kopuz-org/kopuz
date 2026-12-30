@@ -8,7 +8,7 @@ QtObject {
         customStyle: "", accentColor: "", cornerRadius: -1, spacingUnit: 0, heroImage: "", dialRows: 2,
         controlsUpTop: false, playerZoom: 1, navPosition: "",
         themeSource: "style", appearance: "style", automaticFrame: true,
-        motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
+        motion: "full", snow: true, accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", tipsClosed: false, railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
         panelAlwaysVisible: false, pins: true, playlists: true, playlistCovers: false,
         playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true, wheelVolumeOff: false,

@@ -649,7 +649,7 @@ Item {
         ++pendingConfigEdits
         ++configRead
         const names = Object.keys(changes)
-        const edits = names.map(name => ({ [name]: changes[name] }))
+        const edits = names.map(name => ({ [name]: name === "logCollectionEnabled" ? { value: changes[name] } : changes[name] }))
         const values = Object.assign({}, changes)
         if ("outputDevice" in values) values.outputDevice = values.outputDevice.value || ""
         configView = Object.assign({}, configView, {config:Object.assign({}, configView.config || {}, values)})
