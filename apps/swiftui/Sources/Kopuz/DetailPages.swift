@@ -944,7 +944,7 @@ struct PlaylistPage: View {
                             move: { move(from: $0, to: $1) },
                             addExternalKeys: { keys in addExternal(keys) }
                         ) {
-                            Playback.shared.play(row: $0, of: currentTracks, from: .playlist(id))
+                            play($0, of: currentTracks)
                         }
                         .padding(.horizontal, 18)
                     } else {
@@ -955,7 +955,7 @@ struct PlaylistPage: View {
                             move: nil,
                             deletable: daemon.capabilities.deleteFromDisk
                         ) {
-                            Playback.shared.play(row: $0, of: currentTracks, from: .playlist(id))
+                            play($0, of: currentTracks)
                         }
                         .padding(.horizontal, 18)
                     }
@@ -1031,10 +1031,15 @@ struct PlaylistPage: View {
 
     private func addExternal(_ keys: [String]) {
         guard let playlist else { return }
-        Task {
-            guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
-            let resolved = daemon.capabilities.scanFolders ? found.items : keys.map { key in Track.with { $0.key = key } }
-            if !resolved.isEmpty { daemon.add(resolved, to: playlist) }
+        daemon.drop(keys, on: playlist)
+    }
+
+    /// The daemon plays its own copy of the playlist, so a row waits for the edits before it.
+    private func play(_ row: Int, of rows: [Track]) {
+        let edits = pendingEdits > 0 ? editChain : nil
+        Playback.shared.play(row: row, of: rows, from: .playlist(id)) {
+            await edits?.value
+            return !stale
         }
     }
 }

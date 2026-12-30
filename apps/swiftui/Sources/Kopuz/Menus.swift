@@ -244,7 +244,7 @@ struct AddToPlaylistMenu: View {
     private var shell: Shell { .shared }
     @Environment(\.openWindow) private var openWindow
     var title: LocalizedStringKey = "Add to Playlist"
-    let tracks: () async -> [Track]
+    let tracks: @MainActor () async -> [Track]
 
     var body: some View {
         Menu(title, systemImage: "text.badge.plus") {
@@ -260,10 +260,7 @@ struct AddToPlaylistMenu: View {
             if !daemon.playlists.isEmpty { Divider() }
             ForEach(daemon.playlists, id: \.id) { playlist in
                 Button(playlist.name) {
-                    Task {
-                        let picked = await tracks()
-                        if !picked.isEmpty { daemon.add(picked, to: playlist) }
-                    }
+                    daemon.add(to: playlist, tracks)
                 }
             }
         }

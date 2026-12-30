@@ -75,15 +75,17 @@ final class Pins {
     }
 
     /// Reads again when a save finished meanwhile, as the answer may predate it.
-    func load() async {
+    @discardableResult
+    func load() async -> Bool {
         var seen: Int
         var panel: [String: Any]
         repeat {
             seen = saves
-            guard let answer = await readPanel() else { return }
+            guard let answer = await readPanel() else { return false }
             panel = answer
         } while seen != saves
         apply(panel)
+        return true
     }
 
     /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and takes
@@ -96,13 +98,11 @@ final class Pins {
         writeTask = Task {
             await previous?.value
             let saved = await save(change)
-            if saved {
-                saves += 1
-                confirmed = change.applied(to: confirmed)
-            }
+            if saved { saves += 1 }
+            let read = await load()
+            if saved, !read { confirmed = change.applied(to: confirmed) }
             changes.removeAll { $0.id == change.id }
             show()
-            if !saved { await load() }
         }
     }
 
@@ -286,16 +286,7 @@ private struct PinnedRow: View {
                 .dropDestination(for: String.self) { keys, _ in
                     guard daemon.capabilities.playlists != .none,
                           let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) else { return false }
-                    let clean = keys.filter { !$0.isEmpty && !$0.contains("\n") && !$0.contains("\r") }
-                    guard !clean.isEmpty else { return false }
-                    Task {
-                        guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = clean }) }) else { return }
-                        let tracks = (!found.items.isEmpty || daemon.capabilities.scanFolders)
-                            ? found.items
-                            : clean.filter { $0.contains(":") && !$0.contains(" ") }.map { key in Track.with { $0.key = key } }
-                        if !tracks.isEmpty { daemon.add(tracks, to: playlist) }
-                    }
-                    return true
+                    return daemon.drop(keys, on: playlist)
                 }
         case .album:
             Button { shell.openFromLink(.album(id: pin.rawID, title: pin.name)) } label: { label }

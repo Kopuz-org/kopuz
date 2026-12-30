@@ -39,8 +39,8 @@ final class Playback {
 
     /// The click the daemon has not answered yet, or has answered but not started sound for.
     private var pending: Request?
-    /// The last plain list this app started, with its songs, so its page still knows it is playing.
     @ObservationIgnored private var replacements = 0
+    /// The last plain list this app started, with its songs, so its page still knows it is playing.
     private(set) var list: (target: PlayTarget, keys: Set<String>)?
     @ObservationIgnored private var continuationTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTimeout: Task<Void, Never>?
@@ -107,15 +107,29 @@ final class Playback {
         replacements += 1
         let replacement = replacements
         guard requestID == nil || pending?.id != requestID else { return replacement }
+        dropPending()
+        list = nil
+        return replacement
+    }
+
+    /// The daemon went away. It may still be playing `list`, so that waits for `revalidate`.
+    func disconnected() {
+        replacements += 1
+        dropPending()
+    }
+
+    /// Forgets the list when the queue was replaced while the daemon was out of reach.
+    func revalidate(_ queue: Kopuz_V1_QueueSnapshot?) {
+        guard let list else { return }
+        if queue?.stillHolds(list.keys) != true { self.list = nil }
+    }
+
+    private func dropPending() {
         continuationTask?.cancel()
         continuationTask = nil
-        list = nil
-        if pending != nil {
-            pending = nil
-            pendingTimeout?.cancel()
-            pendingTimeout = nil
-        }
-        return replacement
+        pending = nil
+        pendingTimeout?.cancel()
+        pendingTimeout = nil
     }
 
     /// The daemon refused `replacement`, so the page behind the old queue is still the one playing,
@@ -223,14 +237,22 @@ final class Playback {
         }
     }
 
-    /// Play an album, playlist, artist or genre from its song at `index`, one of `tracks`.
-    func play(row index: Int, of tracks: [Track], from context: Kopuz_V1_QueueContext, at position: Int? = nil) {
+    /// Play an album, playlist, artist or genre from its song at `index`, one of `tracks`. A playlist
+    /// waits for `ready`, which says whether the daemon has it as `tracks` lists it.
+    func play(
+        row index: Int,
+        of tracks: [Track],
+        from context: Kopuz_V1_QueueContext,
+        at position: Int? = nil,
+        ready: @escaping @MainActor () async -> Bool = { true }
+    ) {
         guard tracks.indices.contains(index) else { return }
         guard case .playlist = context.kind else {
             play(.track(tracks[index].key), context, at: position ?? index)
             return
         }
         run(.track(tracks[index].key), shuffle: false) { [weak self, daemon] requestID in
+            guard await ready(), self?.isLatest(requestID) == true else { return nil }
             let queue = daemon.context == context ? try? await daemon.api?.getQueueSnapshot(.init()) : nil
             guard self?.isLatest(requestID) == true else { return nil }
             if let queue, queue.matches(context, tracks: tracks) {
@@ -486,6 +508,11 @@ extension Playback.State {
 extension Kopuz_V1_QueueSnapshot {
     func matches(_ source: Kopuz_V1_QueueContext, tracks: [Track]) -> Bool {
         hasContext && context == source && holds(tracks.map(\.key))
+    }
+
+    /// Whether this is still the plain list of `keys`, whatever was queued after it.
+    func stillHolds(_ keys: Set<String>) -> Bool {
+        !hasContext && !keys.isEmpty && keys.isSubset(of: items.map(\.key))
     }
 
     var physicalIndex: Int? {

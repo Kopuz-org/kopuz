@@ -181,6 +181,8 @@ struct MetadataEditor: View {
         !saving && validationMessage == nil && hasChanges
     }
 
+    /// Writes in a task of its own, so closing the sheet does not drop the call: the daemon writes the
+    /// file first, and the library would keep the old tags.
     private func save() {
         guard canSave else { return }
         guard let api = daemon.api else {
@@ -211,7 +213,8 @@ struct MetadataEditor: View {
         saveTask = Task {
             defer { saving = false }
             do {
-                _ = try await api.updateTrackMetadata(patch)
+                guard !Task.isCancelled else { return }
+                _ = try await Task { try await api.updateTrackMetadata(patch) }.value
                 guard !Task.isCancelled else { return }
                 dismiss()
             } catch {

@@ -939,20 +939,7 @@ private struct PlaylistRow: View {
         .contextMenu { PlaylistActions(playlist: playlist) }
         .dropDestination(for: String.self) { keys, _ in
             guard daemon.capabilities.playlists != .none else { return false }
-            let clean = keys.filter { !$0.isEmpty && !$0.contains("\n") && !$0.contains("\r") }
-            guard !clean.isEmpty else { return false }
-            Task {
-                guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = clean }) }) else { return }
-                let tracks: [Track]
-                if !found.items.isEmpty || daemon.capabilities.scanFolders {
-                    tracks = found.items
-                } else {
-                    let remoteKeys = clean.filter { $0.contains(":") && !$0.contains(" ") }
-                    tracks = remoteKeys.map { key in Track.with { $0.key = key } }
-                }
-                if !tracks.isEmpty { daemon.add(tracks, to: playlist) }
-            }
-            return true
+            return daemon.drop(keys, on: playlist)
         }
     }
 

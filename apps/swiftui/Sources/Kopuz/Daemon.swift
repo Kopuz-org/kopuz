@@ -62,6 +62,7 @@ final class Daemon {
     private(set) var queueRevision: UInt64 = 0
     /// Bumped when everything is reread, so the queue reloads even if its revision is unchanged.
     private(set) var queueEpoch = 0
+    @ObservationIgnored private var sourceSwitches = 0
     /// Bumped when the settings files change, so the settings window rereads them.
     private(set) var configRevision = 0
     /// Jobs running now, by id: library scans and syncs, downloads.
@@ -266,7 +267,7 @@ final class Daemon {
             }
             api = nil
             connected = false
-            Playback.shared.notifyQueueReplaced()
+            Playback.shared.disconnected()
             await waitBackoff(milliseconds: backoffMs)
             backoffMs = min(backoffMs * 2, 2000)
         }
@@ -389,6 +390,9 @@ final class Daemon {
             revision = nil
             queueRevision = snapshotState.queue.rev
             show(snapshotState)
+            if Playback.shared.list != nil {
+                Playback.shared.revalidate(try? await api.getQueueSnapshot(.init(), options: Self.probe))
+            }
             if let snapshot = try? await api.getJobs(.init(), options: Self.probe) {
                 pendingJobProgress.removeAll()
                 jobs = Self.runningJobs(in: snapshot)
@@ -848,6 +852,7 @@ final class Daemon {
     }
 
     func selectSource(_ id: String) {
+        sourceSwitches += 1
         Task {
             guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return }
             await reloadEverything()
@@ -964,6 +969,39 @@ final class Daemon {
             }
             await loadPlaylists()
         }
+    }
+
+    /// Adds what `load` reads, unless the source changes first: another source can hold a playlist of
+    /// the same id.
+    func add(to playlist: Playlist, _ load: @escaping @MainActor () async -> [Track]) {
+        let source = activeSource?.id
+        let switches = sourceSwitches
+        Task {
+            let tracks = await load()
+            guard !tracks.isEmpty else { return }
+            guard activeSource?.id == source, sourceSwitches == switches else {
+                raise(.init(level: .error, text: String(localized: "The source changed before the songs were added.")))
+                return
+            }
+            add(tracks, to: playlist)
+        }
+    }
+
+    /// Adds the songs dropped on `playlist`. A remote song need not be in the library.
+    @discardableResult
+    func drop(_ keys: [String], on playlist: Playlist) -> Bool {
+        let clean = keys.filter { !$0.isEmpty && !$0.contains("\n") && !$0.contains("\r") }
+        guard !clean.isEmpty else { return false }
+        guard capabilities.scanFolders else {
+            let remote = clean.filter { $0.contains(":") && !$0.contains(" ") }
+            guard !remote.isEmpty else { return false }
+            add(remote.map { key in .with { $0.key = key } }, to: playlist)
+            return true
+        }
+        add(to: playlist) { [self] in
+            await perform { try await $0.getTracksByKeys(.with { $0.keys = clean }) }?.items ?? []
+        }
+        return true
     }
 
     func rename(_ playlist: Playlist, to name: String) {

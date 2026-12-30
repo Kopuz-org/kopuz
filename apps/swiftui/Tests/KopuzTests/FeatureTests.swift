@@ -132,3 +132,15 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     let added = ["api.example.com", "$library:read", "$server", "$playback:control"]
     #expect(PluginGrant.hosts(in: added) == ["api.example.com", "$server"])
 }
+
+@Test func aListSurvivesAReconnectOnlyWhileItIsStillQueued() {
+    func queue(_ keys: [String]) -> Kopuz_V1_QueueSnapshot {
+        .with { $0.items = keys.map { key in .with { $0.key = key } } }
+    }
+    #expect(queue(["b", "a", "added"]).stillHolds(["a", "b"]))
+    #expect(!queue(["a", "other"]).stillHolds(["a", "b"]))
+    #expect(!queue([]).stillHolds(["a"]))
+    var playlist = queue(["a", "b"])
+    playlist.context = .playlist("1")
+    #expect(!playlist.stillHolds(["a", "b"]))
+}
