@@ -177,10 +177,16 @@ async fn serve(link: &'static Link, stream: TcpStream, prefix: &str) -> std::io:
         };
         if let Some("video") = request.path.strip_prefix(prefix)
             && request.method == "GET"
-            && request.range.is_none()
             && COMPATIBLE.load(Ordering::Acquire)
         {
-            stream_video_full(link, &request, stream.get_mut()).await?;
+            stream_video(&request, stream.get_mut(), |start, length| {
+                let key = request.query.get("key").cloned();
+                async move {
+                    let key = key.ok_or_else(|| Failure::invalid(i18n::t("qt_video")))?;
+                    fetch_video_chunk(link, key, start, Some(length)).await
+                }
+            })
+            .await?;
             if request.close {
                 return Ok(());
             }
@@ -306,7 +312,7 @@ async fn handle(link: &'static Link, request: &Request, route: &str) -> Response
                 _ => Response::missing(),
             }
         }
-        "video" => match video(link, request).await {
+        "video" if request.method == "HEAD" => match video_head(link, request).await {
             Ok(response) => response,
             Err(failure) => Response::json(500, failure.json()),
         },
@@ -381,105 +387,129 @@ async fn fetch_video_chunk(
     Ok(response.into_inner())
 }
 
-async fn stream_video_full(
-    link: &'static Link,
+async fn refuse(
+    stream: &mut TcpStream,
+    request: &Request,
+    status: u16,
+    failure: &Failure,
+) -> std::io::Result<()> {
+    let response = Response::json(status, failure.json());
+    write_with_timeout(stream, response, false, request.close).await
+}
+
+/// AVFoundation drops a video whose range replies are shorter than it asked
+/// for, so the whole range goes out, fetched one step at a time.
+async fn stream_video<R: Future<Output = Result<proto::VideoChunk, Failure>>>(
     request: &Request,
     stream: &mut TcpStream,
+    fetch: impl Fn(u64, u64) -> R,
 ) -> std::io::Result<()> {
-    let Some(key) = request.query.get("key").cloned() else {
-        let failure = Failure::invalid(i18n::t("qt_video"));
+    let fetch = |start, length| {
+        let chunk = fetch(start, length);
+        async move {
+            tokio::time::timeout(HANDLER_TIMEOUT, chunk)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(Failure {
+                        code: tonic::Code::DeadlineExceeded as i32,
+                        message: "request timed out".to_owned(),
+                    })
+                })
+        }
+    };
+    let status = |failure: &Failure| {
+        if failure.code == tonic::Code::DeadlineExceeded as i32 {
+            504
+        } else {
+            500
+        }
+    };
+    let (start, end) = match request.range.as_deref().map(parse_range) {
+        None => (0, None),
+        Some(Ok(ByteRange::From { start, end })) => (start, end),
+        Some(Ok(ByteRange::Suffix(suffix))) => match fetch(0, 1).await {
+            Ok(probe) => match probe.total.filter(|&total| total > 0) {
+                Some(total) => (total.saturating_sub(suffix), Some(total - 1)),
+                None => {
+                    let response = range_not_satisfiable(probe.total);
+                    return write_with_timeout(stream, response, false, request.close).await;
+                }
+            },
+            Err(failure) => return refuse(stream, request, status(&failure), &failure).await,
+        },
+        Some(Err(())) => {
+            return write_with_timeout(stream, range_not_satisfiable(None), false, request.close)
+                .await;
+        }
+    };
+    let step = |offset: u64, last: Option<u64>| {
+        last.map_or(VIDEO_STEP, |last| {
+            last.saturating_sub(offset)
+                .saturating_add(1)
+                .min(VIDEO_STEP)
+        })
+    };
+    let first = match fetch(start, step(start, end)).await {
+        Ok(chunk) => chunk,
+        Err(failure) => return refuse(stream, request, status(&failure), &failure).await,
+    };
+    if first.data.is_empty() {
         return write_with_timeout(
             stream,
-            Response::json(500, failure.json()),
+            range_not_satisfiable(first.total),
             false,
             request.close,
         )
         .await;
+    }
+    let last = match (end, first.total) {
+        (end, Some(total)) => end.unwrap_or(u64::MAX).min(total.saturating_sub(1)),
+        (_, None) => range_last(start, first.data.len()),
     };
-    let first = match tokio::time::timeout(
-        HANDLER_TIMEOUT,
-        fetch_video_chunk(link, key.clone(), 0, Some(VIDEO_STEP)),
-    )
-    .await
-    {
-        Ok(Ok(chunk)) => chunk,
-        Ok(Err(failure)) => {
-            return write_with_timeout(
-                stream,
-                Response::json(500, failure.json()),
-                false,
-                request.close,
-            )
-            .await;
-        }
-        Err(_) => {
-            let failure = Failure {
-                code: tonic::Code::DeadlineExceeded as i32,
-                message: "request timed out".to_owned(),
-            };
-            return write_with_timeout(
-                stream,
-                Response::json(504, failure.json()),
-                false,
-                request.close,
-            )
-            .await;
-        }
+    let (status, range) = if request.range.is_some() {
+        let total = first
+            .total
+            .map_or("*".to_owned(), |total| total.to_string());
+        (
+            "206 Partial Content",
+            format!("Content-Range: bytes {start}-{last}/{total}\r\n"),
+        )
+    } else {
+        ("200 OK", String::new())
     };
     let kind = video_content_type(&first.content_type);
-    if let Some(total) = first.total
-        && total > first.data.len() as u64
-    {
-        let conn = if request.close { "close" } else { "keep-alive" };
-        let head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {total}\r\nCache-Control: no-store\r\nAccept-Ranges: bytes\r\nConnection: {conn}\r\n\r\n"
-        );
-        tokio::time::timeout(WRITE_TIMEOUT, async {
-            stream.write_all(head.as_bytes()).await?;
-            stream.write_all(&first.data).await
-        })
-        .await
-        .map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout")
-        })??;
-        let mut offset = first.data.len() as u64;
-        while offset < total {
-            let length = (total - offset).min(VIDEO_STEP);
-            let next = tokio::time::timeout(
-                HANDLER_TIMEOUT,
-                fetch_video_chunk(link, key.clone(), offset, Some(length)),
-            )
-            .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "video chunk timeout"))?
-            .map_err(|error| std::io::Error::other(error.message))?;
-            if next.data.is_empty() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "truncated video stream",
-                ));
-            }
-            tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(&next.data))
-                .await
-                .map_err(|_| {
-                    std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout")
-                })??;
-            offset = offset.saturating_add(next.data.len() as u64);
+    let length = last.saturating_sub(start).saturating_add(1);
+    let connection = if request.close { "close" } else { "keep-alive" };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nCache-Control: no-store\r\nAccept-Ranges: bytes\r\n{range}Connection: {connection}\r\n\r\n"
+    );
+    write_all_with_timeout(stream, head.as_bytes()).await?;
+    let mut data = first.data;
+    let mut offset = start;
+    loop {
+        write_all_with_timeout(stream, &data).await?;
+        offset = offset.saturating_add(data.len() as u64);
+        if offset > last {
+            break;
         }
-        return tokio::time::timeout(WRITE_TIMEOUT, stream.flush())
+        data = fetch(offset, step(offset, Some(last)))
             .await
-            .map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::TimedOut, "response flush timeout")
-            })?;
+            .map_err(|failure| std::io::Error::other(failure.message))?
+            .data;
+        if data.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "truncated video stream",
+            ));
+        }
     }
-    let response = Response {
-        status: 200,
-        kind,
-        body: Bytes::from(first.data),
-        content_length: None,
-        cache: false,
-        headers: "Accept-Ranges: bytes\r\n".to_owned(),
-    };
-    write_with_timeout(stream, response, false, request.close).await
+    stream.flush().await
+}
+
+async fn write_all_with_timeout(stream: &mut TcpStream, data: &[u8]) -> std::io::Result<()> {
+    tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(data))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "response write timeout"))?
 }
 
 fn range_not_satisfiable(total: Option<u64>) -> Response {
@@ -494,106 +524,38 @@ fn range_not_satisfiable(total: Option<u64>) -> Response {
     }
 }
 
-async fn video(link: &'static Link, request: &Request) -> Result<Response, Failure> {
+async fn video_head(link: &'static Link, request: &Request) -> Result<Response, Failure> {
     let key = request
         .query
         .get("key")
         .cloned()
         .ok_or_else(|| Failure::invalid(i18n::t("qt_video")))?;
-    let is_head = request.method == "HEAD";
-    let Some(raw_range) = request.range.as_deref() else {
-        let probe_len = if is_head { 1 } else { VIDEO_STEP };
-        let chunk = fetch_video_chunk(link, key, 0, Some(probe_len)).await?;
-        let kind = video_content_type(&chunk.content_type);
-        let content_length = if is_head {
-            Some(chunk.total.unwrap_or(chunk.data.len() as u64))
-        } else {
-            None
-        };
-        return Ok(Response {
-            status: 200,
-            kind,
-            body: if is_head {
-                Bytes::new()
-            } else {
-                Bytes::from(chunk.data)
-            },
-            content_length,
-            cache: false,
-            headers: "Accept-Ranges: bytes\r\n".to_owned(),
-        });
-    };
-    let Ok(parsed) = parse_range(raw_range) else {
-        return Ok(range_not_satisfiable(None));
-    };
-    let (start, end, cached_probe) = match parsed {
-        ByteRange::From { start, end } => (start, end, None),
-        ByteRange::Suffix(suffix) => {
-            let probe = fetch_video_chunk(link, key.clone(), 0, Some(1)).await?;
-            let Some(total) = probe.total.filter(|&t| t > 0) else {
-                return Ok(range_not_satisfiable(probe.total));
-            };
-            let start = total.saturating_sub(suffix);
-            let end = total - 1;
-            (start, Some(end), Some(probe))
-        }
-    };
-    if is_head {
-        let chunk = match cached_probe {
-            Some(probe) => probe,
-            None => fetch_video_chunk(link, key, start, Some(1)).await?,
-        };
-        if chunk.data.is_empty() {
-            return Ok(range_not_satisfiable(chunk.total));
-        }
-        let last = match (end, chunk.total) {
-            (Some(end), Some(total)) => end.min(total.saturating_sub(1)),
-            (Some(end), None) => end,
-            (None, Some(total)) => total.saturating_sub(1),
-            (None, None) => range_last(chunk.start, chunk.data.len()),
-        };
-        if last < start {
-            return Ok(range_not_satisfiable(chunk.total));
-        }
-        let total = chunk
-            .total
-            .map_or("*".to_owned(), |total| total.to_string());
-        let len = last.saturating_sub(start).saturating_add(1);
-        return Ok(Response {
-            status: 206,
-            kind: video_content_type(&chunk.content_type),
-            body: Bytes::new(),
-            content_length: Some(len),
-            cache: false,
-            headers: format!(
-                "Accept-Ranges: bytes\r\nContent-Range: bytes {start}-{last}/{total}\r\n"
-            ),
-        });
-    }
-    let length = end
-        .map_or(VIDEO_STEP, |end| {
-            end.saturating_sub(start).saturating_add(1)
-        })
-        .min(VIDEO_STEP);
-    let chunk = fetch_video_chunk(link, key, start, Some(length)).await?;
-    if chunk.data.is_empty() {
-        return Ok(range_not_satisfiable(chunk.total));
-    }
-    let total = chunk
-        .total
-        .map_or("*".to_owned(), |total| total.to_string());
-    let last = range_last(chunk.start, chunk.data.len());
-    Ok(Response {
-        status: 206,
-        kind: video_content_type(&chunk.content_type),
-        body: Bytes::from(chunk.data),
-        content_length: None,
+    let probe = fetch_video_chunk(link, key, 0, Some(1)).await?;
+    let size = probe.total.unwrap_or(probe.data.len() as u64);
+    let mut response = Response {
+        status: 200,
+        kind: video_content_type(&probe.content_type),
+        body: Bytes::new(),
+        content_length: Some(size),
         cache: false,
-        headers: format!(
-            "Accept-Ranges: bytes\r\nContent-Range: bytes {}-{last}/{total}\r\n",
-            chunk.start
-        ),
-    })
+        headers: "Accept-Ranges: bytes\r\n".to_owned(),
+    };
+    let Some(range) = request.range.as_deref() else {
+        return Ok(response);
+    };
+    let (start, end) = match parse_range(range) {
+        Ok(ByteRange::From { start, end }) => (start, end.unwrap_or(u64::MAX)),
+        Ok(ByteRange::Suffix(suffix)) => (size.saturating_sub(suffix), u64::MAX),
+        Err(()) => return Ok(range_not_satisfiable(probe.total)),
+    };
+    if start >= size {
+        return Ok(range_not_satisfiable(probe.total));
+    }
+    let last = end.min(size - 1);
+    response.status = 206;
+    response.content_length = Some(last - start + 1);
+    response.headers += &format!("Content-Range: bytes {start}-{last}/{size}\r\n");
+    Ok(response)
 }
 
 struct CoverCache {
@@ -1229,12 +1191,12 @@ async fn upload(link: &'static Link, body: &[u8]) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ByteRange, CoverFlightMap, FlightGuard, inspect_upload, is_loopback_host,
-        is_loopback_origin, parse_range, range_last, read, read_upload,
+        ByteRange, CoverFlightMap, FlightGuard, VIDEO_STEP, inspect_upload, is_loopback_host,
+        is_loopback_origin, parse_range, range_last, read, read_upload, stream_video,
     };
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use tokio::io::{AsyncWriteExt as _, BufReader};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufReader};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::broadcast;
 
@@ -1303,6 +1265,75 @@ mod tests {
                 .unwrap();
         assert!(req.close);
         assert_eq!(req.method, "GET");
+    }
+
+    async fn request_video(range: Option<&str>) -> (String, Vec<u8>) {
+        let file: Vec<u8> = (0..VIDEO_STEP * 5 / 2).map(|at| (at % 251) as u8).collect();
+        let request = super::Request {
+            method: "GET".to_owned(),
+            path: String::new(),
+            query: HashMap::new(),
+            range: range.map(str::to_owned),
+            body: Vec::new(),
+            close: true,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        let serve = async {
+            stream_video(&request, &mut server, |start, length| {
+                let total = file.len() as u64;
+                let end = (start + length).min(total);
+                std::future::ready(Ok(proto::VideoChunk {
+                    content_type: "video/mp4".to_owned(),
+                    start,
+                    total: Some(total),
+                    data: file[start.min(end) as usize..end as usize].to_vec(),
+                }))
+            })
+            .await
+            .unwrap();
+            server.shutdown().await.unwrap();
+        };
+        let mut raw = Vec::new();
+        let (_, read) = tokio::join!(serve, client.read_to_end(&mut raw));
+        read.unwrap();
+        let split = raw.windows(4).position(|at| at == b"\r\n\r\n").unwrap() + 4;
+        (
+            String::from_utf8(raw[..split].to_vec()).unwrap(),
+            raw[split..].to_vec(),
+        )
+    }
+
+    #[tokio::test]
+    async fn video_ranges_arrive_whole() {
+        let total = VIDEO_STEP * 5 / 2;
+        for (range, start, last) in [
+            (Some(format!("bytes=0-{}", total - 1)), 0, total - 1),
+            (Some("bytes=0-1".to_owned()), 0, 1),
+            (Some("bytes=700-".to_owned()), 700, total - 1),
+            (Some("bytes=-900".to_owned()), total - 900, total - 1),
+            (Some(format!("bytes=5-{}", total * 2)), 5, total - 1),
+            (None, 0, total - 1),
+        ] {
+            let (head, body) = request_video(range.as_deref()).await;
+            let length = last - start + 1;
+            assert_eq!(body.len() as u64, length, "{range:?}");
+            assert!(head.contains(&format!("Content-Length: {length}\r\n")));
+            assert!(
+                body.iter()
+                    .zip(start..)
+                    .all(|(byte, at)| *byte == (at % 251) as u8)
+            );
+            assert_eq!(
+                head.contains(&format!("Content-Range: bytes {start}-{last}/{total}\r\n")),
+                range.is_some()
+            );
+        }
+        let (head, _) = request_video(Some(&format!("bytes={total}-"))).await;
+        assert!(head.starts_with("HTTP/1.1 416"));
     }
 
     #[test]
