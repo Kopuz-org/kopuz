@@ -289,6 +289,12 @@ TestCase {
         Api.waiting = []
         dial.playRandom()
         verify(!!last("SetQueue"))
+        Store.capabilities = { randomPlaylist: "mix:random" }
+        verify(!dial.hasCatalogHistory)
+        verify(dial.showRandom)
+        Api.waiting = []
+        dial.playRandom()
+        compare(last("SetQueue").request.context, { playlistRadio: { id: "mix:random" } })
         Api.waiting = []
         dial.playEntry({ kind: "artist", title: "Solo", item: { key: "art-1", name: "Solo" } })
         compare(last("SetQueue").request.context, { artistKey: "art-1" })

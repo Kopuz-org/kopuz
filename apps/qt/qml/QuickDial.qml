@@ -7,7 +7,8 @@ Item {
     property bool showHistory: true
 
     readonly property bool hasCatalogHistory: (Store.capabilities.pages || []).some(page => page.label?.value === "catalog_page_history")
-    readonly property bool showRandom: hasCatalogHistory || !!UiPrefs.values.quickDialRandom
+    readonly property string randomPlaylist: Store.capabilities.randomPlaylist || ""
+    readonly property bool showRandom: hasCatalogHistory || !!randomPlaylist || !!UiPrefs.values.quickDialRandom
     readonly property real innerWidth: Math.max(0, width - Theme.spacing.extraLarge * 2)
     readonly property real colGap: Theme.material ? Theme.spacing.small : Theme.spacing.normal
     readonly property real rowGap: Theme.material ? 2 : Theme.spacing.normal
@@ -79,6 +80,10 @@ Item {
             openEntry(entry)
     }
     function playRandom() {
+        if (randomPlaylist) {
+            Store.play({ playlistRadio: { id: randomPlaylist } })
+            return
+        }
         const candidates = items.filter(entry => !(entry.kind === "pin" && entry.item?.kind === "folder"))
         const pool = candidates.length ? candidates : items
         if (!pool.length)
