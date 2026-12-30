@@ -48,6 +48,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.5.0" date="2026-12-30">
+      <description>
+        <p>Kopuz 1.5 brings an experimental native macOS app built with SwiftUI, AirPlay and Google Cast output, a refreshed GPUI desktop look with Speed Dial and an Autoplay queue toggle, full Apple Music catalog artist pages, and native Linux ARM64 packages. The sleep timer now runs in the daemon, the audio engine switches to windowed-sinc resampling with larger buffers and cleaner output switching, and fixes address startup TLS crashes, Windows WASAPI errors, Android UI stalls, Jellyfin, SoundCloud, Discord Rich Presence, and GPUI performance.</p>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-24">
       <description>
         <p>Kopuz 1.4 brings a native Windows app built on WinUI 3, for x64 and ARM64. Apple Music gets early support on Android, songs played from a shelf carry on through it where a source has no radio, and Spotify keeps playing through current versions of Soloist. Older plugins load again, and signing in on Windows no longer asks you to close Chrome for nothing. On Christmas Eve and Christmas Day it snows for a moment when the app starts.</p>

@@ -1,0 +1,1 @@
+The sleep timer now keeps running after closing the app, Up Next adds an Autoplay toggle, and Apple Music shows full catalog artist pages. Tapping artist names in Now Playing and catalog albums opens their profile, and media notification icons match shuffle and repeat. Fixes UI freezes on playback changes, TLS startup crashes, Kopuz UI scrolling, and audio output reliability.

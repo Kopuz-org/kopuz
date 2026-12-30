@@ -4303,7 +4303,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-api"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-client"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -4333,7 +4333,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-config"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "directories",
  "garde",
@@ -4349,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-i18n"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "fluent-bundle",
  "kopuz-utils",
@@ -4358,7 +4358,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-proto"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "directories",
  "futures-util",
@@ -4374,7 +4374,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-utils"
-version = "1.4.0"
+version = "1.5.0"
 dependencies = [
  "base64",
  "color-thief",
