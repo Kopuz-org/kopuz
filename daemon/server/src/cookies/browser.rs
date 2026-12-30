@@ -567,6 +567,31 @@ pub async fn resolve_browser(preferred: Option<Browser>) -> Browser {
     detected.unwrap_or(Browser::Firefox)
 }
 
+/// Which browser a new sign-in opens. Chromium on macOS can encrypt its cookies
+/// in a way kopuz cannot read back, so without a stored choice a Gecko browser
+/// goes first there. Existing profiles keep to [`resolve_browser`].
+pub async fn resolve_signin_browser(preferred: Option<Browser>) -> Browser {
+    if cfg!(target_os = "macos") && preferred.is_none() {
+        let mut installed = Vec::new();
+        for browser in Browser::ALL.iter().copied() {
+            if browser.engine() == BrowserEngine::Gecko && is_installed(browser).await {
+                installed.push(browser);
+            }
+        }
+        if let Some(browser) = pick_gecko(detect_default_browser().await, &installed) {
+            tracing::info!(browser = browser.id(), "signing in with a Gecko browser");
+            return browser;
+        }
+    }
+    resolve_browser(preferred).await
+}
+
+fn pick_gecko(default: Option<Browser>, installed: &[Browser]) -> Option<Browser> {
+    default
+        .filter(|browser| installed.contains(browser))
+        .or_else(|| installed.first().copied())
+}
+
 pub async fn has_host_spawn() -> bool {
     if !in_flatpak() {
         return true;
@@ -661,6 +686,28 @@ mod tests {
         assert!(args.contains(&"--user-data-dir=/tmp/kopuz-profile".to_string()));
         assert!(args.contains(&"--app=https://example.test/signin".to_string()));
         assert!(!args.contains(&"--no-remote".to_string()));
+    }
+
+    #[test]
+    fn a_gecko_default_wins_over_the_other_installed_ones() {
+        let installed = [Browser::Firefox, Browser::Zen];
+        assert_eq!(
+            pick_gecko(Some(Browser::Zen), &installed),
+            Some(Browser::Zen)
+        );
+        assert_eq!(
+            pick_gecko(Some(Browser::Helium), &installed),
+            Some(Browser::Firefox)
+        );
+        assert_eq!(pick_gecko(Some(Browser::Helium), &[]), None);
+    }
+
+    #[tokio::test]
+    async fn a_stored_browser_is_kept_for_the_sign_in() {
+        assert_eq!(
+            resolve_signin_browser(Some(Browser::Helium)).await,
+            Browser::Helium
+        );
     }
 
     #[test]

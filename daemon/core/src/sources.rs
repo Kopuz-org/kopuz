@@ -1628,7 +1628,7 @@ impl SourceService {
         }
         #[cfg(not(target_os = "android"))]
         {
-            let browser = server::cookies::resolve_browser(server.yt_browser).await;
+            let browser = server::cookies::resolve_signin_browser(server.yt_browser).await;
             // Kept when an existing session resumed, so the next expiry can
             // still re-read the imported profile.
             let mut profile = None;
