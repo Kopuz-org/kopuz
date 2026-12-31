@@ -912,6 +912,32 @@ async fn transport_commands_drive_the_engine_and_position_anchors() {
 }
 
 #[tokio::test]
+async fn a_new_hub_address_invalidates_the_hub_table() {
+    let harness = harness(|_| {});
+    let mut events = harness.api.session.subscribe();
+    harness.api.session.set_settings(
+        config::Settings::default(),
+        vec![config::SettingKey::Hub(config::HubKey::HubUrl)],
+        1,
+    );
+    let invalidated = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Ok(event) = events.recv().await {
+            if matches!(
+                event,
+                api::ApiEvent::LibraryInvalidated {
+                    table: api::Table::Hub
+                }
+            ) {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(invalidated, Ok(true));
+}
+
+#[tokio::test]
 async fn engine_position_ticks_do_not_become_one_hz_api_events() {
     let harness = harness(|_| {});
     let mut events = harness.api.session.subscribe();

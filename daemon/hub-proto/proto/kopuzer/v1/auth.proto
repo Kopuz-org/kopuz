@@ -3,14 +3,16 @@ syntax = "proto3";
 package kopuzer.v1;
 
 service AuthService {
+  // Sign-in methods offered besides email and password. Needs no token.
+  rpc GetAuthProviders(GetAuthProvidersRequest) returns (GetAuthProvidersResponse);
+
   rpc RegisterWithPassword(RegisterWithPasswordRequest) returns (AuthResponse);
   rpc LoginWithPassword(LoginWithPasswordRequest) returns (AuthResponse);
 
-  // Start browser OAuth flow (returns authorize URL and opaque state).
+  // Start browser OIDC flow (returns authorize URL and opaque state).
   rpc BeginOauth(BeginOauthRequest) returns (BeginOauthResponse);
-  // Complete OAuth login either via authorization code (+ optional PKCE) or
-  // direct native SDK token (Google/Apple id_token or Facebook access_token).
-  // Automatically links accounts across providers when verified emails match.
+  // Complete OIDC login with the authorization code (+ PKCE).
+  // Automatically links an existing account when verified emails match.
   rpc CompleteOauth(CompleteOauthRequest) returns (AuthResponse);
 
   // Optional WebAuthn / FIDO2 Passkeys.
@@ -34,9 +36,17 @@ message Empty {}
 
 enum OauthProvider {
   OAUTH_PROVIDER_UNSPECIFIED = 0;
-  OAUTH_PROVIDER_GOOGLE = 1;
-  OAUTH_PROVIDER_APPLE = 2;
-  OAUTH_PROVIDER_FACEBOOK = 3;
+  reserved 1 to 3;
+  reserved "OAUTH_PROVIDER_GOOGLE", "OAUTH_PROVIDER_APPLE", "OAUTH_PROVIDER_FACEBOOK";
+  // Self-hosted OpenID Connect issuer (Authentik, Keycloak, ...). Code flow only.
+  OAUTH_PROVIDER_OIDC = 4;
+}
+
+message GetAuthProvidersRequest {}
+
+message GetAuthProvidersResponse {
+  // Button label of the OpenID Connect issuer. Empty when none is configured.
+  string oidc_display_name = 1;
 }
 
 message RegisterWithPasswordRequest {
@@ -75,11 +85,8 @@ message CompleteOauthRequest {
   string redirect_uri = 3;
   string state = 4;
   string code_verifier = 5;
-  // Direct native mobile SDK token (Google/Apple id_token, Facebook access_token).
-  string id_token = 6;
-  string access_token = 7;
-  // Optional Apple first-login display name (Apple only sends it once).
-  string display_name_hint = 8;
+  reserved 6 to 8;
+  reserved "id_token", "access_token", "display_name_hint";
   string device_id = 9;
   string device_name = 10;
   string device_platform = 11;

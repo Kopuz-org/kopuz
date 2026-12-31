@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -337,6 +338,28 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         return catching { daemon.block() }.recoverCatching {
             throw IllegalStateException((it as? io.grpc.StatusException)?.status?.description ?: it.message, it)
         }
+    }
+
+    private var ssoJob: Job? = null
+    private val _ssoSignIns = MutableStateFlow(0)
+
+    /** Counts finished single sign-ons, so the account page reads the status again. */
+    val ssoSignIns: StateFlow<Int> = _ssoSignIns
+
+    /**
+     * Held here, not by the page: the browser covers the app while the daemon waits for its redirect.
+     * A new attempt cancels the last one, so closing the browser tab does not leave one behind.
+     */
+    fun signInWithSso() {
+        cancelSso()
+        ssoJob = viewModelScope.launch {
+            attempt { hubSsoLogin() }.onFailure(::failed)
+            _ssoSignIns.value++
+        }
+    }
+
+    fun cancelSso() {
+        ssoJob?.cancel()
     }
 
     suspend fun forYou(): ForYou? = fetch { forYou() }

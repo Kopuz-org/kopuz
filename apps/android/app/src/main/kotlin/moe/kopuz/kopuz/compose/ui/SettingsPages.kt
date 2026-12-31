@@ -69,6 +69,7 @@ import moe.kopuz.kopuz.compose.hubDevices
 import moe.kopuz.kopuz.compose.hubExportAccountKey
 import moe.kopuz.kopuz.compose.hubImportAccountKey
 import moe.kopuz.kopuz.compose.hubLogin
+import moe.kopuz.kopuz.compose.hubSsoProvider
 import moe.kopuz.kopuz.compose.hubLogout
 import moe.kopuz.kopuz.compose.hubRegister
 import moe.kopuz.kopuz.compose.hubRevoke
@@ -470,13 +471,23 @@ private fun IntegrationsPage(viewModel: KopuzViewModel, padding: PaddingValues, 
 private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
-    val status by produceState<K.HubStatus?>(null, revision) { value = viewModel.fetch { hubStatus() } }
+    val ssoSignIns by viewModel.ssoSignIns.collectAsStateWithLifecycle()
+    val status by produceState<K.HubStatus?>(null, revision, ssoSignIns) { value = viewModel.fetch { hubStatus() } }
     val view by viewModel.config.collectAsStateWithLifecycle()
     val config = view?.config
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
     // The session applies the edit after it returns, so read again for a moment until the two agree.
     val wantSync = config?.hubSyncEnabled
-    val sync by produceState<K.HubSyncStatus?>(null, revision, wantSync) {
+    var ssoRetry by remember { mutableIntStateOf(0) }
+    var ssoLookupError by remember { mutableStateOf<String?>(null) }
+    val ssoProvider by produceState("", status?.hubUrl, status?.signedIn, ssoRetry) {
+        value = ""
+        ssoLookupError = null
+        if (status?.signedIn == false) {
+            viewModel.attempt { hubSsoProvider() }.onSuccess { value = it }.onFailure { ssoLookupError = it.message }
+        }
+    }
+    val sync by produceState<K.HubSyncStatus?>(null, revision, wantSync, ssoSignIns) {
         repeat(10) { tries ->
             value = viewModel.fetch { hubSyncStatus() }
             if (wantSync == null || value?.enabled == wantSync || value == null) return@produceState
@@ -503,6 +514,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     var name by remember { mutableStateOf("") }
     var registering by remember { mutableStateOf(false) }
     fun run(block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
+        viewModel.cancelSso()
         scope.launch {
             viewModel.attempt(block).onFailure(viewModel::failed)
             revision++
@@ -529,6 +541,16 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                             run { if (registering) hubRegister(email, password, name) else hubLogin(email, password) }
                         }) { Text(t(if (registering) "hub_create_account" else "hub_sign_in")) }
                         TextButton(onClick = { registering = !registering }) { Text(t(if (registering) "hub_switch_to_login" else "hub_switch_to_register")) }
+                    }
+                    if (ssoProvider.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = viewModel::signInWithSso, shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(t("hub_continue_with", "provider" to ssoProvider)) }
+                    }
+                    ssoLookupError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { ssoRetry++ }) { Text(t("retry")) }
                     }
                 }
             }

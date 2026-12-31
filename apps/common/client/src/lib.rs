@@ -2194,6 +2194,24 @@ impl api::HubApi for GrpcApi {
         Ok(convert::hub_status_from_proto(status.get_ref()))
     }
 
+    async fn hub_sso_provider(&self) -> Result<Option<String>, ApiError> {
+        let provider = self
+            .client()
+            .get_hub_sso_provider(Request::new(proto::GetHubSsoProviderRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(Some(provider.into_inner().display_name).filter(|name| !name.is_empty()))
+    }
+
+    async fn hub_sso_login(&self) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_sso_login(Request::new(proto::HubSsoLoginRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
     async fn hub_register(
         &self,
         email: String,

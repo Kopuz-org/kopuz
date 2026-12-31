@@ -25,6 +25,9 @@ use crate::ui;
 
 pub struct HubAccount {
     status: Entity<Query<HubStatus>>,
+    sso: Entity<Query<Option<String>>>,
+    /// Counts single sign-on clicks, so only the latest one reports back.
+    sso_attempt: u32,
     devices: Entity<Query<Vec<HubDeviceInfo>>>,
     passkeys: Entity<Query<Vec<HubPasskeyInfo>>>,
     jam: Entity<Query<JamStatus>>,
@@ -67,6 +70,13 @@ impl HubAccount {
             Query::new(
                 &[Table::Hub],
                 |api| async move { api.hub_status().await },
+                cx,
+            )
+        });
+        let sso = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move { api.hub_sso_provider().await },
                 cx,
             )
         });
@@ -121,6 +131,7 @@ impl HubAccount {
 
         let subscriptions = vec![
             cx.observe(&status, |_, _, cx| cx.notify()),
+            cx.observe(&sso, |_, _, cx| cx.notify()),
             cx.observe(&devices, |_, _, cx| cx.notify()),
             cx.observe(&passkeys, |_, _, cx| cx.notify()),
             cx.observe(&jam, |_, _, cx| cx.notify()),
@@ -132,6 +143,9 @@ impl HubAccount {
                 if url != this.last_hub_url {
                     this.last_hub_url = url.clone();
                     this.error = None;
+                    this.sso_attempt += 1;
+                    this.sso
+                        .update(cx, |q, cx| q.update_value(cx, |name| *name = None));
                     this.recovery_code = None;
                     this.password
                         .update(cx, |state, cx| state.set_value("", window, cx));
@@ -147,6 +161,8 @@ impl HubAccount {
 
         Self {
             status,
+            sso,
+            sso_attempt: 0,
             devices,
             passkeys,
             jam,
@@ -169,6 +185,7 @@ impl HubAccount {
 
     fn refresh(&self, cx: &mut App) {
         self.status.update(cx, |q, cx| q.refresh(cx));
+        self.sso.update(cx, |q, cx| q.refresh(cx));
         self.devices.update(cx, |q, cx| q.refresh(cx));
         self.passkeys.update(cx, |q, cx| q.refresh(cx));
         self.jam.update(cx, |q, cx| q.refresh(cx));
@@ -414,6 +431,7 @@ impl HubAccount {
         let password = self.password.read(cx).value().to_string();
         let display_name = self.display_name.read(cx).value().trim().to_string();
         let register = self.register_mode;
+        self.sso_attempt += 1;
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -445,10 +463,38 @@ impl HubAccount {
         .detach();
     }
 
+    // Never disables the button: a closed browser tab is retried by clicking again.
+    fn sso_login(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.sso_attempt += 1;
+        let attempt = self.sso_attempt;
+        self.error = None;
+        cx.notify();
+
+        let call = Link::global(cx).call(|api| async move { api.hub_sso_login().await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if attempt != this.sso_attempt {
+                    return;
+                }
+                match result {
+                    Ok(_) => this.refresh(cx),
+                    Err(error) => this.error = Some(store::human(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn logout(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
+        self.sso_attempt += 1;
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -497,6 +543,7 @@ impl HubAccount {
     fn signed_out_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy;
         let register = self.register_mode;
+        let provider = self.sso.read(cx).value().cloned().flatten();
         v_flex()
             .w_full()
             .gap_3()
@@ -555,6 +602,18 @@ impl HubAccount {
                         cx,
                     )),
             )
+            .when_some(provider, |form, name| {
+                form.child(components::phone::touch_height(
+                    Button::new("hub-sso")
+                        .outline()
+                        .small()
+                        .w_full()
+                        .disabled(busy)
+                        .label(t_with("hub_continue_with", &[("provider", name.into())]))
+                        .on_click(cx.listener(|this, _, _, cx| this.sso_login(cx))),
+                    cx,
+                ))
+            })
     }
 
     fn signed_in_view(

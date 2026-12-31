@@ -278,6 +278,10 @@ private struct HubSignIn: View {
     @State private var name = ""
     @State private var working = false
     @State private var error: String?
+    @State private var provider = ""
+    @State private var sso: Task<Void, Never>?
+    @State private var lookupFailure: String?
+    @State private var lookups = 0
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -322,6 +326,20 @@ private struct HubSignIn: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(working || trimmedEmail.isEmpty || password.isEmpty || (creating && trimmedName.isEmpty))
             }
+            if !provider.isEmpty {
+                Button(action: signInWithSSO) {
+                    Text(fluent("hub_continue_with", ["provider": provider]))
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(working)
+            }
+            if let lookupFailure {
+                Label(lookupFailure, systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(fluent("retry")) { lookups += 1 }
+            }
         } header: {
             Text("Account")
         } footer: {
@@ -332,6 +350,39 @@ private struct HubSignIn: View {
             }
         }
         .onChange(of: creating) { error = nil }
+        .task(id: "\(daemon.connected)-\(Hub.shared.status?.hubURL ?? "")-\(lookups)") {
+            sso?.cancel()
+            provider = ""
+            lookupFailure = nil
+            guard let api = daemon.api else { return }
+            do {
+                provider = try await api.getHubSsoProvider(.init()).displayName
+            } catch {
+                if !Task.isCancelled, !Daemon.cancelled(error) {
+                    lookupFailure = Daemon.describe(error)
+                }
+            }
+        }
+    }
+
+    /// Leaves the form usable, so a closed browser tab is retried by clicking again.
+    private func signInWithSSO() {
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
+        }
+        sso?.cancel()
+        error = nil
+        sso = Task {
+            do {
+                _ = try await api.hubSsoLogin(.init())
+                await Hub.shared.load()
+            } catch {
+                if !Task.isCancelled, !Daemon.cancelled(error) {
+                    self.error = Daemon.describe(error)
+                }
+            }
+        }
     }
 
     private func submit() {
@@ -339,6 +390,7 @@ private struct HubSignIn: View {
         let name = trimmedName
         guard !working, !email.isEmpty, !password.isEmpty, (!creating || !name.isEmpty) else { return }
         let (password, creating) = (password, creating)
+        sso?.cancel()
         run {
             if creating {
                 try await $0.hubRegister(.with {

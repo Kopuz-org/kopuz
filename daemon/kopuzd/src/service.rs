@@ -2551,6 +2551,25 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
     }
 
+    async fn get_hub_sso_provider(
+        &self,
+        _request: Request<proto::GetHubSsoProviderRequest>,
+    ) -> Result<Response<proto::HubSsoProvider>, Status> {
+        let name = self.0.api.hub_sso_provider().await.map_err(failed)?;
+        Ok(Response::new(proto::HubSsoProvider {
+            display_name: name.unwrap_or_default(),
+        }))
+    }
+
+    async fn hub_sso_login(
+        &self,
+        request: Request<proto::HubSsoLoginRequest>,
+    ) -> Result<Response<proto::HubAuthResult>, Status> {
+        local_only(&request, "managing Kopuzer account sessions")?;
+        let result = self.0.api.hub_sso_login().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
+    }
+
     async fn hub_begin_passkey_registration(
         &self,
         request: Request<proto::HubBeginPasskeyRegistrationRequest>,
