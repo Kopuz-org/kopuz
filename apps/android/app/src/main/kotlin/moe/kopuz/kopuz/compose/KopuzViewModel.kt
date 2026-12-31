@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
@@ -337,6 +338,60 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         return catching { daemon.block() }.recoverCatching {
             throw IllegalStateException((it as? io.grpc.StatusException)?.status?.description ?: it.message, it)
         }
+    }
+
+    private val _savingHubUrl = MutableStateFlow(false)
+    private val _hubUrlError = MutableStateFlow<String?>(null)
+    val savingHubUrl: StateFlow<Boolean> = _savingHubUrl
+    val hubUrlError: StateFlow<String?> = _hubUrlError
+
+    /** Bumped when the typed address is dropped, so a late refusal is not shown against another one. */
+    private var hubUrlDraft = 0
+
+    /** Held here, not by the page, so leaving it does not forget that a save is running. */
+    fun saveHubUrl(url: String) {
+        if (_savingHubUrl.value) return
+        _savingHubUrl.value = true
+        cancelSsoSignIn()
+        _hubUrlError.value = null
+        val draft = hubUrlDraft
+        viewModelScope.launch {
+            submitConfigEdit(ConfigEdit.newBuilder().setHubUrl(url).build())
+                .onSuccess { outcome ->
+                    if (draft == hubUrlDraft && outcome.outcomeCase == kopuz.v1.KopuzOuterClass.EditOutcome.OutcomeCase.INVALID) {
+                        _hubUrlError.value = outcome.invalid.reason.ifBlank { I18n.t("invalid_server_url") }
+                    }
+                }
+                .onFailure(::failed)
+            _savingHubUrl.value = false
+        }
+    }
+
+    fun clearHubUrlError() {
+        hubUrlDraft++
+        _hubUrlError.value = null
+    }
+
+    private var ssoJob: Job? = null
+    private val _ssoSignIns = MutableStateFlow(0)
+
+    /** Counts finished single sign-ons, so the account page reads the status again. */
+    val ssoSignIns: StateFlow<Int> = _ssoSignIns
+
+    /**
+     * Held here, not by the page: the browser covers the app while the daemon waits for its redirect.
+     * A new attempt cancels the last one, so closing the browser tab does not leave one behind.
+     */
+    fun signInWithSso() {
+        ssoJob?.cancel()
+        ssoJob = viewModelScope.launch {
+            attempt { hubSsoLogin() }.onFailure(::failed)
+            _ssoSignIns.value++
+        }
+    }
+
+    fun cancelSsoSignIn() {
+        ssoJob?.cancel()
     }
 
     suspend fun forYou(): ForYou? = fetch { forYou() }

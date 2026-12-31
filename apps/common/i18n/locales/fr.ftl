@@ -1422,6 +1422,7 @@ hub_sign_in = Se connecter
 hub_create_account = Créer un compte
 hub_sign_out = Se déconnecter
 hub_signing_in = Connexion…
+hub_continue_with = Continuer avec { $provider }
 hub_devices = Appareils
 hub_this_device = Cet appareil
 hub_revoke_device = Revoquer
