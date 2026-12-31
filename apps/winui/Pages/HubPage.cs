@@ -77,7 +77,7 @@ public sealed partial class HubPage : KopuzPage
         Extras.SetJamActive(jam.Active is not null);
         var isPublicHub = string.IsNullOrEmpty(status.HubUrl) || status.HubUrl.Contains("kopuz.moe", StringComparison.OrdinalIgnoreCase);
         AddServerSection(status);
-        AddAccountSection(status);
+        AddAccountSection(status, token);
         AddJamSection(jam, status.SignedIn, isPublicHub);
         if (status.SignedIn)
         {
@@ -147,7 +147,7 @@ public sealed partial class HubPage : KopuzPage
         _body.Children.Add(Card(stack));
     }
 
-    private void AddAccountSection(HubStatus status)
+    private void AddAccountSection(HubStatus status, CancellationToken token)
     {
         SectionHeader("Account");
         if (!status.SignedIn)
@@ -157,6 +157,14 @@ public sealed partial class HubPage : KopuzPage
             var register = new Button { Content = WireText.T("Create account"), HorizontalAlignment = HorizontalAlignment.Stretch };
             register.Click += (_, _) => _ = SignInDialogAsync(register: true);
             var buttons = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 240, Children = { signIn, register } };
+            var sso = new Button { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Stretch };
+            sso.Click += async (_, _) =>
+            {
+                if (await Session.Try(t => Session.Daemon.Api.HubSsoLoginAsync(new HubSsoLoginRequest(), cancellationToken: t).ResponseAsync))
+                    Reload();
+            };
+            buttons.Children.Add(UiText.Skip(sso));
+            _ = ShowSsoAsync(sso, token);
             var stack = new StackPanel
             {
                 Spacing = 8,
@@ -189,6 +197,19 @@ public sealed partial class HubPage : KopuzPage
         row.Children.Add(info);
         row.Children.Add(signOut);
         _body.Children.Add(Card(row));
+    }
+
+    // Loaded after the page: an unreachable hub must not hold up the sign-in card.
+    private static async Task ShowSsoAsync(Button button, CancellationToken token)
+    {
+        try
+        {
+            var provider = await Session.Daemon.Api.GetHubSsoProviderAsync(new GetHubSsoProviderRequest(), cancellationToken: token);
+            if (provider.DisplayName.Length == 0) return;
+            button.Content = WireText.F("Continue with { $provider }", provider.DisplayName);
+            button.Visibility = Visibility.Visible;
+        }
+        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException) { }
     }
 
     private async Task SignInDialogAsync(bool register)

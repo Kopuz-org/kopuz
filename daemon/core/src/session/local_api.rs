@@ -1657,6 +1657,14 @@ impl api::HubApi for LocalApi {
         self.hub()?.login(email, password).await
     }
 
+    async fn hub_sso_provider(&self) -> Result<Option<String>, ApiError> {
+        self.hub()?.sso_provider().await
+    }
+
+    async fn hub_sso_login(&self) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.sso_login().await
+    }
+
     async fn hub_begin_passkey_registration(
         &self,
         passkey_name: String,

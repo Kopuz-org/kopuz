@@ -278,6 +278,8 @@ private struct HubSignIn: View {
     @State private var name = ""
     @State private var working = false
     @State private var error: String?
+    @State private var provider = ""
+    @State private var sso: Task<Void, Never>?
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -322,6 +324,13 @@ private struct HubSignIn: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(working || trimmedEmail.isEmpty || password.isEmpty || (creating && trimmedName.isEmpty))
             }
+            if !provider.isEmpty {
+                Button(action: signInWithSSO) {
+                    Text(fluent("hub_continue_with", ["provider": provider]))
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(working)
+            }
         } header: {
             Text("Account")
         } footer: {
@@ -332,6 +341,32 @@ private struct HubSignIn: View {
             }
         }
         .onChange(of: creating) { error = nil }
+        .task(id: "\(daemon.connected)-\(Preferences.shared.config.hubURL)") {
+            sso?.cancel()
+            provider = ""
+            guard let api = daemon.api else { return }
+            provider = (try? await api.getHubSsoProvider(.init()))?.displayName ?? ""
+        }
+    }
+
+    /// Leaves the form usable, so a closed browser tab is retried by clicking again.
+    private func signInWithSSO() {
+        guard let api = daemon.api else {
+            error = fluent("daemon_unreachable")
+            return
+        }
+        sso?.cancel()
+        error = nil
+        sso = Task {
+            do {
+                _ = try await api.hubSsoLogin(.init())
+                await Hub.shared.load()
+            } catch {
+                if !Task.isCancelled, !Daemon.cancelled(error) {
+                    self.error = Daemon.describe(error)
+                }
+            }
+        }
     }
 
     private func submit() {

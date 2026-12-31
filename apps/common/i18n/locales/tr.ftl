@@ -1365,6 +1365,7 @@ hub_sign_in = Giriş yap
 hub_create_account = Hesap oluştur
 hub_sign_out = Çıkış yap
 hub_signing_in = Giriş yapılıyor…
+hub_continue_with = { $provider } ile devam et
 hub_devices = Cihazlar
 hub_this_device = Bu cihaz
 hub_revoke_device = Kaldır
