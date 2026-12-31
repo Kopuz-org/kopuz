@@ -258,21 +258,42 @@ public class GridPage : KopuzPage
 
     protected void ShowFeed(Feed<Tile> feed, string one, Func<UIElement> empty)
     {
-        _state.Content = LoadingView();
         Own(feed);
-        Cards.Footer = FeedFooter(feed);
-        Cards.ItemsSource = feed;
+        var attached = false;
+        if (Cards.ItemsSource is null)
+        {
+            _state.Content = LoadingView();
+            Cards.Footer = FeedFooter(feed);
+            Cards.ItemsSource = feed;
+            attached = true;
+        }
         feed.PageLoaded += () =>
         {
+            if (!attached)
+            {
+                attached = true;
+                Cards.Footer = FeedFooter(feed);
+                Cards.ItemsSource = feed;
+            }
             _count.Text = feed.Total is { } total ? Format.Count(total, one) : feed.HasMoreItems ? "" : Format.Count(feed.Count, one);
             _state.Content = feed.Count > 0 ? null : empty();
         };
         feed.Failed += error =>
         {
             if (feed.Count == 0)
+            {
+                if (!attached)
+                {
+                    attached = true;
+                    Cards.Footer = null;
+                    Cards.ItemsSource = null;
+                }
                 _state.Content = Message("\uE783", "Something went wrong", Session.DescribeError(error), ("Try again", Reload, false));
+            }
             else
+            {
                 Session.Error(error, "Try again", () => _ = feed.RetryAsync());
+            }
         };
     }
 

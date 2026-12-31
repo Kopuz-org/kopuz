@@ -86,6 +86,13 @@ public sealed partial class ActivityPage : KopuzPage
 
     public override string? Section => "Activity";
 
+    protected override IReadOnlyList<Table> WatchedTables => _tab switch
+    {
+        "Downloads" => [Table.Tracks],
+        "Listening" or "Recap" => [Table.Recents],
+        _ => [],
+    };
+
     protected override void OnNavigatedFrom(NavigationEventArgs args)
     {
         _refresh.Stop();

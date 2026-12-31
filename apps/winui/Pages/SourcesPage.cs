@@ -67,6 +67,10 @@ public sealed partial class SourcesPage : KopuzPage
 
     public override string? Section => "Sources";
 
+    protected override bool ReloadsOnLibrary => false;
+
+    protected override bool ReloadsOnReconnect => true;
+
     private void SyncOfflineBanner()
     {
         _offlineBanner.IsOpen = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;

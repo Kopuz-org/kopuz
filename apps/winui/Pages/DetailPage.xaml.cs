@@ -109,6 +109,14 @@ public sealed partial class DetailPage : KopuzPage
 
     protected override bool ReloadsOnPlaylists => Target is Detail.Playlist;
 
+    protected override IReadOnlyList<Table> WatchedTables => Target switch
+    {
+        Detail.Album => [Table.Albums, Table.Tracks],
+        Detail.Playlist => [Table.Tracks],
+        Detail.Genre => [Table.Tracks, Table.Albums],
+        _ => [],
+    };
+
     private void ApplyWidth(double width)
     {
         var narrow = width < 640;

@@ -1,4 +1,5 @@
 using Grpc.Core;
+using Table = Kopuz.V1.Table;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -15,7 +16,8 @@ public class KopuzPage : Page
     private CancellationTokenSource? _load;
     private readonly List<TrackSet> _sets = [];
     private readonly List<IResumableFeed> _feeds = [];
-    private long _loaded = -1;
+    private long _loadedFull = -1;
+    private Dictionary<Table, long>? _loadedTables;
     private long _loadedPlaylists = -1;
     private string? _loadedLocale;
     private Look? _styledLook;
@@ -48,6 +50,12 @@ public class KopuzPage : Page
     /// <summary>The nav item this page belongs under, so the pane can mark it.</summary>
     public virtual string? Section => null;
 
+    /// <summary>Tables whose live invalidations reload this page while it is visible.</summary>
+    protected virtual IReadOnlyList<Table> WatchedTables => [];
+
+    /// <summary>Tables that mark a cached page stale for its next visit without interrupting the user while it is shown.</summary>
+    protected virtual IReadOnlyList<Table> RevisitTables => [];
+
     /// <summary>Pages that show playlists re-read when the playlist catalog changes.</summary>
     protected virtual bool ReloadsOnPlaylists => false;
 
@@ -69,17 +77,17 @@ public class KopuzPage : Page
                 UiText.Apply(this);
             };
         }
-        var revisit = _loaded >= 0 && Equals(Parameter, args.Parameter);
+        var revisit = _loadedFull >= 0 && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;
         _visit?.Cancel();
         _visit?.Dispose();
         _visit = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
-        Session.LibraryChanged += OnLibraryChanged;
+        Session.TablesChanged += OnTablesChanged;
         Session.PlaylistsChanged += OnPlaylistsChanged;
         Session.FavoritesChanged += RefreshFavorites;
         Session.Daemon.TrackChanged += RefreshPlaying;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
-        var currentLibrary = !ReloadsOnLibrary || _loaded == Session.LibraryGeneration;
+        var currentLibrary = !ReloadsOnLibrary || (_loadedFull == Session.FullRefreshGeneration && AreTablesCurrent());
         var currentPlaylists = !ReloadsOnPlaylists || _loadedPlaylists == Session.PlaylistsGeneration;
         if (revisit && Session.Daemon.Connected && NavigationCacheMode != NavigationCacheMode.Disabled
             && currentLibrary && currentPlaylists && _loadedLocale == WireText.ActiveLocale)
@@ -99,7 +107,7 @@ public class KopuzPage : Page
     {
         base.OnNavigatedFrom(args);
         _active = false;
-        Session.LibraryChanged -= OnLibraryChanged;
+        Session.TablesChanged -= OnTablesChanged;
         Session.PlaylistsChanged -= OnPlaylistsChanged;
         Session.FavoritesChanged -= RefreshFavorites;
         Session.Daemon.TrackChanged -= RefreshPlaying;
@@ -116,7 +124,8 @@ public class KopuzPage : Page
         if (!Session.Daemon.Connected)
         {
             DropLoad();
-            _loaded = -1;
+            _loadedFull = -1;
+            _loadedTables = null;
             ShowDisconnected();
         }
         else if (ReloadsOnReconnect || ReloadsOnLibrary) Reload();
@@ -129,9 +138,51 @@ public class KopuzPage : Page
     /// <summary>A page that ignores library refreshes still reloads when the daemon comes back.</summary>
     protected virtual bool ReloadsOnReconnect => false;
 
-    private void OnLibraryChanged()
+    private void OnTablesChanged(IReadOnlySet<Table> tables, bool all)
     {
-        if (ReloadsOnLibrary) Reload();
+        if (!ReloadsOnLibrary) return;
+        if (all)
+        {
+            Reload();
+            return;
+        }
+        var watched = WatchedTables;
+        for (var i = 0; i < watched.Count; i++)
+        {
+            if (tables.Contains(watched[i]))
+            {
+                Reload();
+                return;
+            }
+        }
+    }
+
+    private Dictionary<Table, long>? SnapshotTables()
+    {
+        var watched = WatchedTables;
+        var revisit = RevisitTables;
+        if (watched.Count == 0 && revisit.Count == 0) return null;
+        var snapshot = new Dictionary<Table, long>(watched.Count + revisit.Count);
+        for (var i = 0; i < watched.Count; i++)
+            snapshot[watched[i]] = Session.TableGeneration(watched[i]);
+        for (var i = 0; i < revisit.Count; i++)
+            snapshot[revisit[i]] = Session.TableGeneration(revisit[i]);
+        return snapshot;
+    }
+
+    private bool AreTablesCurrent()
+    {
+        var watched = WatchedTables;
+        var revisit = RevisitTables;
+        if (watched.Count == 0 && revisit.Count == 0) return true;
+        if (_loadedTables is null) return false;
+        for (var i = 0; i < watched.Count; i++)
+            if (!_loadedTables.TryGetValue(watched[i], out var seen) || seen != Session.TableGeneration(watched[i]))
+                return false;
+        for (var i = 0; i < revisit.Count; i++)
+            if (!_loadedTables.TryGetValue(revisit[i], out var seen) || seen != Session.TableGeneration(revisit[i]))
+                return false;
+        return true;
     }
 
     /// <summary>Settings and the like keep their state while scans and syncs change the library.</summary>
@@ -161,7 +212,8 @@ public class KopuzPage : Page
         if (!_active) return;
         DropLoad();
         // What shows is being replaced; until the new load finishes, a revisit must load again rather than keep it.
-        _loaded = -1;
+        _loadedFull = -1;
+        _loadedTables = null;
         if (!Session.Daemon.Connected)
         {
             ShowDisconnected();
@@ -179,13 +231,15 @@ public class KopuzPage : Page
         {
             _sets.Clear();
             _feeds.Clear();
-            var generation = Session.LibraryGeneration;
+            var fullGeneration = Session.FullRefreshGeneration;
+            var tableSnapshot = SnapshotTables();
             var playlists = Session.PlaylistsGeneration;
             await LoadAsync(load.Token);
             if (!load.IsCancellationRequested)
             {
                 UiText.Apply(this);
-                _loaded = generation;
+                _loadedFull = fullGeneration;
+                _loadedTables = tableSnapshot;
                 _loadedPlaylists = playlists;
                 _loadedLocale = WireText.ActiveLocale;
             }

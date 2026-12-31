@@ -16,6 +16,8 @@ public sealed partial class AlbumsPage : GridPage
 
     public override string? Section => "Albums";
 
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Albums];
+
     protected override string[] Orders => ["Title", "Artist", "Year", "Recent"];
 
     protected override Task LoadAsync(CancellationToken token)
@@ -64,6 +66,8 @@ public sealed partial class ArtistsPage : GridPage
 
     public override string? Section => "Artists";
 
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Artists, Table.Tracks, Table.Albums];
+
     protected override string[] Orders => ["Name", "Most songs", "Most albums"];
 
     protected override Task LoadAsync(CancellationToken token)
@@ -104,6 +108,8 @@ public sealed partial class GenresPage : GridPage
     }
 
     public override string? Section => "Genres";
+
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Tracks, Table.Albums];
 
     protected override async Task LoadAsync(CancellationToken token)
     {
