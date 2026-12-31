@@ -343,6 +343,25 @@ fn keep(key: &FieldKey, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// GPUI caches a completed field even when its thumbnail was unavailable.
+pub(crate) fn retry_failed(artwork: &ArtworkKey, cx: &mut App) {
+    let Some(fields) = cx.try_global::<Fields>() else {
+        return;
+    };
+    let keys: Vec<_> = fields
+        .0
+        .iter()
+        .filter(|key| &key.artwork == artwork)
+        .cloned()
+        .collect();
+    for key in keys {
+        if let Some(None) = cx.fetch_asset::<Field>(&key) {
+            cx.remove_asset::<Field>(&key);
+            cx.default_global::<Fields>().0.retain(|kept| kept != &key);
+        }
+    }
+}
+
 /// What `artwork` casts on `ground`; rendering starts on the first call and is shared by every view.
 pub fn cast(
     artwork: &ArtworkRef,

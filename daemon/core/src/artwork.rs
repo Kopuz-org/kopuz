@@ -24,6 +24,7 @@ use api::{ApiError, ArtworkRef, ArtworkTarget};
 use reader::CoverRef;
 use server::cover::Located;
 use sha2::{Digest, Sha256};
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 
 use crate::session::SessionHandle;
 
@@ -220,7 +221,8 @@ pub struct ArtworkService {
     radio: OnceLock<Arc<crate::radio::RadioService>>,
     cache_dir: PathBuf,
     http: reqwest::Client,
-    downloads: tokio::sync::Semaphore,
+    downloads: Semaphore,
+    playback: Semaphore,
     /// Deduplicates concurrent resizes/downloads for the same cache key.
     in_flight: Mutex<HashMap<String, InFlightArtwork>>,
     cache_writes: AtomicU64,
@@ -230,6 +232,37 @@ pub struct ArtworkService {
 pub struct ArtworkPayload {
     pub bytes: Vec<u8>,
     pub content_type: &'static str,
+}
+
+// A thumbnail already queued by the library can become the playing cover during a skip.
+async fn download_slot<'a>(
+    downloads: &'a Semaphore,
+    playback: &'a Semaphore,
+    mut state: watch::Receiver<api::PlayerState>,
+    version: u64,
+) -> Result<SemaphorePermit<'a>, ApiError> {
+    let current = |state: &api::PlayerState| {
+        state
+            .track
+            .as_ref()
+            .and_then(|track| track.artwork.as_ref())
+            .is_some_and(|art| art.version == version)
+    };
+    let playing = async {
+        while state.wait_for(current).await.is_ok() {
+            let permit = playback.acquire().await;
+            if current(&state.borrow()) {
+                return permit;
+            }
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        biased;
+        permit = downloads.acquire() => permit,
+        permit = playing => permit,
+    }
+    .map_err(|_| ApiError::internal("artwork downloads have shut down"))
 }
 
 fn sniff_content_type(bytes: &[u8]) -> &'static str {
@@ -348,7 +381,8 @@ impl ArtworkService {
             radio: OnceLock::new(),
             cache_dir,
             http: utils::http::client(),
-            downloads: tokio::sync::Semaphore::new(MAX_CONCURRENT_DOWNLOADS),
+            downloads: Semaphore::new(MAX_CONCURRENT_DOWNLOADS - 1),
+            playback: Semaphore::new(1),
             in_flight: Mutex::new(HashMap::new()),
             cache_writes: AtomicU64::new(0),
         })
@@ -392,7 +426,7 @@ impl ArtworkService {
                 let cache_name = remote_cache_name(server, &cover, &url);
                 let reach = server.and_then(server::plugins::Reach::of_installed);
                 match self
-                    .proxied_payload(&url, &cache_name, hq, reach.as_ref())
+                    .proxied_payload(&url, &cache_name, hq, reach.as_ref(), version_of(&cover))
                     .await
                 {
                     Ok(payload) => Ok(payload),
@@ -420,8 +454,14 @@ impl ArtworkService {
                             return Err(error);
                         };
                         let retry_cache = remote_cache_name(Some(subsonic), &cover, &retry_url);
-                        self.proxied_payload(&retry_url, &retry_cache, hq, reach.as_ref())
-                            .await
+                        self.proxied_payload(
+                            &retry_url,
+                            &retry_cache,
+                            hq,
+                            reach.as_ref(),
+                            version_of(&cover),
+                        )
+                        .await
                     }
                     Err(error) => Err(error),
                 }
@@ -689,6 +729,7 @@ impl ArtworkService {
         cache_name: &str,
         hq: bool,
         reach: Option<&server::plugins::Reach>,
+        version: u64,
     ) -> Result<ArtworkPayload, ApiError> {
         let cache_key = format!("remote_{}_{cache_name}", if hq { "hq2" } else { "thumb" },);
         let cache_path = self.cache_dir.join(&cache_key);
@@ -705,7 +746,7 @@ impl ArtworkService {
         }
         match self
             .dedup_build(cache_key, async {
-                let (bytes, content_type) = self.download(url, hq, reach).await?;
+                let (bytes, content_type) = self.download(url, hq, reach, version).await?;
                 self.write_cache_atomic(&cache_path, &bytes).await;
                 Ok((bytes, content_type))
             })
@@ -728,12 +769,15 @@ impl ArtworkService {
         url: &str,
         hq: bool,
         reach: Option<&server::plugins::Reach>,
+        version: u64,
     ) -> Result<(Vec<u8>, &'static str), ApiError> {
-        let _permit = self
-            .downloads
-            .acquire()
-            .await
-            .map_err(|_| ApiError::internal("artwork downloads have shut down"))?;
+        let _permit = download_slot(
+            &self.downloads,
+            &self.playback,
+            self.session.player_watch(),
+            version,
+        )
+        .await?;
         let candidates = hq_candidates(url, hq);
         let mut last_error = None;
         for candidate in &candidates {
@@ -840,9 +884,21 @@ fn is_picture(bytes: &[u8]) -> bool {
     image::guess_format(bytes).is_ok()
 }
 
-/// A client that follows no redirect, for a fetch that checks each hop itself.
 fn fetch_failed(error: reqwest::Error) -> ApiError {
-    ApiError::internal(format!("artwork fetch failed: {}", error.without_url()))
+    if error.status() == Some(reqwest::StatusCode::NOT_FOUND) {
+        return ApiError::not_found("artwork not found");
+    }
+    let transient = match error.status() {
+        Some(status) => status.is_server_error() || matches!(status.as_u16(), 408 | 429),
+        // Response::chunk reports an interrupted body as a decode error.
+        None => error.is_timeout() || error.is_request() || error.is_body() || error.is_decode(),
+    };
+    let message = format!("artwork fetch failed: {}", error.without_url());
+    if transient {
+        ApiError::new(api::ErrorCode::SourceUnreachable, message)
+    } else {
+        ApiError::internal(message)
+    }
 }
 
 /// The response for `url`. Under a community plugin every remote picture came
@@ -1057,11 +1113,36 @@ mod tests {
         assert_eq!(edge_of(&bytes), small, "shrinking only ever goes down");
     }
 
+    #[tokio::test]
+    async fn a_waiting_cover_can_take_the_reserved_slot_when_playback_moves() {
+        let downloads = Semaphore::new(0);
+        let playback = Semaphore::new(1);
+        let (tx, rx) = watch::channel(api::PlayerState::default());
+        let ordinary = download_slot(&downloads, &playback, rx.clone(), 1);
+        let next = download_slot(&downloads, &playback, rx, 2);
+        tokio::pin!(ordinary, next);
+        assert!(futures_util::poll!(&mut ordinary).is_pending());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        tx.send_modify(|state| {
+            state.track = Some(api::TrackInfo {
+                artwork: Some(ArtworkRef::new(ArtworkTarget::Track("next".into()), 2)),
+                ..Default::default()
+            });
+        });
+        assert!(futures_util::poll!(&mut ordinary).is_pending());
+        let _slot = tokio::time::timeout(Duration::from_secs(1), next)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(playback.available_permits(), 0);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_burst_of_remote_covers_opens_a_bounded_number_of_connections() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+        const ORDINARY: usize = MAX_CONCURRENT_DOWNLOADS - 1;
         const COVERS: usize = MAX_CONCURRENT_DOWNLOADS * 3;
         let root = tempfile::tempdir().expect("tempdir");
         let db = db::init(&root.path().join("library.db")).await.expect("db");
@@ -1087,12 +1168,15 @@ mod tests {
         let address = listener.local_addr().expect("address");
         let open = Arc::new(AtomicUsize::new(0));
         let most_open = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
         let release = Arc::new(tokio::sync::Notify::new());
         let jpeg = Arc::new(jpeg_of(8));
         {
+            let requests = requests.clone();
             let (open, most_open, release) = (open.clone(), most_open.clone(), release.clone());
             tokio::spawn(async move {
                 while let Ok((mut stream, _)) = listener.accept().await {
+                    requests.fetch_add(1, Ordering::SeqCst);
                     let now = open.fetch_add(1, Ordering::SeqCst) + 1;
                     most_open.fetch_max(now, Ordering::SeqCst);
                     let (open, release, jpeg) = (open.clone(), release.clone(), jpeg.clone());
@@ -1113,6 +1197,7 @@ mod tests {
         }
 
         let fetches: Vec<_> = (0..COVERS)
+            .chain(0..COVERS)
             .map(|index| {
                 let service = service.clone();
                 let cover = CoverRef::EmbeddedUrl(format!("http://{address}/{index}.jpg"));
@@ -1120,14 +1205,14 @@ mod tests {
             })
             .collect();
         tokio::time::timeout(Duration::from_secs(10), async {
-            while open.load(Ordering::SeqCst) < MAX_CONCURRENT_DOWNLOADS {
+            while open.load(Ordering::SeqCst) < ORDINARY {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("the first downloads connect");
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(open.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+        assert_eq!(open.load(Ordering::SeqCst), ORDINARY);
 
         let releasing = tokio::spawn(async move {
             loop {
@@ -1139,7 +1224,8 @@ mod tests {
             fetch.await.expect("join").expect("every cover arrives");
         }
         releasing.abort();
-        assert_eq!(most_open.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+        assert_eq!(most_open.load(Ordering::SeqCst), ORDINARY);
+        assert_eq!(requests.load(Ordering::SeqCst), COVERS);
     }
 
     #[test]
