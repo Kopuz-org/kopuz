@@ -2980,7 +2980,8 @@ impl Session {
         revision: u64,
         state_tx: &watch::Sender<PlayerState>,
     ) {
-        use config::{PlaybackKey, SettingKey};
+        use config::{HubKey, PlaybackKey, SettingKey};
+        let hub_url_changed = changed.contains(&SettingKey::Hub(HubKey::HubUrl));
         let mut skip_explicit_changed = false;
         let mut crossfade_changed = false;
         for key in changed {
@@ -3030,6 +3031,12 @@ impl Session {
         }
         let _ = self.settings_tx.send(self.settings.clone());
         self.emit(ApiEvent::ConfigChanged { revision });
+        if hub_url_changed {
+            // Frontends read the status and provider again, now from the new hub.
+            self.emit(ApiEvent::LibraryInvalidated {
+                table: api::Table::Hub,
+            });
+        }
         self.publish(state_tx, false);
     }
 
