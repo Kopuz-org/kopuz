@@ -801,14 +801,23 @@ impl HubService {
             .map_err(map_hub_status)?
             .into_inner();
 
-        if webbrowser::open(&start.authorization_url).is_err() {
-            return Err(
-                ApiError::internal("could not open system browser for single sign-on")
-                    .because(ErrorReason::BrowserNotOpened),
-            );
-        }
-
-        let (code, state) = accept_sso_callback(listener, &start.state).await?;
+        // A text browser keeps `open` busy until it quits, so the callback is served alongside it.
+        let url = start.authorization_url.clone();
+        let opened = tokio::task::spawn_blocking(move || webbrowser::open(&url));
+        let callback = accept_sso_callback(listener, &start.state);
+        tokio::pin!(callback);
+        let (code, state) = tokio::select! {
+            result = &mut callback => result?,
+            opened = opened => {
+                if !matches!(opened, Ok(Ok(()))) {
+                    return Err(
+                        ApiError::internal("could not open system browser for single sign-on")
+                            .because(ErrorReason::BrowserNotOpened),
+                    );
+                }
+                callback.await?
+            }
+        };
 
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;

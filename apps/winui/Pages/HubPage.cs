@@ -12,6 +12,7 @@ public sealed partial class HubPage : KopuzPage
     private readonly List<(ToggleSwitch Toggle, Func<Config, bool> Read)> _switches = [];
     private bool _syncingSwitches;
     private bool _subscribed;
+    private CancellationTokenSource? _sso;
 
     public HubPage()
     {
@@ -160,7 +161,10 @@ public sealed partial class HubPage : KopuzPage
             var sso = new Button { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Stretch };
             sso.Click += async (_, _) =>
             {
-                if (await Session.Try(t => Session.Daemon.Api.HubSsoLoginAsync(new HubSsoLoginRequest(), cancellationToken: t).ResponseAsync))
+                // A retry replaces the attempt still waiting on a closed browser tab.
+                _sso?.Cancel();
+                var attempt = _sso = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+                if (await Session.Try(_ => Session.Daemon.Api.HubSsoLoginAsync(new HubSsoLoginRequest(), cancellationToken: attempt.Token).ResponseAsync))
                     Reload();
             };
             buttons.Children.Add(UiText.Skip(sso));

@@ -341,7 +341,7 @@ private struct HubSignIn: View {
             }
         }
         .onChange(of: creating) { error = nil }
-        .task(id: "\(daemon.connected)-\(Preferences.shared.config.hubURL)") {
+        .task(id: "\(daemon.connected)-\(Hub.shared.status?.hubURL ?? "")") {
             sso?.cancel()
             provider = ""
             guard let api = daemon.api else { return }
@@ -374,6 +374,7 @@ private struct HubSignIn: View {
         let name = trimmedName
         guard !working, !email.isEmpty, !password.isEmpty, (!creating || !name.isEmpty) else { return }
         let (password, creating) = (password, creating)
+        sso?.cancel()
         run {
             if creating {
                 try await $0.hubRegister(.with {

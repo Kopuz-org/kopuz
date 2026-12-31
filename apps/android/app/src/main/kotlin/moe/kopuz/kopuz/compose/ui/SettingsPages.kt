@@ -8,7 +8,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.text.format.DateUtils
@@ -509,6 +508,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     var name by remember { mutableStateOf("") }
     var registering by remember { mutableStateOf(false) }
     fun run(block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
+        viewModel.cancelSso()
         scope.launch {
             viewModel.attempt(block).onFailure(viewModel::failed)
             revision++

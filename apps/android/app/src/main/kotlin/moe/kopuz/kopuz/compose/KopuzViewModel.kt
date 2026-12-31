@@ -351,11 +351,15 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
      * A new attempt cancels the last one, so closing the browser tab does not leave one behind.
      */
     fun signInWithSso() {
-        ssoJob?.cancel()
+        cancelSso()
         ssoJob = viewModelScope.launch {
             attempt { hubSsoLogin() }.onFailure(::failed)
             _ssoSignIns.value++
         }
+    }
+
+    fun cancelSso() {
+        ssoJob?.cancel()
     }
 
     suspend fun forYou(): ForYou? = fetch { forYou() }

@@ -429,6 +429,7 @@ impl HubAccount {
         let password = self.password.read(cx).value().to_string();
         let display_name = self.display_name.read(cx).value().trim().to_string();
         let register = self.register_mode;
+        self.sso_attempt += 1;
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -491,6 +492,7 @@ impl HubAccount {
         if self.busy {
             return;
         }
+        self.sso_attempt += 1;
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -539,7 +541,10 @@ impl HubAccount {
     fn signed_out_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy;
         let register = self.register_mode;
-        let provider = self.sso.read(cx).value().cloned().flatten();
+        // A failed read keeps the last answer, which may name another hub's provider.
+        let sso = self.sso.read(cx);
+        let provider = sso.value().filter(|_| sso.error().is_none());
+        let provider = provider.cloned().flatten();
         v_flex()
             .w_full()
             .gap_3()
