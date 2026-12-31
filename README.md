@@ -16,9 +16,7 @@
 <br/>
   <br/>
   <p>
-    <a href="https://flathub.org/apps/moe.kopuz.kopuz"><img src="https://dl.flathub.org/assets/badges/flathub-badge-en.svg" alt="Download on Flathub" height="60" align="middle"></a>
-    <a href="https://play.google.com/store/apps/details?id=moe.kopuz.kopuz"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="88" align="middle"></a>
-    <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kopuz-org/kopuz"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="88" align="middle"></a>
+    &emsp;<a href="https://flathub.org/apps/moe.kopuz.kopuz"><img src="https://dl.flathub.org/assets/badges/flathub-badge-en.svg" alt="Download on Flathub" height="60" align="middle"></a>&emsp;<a href="https://play.google.com/store/apps/details?id=moe.kopuz.kopuz"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="88" align="middle"></a>&#8203;<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kopuz-org/kopuz"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="88" align="middle"></a>
   </p>
   <p>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz-WinUI_1.5.0_x64-setup.exe"><img src="https://img.shields.io/badge/Windows-WinUI%20x64-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTF2MTFIMHptMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwem0xMyAwaDExdjExSDEzeiIvPjwvc3ZnPg==" alt="Download Kopuz WinUI for Windows x64"></a>
