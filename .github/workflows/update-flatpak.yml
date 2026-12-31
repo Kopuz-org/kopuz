@@ -14,12 +14,19 @@ jobs:
     # The manifest follows stable tags only; a nightly, beta or rc would find nothing to move to.
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
+    strategy:
+      # Without access to one repo, the other still has to move.
+      fail-fast: false
+      matrix:
+        repository:
+          - Kopuz-org/kopuz-flatpak
+          - flathub/moe.kopuz.kopuz
 
     steps:
       - name: Checkout Flatpak repo
         uses: actions/checkout@v4
         with:
-          repository: Kopuz-org/kopuz-flatpak
+          repository: ${{ matrix.repository }}
           token: ${{ secrets.PAT }}
 
       - name: Install tools
@@ -47,6 +54,7 @@ jobs:
         run: bash generate-sources.sh
 
       - name: Commit changes
+        if: matrix.repository == 'Kopuz-org/kopuz-flatpak'
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
@@ -58,4 +66,33 @@ jobs:
           else
             git commit -m "Update to ${{ github.ref_name }}"
             git push
+          fi
+
+      # Flathub test builds a pull request, so a release that does not build there never reaches users.
+      - name: Open a pull request on Flathub
+        if: matrix.repository == 'flathub/moe.kopuz.kopuz'
+        env:
+          GH_TOKEN: ${{ secrets.PAT }}
+        run: |
+          set -euo pipefail
+
+          git add .
+
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+
+          tag="$(jq -r '.modules[-1].sources[0].tag' moe.kopuz.kopuz.json)"
+          branch="kopuz-${tag}"
+
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git switch -c "$branch"
+          git commit -m "Update to ${tag}"
+          git push --force origin "$branch"
+
+          if [[ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]]; then
+            gh pr create --head "$branch" --title "Update to ${tag}" \
+              --body "Moves Kopuz to ${tag} and regenerates the offline sources to match."
           fi
