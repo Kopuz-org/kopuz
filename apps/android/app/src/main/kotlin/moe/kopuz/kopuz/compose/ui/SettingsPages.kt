@@ -478,8 +478,14 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
     // The session applies the edit after it returns, so read again for a moment until the two agree.
     val wantSync = config?.hubSyncEnabled
-    val ssoProvider by produceState("", status?.hubUrl, status?.signedIn) {
-        value = if (status?.signedIn == false) viewModel.fetch { hubSsoProvider() }.orEmpty() else ""
+    var ssoRetry by remember { mutableIntStateOf(0) }
+    var ssoLookupError by remember { mutableStateOf<String?>(null) }
+    val ssoProvider by produceState("", status?.hubUrl, status?.signedIn, ssoRetry) {
+        value = ""
+        ssoLookupError = null
+        if (status?.signedIn == false) {
+            viewModel.attempt { hubSsoProvider() }.onSuccess { value = it }.onFailure { ssoLookupError = it.message }
+        }
     }
     val sync by produceState<K.HubSyncStatus?>(null, revision, wantSync, ssoSignIns) {
         repeat(10) { tries ->
@@ -541,6 +547,10 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                             onClick = viewModel::signInWithSso, shapes = ButtonDefaults.shapes(),
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(t("hub_continue_with", "provider" to ssoProvider)) }
+                    }
+                    ssoLookupError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { ssoRetry++ }) { Text(t("retry")) }
                     }
                 }
             }

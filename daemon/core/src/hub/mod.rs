@@ -12,6 +12,7 @@ pub(crate) mod remote;
 pub(crate) mod sync;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use api::{
@@ -74,6 +75,7 @@ pub struct HubService {
     stream_channel: Mutex<Option<(String, Channel)>>,
     refresh_lock: Mutex<()>,
     auth_order: Mutex<AuthOrder>,
+    latest_sso_attempt: AtomicU64,
     passkey_attempts: Mutex<std::collections::HashMap<String, (u64, Instant)>>,
 }
 
@@ -94,6 +96,7 @@ impl HubService {
                 next: 0,
                 last_success: 0,
             }),
+            latest_sso_attempt: AtomicU64::new(0),
             passkey_attempts: Mutex::new(std::collections::HashMap::new()),
         })
     }
@@ -776,6 +779,7 @@ impl HubService {
     pub async fn sso_login(&self) -> Result<HubAuthResult, ApiError> {
         self.require_self_hosted().await?;
         let attempt = self.begin_auth_attempt().await;
+        self.latest_sso_attempt.fetch_max(attempt, Ordering::SeqCst);
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|error| ApiError::internal(format!("bind SSO loopback listener: {error}")))?;
@@ -843,6 +847,13 @@ impl HubService {
             .await
             .map_err(map_hub_status)?
             .into_inner();
+        // A tab left over from an earlier click must not sign in over the newer one.
+        if self.latest_sso_attempt.load(Ordering::SeqCst) != attempt {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "a newer single sign-on replaced this one",
+            ));
+        }
         self.persist_auth(&url, &response, Some(attempt)).await
     }
 

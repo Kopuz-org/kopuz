@@ -280,6 +280,8 @@ private struct HubSignIn: View {
     @State private var error: String?
     @State private var provider = ""
     @State private var sso: Task<Void, Never>?
+    @State private var lookupFailure: String?
+    @State private var lookups = 0
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -331,6 +333,13 @@ private struct HubSignIn: View {
                 }
                 .disabled(working)
             }
+            if let lookupFailure {
+                Label(lookupFailure, systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(fluent("retry")) { lookups += 1 }
+            }
         } header: {
             Text("Account")
         } footer: {
@@ -341,11 +350,18 @@ private struct HubSignIn: View {
             }
         }
         .onChange(of: creating) { error = nil }
-        .task(id: "\(daemon.connected)-\(Hub.shared.status?.hubURL ?? "")") {
+        .task(id: "\(daemon.connected)-\(Hub.shared.status?.hubURL ?? "")-\(lookups)") {
             sso?.cancel()
             provider = ""
+            lookupFailure = nil
             guard let api = daemon.api else { return }
-            provider = (try? await api.getHubSsoProvider(.init()))?.displayName ?? ""
+            do {
+                provider = try await api.getHubSsoProvider(.init()).displayName
+            } catch {
+                if !Task.isCancelled, !Daemon.cancelled(error) {
+                    lookupFailure = Daemon.describe(error)
+                }
+            }
         }
     }
 
