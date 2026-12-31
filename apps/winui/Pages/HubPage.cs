@@ -218,6 +218,7 @@ public sealed partial class HubPage : KopuzPage
 
     private async Task SignInDialogAsync(bool register)
     {
+        _sso?.Cancel();
         var email = new TextBox { Header = WireText.T("Email"), PlaceholderText = "you@example.com" };
         var password = new PasswordBox { Header = WireText.T("Password") };
         var displayName = new TextBox { Header = WireText.T("Display name"), PlaceholderText = WireText.T("Optional") };

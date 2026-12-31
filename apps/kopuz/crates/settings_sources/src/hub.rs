@@ -144,6 +144,8 @@ impl HubAccount {
                     this.last_hub_url = url.clone();
                     this.error = None;
                     this.sso_attempt += 1;
+                    this.sso
+                        .update(cx, |q, cx| q.update_value(cx, |name| *name = None));
                     this.recovery_code = None;
                     this.password
                         .update(cx, |state, cx| state.set_value("", window, cx));
@@ -541,10 +543,7 @@ impl HubAccount {
     fn signed_out_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy;
         let register = self.register_mode;
-        // A failed read keeps the last answer, which may name another hub's provider.
-        let sso = self.sso.read(cx);
-        let provider = sso.value().filter(|_| sso.error().is_none());
-        let provider = provider.cloned().flatten();
+        let provider = self.sso.read(cx).value().cloned().flatten();
         v_flex()
             .w_full()
             .gap_3()
