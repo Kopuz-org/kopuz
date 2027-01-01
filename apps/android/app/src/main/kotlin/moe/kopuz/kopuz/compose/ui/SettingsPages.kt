@@ -34,6 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -470,9 +472,27 @@ private fun IntegrationsPage(viewModel: KopuzViewModel, padding: PaddingValues, 
 private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
-    val status by produceState<K.HubStatus?>(null, revision) { value = viewModel.fetch { hubStatus() } }
     val view by viewModel.config.collectAsStateWithLifecycle()
     val config = view?.config
+    val urlLock = view?.locksList.orEmpty().firstOrNull { it.key == K.SettingKey.SETTING_KEY_HUB_URL }
+    // Read again after a server change for the same reason as the sync status below.
+    val wantUrl = config?.hubUrl?.trim()?.trimEnd('/')
+    val status by produceState<K.HubStatus?>(null, revision, wantUrl) {
+        repeat(10) { tries ->
+            value = viewModel.fetch { hubStatus() }
+            // A failed read is tried again: the page stays on its spinner while there is no status.
+            if (value != null && (wantUrl.isNullOrEmpty() || value?.hubUrl == wantUrl)) return@produceState
+            if (tries < 9) kotlinx.coroutines.delay(300)
+        }
+    }
+    // A managed setting that appears drops the typed draft, which could not be saved any more.
+    var server by remember(config?.hubUrl, urlLock != null) { mutableStateOf(config?.hubUrl.orEmpty()) }
+    val serverError by viewModel.hubUrlError.collectAsStateWithLifecycle()
+    LaunchedEffect(config?.hubUrl, urlLock != null) { viewModel.clearHubUrlError() }
+    val savingServer by viewModel.savingHubUrl.collectAsStateWithLifecycle()
+    // Signing in waits for a typed address to be saved, so credentials never go to another server.
+    val serverUnsaved = config != null && server.trim() != config.hubUrl.trim()
+    val serverPending = savingServer || config == null || serverUnsaved
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
     // The session applies the edit after it returns, so read again for a moment until the two agree.
     val wantSync = config?.hubSyncEnabled
@@ -517,7 +537,20 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
         if (!current.signedIn) {
             item {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(current.hubUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        server, { server = it; viewModel.clearHubUrlError() },
+                        label = { Text(t("hub_server_url")) },
+                        supportingText = { Text(urlLock?.let(::lockText) ?: serverError ?: t("hub_server_url_description")) },
+                        isError = serverError != null, enabled = urlLock == null && !savingServer, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (savingServer || serverUnsaved) {
+                        FilledTonalButton(
+                            shapes = ButtonDefaults.shapes(), enabled = !savingServer && server.isNotBlank(),
+                            onClick = { viewModel.saveHubUrl(server.trim()) },
+                        ) { Text(t("save")) }
+                    }
                     if (registering) OutlinedTextField(name, { name = it }, label = { Text(t("hub_display_name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(email, { email = it }, label = { Text(t("hub_email")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
@@ -525,7 +558,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(shapes = ButtonDefaults.shapes(), enabled = email.isNotBlank() && password.isNotBlank(), onClick = {
+                        Button(shapes = ButtonDefaults.shapes(), enabled = !serverPending && email.isNotBlank() && password.isNotBlank(), onClick = {
                             run { if (registering) hubRegister(email, password, name) else hubLogin(email, password) }
                         }) { Text(t(if (registering) "hub_create_account" else "hub_sign_in")) }
                         TextButton(onClick = { registering = !registering }) { Text(t(if (registering) "hub_switch_to_login" else "hub_switch_to_register")) }
