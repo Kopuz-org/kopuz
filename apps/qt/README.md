@@ -295,5 +295,4 @@ translator. Run `cargo test localization` to check QML keys and page labels.
 ## Open questions
 
 - Whether this replaces the GPUI app on Linux or sits beside it.
-- Packaging: a nix dev shell (`nix develop .#qt`), the Flatpak, and wiring it into
-  `scripts/pin-frontend.sh` like the other frontends.
+- Packaging: a nix dev shell (`nix develop .#qt`) and Flatpak.

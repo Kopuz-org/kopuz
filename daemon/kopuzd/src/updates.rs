@@ -46,6 +46,13 @@ const fn swiftui_asset_prefix(flavor: Flavor) -> &'static str {
     }
 }
 
+const fn qt_asset_prefix(flavor: Flavor) -> &'static str {
+    match flavor {
+        Flavor::Stable => "Kopuz-Qt_",
+        Flavor::Nightly => "Kopuz-Nightly-Qt_",
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     not(test),
@@ -55,6 +62,7 @@ enum Frontend {
     Gpui,
     WinUi,
     SwiftUi,
+    Qt,
 }
 
 pub struct Updater {
@@ -94,6 +102,7 @@ enum InstallKind {
     },
     AppImage {
         path: PathBuf,
+        frontend: Frontend,
     },
     MacApp {
         bundle: PathBuf,
@@ -425,6 +434,14 @@ fn select_asset(
             frontend: Frontend::SwiftUi,
             ..
         } => swiftui_asset_prefix(flavor),
+        InstallKind::AppImage {
+            frontend: Frontend::Qt,
+            ..
+        }
+        | InstallKind::MacApp {
+            frontend: Frontend::Qt,
+            ..
+        } => qt_asset_prefix(flavor),
         _ => asset_prefix(flavor),
     };
     let asset = assets
@@ -513,7 +530,12 @@ fn classify_windows_install(
 #[cfg(target_os = "linux")]
 fn detect_platform_install(_exe: &Path) -> Option<InstallKind> {
     let path = PathBuf::from(std::env::var_os("APPIMAGE")?);
-    (path.is_file() && dir_is_writable(path.parent()?)).then_some(InstallKind::AppImage { path })
+    let frontend = std::env::var_os("APPDIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.join("usr/share/kopuz/qt-frontend").exists())
+        .map_or(Frontend::Gpui, |_| Frontend::Qt);
+    (path.is_file() && dir_is_writable(path.parent()?))
+        .then_some(InstallKind::AppImage { path, frontend })
 }
 
 #[cfg(target_os = "macos")]
@@ -527,6 +549,8 @@ fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
     }
     let frontend = if bundle.join("Contents/Resources/swiftui-frontend").exists() {
         Frontend::SwiftUi
+    } else if bundle.join("Contents/Resources/qt-frontend").exists() {
+        Frontend::Qt
     } else {
         Frontend::Gpui
     };
@@ -568,7 +592,7 @@ fn dir_is_writable(dir: &Path) -> bool {
 fn download_path(plan: &InstallPlan) -> Result<PathBuf, String> {
     // An AppImage is renamed over the running one, which needs the same filesystem.
     let dir = match &plan.kind {
-        InstallKind::AppImage { path } => path
+        InstallKind::AppImage { path, .. } => path
             .parent()
             .map(Path::to_path_buf)
             .ok_or("AppImage has no parent directory")?,
@@ -735,7 +759,7 @@ fn windows_apply_script(
 #[cfg(target_os = "linux")]
 fn stage(kind: &InstallKind, download: &Path, pids: &[u32]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let InstallKind::AppImage { path } = kind else {
+    let InstallKind::AppImage { path, .. } = kind else {
         return Err("not an AppImage install".into());
     };
     std::fs::set_permissions(download, std::fs::Permissions::from_mode(0o755))
@@ -968,6 +992,7 @@ mod tests {
         );
         let appimage = InstallKind::AppImage {
             path: PathBuf::from("/home/k/Kopuz.AppImage"),
+            frontend: Frontend::Gpui,
         };
         assert_eq!(
             pick(appimage, "x86_64").as_deref(),
@@ -1015,6 +1040,7 @@ mod tests {
         .collect();
         let appimage = || InstallKind::AppImage {
             path: PathBuf::from("/home/k/Kopuz.AppImage"),
+            frontend: Frontend::Gpui,
         };
         let pick = |flavor| {
             select_asset(flavor, appimage(), "x86_64", &assets).map(|plan| plan.asset_name)
@@ -1148,6 +1174,7 @@ mod tests {
         ));
         let appimage = InstallKind::AppImage {
             path: PathBuf::from("/tmp/Kopuz.AppImage"),
+            frontend: Frontend::Gpui,
         };
         assert_eq!(
             windows_apply_script(Flavor::Stable, &appimage, installer, &[1]),
@@ -1219,6 +1246,65 @@ mod tests {
         assert_eq!(
             nightly.asset_name,
             "Kopuz-Nightly-SwiftUI_1.0.0-nightly.20261224_aarch64.dmg"
+        );
+    }
+
+    #[test]
+    fn qt_installs_pick_the_qt_assets_on_linux_and_macos() {
+        let assets: Vec<_> = [
+            "Kopuz_1.0.0_x86_64.AppImage",
+            "Kopuz_1.0.0_x86_64.AppImage.sha256",
+            "Kopuz-Qt_1.0.0_x86_64.AppImage",
+            "Kopuz-Qt_1.0.0_x86_64.AppImage.sha256",
+            "Kopuz-Nightly_1.0.0-nightly.20270101_x86_64.AppImage",
+            "Kopuz-Nightly_1.0.0-nightly.20270101_x86_64.AppImage.sha256",
+            "Kopuz-Nightly-Qt_1.0.0-nightly.20270101_x86_64.AppImage",
+            "Kopuz-Nightly-Qt_1.0.0-nightly.20270101_x86_64.AppImage.sha256",
+            "Kopuz_1.0.0_aarch64.dmg",
+            "Kopuz_1.0.0_aarch64.dmg.sha256",
+            "Kopuz-Qt_1.0.0_aarch64.dmg",
+            "Kopuz-Qt_1.0.0_aarch64.dmg.sha256",
+            "Kopuz-Nightly_1.0.0-nightly.20270101_aarch64.dmg",
+            "Kopuz-Nightly_1.0.0-nightly.20270101_aarch64.dmg.sha256",
+            "Kopuz-Nightly-Qt_1.0.0-nightly.20270101_aarch64.dmg",
+            "Kopuz-Nightly-Qt_1.0.0-nightly.20270101_aarch64.dmg.sha256",
+        ]
+        .into_iter()
+        .map(asset)
+        .collect();
+
+        let qt_appimage = InstallKind::AppImage {
+            path: PathBuf::from("/home/k/Kopuz-Qt.AppImage"),
+            frontend: Frontend::Qt,
+        };
+        assert_eq!(
+            select_asset(Flavor::Stable, qt_appimage.clone(), "x86_64", &assets)
+                .expect("stable qt appimage")
+                .asset_name,
+            "Kopuz-Qt_1.0.0_x86_64.AppImage"
+        );
+        assert_eq!(
+            select_asset(Flavor::Nightly, qt_appimage, "x86_64", &assets)
+                .expect("nightly qt appimage")
+                .asset_name,
+            "Kopuz-Nightly-Qt_1.0.0-nightly.20270101_x86_64.AppImage"
+        );
+
+        let qt_mac = InstallKind::MacApp {
+            bundle: PathBuf::from("/Applications/Kopuz.app"),
+            frontend: Frontend::Qt,
+        };
+        assert_eq!(
+            select_asset(Flavor::Stable, qt_mac.clone(), "aarch64", &assets)
+                .expect("stable qt dmg")
+                .asset_name,
+            "Kopuz-Qt_1.0.0_aarch64.dmg"
+        );
+        assert_eq!(
+            select_asset(Flavor::Nightly, qt_mac, "aarch64", &assets)
+                .expect("nightly qt dmg")
+                .asset_name,
+            "Kopuz-Nightly-Qt_1.0.0-nightly.20270101_aarch64.dmg"
         );
     }
 

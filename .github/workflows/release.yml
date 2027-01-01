@@ -164,6 +164,72 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  linux-qt:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config \
+            libopus-dev libasound2-dev libssl-dev \
+            libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libwayland-dev
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          modules: qtmultimedia
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: qt-linux-x86_64
+          workspaces: |
+            .
+            apps/qt
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        run: bash scripts/release-version.sh
+
+      - name: Build the Qt app, daemon and command-line client
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          SQLX_OFFLINE: "true"
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake)"
+          export QMAKE
+          cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl
+          cargo build --release --locked --manifest-path apps/qt/Cargo.toml -p kopuz-qt
+
+      - name: Bundle Qt AppImage
+        shell: bash
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          KOPUZ_VERSION: ${{ steps.version.outputs.version }}
+          OUT_DIR: ${{ github.workspace }}/dist
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake)"
+          export QMAKE
+          bash apps/qt/bundle-linux.sh
+
+      - name: Upload Qt Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-linux-qt' || format('kopuz-release-linux-qt-{0}', steps.version.outputs.version) }}
+          path: dist/*
+          if-no-files-found: error
+
   macos:
     runs-on: macos-15
     # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
@@ -338,6 +404,96 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-macos-swiftui' || format('kopuz-release-macos-swiftui-{0}', steps.version.outputs.version) }}
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+
+  macos-qt:
+    runs-on: macos-15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          modules: qtmultimedia
+          cache: true
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: qt-macos-arm64
+          workspaces: |
+            .
+            apps/qt
+
+      - name: Read and verify version
+        id: version
+        shell: bash
+        run: bash scripts/release-version.sh
+
+      - name: Build the Qt app and daemon
+        env:
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          # Keep host proc macros loadable with the macOS linker.
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
+          SQLX_OFFLINE: "true"
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake)"
+          export QMAKE
+          cargo build --release --locked -p kopuz-kopuzd
+          cargo build --release --locked --manifest-path apps/qt/Cargo.toml -p kopuz-qt
+
+      - name: Bundle Qt macOS application
+        shell: bash
+        env:
+          KOPUZD: ${{ github.workspace }}/target/release/kopuzd
+          KOPUZ_QT_BIN: ${{ github.workspace }}/target/release/kopuz-qt
+          KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
+          KOPUZ_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          QMAKE="$(command -v qmake6 || command -v qmake)"
+          export QMAKE
+          bash apps/qt/bundle-macos.sh
+
+      - name: Free disk space for DMG
+        run: |
+          cargo clean
+          df -h /
+
+      - name: Create DMG and checksum
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRODUCT: ${{ steps.version.outputs.product }}
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+          app="apps/qt/build/${PRODUCT}.app"
+          test -d "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          dmg="dist/${ASSET}-Qt_${VERSION}_aarch64.dmg"
+          hdiutil create -volname "$PRODUCT" -srcfolder "$app" -ov -format UDZO "$dmg"
+          for attempt in 1 2 3 4 5; do
+            hdiutil verify "$dmg" && break
+            [[ $attempt == 5 ]] && exit 1
+            sleep 10
+          done
+          shasum -a 256 "$dmg" > "${dmg}.sha256"
+
+      - name: Upload Qt macOS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-macos-qt' || format('kopuz-release-macos-qt-{0}', steps.version.outputs.version) }}
           path: |
             dist/*.dmg
             dist/*.dmg.sha256
@@ -700,7 +856,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [source, linux, macos, macos-swiftui, windows, windows-winui-arm64, android]
+    needs: [source, linux, linux-qt, macos, macos-swiftui, macos-qt, windows, windows-winui-arm64, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -713,7 +869,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Verify WinUI and SwiftUI packages before publishing
+      - name: Verify WinUI, SwiftUI and Qt packages before publishing
         working-directory: dist
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -725,9 +881,14 @@ jobs:
             # PowerShell writes Windows line endings.
             tr -d '\r' < "$file.sha256" | cmp - <(sha256sum "$file")
           done
-          dmg="${prefix}-SwiftUI_${version}_aarch64.dmg"
-          test -s "$dmg"
-          cmp <(cut -d' ' -f1 "$dmg.sha256") <(sha256sum "$dmg" | cut -d' ' -f1)
+          for frontend in SwiftUI Qt; do
+            dmg="${prefix}-${frontend}_${version}_aarch64.dmg"
+            test -s "$dmg"
+            cmp <(cut -d' ' -f1 "$dmg.sha256") <(sha256sum "$dmg" | cut -d' ' -f1)
+          done
+          qt_appimage="${prefix}-Qt_${version}_x86_64.AppImage"
+          test -s "$qt_appimage"
+          cmp <(cut -d' ' -f1 "$qt_appimage.sha256") <(sha256sum "$qt_appimage" | cut -d' ' -f1)
 
       - name: Upload Kopuz Nightly as a pre-release
         if: contains(github.ref_name, '-nightly.')

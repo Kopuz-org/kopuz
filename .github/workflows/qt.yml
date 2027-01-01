@@ -64,6 +64,7 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: ${{ matrix.qt }}
+          modules: qtmultimedia
           cache: true
 
       # A runner image can already hold this toolchain without the host std, and install then only adds the listed components.
