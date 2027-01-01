@@ -15,7 +15,7 @@ MouseArea {
                 return true
         return false
     }
-    readonly property real step: metrics.lineSpacing * Application.styleHints.wheelScrollLines
+    readonly property real step: Math.max(120, metrics.lineSpacing * Math.max(3, Application.styleHints.wheelScrollLines) * 2.5)
     readonly property Wheel enclosing: {
         if (horizontal) {
             for (let item = flick.parent; item; item = item.parent)
@@ -72,7 +72,7 @@ MouseArea {
         id: glide
         target: wheel.flick
         property: wheel.horizontal ? "contentX" : "contentY"
-        duration: Theme.spatial ? Theme.anim.normal : 0
+        duration: Theme.spatial ? Math.min(Theme.anim.normal, 120) : 0
         easing.type: Easing.OutCubic
         onStopped: {
             if (!wheel.horizontal && !wheel.flick.moving && wheel.flick.contentY > wheel.highest + 0.5)

@@ -11,6 +11,7 @@ MouseArea {
     property string label
     property int role: Accessible.Button
     property bool focusable: true
+    property bool swallowClick: false
     readonly property bool focusVisible: activeFocus && Desktop.keyboardNavigation
     signal activated
     signal menuRequested(real x, real y)
@@ -27,9 +28,13 @@ MouseArea {
     Accessible.onPressAction: if (stateLayer.enabled) stateLayer.activated()
 
     onClicked: mouse => {
-        if (mouse.button === Qt.LeftButton)
+        if (mouse.button === Qt.LeftButton) {
+            if (stateLayer.swallowClick) {
+                stateLayer.swallowClick = false
+                return
+            }
             stateLayer.activated()
-        else if (mouse.button === Qt.RightButton)
+        } else if (mouse.button === Qt.RightButton)
             stateLayer.menuRequested(mouse.x, mouse.y)
     }
 
@@ -154,9 +159,16 @@ MouseArea {
         }
     }
 
-    onPressed: mouse => stateLayer.triggerRipple(mouse.x, mouse.y, true)
+    onPressed: mouse => {
+        stateLayer.swallowClick = mouse.button === Qt.LeftButton && Nav.dismissedMenuFor(stateLayer)
+        if (!stateLayer.swallowClick)
+            stateLayer.triggerRipple(mouse.x, mouse.y, true)
+    }
     onReleased: stateLayer.releaseRipple()
-    onCanceled: stateLayer.releaseRipple()
+    onCanceled: {
+        stateLayer.swallowClick = false
+        stateLayer.releaseRipple()
+    }
 
     ParallelAnimation {
         id: rippleExpand

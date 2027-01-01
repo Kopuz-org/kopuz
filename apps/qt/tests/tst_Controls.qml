@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtTest
 import Kopuz
 
@@ -132,5 +133,85 @@ TestCase {
         tryCompare(menu, "opened", false)
         tryVerify(() => menu.entries.length === 0)
         compare(menu.current, -1)
+    }
+
+    Component {
+        id: dropdownHost
+        Item {
+            anchors.fill: parent
+            property alias first: first
+            property alias second: second
+            property alias popup: popup
+            property int firstOpens: 0
+            property int secondOpens: 0
+            Dropdown {
+                id: first
+                x: 24
+                y: 24
+                text: "First"
+                onClicked: {
+                    ++firstOpens
+                    Nav.menu([{ label: "Alpha" }, { label: "Beta" }], first, 0, first.height + 4)
+                }
+            }
+            Dropdown {
+                id: second
+                x: 240
+                y: 24
+                text: "Second"
+                onClicked: {
+                    ++secondOpens
+                    Nav.menu([{ label: "Gamma" }], second, 0, second.height + 4)
+                }
+            }
+            Menu {
+                id: popup
+                parent: Overlay.overlay
+            }
+            Connections {
+                target: Nav
+                function onMenuRequested(entries, point) {
+                    const anchor = Nav.menuAnchor
+                    if (popup.visible && anchor && popup.anchor === anchor) {
+                        popup.close()
+                        return
+                    }
+                    popup.anchor = anchor
+                    popup.entries = entries
+                    popup.x = point.x
+                    popup.y = point.y
+                    popup.open()
+                }
+            }
+        }
+    }
+
+    function test_dropdown_second_click_closes() {
+        const host = createTemporaryObject(dropdownHost, test)
+        waitForRendering(host)
+        mouseClick(host.first, host.first.width / 2, host.first.height / 2, Qt.LeftButton)
+        tryCompare(host.popup, "opened", true)
+        compare(host.firstOpens, 1)
+
+        // Clicking the open dropdown again must dismiss the menu instead of reopening it.
+        mouseClick(host.first, host.first.width / 2, host.first.height / 2, Qt.LeftButton)
+        tryCompare(host.popup, "visible", false)
+        compare(host.firstOpens, 1)
+
+        // Clicking again afterwards opens it normally.
+        mouseClick(host.first, host.first.width / 2, host.first.height / 2, Qt.LeftButton)
+        tryCompare(host.popup, "opened", true)
+        compare(host.firstOpens, 2)
+
+        // Clicking a different dropdown switches the menu to the new anchor.
+        mouseClick(host.second, host.second.width / 2, host.second.height / 2, Qt.LeftButton)
+        tryCompare(host.popup, "opened", true)
+        compare(host.secondOpens, 1)
+        compare(host.popup.anchor, host.second)
+
+        // Clicking the second dropdown again closes it too.
+        mouseClick(host.second, host.second.width / 2, host.second.height / 2, Qt.LeftButton)
+        tryCompare(host.popup, "visible", false)
+        compare(host.secondOpens, 1)
     }
 }
