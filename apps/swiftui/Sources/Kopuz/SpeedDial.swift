@@ -36,14 +36,33 @@ struct SpeedDial: View {
                 return nil
             }
         }
+
+        /// A tile from the daemon's `GetQuickDial` feed.
+        fileprivate init?(_ item: Kopuz_V1_QuickDialItem) {
+            switch item.target {
+            case .album(let album): self = .album(album)
+            case .track(let track): self = .track(track)
+            case .catalog(let catalog): self.init(catalog)
+            case nil: return nil
+            }
+        }
     }
 
     nonisolated static let rows = 3
     nonisolated static let limit = 27
 
-    static func picks(history: [CatalogItem], recents: [Track], suggestions: [Track], albums: [Album]) -> [Pick] {
+    static func picks(
+        quickDial: [Kopuz_V1_QuickDialItem] = [],
+        history: [CatalogItem],
+        recents: [Track],
+        suggestions: [Track],
+        albums: [Album]
+    ) -> [Pick] {
         var seen: Set<String> = []
-        let all = history.compactMap(Pick.init) + (recents + suggestions).map(Pick.track) + albums.map(Pick.album)
+        let all = quickDial.compactMap(Pick.init)
+            + history.compactMap(Pick.init)
+            + (recents + suggestions).map(Pick.track)
+            + albums.map(Pick.album)
         return Array(all.filter { $0.named && seen.insert($0.id).inserted }.prefix(limit))
     }
 

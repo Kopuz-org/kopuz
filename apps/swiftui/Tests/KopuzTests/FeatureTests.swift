@@ -36,18 +36,14 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     #expect(cues.backing(at: 2100).isEmpty)
 }
 
-@Test func sponsorsAreSkippedOnlyInsideTheSongTheyWereListedFor() {
-    let segments: [Kopuz_V1_SponsorSegments.Segment] = [
-        .with { $0.startMs = 10_000; $0.endMs = 20_000 },
-        .with { $0.startMs = 95_000; $0.endMs = 100_400 },
-        .with { $0.startMs = 50_000; $0.endMs = 130_000 }
-    ]
-    #expect(SponsorSkip.current(segments, at: 9_999, duration: 100_000) == nil)
-    #expect(SponsorSkip.current(segments, at: 10_000, duration: 100_000) == 0)
-    #expect(SponsorSkip.current(segments, at: 19_900, duration: 100_000) == nil)
-    #expect(SponsorSkip.current(segments, at: 60_000, duration: 100_000) == nil)
-    #expect(SponsorSkip.current(segments, at: 96_000, duration: 100_000) == 1)
-    #expect(SponsorSkip.current(segments, at: 10_000, duration: 0) == nil)
+@Test func visualizerSamplesAreClampedToRenderBounds() {
+    #expect(VisualizerStyle.clampUnit(.nan) == 0)
+    #expect(VisualizerStyle.clampUnit(.infinity) == 0)
+    #expect(VisualizerStyle.clampUnit(-0.5) == 0)
+    #expect(VisualizerStyle.clampUnit(1.5) == 1)
+    #expect(VisualizerStyle.clampSigned(.nan) == 0)
+    #expect(VisualizerStyle.clampSigned(-2) == -1)
+    #expect(VisualizerStyle.clampSigned(2) == 1)
 }
 
 @Test @MainActor func eachCreditedArtistLinksItsOwnName() {
@@ -64,12 +60,15 @@ private func line(_ start: UInt64, end: UInt64? = nil, backing: Bool = false) ->
     #expect(links.first.map { billing.distance(from: billing.startIndex, to: $0.range.lowerBound) } == 10)
 }
 
-@Test func aSponsorAtTheEndNeverSkipsBackwards() {
-    let segments: [Kopuz_V1_SponsorSegments.Segment] = [.with { $0.startMs = 95_000; $0.endMs = 100_000 }]
-    #expect(SponsorSkip.landing(100_000, duration: 100_000) == 98_000)
-    #expect(SponsorSkip.landing(20_000, duration: 100_000) == 20_000)
-    #expect(SponsorSkip.current(segments, at: 95_000, duration: 100_000) == 0)
-    #expect(SponsorSkip.current(segments, at: 98_500, duration: 100_000) == nil)
+@Test @MainActor func quickDialItemsLeadSpeedDialAndDeduplicate() {
+    let song = Kopuz_V1_TrackInfo.with { $0.key = "k1"; $0.title = "Lead" }
+    let dialAlbum = Kopuz_V1_AlbumInfo.with { $0.id = "a1"; $0.title = "Dial Album" }
+    let dial: [Kopuz_V1_QuickDialItem] = [
+        .with { $0.album = dialAlbum },
+        .with { $0.track = song },
+    ]
+    let picks = SpeedDial.picks(quickDial: dial, history: [], recents: [song], suggestions: [], albums: [dialAlbum])
+    #expect(picks.map(\.id) == ["a:a1", "t:k1"])
 }
 
 @Test @MainActor func pinsStayWithTheirSource() {

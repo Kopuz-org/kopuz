@@ -17,6 +17,7 @@ final class HomeCache {
     var feed: HomePage.Feed?
     var topGenre: String?
     var forYou: [Track] = []
+    var quickDial: [Kopuz_V1_QuickDialItem] = []
     var history: [CatalogItem] = []
     var catalog: Catalog?
 
@@ -27,6 +28,7 @@ final class HomeCache {
             feed = nil
             topGenre = nil
             forYou = []
+            quickDial = []
             history = []
             catalog = nil
         }
@@ -44,6 +46,8 @@ struct HomePage: View {
     @State private var error: String?
     @State private var topGenre = HomeCache.current.topGenre
     @State private var forYou = HomeCache.current.forYou
+    @State private var refreshingForYou = false
+    @State private var quickDial = HomeCache.current.quickDial
     /// What the source itself says was played last.
     @State private var history = HomeCache.current.history
     /// How many of the sections below the fold are built. One joins per frame, so opening the
@@ -103,6 +107,7 @@ struct HomePage: View {
                 feed = nil
                 topGenre = nil
                 forYou = []
+                quickDial = []
                 history = []
                 error = nil
             }
@@ -164,6 +169,7 @@ struct HomePage: View {
         VStack(alignment: .leading, spacing: 28) {
             HomeBanner(feed: feed)
             let picks = SpeedDial.picks(
+                quickDial: quickDial,
                 history: history,
                 recents: feed.recentSongs,
                 suggestions: forYou,
@@ -222,6 +228,8 @@ struct HomePage: View {
                 Shelf(
                     title: "For You",
                     tileWidth: 150,
+                    refresh: { Task { await refreshForYou() } },
+                    refreshing: refreshingForYou,
                     hover: forYouHover,
                     itemCount: forYou.count,
                     onTap: { index in
@@ -330,11 +338,25 @@ struct HomePage: View {
         return unique
     }
 
+    private func refreshForYou() async {
+        guard !refreshingForYou, let api = daemon.api else { return }
+        let source = daemon.activeSource?.id ?? ""
+        refreshingForYou = true
+        defer { refreshingForYou = false }
+        let outcome = try? await api.refreshForYou(.init()).outcome
+        guard !Task.isCancelled else { return }
+        if case .mix(let mix)? = outcome, !mix.items.isEmpty {
+            forYou = mix.items
+            HomeCache.shared.entry(for: source).forYou = mix.items
+        }
+    }
+
     private func load() async {
         guard let api = daemon.api else { return }
         let source = daemon.activeSource?.id ?? ""
         async let suggestions = try? api.getForYou(.init()).outcome
         async let top = try? api.getTopGenre(.init())
+        async let dial = try? api.getQuickDial(.with { $0.limit = 36 }).items
         do {
             async let recents = api.getRecentTracks(.with { $0.limit = 60 })
             async let added = api.getRecentlyAddedAlbums(.with { $0.limit = 20 })
@@ -375,6 +397,10 @@ struct HomePage: View {
         let songs: [Track] = if case .mix(let mix)? = outcome { mix.items } else { [] }
         if forYou != songs { forYou = songs }
         HomeCache.shared.entry(for: source).forYou = songs
+        if let dialItems = await dial, !Task.isCancelled {
+            if quickDial != dialItems { quickDial = dialItems }
+            HomeCache.shared.entry(for: source).quickDial = dialItems
+        }
     }
 }
 
