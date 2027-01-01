@@ -1,3 +1,4 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 
@@ -55,6 +56,7 @@ struct AudioVisualizer: View {
     let active: Bool
     @AppStorage(VisualizerStyle.key) private var styleRaw = VisualizerStyle.off.rawValue
     @State private var feed = SpectrumFeed()
+    @State private var appHidden = NSApp.isHidden
     private var daemon: Daemon { .shared }
 
     private var style: VisualizerStyle {
@@ -63,7 +65,7 @@ struct AudioVisualizer: View {
 
     var body: some View {
         let currentStyle = style
-        let running = currentStyle != .off && active && daemon.connected
+        let running = currentStyle != .off && active && !appHidden && daemon.connected
         Group {
             if running, feed.hasSignal || !feed.bands.isEmpty || !feed.waveform.isEmpty {
                 Canvas { context, size in
@@ -71,21 +73,34 @@ struct AudioVisualizer: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
+            appHidden = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in
+            appHidden = false
+        }
         .task(id: "\(currentStyle.rawValue)|\(running)") {
-            guard running, let api = daemon.api else {
+            guard running else {
                 feed.reset()
                 return
             }
             let target = feed
             defer { target.reset() }
-            try? await api.watchSpectrum(.with {
-                $0.bands = 32
-                $0.fps = 30
-            }) { response in
-                for try await frame in response.messages {
-                    if Task.isCancelled { break }
-                    await target.apply(frame)
+            while !Task.isCancelled {
+                if let api = daemon.api {
+                    try? await api.watchSpectrum(.with {
+                        $0.bands = 32
+                        $0.fps = 30
+                    }) { response in
+                        for try await frame in response.messages {
+                            if Task.isCancelled { break }
+                            await target.apply(frame)
+                        }
+                    }
                 }
+                target.reset()
+                guard !Task.isCancelled else { break }
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }

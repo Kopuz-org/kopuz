@@ -1,12 +1,14 @@
 //! Live audio spectrum stream from the daemon, active only while a visualizer is shown and playing.
 
+use std::time::Duration;
+
 use api::{ApiEvent, SpectrumFrame};
 use futures::StreamExt as _;
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use link::Link;
 
 use crate::layout::VisualizerStyle;
-use crate::{ConfigModel, LayoutModel, PlayerModel};
+use crate::{Chrome, ConfigModel, LayoutModel, PlayerModel};
 
 const BANDS: u32 = 32;
 const FPS: u32 = 30;
@@ -29,6 +31,7 @@ impl SpectrumModel {
             cx.observe(&PlayerModel::global(cx), |this, _, cx| this.sync(cx)),
             cx.observe(&LayoutModel::global(cx), |this, _, cx| this.sync(cx)),
             cx.observe(&ConfigModel::global(cx), |this, _, cx| this.sync(cx)),
+            cx.observe(&Chrome::global(cx), |this, _, cx| this.sync(cx)),
             cx.observe(&connection, |this, _, cx| this.sync(cx)),
             cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| {
                 if matches!(event, ApiEvent::Resync) {
@@ -57,7 +60,15 @@ impl SpectrumModel {
     }
 
     fn want_stream(&self, cx: &App) -> bool {
-        crate::layout(cx).player.visualizer != VisualizerStyle::Off
+        let player_prefs = &crate::layout(cx).player;
+        if player_prefs.visualizer == VisualizerStyle::Off {
+            return false;
+        }
+        let chrome = Chrome::global(cx).read(cx);
+        let visible = player_prefs.visualizer_place.on_bar()
+            || chrome.is_sheet_open()
+            || chrome.is_stage_open();
+        visible
             && Self::motion_allowed(cx)
             && PlayerModel::global(cx).read(cx).is_playing()
             && Link::connection(cx).read(cx).is_connected()
@@ -72,24 +83,36 @@ impl SpectrumModel {
         let want = self.want_stream(cx);
         match (want, self._stream.is_some()) {
             (true, false) => {
-                let mut rx = Link::global(cx).watch_spectrum(BANDS, FPS);
                 self._stream = Some(cx.spawn(async move |this, cx| {
-                    while let Some(frame) = rx.next().await {
-                        let ok = this.update(cx, |this, cx| {
-                            this.frame = frame;
-                            crate::notify(cx);
-                        });
-                        if ok.is_err() {
+                    loop {
+                        let mut rx = cx.update(|cx| Link::global(cx).watch_spectrum(BANDS, FPS));
+                        while let Some(frame) = rx.next().await {
+                            let ok = this.update(cx, |this, cx| {
+                                this.frame = frame;
+                                crate::notify(cx);
+                            });
+                            if ok.is_err() {
+                                return;
+                            }
+                        }
+                        let retry = this
+                            .update(cx, |this, cx| {
+                                if this.frame.active
+                                    || !this.frame.bands.is_empty()
+                                    || !this.frame.waveform.is_empty()
+                                {
+                                    this.frame = SpectrumFrame::default();
+                                    crate::notify(cx);
+                                }
+                                this.want_stream(cx)
+                            })
+                            .unwrap_or(false);
+                        if !retry {
+                            let _ = this.update(cx, |this, _| this._stream = None);
                             return;
                         }
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
                     }
-                    let _ = this.update(cx, |this, cx| {
-                        this._stream = None;
-                        if this.frame.active || !this.frame.bands.is_empty() {
-                            this.frame = SpectrumFrame::default();
-                            crate::notify(cx);
-                        }
-                    });
                 }));
             }
             (false, true) => {

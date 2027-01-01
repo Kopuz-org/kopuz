@@ -166,17 +166,13 @@ impl Link {
     }
 
     /// Stream live audio spectrum frames from the daemon onto a GPUI-pollable channel.
-    pub fn watch_spectrum(
-        &self,
-        bands: u32,
-        fps: u32,
-    ) -> futures::channel::mpsc::UnboundedReceiver<api::SpectrumFrame> {
+    pub fn watch_spectrum(&self, bands: u32, fps: u32) -> SpectrumSubscription {
         let (tx, rx) = futures::channel::mpsc::unbounded();
         if self.gate.refusal().is_some() {
-            return rx;
+            return SpectrumSubscription { rx, abort: None };
         }
         let api = self.api.clone();
-        self.runtime.spawn(async move {
+        let handle = self.runtime.spawn(async move {
             let Ok(mut stream) = api.watch_spectrum(bands, fps).await else {
                 return;
             };
@@ -186,7 +182,35 @@ impl Link {
                 }
             }
         });
-        rx
+        SpectrumSubscription {
+            rx,
+            abort: Some(handle.abort_handle()),
+        }
+    }
+}
+
+/// Live spectrum receiver that aborts the underlying daemon RPC task as soon as it is dropped.
+pub struct SpectrumSubscription {
+    rx: futures::channel::mpsc::UnboundedReceiver<api::SpectrumFrame>,
+    abort: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for SpectrumSubscription {
+    fn drop(&mut self) {
+        if let Some(abort) = self.abort.take() {
+            abort.abort();
+        }
+    }
+}
+
+impl futures::Stream for SpectrumSubscription {
+    type Item = api::SpectrumFrame;
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.rx).poll_next(cx)
     }
 }
 

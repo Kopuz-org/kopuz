@@ -207,7 +207,7 @@ internal static partial class Actions
         foreach (var entry in credits)
         {
             var credit = entry;
-            var item = new MenuFlyoutItem { Text = credit.Name };
+            var item = new MenuFlyoutItem { Text = credit.Name, Tag = "data" };
             item.Click += (_, _) =>
             {
                 if (closeNowPlaying) Session.Window.ShowNowPlaying(false);

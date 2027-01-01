@@ -138,6 +138,8 @@ impl NowPlaying {
 
         let bar = h_flex()
             .id("bar-compact")
+            .relative()
+            .overflow_hidden()
             .w_full()
             .h(BAR_HEIGHT)
             .flex_shrink_0()
@@ -149,6 +151,7 @@ impl NowPlaying {
             .bg(style::black(scrim, cx))
             .cursor_pointer()
             .on_click(|_, _, cx| set_player(true, cx))
+            .children(self.visualizer.clone())
             .child(cover)
             .child(text)
             .child(

@@ -47,6 +47,7 @@ struct HomePage: View {
     @State private var topGenre = HomeCache.current.topGenre
     @State private var forYou = HomeCache.current.forYou
     @State private var refreshingForYou = false
+    @State private var forYouGeneration = 0
     @State private var quickDial = HomeCache.current.quickDial
     /// What the source itself says was played last.
     @State private var history = HomeCache.current.history
@@ -344,16 +345,17 @@ struct HomePage: View {
         refreshingForYou = true
         defer { refreshingForYou = false }
         let outcome = try? await api.refreshForYou(.init()).outcome
-        guard !Task.isCancelled else { return }
-        if case .mix(let mix)? = outcome, !mix.items.isEmpty {
-            forYou = mix.items
-            HomeCache.shared.entry(for: source).forYou = mix.items
-        }
+        guard !Task.isCancelled, (daemon.activeSource?.id ?? "") == source, let outcome else { return }
+        let songs: [Track] = if case .mix(let mix) = outcome { mix.items } else { [] }
+        forYouGeneration += 1
+        forYou = songs
+        HomeCache.shared.entry(for: source).forYou = songs
     }
 
     private func load() async {
         guard let api = daemon.api else { return }
         let source = daemon.activeSource?.id ?? ""
+        let initialForYouGen = forYouGeneration
         async let suggestions = try? api.getForYou(.init()).outcome
         async let top = try? api.getTopGenre(.init())
         async let dial = try? api.getQuickDial(.with { $0.limit = 36 }).items
@@ -394,9 +396,11 @@ struct HomePage: View {
         HomeCache.shared.entry(for: source).topGenre = name
         let outcome = await suggestions
         guard !Task.isCancelled else { return }
-        let songs: [Track] = if case .mix(let mix)? = outcome { mix.items } else { [] }
-        if forYou != songs { forYou = songs }
-        HomeCache.shared.entry(for: source).forYou = songs
+        if forYouGeneration == initialForYouGen {
+            let songs: [Track] = if case .mix(let mix)? = outcome { mix.items } else { [] }
+            if forYou != songs { forYou = songs }
+            HomeCache.shared.entry(for: source).forYou = songs
+        }
         if let dialItems = await dial, !Task.isCancelled {
             if quickDial != dialItems { quickDial = dialItems }
             HomeCache.shared.entry(for: source).quickDial = dialItems

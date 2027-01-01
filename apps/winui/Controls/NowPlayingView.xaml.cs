@@ -144,17 +144,30 @@ public sealed partial class NowPlayingView : UserControl
         var token = cts.Token;
         try
         {
-            using var call = Session.Daemon.Api.WatchSpectrum(
-                new WatchSpectrumRequest { Bands = VisualizerBars, Fps = 30 },
-                cancellationToken: token);
-            await foreach (var frame in call.ResponseStream.ReadAllAsync(token))
+            while (!token.IsCancellationRequested)
             {
-                if (token.IsCancellationRequested || !_visualizer || !_active || !_windowVisible || Visibility != Visibility.Visible)
+                try
+                {
+                    using var call = Session.Daemon.Api.WatchSpectrum(
+                        new WatchSpectrumRequest { Bands = VisualizerBars, Fps = 30 },
+                        cancellationToken: token);
+                    await foreach (var frame in call.ResponseStream.ReadAllAsync(token))
+                    {
+                        if (token.IsCancellationRequested || !_visualizer || !_active || !_windowVisible || Visibility != Visibility.Visible)
+                            return;
+                        ApplySpectrumFrame(frame);
+                    }
+                }
+                catch (RpcException) when (!token.IsCancellationRequested)
+                {
+                }
+                if (_visualizer) ResetVisualizerBars();
+                if (!_visualizer || !_active || !_windowVisible || !Session.Daemon.Connected || !Session.Daemon.Playing)
                     break;
-                ApplySpectrumFrame(frame);
+                await Task.Delay(1000, token);
             }
         }
-        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)
+        catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
         {
         }
         finally
@@ -208,7 +221,7 @@ public sealed partial class NowPlayingView : UserControl
     {
         _active = false;
         _activationGeneration++;
-        _vizTimer.Stop();
+        StopVisualizerStream();
         BottomTransport.Active = false;
         Lyrics.Active = false;
         Queue.Show(SidePane.None);

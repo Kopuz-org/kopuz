@@ -118,4 +118,10 @@ class PlaybackTest {
         assertArrayEquals(floatArrayOf(0f, 0.5f, 1f), clampSpectrum(listOf(-0.2f, 0.5f, 1.8f)), 0.0001f)
         assertArrayEquals(floatArrayOf(-1f, 0f, 1f), clampSpectrum(listOf(-2f, 0f, 2f), -1f, 1f), 0.0001f)
     }
+
+    @Test fun sampleRateFormatsHertzAsKilohertz() {
+        assertEquals("44.1", formatKhz(44100))
+        assertEquals("48", formatKhz(48000))
+        assertEquals("96", formatKhz(96000))
+    }
 }

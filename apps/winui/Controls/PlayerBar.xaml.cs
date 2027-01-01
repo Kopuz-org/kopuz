@@ -426,10 +426,28 @@ public sealed partial class PlayerBar : UserControl
             {
                 var code = codeBox.Text.Trim();
                 if (code.Length == 0) return "Enter the code shown on the device";
-                await Session.Daemon.Api.PairExternalDeviceAsync(
-                    new PairExternalDeviceRequest { DeviceId = device.Id, Code = code },
-                    cancellationToken: token).ResponseAsync;
-                return null;
+                try
+                {
+                    await Session.Daemon.Api.PairExternalDeviceAsync(
+                        new PairExternalDeviceRequest { DeviceId = device.Id, Code = code },
+                        cancellationToken: token).ResponseAsync;
+                    return null;
+                }
+                catch (Grpc.Core.RpcException error)
+                {
+                    // Failed verification consumes the pending pairing; request a fresh PIN for retry.
+                    codeBox.Text = "";
+                    try
+                    {
+                        await Session.Daemon.Api.PairExternalDeviceAsync(
+                            new PairExternalDeviceRequest { DeviceId = device.Id },
+                            cancellationToken: token).ResponseAsync;
+                    }
+                    catch (Grpc.Core.RpcException)
+                    {
+                    }
+                    return Session.DescribeError(error);
+                }
             },
             button: "Pair");
         if (paired) await SelectDeviceAsync(source, device.Id);

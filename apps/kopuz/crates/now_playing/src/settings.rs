@@ -2,7 +2,7 @@
 
 use components::format::t;
 use components::settings::{
-    SettingRow, SliderRow, choice, on_slider_change, section, slider_state, toggle_row,
+    SettingRow, SliderRow, choice, on_slider_change, section, set_slider, slider_state, toggle_row,
 };
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::component::v_flex;
@@ -42,7 +42,7 @@ struct PlayerSettings {
 }
 
 impl PlayerSettings {
-    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let held = store::layout(cx).player.visualizer_intensity.clamp(15, 100);
         let visualizer_intensity = cx.new(|_| slider_state(15., 100., 5., f32::from(held)));
         let moved = on_slider_change(&visualizer_intensity, cx, |value, cx| {
@@ -53,7 +53,11 @@ impl PlayerSettings {
         });
         let subscriptions = vec![
             moved,
-            cx.observe(&LayoutModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe_in(&LayoutModel::global(cx), window, |this, _, window, cx| {
+                let held = store::layout(cx).player.visualizer_intensity.clamp(15, 100);
+                set_slider(&this.visualizer_intensity, f32::from(held), window, cx);
+                cx.notify();
+            }),
             cx.observe(&ConfigModel::global(cx), |_, _, cx| cx.notify()),
         ];
         Self {

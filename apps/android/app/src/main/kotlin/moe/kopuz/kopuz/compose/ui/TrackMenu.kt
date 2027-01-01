@@ -13,6 +13,9 @@ import androidx.compose.material.icons.Icons
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import java.util.Locale
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -181,6 +184,9 @@ fun TrackDialogHost(
     }
 }
 
+internal fun formatKhz(hz: Int): String =
+    if (hz % 1000 == 0) "${hz / 1000}" else String.format(Locale.US, "%.1f", hz / 1000.0)
+
 internal fun trackInfoRows(track: K.TrackInfo): List<Pair<String, String>> = buildList {
     if (track.title.isNotBlank()) add(t("title") to track.title)
     if (track.artist.isNotBlank()) add(t("artist") to track.artist)
@@ -192,7 +198,7 @@ internal fun trackInfoRows(track: K.TrackInfo): List<Pair<String, String>> = bui
     val quality = buildList {
         if (track.hasFormat() && track.format.isNotBlank()) add(track.format)
         if (track.bitDepth > 0) add(t("bit_depth_bits", "bits" to track.bitDepth))
-        if (track.khz > 0) add(t("sample_rate_khz", "khz" to track.khz))
+        if (track.khz > 0) add(t("sample_rate_khz", "khz" to formatKhz(track.khz)))
         if (track.bitrate > 0) add(t("bitrate_kbps", "kbps" to track.bitrate))
     }.joinToString(" · ")
     if (quality.isNotBlank()) add(t("sample_rate") to quality)
@@ -225,7 +231,7 @@ private fun ArtistsDialog(artists: List<K.ArtistCredit>, onOpenArtist: (String) 
         onDismissRequest = onDismiss,
         title = { Text(t("go_to_artist")) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 artists.forEach { credit ->
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

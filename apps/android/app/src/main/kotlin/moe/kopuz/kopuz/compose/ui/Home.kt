@@ -167,7 +167,7 @@ fun HomeScreen(
         val discover = async { viewModel.discoverRows() }
         val recent = async { viewModel.recentTracks() }
         val local = HomeData(
-            dial = dial.await(),
+            dial = emptyList(),
             history = emptyList(),
             added = viewModel.recentlyAdded(),
             recent = recent.await(),
@@ -175,9 +175,10 @@ fun HomeScreen(
             shelves = emptyList(),
             continuation = null,
         )
-        if (data == null && (local.dial.isNotEmpty() || local.recent.isNotEmpty() || local.added.isNotEmpty())) data = local
+        if (data == null && (local.recent.isNotEmpty() || local.added.isNotEmpty())) data = local
         val page = catalog.await()
         data = local.copy(
+            dial = dial.await(),
             history = history.await(),
             discover = discover.await(),
             shelves = page?.shelvesList.orEmpty(),
@@ -249,6 +250,14 @@ fun HomeScreen(
         val home = remember(data, hideGenerated) {
             val raw = data
             if (!hideGenerated || raw == null) raw else raw.copy(
+                dial = raw.dial.filterNot { item ->
+                    when (item.targetCase) {
+                        QuickDialItem.TargetCase.ALBUM -> markedGenerated(item.album.title)
+                        QuickDialItem.TargetCase.TRACK -> markedGenerated(item.track.title)
+                        QuickDialItem.TargetCase.CATALOG -> markedGenerated(item.catalog.title)
+                        else -> false
+                    }
+                },
                 history = raw.history.filterNot { markedGenerated(it.title) },
                 added = raw.added.filterNot { markedGenerated(it.title) },
                 recent = raw.recent.filterNot { markedGenerated(it.title) },
@@ -281,7 +290,7 @@ fun HomeScreen(
             }
             return@Scaffold
         }
-        val dial = remember(home.history, home.added, home.shelves.firstOrNull()) { speedDial(home) }
+        val dial = remember(home.dial, home.history, home.added, home.shelves.firstOrNull()) { speedDial(home) }
         val classic = kopuzLook()
         val columns = if (classic || LocalConfiguration.current.screenWidthDp >= 720) 3 else 2
         val recent = remember(dial, columns, home.recent) {

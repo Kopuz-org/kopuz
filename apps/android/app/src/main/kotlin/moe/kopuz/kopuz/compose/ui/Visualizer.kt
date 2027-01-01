@@ -19,7 +19,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kopuz.v1.KopuzOuterClass.SpectrumFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -52,23 +55,30 @@ internal fun AudioVisualizer(
     val reduceMotion = LocalReduceMotion.current
     if (style == "off" || reduceMotion) return
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var frame by remember { mutableStateOf<SpectrumFrame?>(null) }
-    LaunchedEffect(style, playing) {
+    LaunchedEffect(style, playing, lifecycleOwner) {
         if (!playing) {
             frame = null
             return@LaunchedEffect
         }
-        while (true) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
-                viewModel.spectrum(bands = 32, fps = 30).collect { next ->
-                    frame = if (next.active) next else null
+                while (true) {
+                    try {
+                        viewModel.spectrum(bands = 32, fps = 30).collect { next ->
+                            frame = if (next.active) next else null
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        frame = null
+                    }
+                    delay(500)
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
+            } finally {
                 frame = null
             }
-            delay(500)
         }
     }
 
