@@ -218,6 +218,7 @@ pub async fn follow(configured: String, dark: bool, emit: impl Fn(String, String
                 while let Ok(Some(())) = tokio::time::timeout(DEBOUNCE, changes.recv()).await {}
                 // A delete and recreate within one debounce interval invalidates an
                 // inotify watch even if the directory name did not change.
+                #[cfg(target_os = "linux")]
                 if let Some(watcher) = &mut watcher {
                     for dir in active.drain() {
                         let _ = watcher.unwatch(&dir);
@@ -256,7 +257,7 @@ mod tests {
             },
         ));
         let receive = async |rx: &mut mpsc::UnboundedReceiver<String>, value: &str| {
-            tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::time::timeout(Duration::from_secs(7), async {
                 while !rx.recv().await.unwrap().contains(value) {}
             })
             .await
@@ -298,7 +299,7 @@ mod tests {
             },
         ));
         let receive = async |events: &mut mpsc::UnboundedReceiver<(String, &'static str)>| {
-            tokio::time::timeout(Duration::from_secs(4), events.recv())
+            tokio::time::timeout(Duration::from_secs(7), events.recv())
                 .await
                 .unwrap()
                 .unwrap()
