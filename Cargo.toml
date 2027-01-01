@@ -140,7 +140,7 @@ time = "0.3"
 deno_core = "0.331"
 rustypipe-botguard = "0.1.2"
 # Plugin runtime. 48 is the newest release whose MSRV the pinned toolchain meets.
-wasmtime = { version = "48", default-features = false, features = [
+wasmtime = { version = "48.0.12", default-features = false, features = [
   "component-model",
   "async",
   "cranelift",
