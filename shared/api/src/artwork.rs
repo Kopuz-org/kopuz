@@ -69,8 +69,18 @@ impl ArtworkRef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtworkRequest {
     pub target: ArtworkTarget,
-    /// Full size rather than a grid thumbnail.
-    pub hq: bool,
+    pub size: ArtworkSize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ArtworkSize {
+    /// A grid tile or the player bar.
+    #[default]
+    Thumb,
+    /// A page header.
+    Hq,
+    /// The largest the source has, for a view that fills the window.
+    Full,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

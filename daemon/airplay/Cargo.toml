@@ -1,0 +1,31 @@
+[package]
+name = "kopuz-airplay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+
+[lib]
+name = "airplay"
+
+[lints]
+workspace = true
+
+[dependencies]
+player = { workspace = true }
+if-addrs = { workspace = true }
+mdns-sd = { workspace = true }
+num-bigint = { workspace = true }
+plist = { workspace = true }
+ring = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "time", "sync", "macros", "rt"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing-subscriber = { workspace = true }

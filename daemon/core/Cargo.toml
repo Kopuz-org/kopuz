@@ -32,6 +32,7 @@ base64 = { workspace = true }
 config = { workspace = true }
 player = { workspace = true }
 cast = { workspace = true }
+airplay = { workspace = true }
 plugin-host = { workspace = true }
 radio = { workspace = true }
 reader = { workspace = true }

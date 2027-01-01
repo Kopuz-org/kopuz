@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use api::{ArtworkData, ArtworkRequest, ArtworkTarget, NoticeLevel};
+use api::{ArtworkData, ArtworkRequest, ArtworkSize, ArtworkTarget, NoticeLevel};
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Image, ImageFormat, SharedString};
 use link::Link;
 
@@ -146,8 +146,13 @@ fn full_size(
     target: ArtworkTarget,
     cx: &App,
 ) -> impl Future<Output = Result<ArtworkData, PictureError>> + Send + 'static + use<> {
-    let call = Link::global(cx)
-        .call(move |api| async move { api.artwork(ArtworkRequest { target, hq: true }).await });
+    let call = Link::global(cx).call(move |api| async move {
+        api.artwork(ArtworkRequest {
+            target,
+            size: ArtworkSize::Full,
+        })
+        .await
+    });
     async move { call.await.map_err(PictureError::Fetch) }
 }
 

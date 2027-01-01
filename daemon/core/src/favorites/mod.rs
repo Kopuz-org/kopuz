@@ -142,12 +142,14 @@ impl FavoritesService {
             .map_err(source_error)?;
         self.bump(Table::Favorites);
         self.bump(Table::Tracks);
+        self.bump(Table::Playlists);
 
         if let Err(error) = source.push_favorite(key, favorite).await {
             tracing::warn!(%error, track = %track.id.uid(), "favorite push rejected; reverting");
             let _ = source.record_favorite(&track, !favorite).await;
             self.bump(Table::Favorites);
             self.bump(Table::Tracks);
+            self.bump(Table::Playlists);
             if let Some(notice) = push_rejected_notice(&error) {
                 self.session.emit_event(notice);
             }

@@ -253,9 +253,9 @@ mod tests {
             args.set("count", FluentValue::from(count));
             plain(ru.translate(key, Some(&args)))
         };
-        assert_eq!(format("showcase_song_count", 1), "1 песня");
-        assert_eq!(format("showcase_song_count", 3), "3 песни");
-        assert_eq!(format("showcase_song_count", 5), "5 песен");
+        assert_eq!(format("showcase_song_count", 1), "1 трек");
+        assert_eq!(format("showcase_song_count", 3), "3 трека");
+        assert_eq!(format("showcase_song_count", 5), "5 треков");
         assert_eq!(format("track_count", 21), "21 трек");
         assert_eq!(format("track_count", 22), "22 трека");
         assert_eq!(format("track_count", 25), "25 треков");

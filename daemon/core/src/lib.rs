@@ -26,6 +26,7 @@ pub mod library;
 pub mod listen_link;
 pub mod log_collector;
 mod m3u;
+mod marks;
 pub mod mix_ahead;
 pub mod mutations;
 mod network;

@@ -168,7 +168,10 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(t("delete")) },
-            text = { Text(t("source_delete_body", "name" to source.name)) },
+            text = {
+                val body = t("source_delete_body", "name" to source.name)
+                Text(if (source.capabilities.downloads) "$body ${t("source_downloads_deleted")}" else body)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteSource(source)

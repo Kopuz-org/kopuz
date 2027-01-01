@@ -872,6 +872,10 @@ pub struct Playback {
     #[serde(default = "default_smart_crossfade")]
     #[garde(skip)]
     pub smart_crossfade: bool,
+    /// Blend manual song switches with a short fade instead of a hard cut.
+    #[serde(default)]
+    #[garde(skip)]
+    pub soft_switch: bool,
     #[serde(default)]
     #[garde(skip)]
     pub back_behavior: BackBehavior,
@@ -910,6 +914,9 @@ pub struct Playback {
     pub skip_explicit: bool,
     #[serde(default)]
     #[garde(skip)]
+    pub skip_sponsors: bool,
+    #[serde(default)]
+    #[garde(skip)]
     pub pause_watch_history: bool,
 }
 
@@ -919,6 +926,7 @@ impl Default for Playback {
             volume_scroll_step: default_volume_scroll_step(),
             crossfade_seconds: default_crossfade_seconds(),
             smart_crossfade: default_smart_crossfade(),
+            soft_switch: false,
             back_behavior: BackBehavior::RewindThenPrev,
             channel_mode: ChannelMode::Stereo,
             equalizer: EqualizerSettings::default(),
@@ -930,6 +938,7 @@ impl Default for Playback {
             stream_quality: StreamQuality::High,
             autoplay_radio: false,
             skip_explicit: false,
+            skip_sponsors: false,
             pause_watch_history: false,
         }
     }

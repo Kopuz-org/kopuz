@@ -5,37 +5,34 @@
 //! gapless transitions stay in the engine, and the target only receives what
 //! the engine mixes. Each backend finds its own devices and, once one is
 //! chosen, hands the engine a sink that plays there. Frontends see targets in
-//! `GetExternalDevices` (marked by `ExternalDevice::output`), choose one with
-//! `SelectExternalDevice`, and read the one playing from `PlayerState.output`.
+//! `GetExternalDevices` (marked by `ExternalDevice::output`), pair one that asks
+//! for a code with `PairExternalDevice`, choose one with `SelectExternalDevice`,
+//! and read the one playing from `PlayerState.output`.
 
 use std::sync::Arc;
 
 use api::{ApiError, ExternalDevice, OutputKind};
 use player::engine::{AudioSink, TargetLink};
 
+use crate::CredentialStore;
 use crate::session::SessionHandle;
 
-#[cfg(target_os = "macos")]
 mod airplay;
 mod google_cast;
 
-/// The backends this platform offers.
-pub fn local() -> Targets {
-    Targets::new(airplay().into_iter().chain(cast()).collect())
+/// The backends this platform offers. AirPlay keeps its pairings in `credentials`.
+pub fn local(credentials: CredentialStore) -> Targets {
+    Targets::new(airplay(credentials).into_iter().chain(cast()).collect())
 }
 
-#[cfg(target_os = "macos")]
-fn airplay() -> Option<Arc<dyn TargetBackend>> {
-    let airplay = airplay::AirPlay::open();
-    if airplay.is_none() {
-        tracing::info!("this macOS offers no AirPlay output context; AirPlay targets are off");
+fn airplay(credentials: CredentialStore) -> Option<Arc<dyn TargetBackend>> {
+    match airplay::AirPlay::start(credentials) {
+        Ok(airplay) => Some(Arc::new(airplay)),
+        Err(error) => {
+            tracing::warn!(%error, "could not browse for AirPlay receivers");
+            None
+        }
     }
-    Some(Arc::new(airplay?))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn airplay() -> Option<Arc<dyn TargetBackend>> {
-    None
 }
 
 fn cast() -> Option<Arc<dyn TargetBackend>> {
@@ -55,8 +52,8 @@ pub struct Target {
     pub id: String,
     pub name: String,
     pub kind: OutputKind,
-    /// See [`ExternalDevice::picker`].
-    pub picker: Option<String>,
+    /// See [`ExternalDevice::pairing`].
+    pub pairing: bool,
 }
 
 #[async_trait::async_trait]
@@ -72,6 +69,14 @@ pub trait TargetBackend: Send + Sync {
 
     /// Open a sink that plays on `id`. It reports a later loss through `link`.
     async fn connect(&self, id: &str, link: TargetLink) -> Result<Box<dyn AudioSink>, ApiError>;
+
+    /// With no `code`, have `id` show a pairing code; with one, finish that pairing.
+    async fn pair(&self, _id: &str, _code: Option<String>) -> Result<(), ApiError> {
+        Err(ApiError::unsupported(format!(
+            "{} devices play without pairing",
+            self.label()
+        )))
+    }
 }
 
 #[derive(Clone, Default)]
@@ -115,7 +120,7 @@ impl Targets {
                         kind: backend.label().to_string(),
                         icon: api::schema::Icon::default(),
                         output: Some(target.kind),
-                        picker: target.picker,
+                        pairing: target.pairing,
                     })
             })
             .collect()
@@ -129,7 +134,6 @@ impl Targets {
             .is_some_and(|route| self.owns(&route.id))
     }
 
-    /// Connect to `id` and move the player's output there.
     /// Connect to `id` and play on it, unless a pick after `link`'s overtook it.
     pub async fn select(
         &self,
@@ -143,6 +147,14 @@ impl Targets {
         let sink = backend.connect(id, link.clone()).await?;
         session.play_on(link, sink);
         Ok(())
+    }
+
+    /// See [`TargetBackend::pair`].
+    pub async fn pair(&self, id: &str, code: Option<String>) -> Result<(), ApiError> {
+        self.backend(id)
+            .ok_or_else(|| ApiError::not_found("no such playback target"))?
+            .pair(id, code)
+            .await
     }
 }
 
@@ -182,13 +194,13 @@ mod tests {
                 id: "cast:tv".into(),
                 name: "Living Room TV".into(),
                 kind: OutputKind::Cast,
-                picker: None,
+                pairing: false,
             },
             Target {
                 id: "cast:kitchen".into(),
                 name: "Kitchen".into(),
                 kind: OutputKind::Cast,
-                picker: None,
+                pairing: false,
             },
         ]))]);
 

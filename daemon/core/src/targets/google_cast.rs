@@ -34,7 +34,7 @@ impl TargetBackend for Cast {
                 id: format!("{PREFIX}{}", device.id),
                 name: device.name,
                 kind: OutputKind::Cast,
-                picker: None,
+                pairing: false,
             })
             .collect()
     }

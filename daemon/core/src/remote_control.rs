@@ -344,7 +344,7 @@ impl ExternalDeviceController for JellyfinSink {
                 kind: session.client,
                 id: session.id,
                 output: None,
-                picker: None,
+                pairing: false,
             })
             .collect())
     }
@@ -1335,7 +1335,7 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
             icon: api::schema::Icon::Class("fa-solid fa-volume-high".to_string()),
             active: selected,
             output: None,
-            picker: None,
+            pairing: false,
         }])
     }
 

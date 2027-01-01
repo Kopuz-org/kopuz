@@ -264,7 +264,7 @@ impl DownloadsService {
         };
         let mut failed: Vec<String> = Vec::new();
         for (index, key) in keys.iter().enumerate() {
-            if ctx.cancelled() {
+            if ctx.cancelled() || self.source_is_gone(&sources.active) {
                 clear_batch();
                 return Ok(());
             }
@@ -419,6 +419,13 @@ impl DownloadsService {
             .await
     }
 
+    /// Whether `source` was removed, which already deleted its downloads.
+    fn source_is_gone(&self, source: &config::Source) -> bool {
+        source
+            .server_id()
+            .is_some_and(|id| self.session.sources().find_saved_server(id).is_none())
+    }
+
     /// Move a cached song's file into the downloads, copying it where the two sit on different filesystems.
     async fn adopt_cached(
         &self,
@@ -558,18 +565,39 @@ impl DownloadsService {
         else {
             return Err(ApiError::not_found("no offline copy for this track"));
         };
-        match self.remove_cache_file(Path::new(&path)) {
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(%error, %path, "offline file removal failed; unregistering anyway");
+        self.discard(&stored_source, &item_id, &path).await?;
+        self.session.invalidate(Table::Tracks);
+        Ok(())
+    }
+
+    /// Remove the copies of these items registered under no source, going on past one that will not go.
+    pub(crate) async fn remove_unscoped(&self, item_ids: &[String]) {
+        for item_id in item_ids {
+            let Some(path) = self.session.offline().path_for("", item_id) else {
+                continue;
+            };
+            if let Err(error) = self.discard("", item_id, &path).await {
+                tracing::warn!(%error, item = %item_id, "removing a download failed");
             }
+        }
+        if !item_ids.is_empty() {
+            self.session.invalidate(Table::Tracks);
+        }
+    }
+
+    async fn discard(
+        &self,
+        stored_source: &str,
+        item_id: &str,
+        path: &str,
+    ) -> Result<(), ApiError> {
+        if let Err(error) = self.remove_cache_file(Path::new(path)) {
+            tracing::warn!(%error, %path, "offline file removal failed; unregistering anyway");
         }
         self.session
             .offline()
-            .remove_entry(&self.db, &stored_source, &item_id)
-            .await?;
-        self.session.invalidate(Table::Tracks);
-        Ok(())
+            .remove_entry(&self.db, stored_source, item_id)
+            .await
     }
 }
 

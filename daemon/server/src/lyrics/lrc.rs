@@ -26,6 +26,7 @@ fn append_line_translation(target: &mut LyricLine, text: &str) {
 
 pub(super) fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
     let mut lines: Vec<LyricLine> = Vec::new();
+    let mut blanks: Vec<f64> = Vec::new();
 
     for raw_line in lrc_text.lines() {
         let (line_timestamps, content) = extract_line_timestamps(raw_line);
@@ -58,6 +59,7 @@ pub(super) fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
         }
 
         if text.is_empty() && words.is_empty() {
+            blanks.extend(line_timestamps);
             continue;
         }
 
@@ -99,7 +101,31 @@ pub(super) fn parse_lrc(lrc_text: &str) -> Vec<LyricLine> {
         merged.push(line);
     }
 
+    end_lines_at_blanks(&mut merged, blanks);
     merged
+}
+
+/// A timed blank row marks where the voice stops, so it ends the line sung before it.
+fn end_lines_at_blanks(lines: &mut [LyricLine], mut blanks: Vec<f64>) {
+    blanks.sort_by(f64::total_cmp);
+    for blank in blanks {
+        let next = lines.partition_point(|line| line.start_time < blank);
+        // Sharing a line's timestamp makes it an empty translation row, not a stop.
+        if lines.get(next).is_some_and(|line| line.start_time == blank) {
+            continue;
+        }
+        let Some(line) = next.checked_sub(1).and_then(|last| lines.get_mut(last)) else {
+            continue;
+        };
+        // A line cannot end before its last word is sung.
+        if line
+            .chunks
+            .last()
+            .is_none_or(|chunk| chunk.start_time < blank)
+        {
+            line.end_time.get_or_insert(blank);
+        }
+    }
 }
 
 pub(super) fn extract_line_timestamps(line: &str) -> (Vec<f64>, &str) {

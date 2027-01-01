@@ -19,6 +19,7 @@ use super::mix::MixStart;
 use super::sink::CallbackOutput;
 use crate::eq::Equalizer;
 use crate::meter::{AudioMeter, MeterTap};
+use crate::spectrum::{AudioSpectrum, SpectrumTap};
 
 /// One playback session as the callback sees it: a ring to drain and the
 /// counter that reports how much of it has actually reached the device.
@@ -198,6 +199,7 @@ pub(crate) struct RtState {
     channels: usize,
     gain_ramp_frames: f32,
     meter: MeterTap,
+    spectrum: SpectrumTap,
 }
 
 pub(crate) fn volume_bits(volume: f32) -> u32 {
@@ -216,6 +218,7 @@ impl RtState {
         eq_settings: EqualizerSettings,
         channel_mode: ChannelMode,
         meter: Arc<AudioMeter>,
+        spectrum: Arc<AudioSpectrum>,
     ) -> Self {
         let channels = channels.max(1);
         let mut eq = Equalizer::new(sample_rate, channels);
@@ -246,6 +249,7 @@ impl RtState {
             channels,
             gain_ramp_frames: sample_rate as f32 * GAIN_RAMP_SECONDS,
             meter: MeterTap::new(meter, channels, sample_rate),
+            spectrum: SpectrumTap::new(spectrum, channels, sample_rate),
         }
     }
 
@@ -305,6 +309,7 @@ impl RtState {
             apply_channel_mode_in_place(&mut data[..read], self.channels, self.channel_mode);
             // Before the volume, so turning it down does not quiet what follows the music.
             self.meter.measure(&data[..read]);
+            self.spectrum.push(&data[..read]);
 
             self.duck_gain.apply(
                 &mut data[..read],
@@ -890,6 +895,7 @@ mod tests {
         soft_limit,
     };
     use crate::engine::mix::MixStart;
+    use crate::spectrum::AudioSpectrum;
 
     fn unity_state() -> (mpsc::Sender<RtCmd>, mpsc::Receiver<Retired>, RtState) {
         let (cmd_tx, cmd_rx) = mpsc::channel();
@@ -904,6 +910,7 @@ mod tests {
             EqualizerSettings::default(),
             ChannelMode::Stereo,
             AudioMeter::new(),
+            AudioSpectrum::new(),
         );
         (cmd_tx, retire_rx, state)
     }
@@ -1383,6 +1390,7 @@ mod tests {
             EqualizerSettings::default(),
             ChannelMode::Stereo,
             AudioMeter::new(),
+            AudioSpectrum::new(),
         );
         let session = |initial: f32, target: f32| {
             let (mut producer, consumer) = rtrb::RingBuffer::new(8);
@@ -1448,6 +1456,7 @@ mod tests {
                 EqualizerSettings::default(),
                 ChannelMode::Stereo,
                 AudioMeter::new(),
+                AudioSpectrum::new(),
             );
             let (mut producer, consumer) = rtrb::RingBuffer::new(8);
             for _ in 0..4 {
@@ -1554,6 +1563,7 @@ mod tests {
             EqualizerSettings::default(),
             ChannelMode::Stereo,
             AudioMeter::new(),
+            AudioSpectrum::new(),
         );
         cmd_tx
             .send(RtCmd::Swap {

@@ -2,6 +2,7 @@
 //! engine state. Commands and engine events are serialized through one tokio
 //! task, then projected into watch snapshots and broadcast API events.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,6 +34,7 @@ mod origin;
 mod radio_feed;
 mod reconciler;
 mod smart_fade;
+mod sponsors;
 mod stations;
 mod target_route;
 mod versions;
@@ -67,6 +69,10 @@ const REMOTE_PUSH_TIMEOUT: Duration = Duration::from_secs(3);
 const PROGRESS_STEP_SECS: u64 = 5;
 /// How much of the queue a radio plugin is told of, so it can leave it out.
 const RADIO_RECENT: usize = 50;
+/// Broken songs skipped in a row before their notices stop.
+const SKIP_NOTICES: usize = 3;
+/// Broken songs in a row that end a radio, whose queue grows as it is walked and so never runs out.
+const RADIO_SKIPS: usize = 20;
 
 /// The queue as `api::QueueSnapshot` reports it: tracks in play order, `position` a play-order index.
 #[derive(Debug, Clone, Default)]
@@ -117,8 +123,8 @@ pub trait QueueMaterializer: Send + Sync {
         false
     }
 
-    /// Make a restored queue's rows addressable by key, since some were listed once and never stored.
-    fn register_restored(&self, _tracks: &[Track]) {}
+    /// Make queue rows addressable by key when no listing served them: a restored queue's, or an integration's picks.
+    fn register_unlisted(&self, _tracks: &[Track]) {}
 }
 
 /// Durable playback bookkeeping: recents on commit, listen counts once a
@@ -429,10 +435,20 @@ enum SessionCmd {
         source: config::Source,
         tracks: Vec<Track>,
     },
+    DropDeleted {
+        source: config::Source,
+        keys: HashSet<String>,
+    },
     AlbumCovers {
         source: config::Source,
         covers: std::collections::HashMap<String, String>,
         preserved_tracks: std::collections::HashSet<String>,
+    },
+    /// The track the output is to show, its cover read off the session task; `generation`
+    /// names the [`Session::shown`] it was read for.
+    NowPlayingResolved {
+        generation: u64,
+        info: Box<player::engine::NowPlaying>,
     },
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ArtworkFetched {
@@ -511,6 +527,7 @@ pub struct SessionHandle {
     materializer: Arc<dyn QueueMaterializer>,
     offline: crate::offline::OfflineIndex,
     meter: Arc<player::meter::AudioMeter>,
+    spectrum: Arc<player::spectrum::AudioSpectrum>,
     /// Tracks the latest requested active source and its monotonic epoch so
     /// off-actor materialized queue commands cannot land on the wrong source,
     /// while back-to-back `set_sources` + `set_queue` calls stay ordered.
@@ -553,6 +570,7 @@ impl SessionHandle {
         let (sources_tx, sources_rx) = watch::channel(services.sources.clone());
         let engine_events = player.subscribe();
         let meter = player.audio_meter();
+        let spectrum = player.audio_spectrum();
         let volume = services.volume.clamp(0.0, 1.0);
         player.set_volume(if services.muted { 0.0 } else { volume });
         player.set_channel_mode(services.settings.playback.channel_mode);
@@ -601,11 +619,13 @@ impl SessionHandle {
             radio_feed: None,
             next_feed_id: 0,
             autoplay_task: None,
+            autoplay_resume: false,
             phase: ApiPhase::Idle,
             position: None,
             position_token: None,
             stalled: None,
             buffered: Vec::new(),
+            last_buffer_emit: None,
             error: None,
             rev: 0,
             queue_rev: 0,
@@ -646,8 +666,11 @@ impl SessionHandle {
             mixes: mix_plan::MixPlans::default(),
             mix_ahead_playing_tried: None,
             rounds_seen: 0,
-            consecutive_auto_skips: 0,
-            auto_skip_failed: std::collections::HashSet::new(),
+            moving_on: None,
+            shown: None,
+            shown_generation: 0,
+            shown_task: None,
+            cover_fetch: None,
             source_state: Arc::clone(&source_state),
             adopted_source_tx,
             queue_coord: Arc::clone(&queue_coord),
@@ -668,6 +691,7 @@ impl SessionHandle {
             materializer,
             offline: services.offline,
             meter,
+            spectrum,
             source_state,
             adopted_source_rx,
             queue_coord,
@@ -678,6 +702,11 @@ impl SessionHandle {
     /// What the output plays, measured while something wants it.
     pub fn audio_meter(&self) -> Arc<player::meter::AudioMeter> {
         Arc::clone(&self.meter)
+    }
+
+    /// Lock-free mono PCM tap for optional visualizers; active only while watched.
+    pub fn audio_spectrum(&self) -> Arc<player::spectrum::AudioSpectrum> {
+        Arc::clone(&self.spectrum)
     }
 
     /// Test and diagnostic seam: every load resolves through the given
@@ -1136,6 +1165,14 @@ impl SessionHandle {
         });
     }
 
+    /// Take tracks deleted from `source` out of the queue; the one playing is left to finish.
+    pub(crate) fn drop_deleted(&self, source: &config::Source, keys: &[String]) {
+        let _ = self.cmd_tx.send(SessionCmd::DropDeleted {
+            source: source.clone(),
+            keys: keys.iter().cloned().collect(),
+        });
+    }
+
     /// Forget the last playback failure. A failure belongs to the source that
     /// produced it, so switching away is what makes it stale rather than
     /// something a frontend has to decide by looking at the message.
@@ -1262,7 +1299,6 @@ enum PlaybackIntent {
         /// A crossfade or gapless candidate; the outgoing track keeps playing.
         deferred: bool,
         from_token: u64,
-        auto_advance: bool,
     },
     Committed {
         token: u64,
@@ -1358,12 +1394,15 @@ struct Session {
     radio_feed: Option<RadioFeed>,
     next_feed_id: u64,
     autoplay_task: Option<JoinHandle<()>>,
+    /// The queue ran out, so what autoplay finds starts playing instead of only being queued.
+    autoplay_resume: bool,
     phase: ApiPhase,
     position: Option<PositionAnchor>,
     position_token: Option<u64>,
     /// The session the engine reports stalled: its anchor stands still until audio flows again.
     stalled: Option<u64>,
     buffered: Vec<BufferedRange>,
+    last_buffer_emit: Option<(u64, Instant)>,
     error: Option<api::ErrorBody>,
     rev: u64,
     queue_rev: u64,
@@ -1414,17 +1453,48 @@ struct Session {
     counterparts: std::collections::HashMap<String, Option<reader::Counterpart>>,
     counterparts_in_flight: std::collections::HashSet<String>,
     mixes: mix_plan::MixPlans,
+    /// Set while the load in flight was reached by the queue moving on, so a song that cannot be
+    /// played is skipped: the songs skipped in a row so far. `None` stops on it instead.
+    moving_on: Option<HashSet<String>>,
     /// Token for which `fetch_playing_ahead` already checked/triggered past 25%.
     mix_ahead_playing_tried: Option<u64>,
     /// The model's shuffle round last published; a peek that deals a new round
     /// reorders the queue without any command to publish it.
     rounds_seen: u64,
-    consecutive_auto_skips: usize,
-    auto_skip_failed: std::collections::HashSet<String>,
+    /// The track last handed to the output's now playing.
+    shown: Option<Shown>,
+    /// Bumped with every change of `shown`, so only the newest cover read is handed on.
+    shown_generation: u64,
+    shown_task: Option<tokio::task::JoinHandle<()>>,
+    /// The track whose remote cover macOS is fetching to a temp file, and its URL.
+    cover_fetch: Option<(u64, String)>,
     source_state: Arc<std::sync::Mutex<(config::Source, u64)>>,
     adopted_source_tx: watch::Sender<(config::Source, u64)>,
     queue_coord: Arc<QueueCoordinator>,
     device_pick: Arc<AtomicU64>,
+}
+
+/// What the output is told plays, as the OS display names it.
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    title: String,
+    artist: String,
+    album: String,
+    artwork: Option<String>,
+    /// A target holds the output: only one shows the cover itself, so only then is it read.
+    artwork_wanted: bool,
+}
+
+impl Shown {
+    fn of(meta: &NowPlayingMeta, artwork_wanted: bool) -> Self {
+        Self {
+            title: meta.title.clone(),
+            artist: meta.artist.clone(),
+            album: meta.album.clone(),
+            artwork: meta.artwork.clone(),
+            artwork_wanted,
+        }
+    }
 }
 
 impl Session {
@@ -1444,8 +1514,10 @@ impl Session {
             PERSIST_INTERVAL,
         );
         persist.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut sponsors = sponsors::Sponsors::default();
 
         loop {
+            sponsors.follow(&self);
             let deadline = match self.sleep {
                 Some(Sleep::At { at_ms, .. }) => {
                     self.epoch.checked_add(Duration::from_millis(at_ms))
@@ -1460,6 +1532,11 @@ impl Session {
                 _ = tokio::time::sleep_until(deadline.unwrap_or(self.epoch).into()), if deadline.is_some() => {
                     self.sleep = None;
                     let _ = self.handle_player_command(PlayerCommand::Pause, &state_tx);
+                }
+                _ = sponsors.ready(), if sponsors.is_active() => {
+                    if self.phase == ApiPhase::Playing {
+                        sponsors.skip(&mut self, &state_tx);
+                    }
                 }
                 _ = tokio::time::sleep_until(radio_retry.unwrap_or(self.epoch).into()), if radio_retry.is_some() => {
                     if let Some(feed) = self.radio_feed.as_mut() {
@@ -1487,7 +1564,71 @@ impl Session {
                 self.rounds_seen = self.model.rounds();
                 self.publish(&state_tx, true);
             }
+            self.follow_now_playing();
         }
+    }
+
+    /// Hands the output the track the OS display shows, once per change. The
+    /// cover is read first, so a target that reloads to show it does so once.
+    fn follow_now_playing(&mut self) {
+        let Some(meta) = self.player.now_playing() else {
+            return;
+        };
+        let artwork_wanted = self.player.on_target();
+        // macOS is already fetching this cover to a file; the output reads that file instead.
+        if artwork_wanted
+            && meta.artwork.is_some()
+            && self
+                .cover_fetch
+                .as_ref()
+                .is_some_and(|(_, url)| meta.artwork.as_ref() == Some(url))
+        {
+            return;
+        }
+        let shown = Shown::of(meta, artwork_wanted);
+        if self.shown.as_ref() == Some(&shown) {
+            return;
+        }
+        self.shown = Some(shown.clone());
+        self.shown_generation += 1;
+        let generation = self.shown_generation;
+        if let Some(task) = self.shown_task.take() {
+            task.abort();
+        }
+        let reach = self
+            .sources
+            .server
+            .as_ref()
+            .and_then(server::plugins::Reach::of_installed);
+        let tx = self.cmd_tx.clone();
+        self.shown_task = Some(tokio::spawn(async move {
+            let artwork = match shown.artwork.as_deref() {
+                Some(artwork) if shown.artwork_wanted => {
+                    load::artwork_bytes(artwork, reach.as_ref()).await
+                }
+                _ => None,
+            };
+            let info = player::engine::NowPlaying {
+                title: shown.title.clone(),
+                artist: shown.artist.clone(),
+                album: shown.album.clone(),
+                artwork,
+            };
+            let _ = tx.send(SessionCmd::NowPlayingResolved {
+                generation,
+                info: Box::new(info),
+            });
+        }));
+    }
+
+    /// Nothing plays: a cover still being read is not shown, and the next track is told afresh.
+    fn forget_now_playing(&mut self) {
+        self.shown = None;
+        self.shown_generation += 1;
+        if let Some(task) = self.shown_task.take() {
+            task.abort();
+        }
+        self.cover_fetch = None;
     }
 
     async fn handle_command(&mut self, command: SessionCmd, state_tx: &watch::Sender<PlayerState>) {
@@ -1773,6 +1914,7 @@ impl Session {
                     *synced = None;
                 }
                 self.active_source = source;
+                self.counterparts.clear();
             }
             SessionCmd::ClearError => {
                 self.error = None;
@@ -1854,12 +1996,29 @@ impl Session {
                     self.publish(state_tx, true);
                 }
             }
+            SessionCmd::DropDeleted { source, keys } => {
+                if source == self.sources.active {
+                    self.drop_deleted(&keys, state_tx);
+                }
+            }
             SessionCmd::AlbumCovers {
                 source,
                 covers,
                 preserved_tracks,
             } => self.apply_album_covers(source, covers, preserved_tracks, state_tx),
+            SessionCmd::NowPlayingResolved { generation, info } => {
+                if generation == self.shown_generation {
+                    self.player.set_now_playing(*info);
+                }
+            }
             SessionCmd::ArtworkFetched { token, meta } => {
+                if self
+                    .cover_fetch
+                    .as_ref()
+                    .is_some_and(|(fetching, _)| *fetching == token)
+                {
+                    self.cover_fetch = None;
+                }
                 if self.intent.token() == token || self.is_outgoing(token) {
                     self.player.update_metadata(token, *meta);
                 }
@@ -1970,9 +2129,12 @@ impl Session {
                 .is_some_and(|external| external.completed_key.is_some());
             if matches!(command, PlayerCommand::Play)
                 && ended
-                && self.start_load(self.model.current_position(), false, false)
+                && self.start_load(self.model.current_position(), false)
             {
                 return Ok(self.publish(state_tx, false));
+            }
+            if matches!(command, PlayerCommand::Play) {
+                self.autoplay_resume = false;
             }
             if matches!(command, PlayerCommand::Stop) {
                 self.queue_coord.bump_replace();
@@ -2011,7 +2173,7 @@ impl Session {
                     self.resume(state_tx);
                 }
             }
-            PlayerCommand::Next => self.play_next(false, false, state_tx)?,
+            PlayerCommand::Next => self.play_next(true, state_tx)?,
             PlayerCommand::Previous => self.play_previous(state_tx)?,
             PlayerCommand::Stop => {
                 self.queue_coord.bump_replace();
@@ -2132,7 +2294,7 @@ impl Session {
                 }
                 let mut candidate = self.model.clone();
                 let position = candidate.jump_to(index);
-                self.start_immediate_load(candidate, position, false)?;
+                self.start_immediate_load(candidate, position)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Insert { index, .. } => {
@@ -2199,7 +2361,7 @@ impl Session {
                 let position = candidate
                     .jump_to_position(index as usize)
                     .ok_or_else(|| ApiError::invalid_input("no track at that queue position"))?;
-                self.start_immediate_load(candidate, position, false)?;
+                self.start_immediate_load(candidate, position)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Move { from, to } => {
@@ -2216,36 +2378,56 @@ impl Session {
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Remove { index } => {
-                let index = index as usize;
-                if index >= len {
-                    return Err(ApiError::invalid_input("queue position out of range"));
-                }
-                if index == self.model.current_position() {
-                    return Err(ApiError::invalid_input(
-                        "cannot remove the playing position; skip or stop first",
-                    ));
-                }
-                // The track a crossfade is already fading into is as much "the
-                // playing position" as the outgoing one; removing it would land
-                // the commit on its neighbour while its audio keeps running.
-                if self
-                    .pending_transition
-                    .as_ref()
-                    .is_some_and(|pending| !pending.gapless && pending.to_position == index)
-                {
-                    return Err(ApiError::invalid_input(
-                        "cannot remove the track being faded into; skip or stop first",
-                    ));
-                }
-                self.model.remove(index);
-                if let Some(pending) = self.pending_transition.as_mut()
-                    && index < pending.to_position
-                {
-                    pending.to_position -= 1;
-                }
+                self.remove_queued(index as usize)?;
                 self.rearm_gapless();
                 Ok(self.publish(state_tx, true))
             }
+        }
+    }
+
+    /// The caller re-arms the gapless preload and publishes.
+    fn remove_queued(&mut self, index: usize) -> Result<(), ApiError> {
+        if index >= self.model.len() {
+            return Err(ApiError::invalid_input("queue position out of range"));
+        }
+        if index == self.model.current_position() {
+            return Err(ApiError::invalid_input(
+                "cannot remove the playing position; skip or stop first",
+            ));
+        }
+        // The track a crossfade is already fading into is as much "the
+        // playing position" as the outgoing one; removing it would land
+        // the commit on its neighbour while its audio keeps running.
+        if self
+            .pending_transition
+            .as_ref()
+            .is_some_and(|pending| !pending.gapless && pending.to_position == index)
+        {
+            return Err(ApiError::invalid_input(
+                "cannot remove the track being faded into; skip or stop first",
+            ));
+        }
+        self.model.remove(index);
+        if let Some(pending) = self.pending_transition.as_mut()
+            && index < pending.to_position
+        {
+            pending.to_position -= 1;
+        }
+        Ok(())
+    }
+
+    fn drop_deleted(&mut self, keys: &HashSet<String>, state_tx: &watch::Sender<PlayerState>) {
+        let mut removed = false;
+        for index in (0..self.model.len()).rev() {
+            let deleted = self
+                .model
+                .track_at(index)
+                .is_some_and(|track| keys.contains(track.id.key().as_ref()));
+            removed |= deleted && self.remove_queued(index).is_ok();
+        }
+        if removed {
+            self.rearm_gapless();
+            self.publish(state_tx, true);
         }
     }
 
@@ -2304,7 +2486,7 @@ impl Session {
             playing,
         } = *replaced;
         snapshot.progress_secs = position_ms / 1000;
-        self.materializer.register_restored(&snapshot.queue);
+        self.materializer.register_unlisted(&snapshot.queue);
         let mut ack = self.handle_restore(snapshot, state_tx)?;
         if let Some(pending) = self.pending_resume.as_mut() {
             pending.position_ms = position_ms;
@@ -2360,10 +2542,9 @@ impl Session {
                     let idx = candidate.replace_at(tracks, start.min(len - 1));
                     if self.radio_keeps_playing(&request.context, &candidate, idx) {
                         self.model = candidate;
-                        self.clear_auto_skip_state();
                         self.prefetch_next();
                     } else {
-                        self.start_immediate_load(candidate, idx, false)?;
+                        self.start_next_load(candidate, idx)?;
                     }
                     self.set_radio_feed(more);
                     self.origin = origin.clone();
@@ -2421,31 +2602,14 @@ impl Session {
                 .is_some_and(|(playing, first)| playing.id.uid() == first.id.uid())
     }
 
+    /// `skip` is someone asking for the next track, which leaves one on repeat; a track that ended starts over.
     fn play_next(
         &mut self,
-        allow_crossfade: bool,
-        auto_advance: bool,
+        skip: bool,
         state_tx: &watch::Sender<PlayerState>,
     ) -> Result<(), ApiError> {
-        let skip_explicit = self.settings.playback.skip_explicit;
         let gate = self.offline_gate();
-        if allow_crossfade {
-            let outcome = {
-                let base_playable = playable(skip_explicit, gate.as_ref());
-                let failed = auto_advance.then_some(&self.auto_skip_failed);
-                self.model.peek_next_where(|track| {
-                    base_playable(track)
-                        && failed.is_none_or(|failed| !failed.contains(&track.id.uid()))
-                })
-            };
-            if let NextOutcome::Play(idx) = outcome
-                && !self.start_load(idx, true, auto_advance)
-            {
-                return Err(Self::unavailable_track_error());
-            }
-            return Ok(());
-        }
-
+        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
         let was_fading = self
             .pending_transition
             .as_ref()
@@ -2454,17 +2618,14 @@ impl Session {
             let _ = self.revert_transition();
         }
         let mut candidate = self.model.clone();
-        let outcome = {
-            let base_playable = playable(skip_explicit, gate.as_ref());
-            let failed = auto_advance.then_some(&self.auto_skip_failed);
-            candidate.advance_next_where(|track| {
-                base_playable(track)
-                    && failed.is_none_or(|failed| !failed.contains(&track.id.uid()))
-            })
+        let outcome = if skip {
+            candidate.advance_skip_where(playable)
+        } else {
+            candidate.advance_next_where(playable)
         };
         match outcome {
             NextOutcome::Play(idx) => {
-                self.start_immediate_load(candidate, idx, auto_advance)?;
+                self.start_next_load(candidate, idx)?;
             }
             NextOutcome::EndOfQueue => {
                 self.model = candidate;
@@ -2482,6 +2643,14 @@ impl Session {
                 } else {
                     self.player.pause();
                 }
+                // One still mid-track would play on past the end of the queue.
+                if self
+                    .external
+                    .as_ref()
+                    .is_some_and(|external| external.completed_key.is_none())
+                {
+                    self.dispatch_external(PlayerCommand::Pause);
+                }
                 if self.phase != ApiPhase::Ended {
                     self.phase = ApiPhase::Paused;
                 }
@@ -2491,6 +2660,7 @@ impl Session {
                 if self.radio_feed.is_some() {
                     self.resume_radio_when_extended();
                 } else {
+                    self.autoplay_resume = true;
                     self.start_autoplay();
                 }
             }
@@ -2590,7 +2760,8 @@ impl Session {
 
     /// The mix is a network round trip, so it is fetched off the actor and
     /// lands as a command. A plugin that provides radio is asked first, since
-    /// the person turned it on; the source's own radio is the fallback.
+    /// the person turned it on; then what an integration would play next, and
+    /// last the source's own radio.
     fn start_autoplay(&mut self) {
         let radio = self
             .active_source
@@ -2626,16 +2797,24 @@ impl Session {
             .map(|track| track.id.key().into_owned())
             .collect();
         let recent = played[played.len().saturating_sub(RADIO_RECENT)..].to_vec();
+        let picks = self.unplayed_picks();
         let materializer = self.materializer.clone();
         let tx = self.cmd_tx.clone();
         let queue_rev = self.queue_rev;
         self.autoplay_task = Some(tokio::spawn(async move {
             let from_plugin = materializer.plugin_radio(&seed, &recent).await;
-            if !from_plugin.is_empty() || !radio {
+            let picked = match from_plugin.is_empty() {
+                true => {
+                    materializer.register_unlisted(&picks);
+                    picks
+                }
+                false => from_plugin,
+            };
+            if !picked.is_empty() || !radio {
                 let _ = tx.send(SessionCmd::AutoplayRadio {
                     queue_rev,
                     seed,
-                    result: Ok(RadioPage::last(from_plugin)),
+                    result: Ok(RadioPage::last(picked)),
                 });
                 return;
             }
@@ -2660,7 +2839,49 @@ impl Session {
         }));
     }
 
-    /// Dropped when the queue changed or something started playing meanwhile.
+    /// Queue an integration's picks while its last track still plays, so they show as up next.
+    fn autoplay_ahead(&mut self) {
+        if !self.settings.playback.autoplay_radio
+            || self.radio_feed.is_some()
+            || self.model.loop_mode() != api::LoopMode::None
+        {
+            return;
+        }
+        let Some(playing) = self
+            .external
+            .as_ref()
+            .filter(|external| !external.picks_queued)
+            .and_then(|external| external.track.as_ref())
+            .map(|track| track.id.uid())
+        else {
+            return;
+        };
+        if self.model.current_track().map(|track| track.id.uid()) != Some(playing) {
+            return;
+        }
+        let gate = self.offline_gate();
+        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
+        if self.model.peek_next_where(playable) == NextOutcome::EndOfQueue
+            && !self.unplayed_picks().is_empty()
+        {
+            if let Some(external) = self.external.as_mut() {
+                external.picks_queued = true;
+            }
+            self.start_autoplay();
+        }
+    }
+
+    fn unplayed_picks(&self) -> Vec<Track> {
+        let Some(external) = self.external.as_ref() else {
+            return Vec::new();
+        };
+        let mut picks = external.player.picks();
+        picks.retain(|pick| !self.model.items().iter().any(|track| track.id == pick.id));
+        picks
+    }
+
+    /// Dropped when the queue changed meanwhile, or the engine started something. An
+    /// integration still on its last track only gets the songs queued behind it.
     fn handle_autoplay_radio(
         &mut self,
         queue_rev: u64,
@@ -2669,8 +2890,10 @@ impl Session {
         state_tx: &watch::Sender<PlayerState>,
     ) {
         self.autoplay_task = None;
+        let ended =
+            std::mem::take(&mut self.autoplay_resume) && self.intent == PlaybackIntent::Stopped;
         if queue_rev != self.queue_rev
-            || self.intent != PlaybackIntent::Stopped
+            || (!ended && self.external.is_none())
             || self
                 .model
                 .current_track()
@@ -2700,8 +2923,9 @@ impl Session {
         // From here it tops itself up like any radio queue.
         self.set_radio_feed(page.more);
         let mut candidate = self.model.clone();
-        if let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
-            && let Err(error) = self.start_immediate_load(candidate, idx, true)
+        if ended
+            && let NextOutcome::Play(idx) = candidate.advance_next_where(playable(skip, None))
+            && let Err(error) = self.start_next_load(candidate, idx)
         {
             tracing::warn!(%error, "autoplay radio would not start");
         }
@@ -2716,7 +2940,7 @@ impl Session {
             .is_some_and(|pending| pending.gapless);
         if self.revert_transition().is_some() && !gapless {
             let candidate = self.model.clone();
-            self.start_immediate_load(candidate, idx, false)?;
+            self.start_immediate_load(candidate, idx)?;
             return Ok(());
         }
 
@@ -2736,7 +2960,7 @@ impl Session {
 
         let mut candidate = self.model.clone();
         if let Some(idx) = candidate.previous_position() {
-            self.start_immediate_load(candidate, idx, false)?;
+            self.start_immediate_load(candidate, idx)?;
         }
         Ok(())
     }
@@ -2805,14 +3029,15 @@ impl Session {
                 if !is_radio && !self.engine_released {
                     self.store_pending_resume();
                 }
-                if !self.start_load(idx, false, false) {
+                if !self.start_load(idx, false) {
                     self.fail_unresolvable(idx);
                 }
             }
             return;
         }
 
-        self.clear_auto_skip_state();
+        // Re-adopt a live engine session after a flow that quiesced playback
+        // but kept it resumable, or the stale-session rule would stop it.
         let engine_token = self.player.session_token();
         if engine_token != 0 {
             self.set_intent(PlaybackIntent::Committed {
@@ -2841,6 +3066,7 @@ impl Session {
             track: None,
             artwork: None,
             completed_key: None,
+            picks_queued: false,
             seek_pending: None,
         });
         // An integration starts at its own level, so it learns ours (and a mute) as it takes over.
@@ -2881,9 +3107,9 @@ impl Session {
         self.pending_resume = None;
         self.pending_seek = None;
         self.pending_seek_notify = None;
-        self.clear_auto_skip_state();
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
+        self.forget_now_playing();
         // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
         self.engine_released = true;
         self.phase = ApiPhase::Idle;
@@ -3062,6 +3288,7 @@ impl Session {
         let mut seek_confirmed = false;
         if changed {
             external.completed_key = None;
+            external.picks_queued = false;
             external.artwork = None;
             external.seek_pending = None;
             external.track = reported;
@@ -3083,9 +3310,6 @@ impl Session {
         }
 
         let playing_track = self.external.as_ref().and_then(|it| it.track.clone());
-        if report.playing && !report.completed {
-            self.clear_auto_skip_state();
-        }
         self.phase = match (&playing_track, report.playing) {
             (None, _) => ApiPhase::Idle,
             (Some(_), true) => ApiPhase::Playing,
@@ -3114,9 +3338,12 @@ impl Session {
             if matches!(self.sleep, Some(Sleep::EndOfTrack(_))) {
                 self.sleep = None;
                 self.dispatch_external(PlayerCommand::Pause);
-            } else if let Err(error) = self.play_next(false, true, state_tx) {
+            } else if let Err(error) = self.play_next(false, state_tx) {
                 tracing::warn!(%error, "advancing after an external track failed");
             }
+        }
+        if report.playing && !report.completed {
+            self.autoplay_ahead();
         }
         self.push_external_now_playing();
         if seek_confirmed {
@@ -3417,7 +3644,7 @@ impl Session {
         };
         // Update `self.sources` BEFORE `handle_restore` publishes/tops up radio.
         self.sources = next;
-        self.materializer.register_restored(&resumed.queue);
+        self.materializer.register_unlisted(&resumed.queue);
         let _ = self.handle_restore(resumed, state_tx);
         self.queue_unread = unread;
     }
@@ -3571,18 +3798,20 @@ impl Session {
         }
     }
 
-    fn start_immediate_load(
-        &mut self,
-        model: QueueModel,
-        idx: usize,
-        auto_advance: bool,
-    ) -> Result<(), ApiError> {
+    fn start_immediate_load(&mut self, model: QueueModel, idx: usize) -> Result<(), ApiError> {
         self.admit_offline(model.track_at(idx))?;
         let previous = std::mem::replace(&mut self.model, model);
-        if !self.start_load(idx, false, auto_advance) {
+        if !self.start_load(idx, false) {
             self.model = previous;
             return Err(Self::unavailable_track_error());
         }
+        Ok(())
+    }
+
+    /// [`Self::start_immediate_load`] for the queue moving on by itself, past songs that cannot be played.
+    fn start_next_load(&mut self, model: QueueModel, idx: usize) -> Result<(), ApiError> {
+        self.start_immediate_load(model, idx)?;
+        self.moving_on = Some(HashSet::new());
         Ok(())
     }
 
@@ -3630,28 +3859,19 @@ impl Session {
         self.intent = next;
     }
 
-    pub(super) fn clear_auto_skip_state(&mut self) {
-        self.consecutive_auto_skips = 0;
-        self.auto_skip_failed.clear();
-    }
-
+    /// `broken` says the song itself cannot be played, whatever its source or the output does.
     fn fail_load(
         &mut self,
         token: u64,
         code: api::ErrorCode,
+        broken: bool,
         error: impl std::fmt::Display,
-        state_tx: &watch::Sender<PlayerState>,
     ) -> bool {
         self.drop_mix_plan(token);
         let intent = self.intent;
         if intent.token() != token {
             return false;
         }
-        self.error = Some(api::ErrorBody {
-            code,
-            message: format!("couldn't load this track: {error}"),
-            reason: None,
-        });
         self.buffered.clear();
         if self
             .pending_seek_notify
@@ -3665,58 +3885,22 @@ impl Session {
                 from_token,
                 ..
             } => {
+                // The outgoing song plays on, and loading this one again at its end reports or skips.
+                tracing::warn!(%error, "the next track could not be loaded ahead");
                 self.armed_transition = self
                     .pending_transition
                     .take()
-                    .filter(|pending| pending.gapless)
+                    .filter(|pending| pending.gapless || broken)
                     .map(|_| from_token);
                 self.model.clear_transition_round();
                 self.set_intent(PlaybackIntent::Committed { token: from_token });
             }
-            PlaybackIntent::Loading {
-                deferred: false,
-                auto_advance: true,
-                ..
-            } => {
-                if let Some(track) = self.model.current_track() {
-                    self.auto_skip_failed.insert(track.id.uid());
-                }
-                self.consecutive_auto_skips += 1;
-                let limit = self.model.len().max(1);
-                self.pending_transition = None;
-                self.model.clear_transition_round();
-                self.armed_transition = None;
-                while self.consecutive_auto_skips < limit {
-                    let Some(next_idx) = self
-                        .peek_next_auto_skip_index()
-                        .filter(|next| *next != self.model.current_position())
-                    else {
-                        break;
-                    };
-                    if self.play_next(false, true, state_tx).is_ok() {
-                        return true;
-                    }
-                    if let Some(rejected) = self.model.track_at(next_idx) {
-                        self.auto_skip_failed.insert(rejected.id.uid());
-                    } else {
-                        break;
-                    }
-                    self.consecutive_auto_skips += 1;
-                }
-                self.set_intent(PlaybackIntent::Stopped);
-                self.player.stop_for_transition();
-                self.engine_released = true;
-                if self.phase != ApiPhase::Ended {
-                    self.phase = ApiPhase::Idle;
-                }
-                let ms = self.position.map(|anchor| anchor.ms).unwrap_or(0);
-                self.position = Some(PositionAnchor {
-                    ms,
-                    at_ms: self.now_ms(),
-                    playing: false,
-                });
-            }
             _ => {
+                self.error = Some(api::ErrorBody {
+                    code,
+                    message: format!("couldn't load this track: {error}"),
+                    reason: None,
+                });
                 self.pending_transition = None;
                 self.model.clear_transition_round();
                 self.armed_transition = None;
@@ -3732,9 +3916,83 @@ impl Session {
                     at_ms: self.now_ms(),
                     playing: false,
                 });
+                if broken {
+                    self.skip_broken();
+                }
             }
         }
         true
+    }
+
+    /// Whether the music folder holding `path` is missing or empty, as an unmounted disk leaves it. No
+    /// song in it can play then, and skipping them all would only lose the place in the queue.
+    fn folder_is_gone(&self, path: &std::path::Path) -> bool {
+        self.settings
+            .library
+            .local_sources
+            .iter()
+            .flat_map(|source| &source.directories)
+            .find(|folder| path.starts_with(folder))
+            .is_some_and(|folder| {
+                std::fs::read_dir(folder).map_or(true, |mut files| files.next().is_none())
+            })
+    }
+
+    /// Move on from a song that cannot be played, if the queue got to it by moving on. Playback
+    /// stays stopped with the error shown once no song is left that has not failed in this run.
+    fn skip_broken(&mut self) {
+        let Some(mut broken) = self.moving_on.take() else {
+            return;
+        };
+        let Some(track) = self.model.current_track() else {
+            return;
+        };
+        if track
+            .id
+            .local_path()
+            .is_some_and(|path| self.folder_is_gone(path))
+        {
+            return;
+        }
+        broken.insert(track.id.uid());
+        let title = match track.title.trim() {
+            "" => track
+                .id
+                .local_path()
+                .and_then(|path| path.file_name())
+                .map_or_else(
+                    || track.id.key().into_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+            title => title.to_string(),
+        };
+        if self.radio_feed.is_some() && broken.len() >= RADIO_SKIPS {
+            return;
+        }
+        let gate = self.offline_gate();
+        let playable = playable(self.settings.playback.skip_explicit, gate.as_ref());
+        let NextOutcome::Play(idx) = self
+            .model
+            .step_over_skip_where(|track| playable(track) && !broken.contains(&track.id.uid()))
+        else {
+            if self.radio_feed.is_some() {
+                self.moving_on = Some(broken);
+                self.resume_radio_when_extended();
+            }
+            return;
+        };
+        if broken.len() <= SKIP_NOTICES {
+            self.emit(ApiEvent::Notice {
+                level: api::NoticeLevel::Warning,
+                code: "track_skipped".to_string(),
+                message: Some(format!(
+                    "Skipped \u{201c}{title}\u{201d} because it can't be played"
+                )),
+            });
+        }
+        if self.start_load(idx, false) {
+            self.moving_on = Some(broken);
+        }
     }
 
     fn pending_resume_seek(&self, track: &Track) -> (Option<Duration>, bool) {
@@ -3783,14 +4041,7 @@ impl Session {
         duration_secs: Option<u64>,
         bitrate: Option<u32>,
     ) {
-        // A queue edit may have shifted a crossfade candidate since its load
-        // started, so probe results follow the remapped position.
-        let idx = self
-            .pending_transition
-            .as_ref()
-            .filter(|pending| pending.to_token == token)
-            .map_or(idx, |pending| pending.to_position);
-        if let Some(track) = self.model.track_at_mut(idx) {
+        if let Some(track) = self.model.track_at_mut(self.probed_position(token, idx)) {
             if let Some(duration) = duration_secs.filter(|duration| *duration > 0) {
                 track.duration = duration;
             }
@@ -3798,6 +4049,28 @@ impl Session {
                 track.bitrate = (bitrate / 1000) as u16;
             }
         }
+    }
+
+    /// A track whose listing has no length takes the decoder's; a known one,
+    /// or radio's endless sentinel, stays.
+    fn stamp_decoded_duration(&mut self, token: u64, duration: Duration) {
+        let position = self.probed_position(token, self.model.current_position());
+        let secs = duration.as_secs_f64().round() as u64;
+        if let Some(track) = self.model.track_at_mut(position)
+            && track.duration == 0
+        {
+            track.duration = secs;
+            self.player.set_duration(token, duration);
+        }
+    }
+
+    /// A queue edit may have shifted a crossfade candidate since its load
+    /// started, so probe results follow the remapped position.
+    fn probed_position(&self, token: u64, idx: usize) -> usize {
+        self.pending_transition
+            .as_ref()
+            .filter(|pending| pending.to_token == token)
+            .map_or(idx, |pending| pending.to_position)
     }
 
     fn handle_buffer_progress(
@@ -3819,6 +4092,19 @@ impl Session {
                 total: Some(total),
             },
         );
+        let now = Instant::now();
+        let complete = event.end >= total;
+        let should_emit = complete
+            || match self.last_buffer_emit {
+                Some((token, at)) if token == event.token => {
+                    now.duration_since(at) >= Duration::from_millis(200)
+                }
+                _ => true,
+            };
+        if !should_emit {
+            return;
+        }
+        self.last_buffer_emit = Some((event.token, now));
         self.emit(ApiEvent::PlayerBuffered {
             token: event.token,
             ranges: self.buffered.clone(),
@@ -3860,6 +4146,8 @@ struct ExternalState {
     track: Option<Track>,
     artwork: Option<String>,
     completed_key: Option<String>,
+    /// Once per play, so songs cleared from up next stay cleared.
+    picks_queued: bool,
     seek_pending: Option<u64>,
 }
 

@@ -213,8 +213,6 @@ fn output_list(
         let owner = owner.clone();
         let changed = target != chosen;
         move |_: &mut Window, cx: &mut App| {
-            #[cfg(target_os = "macos")]
-            crate::airplay::cancel_pending();
             // A new output brings playback home on it once the edit lands;
             // leaving by name first would play through the old output meanwhile.
             if changed {

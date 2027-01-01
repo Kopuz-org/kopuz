@@ -15,6 +15,35 @@ pub(crate) const PLATFORM: &str = "receiver-0";
 /// The Default Media Receiver, which plays a URL with no app of Kopuz's own registered.
 pub(crate) const MEDIA_RECEIVER: &str = "CC1AD845";
 
+/// What the receiver shows for the stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Metadata {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// The cover, served by the stream's own server.
+    pub image: Option<String>,
+}
+
+impl Metadata {
+    /// A music track (`MUSIC_TRACK`), or the app's name while nothing is known.
+    fn json(metadata: Option<&Self>) -> Value {
+        let Some(metadata) = metadata.filter(|metadata| !metadata.title.is_empty()) else {
+            return json!({ "metadataType": 3, "title": "Kopuz" });
+        };
+        let mut value = json!({ "metadataType": 3, "title": metadata.title });
+        for (key, text) in [("artist", &metadata.artist), ("albumName", &metadata.album)] {
+            if !text.is_empty() {
+                value[key] = json!(text);
+            }
+        }
+        if let Some(image) = &metadata.image {
+            value["images"] = json!([{ "url": image }]);
+        }
+        value
+    }
+}
+
 /// One message to send.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Out {
@@ -69,7 +98,13 @@ impl Out {
     }
 
     /// A live stream, so the receiver neither seeks in it nor waits for its end.
-    pub(crate) fn load(request: i64, app: &Application, url: &str, content_type: &str) -> Self {
+    pub(crate) fn load(
+        request: i64,
+        app: &Application,
+        url: &str,
+        content_type: &str,
+        metadata: Option<&Metadata>,
+    ) -> Self {
         Self::new(
             &app.transport_id,
             MEDIA,
@@ -82,7 +117,7 @@ impl Out {
                     "contentUrl": url,
                     "streamType": "LIVE",
                     "contentType": content_type,
-                    "metadata": { "metadataType": 3, "title": "Kopuz" },
+                    "metadata": Metadata::json(metadata),
                 },
                 "autoplay": true,
                 "currentTime": 0,
@@ -103,6 +138,14 @@ impl Out {
             &app.transport_id,
             MEDIA,
             json!({ "type": "PLAY", "requestId": request, "mediaSessionId": media_session }),
+        )
+    }
+
+    pub(crate) fn pause(request: i64, app: &Application, media_session: i64) -> Self {
+        Self::new(
+            &app.transport_id,
+            MEDIA,
+            json!({ "type": "PAUSE", "requestId": request, "mediaSessionId": media_session }),
         )
     }
 }
@@ -144,8 +187,9 @@ pub(crate) enum Incoming {
     Receiver(Vec<Application>),
     /// The statuses, and the request they answer: 0 for one the receiver sent unasked.
     Media(i64, Vec<MediaStatus>),
-    /// The receiver refused a request: `LAUNCH_ERROR`, `LOAD_FAILED`, `INVALID_REQUEST` and the like.
-    Refused(String),
+    /// The receiver refused request `.0` (0 when it names none): `LAUNCH_ERROR`, `LOAD_FAILED`,
+    /// `INVALID_REQUEST` and the like.
+    Refused(i64, String),
     Other,
 }
 
@@ -190,7 +234,11 @@ pub(crate) fn parse(namespace: &str, payload: &str) -> Incoming {
                 .get("reason")
                 .and_then(Value::as_str)
                 .map_or_else(|| kind.to_string(), |reason| format!("{kind}: {reason}"));
-            Incoming::Refused(reason)
+            let request = value
+                .get("requestId")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            Incoming::Refused(request, reason)
         }
         _ => Incoming::Other,
     }
@@ -257,11 +305,11 @@ mod tests {
         let payload = r#"{"type":"LAUNCH_ERROR","requestId":1,"reason":"NOT_FOUND"}"#;
         assert_eq!(
             parse(RECEIVER, payload),
-            Incoming::Refused("LAUNCH_ERROR: NOT_FOUND".into())
+            Incoming::Refused(1, "LAUNCH_ERROR: NOT_FOUND".into())
         );
         assert_eq!(
             parse(MEDIA, r#"{"type":"LOAD_FAILED","requestId":3}"#),
-            Incoming::Refused("LOAD_FAILED".into())
+            Incoming::Refused(3, "LOAD_FAILED".into())
         );
     }
 
@@ -280,10 +328,39 @@ mod tests {
             session_id: "s".into(),
             transport_id: "web-5".into(),
         };
-        let out = Out::load(4, &app, "http://10.0.0.2:4000/a.wav", "audio/wav");
+        let out = Out::load(4, &app, "http://10.0.0.2:4000/a.wav", "audio/wav", None);
         assert_eq!(out.destination, "web-5");
         assert_eq!(out.namespace, MEDIA);
         assert_eq!(out.payload["media"]["streamType"], "LIVE");
         assert_eq!(out.payload["sessionId"], "s");
+        assert_eq!(
+            out.payload["media"]["metadata"],
+            json!({ "metadataType": 3, "title": "Kopuz" })
+        );
+    }
+
+    #[test]
+    fn a_load_names_the_track_as_music_with_its_cover() {
+        let app = Application {
+            app_id: MEDIA_RECEIVER.into(),
+            session_id: "s".into(),
+            transport_id: "web-5".into(),
+        };
+        let metadata = Metadata {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            album: String::new(),
+            image: Some("http://10.0.0.2:4000/c.img".into()),
+        };
+        let out = Out::load(4, &app, "http://h/a.wav", "audio/wav", Some(&metadata));
+        assert_eq!(
+            out.payload["media"]["metadata"],
+            json!({
+                "metadataType": 3,
+                "title": "Song",
+                "artist": "Artist",
+                "images": [{ "url": "http://10.0.0.2:4000/c.img" }],
+            })
+        );
     }
 }

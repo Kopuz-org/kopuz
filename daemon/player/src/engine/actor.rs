@@ -43,6 +43,8 @@ const RING_BUF_SECONDS: usize = 1;
 // the 3.5s planned-mix arming threshold while absorbing decode-thread jitter.
 #[cfg(not(target_os = "android"))]
 const RING_BUF_SECONDS: usize = 3;
+/// How much decoded audio the engine holds ahead of its output, for a sink that pulls ahead of real time.
+pub const RING: Duration = Duration::from_secs(RING_BUF_SECONDS as u64);
 
 pub(crate) enum ActorMsg {
     Cmd(Command),
@@ -80,6 +82,8 @@ pub struct EngineHandle {
     next_target: AtomicU64,
     status: Arc<ArcSwap<EngineStatus>>,
     meter: Arc<crate::meter::AudioMeter>,
+    spectrum: Arc<crate::spectrum::AudioSpectrum>,
+    now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     join: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -128,6 +132,10 @@ impl EngineHandle {
         let actor_status = status.clone();
         let meter = crate::meter::AudioMeter::new();
         let actor_meter = Arc::clone(&meter);
+        let spectrum = crate::spectrum::AudioSpectrum::new();
+        let actor_spectrum = Arc::clone(&spectrum);
+        let now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>> = Arc::default();
+        let actor_now_playing = now_playing.clone();
         let join = std::thread::Builder::new()
             .name("kopuz-player-engine".to_string())
             .spawn(move || {
@@ -143,7 +151,16 @@ impl EngineHandle {
                         return;
                     }
                 };
-                Actor::new(rx, actor_tx, sink, actor_status, actor_meter).run();
+                Actor::new(
+                    rx,
+                    actor_tx,
+                    sink,
+                    actor_status,
+                    actor_meter,
+                    actor_spectrum,
+                    actor_now_playing,
+                )
+                .run();
             })
             .map_err(PlayerInitError::EngineThread)?;
 
@@ -153,6 +170,8 @@ impl EngineHandle {
                 next_target: AtomicU64::new(1),
                 status,
                 meter,
+                spectrum,
+                now_playing,
                 join: Some(join),
             }),
             Ok(Err(e)) => Err(e),
@@ -177,7 +196,9 @@ impl EngineHandle {
     /// A fresh link for the next target sink; a loss reported through an older one is ignored.
     pub fn target_link(&self) -> super::TargetLink {
         let id = self.next_target.fetch_add(1, Ordering::Relaxed);
-        super::TargetLink::new(id, self.tx.clone())
+        let mut link = super::TargetLink::new(id, self.tx.clone());
+        link.now_playing = self.now_playing.clone();
+        link
     }
 
     pub fn status(&self) -> Arc<EngineStatus> {
@@ -187,6 +208,11 @@ impl EngineHandle {
     /// What the output plays, measured while anyone wants it; it outlives an output rebuild.
     pub fn meter(&self) -> Arc<crate::meter::AudioMeter> {
         Arc::clone(&self.meter)
+    }
+
+    /// Lock-free mono PCM tap for visualizers; captures only while someone watches.
+    pub fn spectrum(&self) -> Arc<crate::spectrum::AudioSpectrum> {
+        Arc::clone(&self.spectrum)
     }
 
     /// Shut down and wait for the actor (and its workers) to exit.
@@ -285,6 +311,7 @@ struct Pending {
 struct Probed {
     source_sample_rate: Option<u32>,
     seekable: bool,
+    duration: Option<Duration>,
     replay_gain: ReplayGainInfo,
     at: Instant,
 }
@@ -368,6 +395,8 @@ struct Actor {
     sink: Box<dyn AudioSink>,
     /// This machine's sink, closed and set aside while `target` holds the output.
     parked: Option<Box<dyn AudioSink>>,
+    /// Shared with every target link, so a target connecting mid-track can show it.
+    now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     target: Option<u64>,
     status: Arc<ArcSwap<EngineStatus>>,
     /// Event subscribers. Multiple consumers may subscribe (the UI pump plus,
@@ -379,6 +408,7 @@ struct Actor {
     speed: Arc<AtomicU32>,
     paused: Arc<AtomicBool>,
     meter: Arc<crate::meter::AudioMeter>,
+    spectrum: Arc<crate::spectrum::AudioSpectrum>,
     eq_settings: EqualizerSettings,
     replay_gain_settings: ReplayGainSettings,
     channel_mode: ChannelMode,
@@ -435,15 +465,19 @@ impl Actor {
         sink: Box<dyn AudioSink>,
         status: Arc<ArcSwap<EngineStatus>>,
         meter: Arc<crate::meter::AudioMeter>,
+        spectrum: Arc<crate::spectrum::AudioSpectrum>,
+        now_playing: Arc<arc_swap::ArcSwapOption<super::NowPlaying>>,
     ) -> Self {
         let preferred_device = sink.preferred_device();
         let exclusive_output = sink.exclusive_requested();
         Self {
             meter,
+            spectrum,
             rx,
             self_tx,
             sink,
             parked: None,
+            now_playing,
             target: None,
             status,
             events: Vec::new(),
@@ -759,7 +793,20 @@ impl Actor {
                 }
             }
             Command::PlayOn { target, sink } => self.play_on(target, sink),
+            Command::NowPlaying(info) => {
+                if self.now_playing.load().as_deref() != Some(&info) {
+                    self.sink.now_playing(&info);
+                    self.now_playing.store(Some(Arc::new(info)));
+                }
+            }
+            Command::ClearNowPlaying => self.now_playing.store(None),
             Command::PlayHere => self.play_here(),
+            Command::SetDuration(duration) => {
+                if let Some(current) = &mut self.current {
+                    current.duration = duration;
+                }
+                self.publish();
+            }
             Command::Subscribe(tx) => {
                 // The route was announced when the output first opened, which can precede any subscriber.
                 if self.output.is_some() {
@@ -841,6 +888,7 @@ impl Actor {
                 token,
                 source_sample_rate,
                 seekable,
+                duration,
                 replay_gain,
             } => {
                 if self.pending.as_ref().is_none_or(|p| p.plan.token != token) {
@@ -854,6 +902,7 @@ impl Actor {
                 pending.probed = Some(Probed {
                     source_sample_rate,
                     seekable,
+                    duration,
                     replay_gain,
                     at: Instant::now(),
                 });
@@ -1036,10 +1085,18 @@ impl Actor {
         let Probed {
             source_sample_rate,
             seekable,
+            duration,
             replay_gain,
             ..
         } = probed;
-        let Pending { plan, reply, .. } = pending;
+        let Pending {
+            mut plan, reply, ..
+        } = pending;
+        // A listing without a length takes the one the container declares.
+        let probed_duration = duration.filter(|_| plan.duration.is_zero());
+        if let Some(duration) = probed_duration {
+            plan.duration = duration;
+        }
         if let Some(mix) = plan.mix.as_ref()
             && self.mix_ready(mix).is_none()
         {
@@ -1049,7 +1106,12 @@ impl Actor {
         }
         let token = plan.token;
 
-        match self.try_start_session(plan, source_sample_rate, seekable, replay_gain) {
+        match self
+            .try_start_session(plan, source_sample_rate, seekable, replay_gain)
+            .map(|outcome| LoadOutcome {
+                probed_duration,
+                ..outcome
+            }) {
             Ok(outcome) => {
                 // Publish before resolving the reply so a caller that reads
                 // status right after awaiting sees the new session.
@@ -1115,6 +1177,7 @@ impl Actor {
                             crossfaded: false,
                             gapless: true,
                             mixed: false,
+                            probed_duration: None,
                         });
                     }
                     Err(e) => return Err(self.abort_start(plan.worker, e)),
@@ -1350,6 +1413,7 @@ impl Actor {
             crossfaded,
             gapless,
             mixed,
+            probed_duration: None,
         })
     }
 
@@ -2009,6 +2073,9 @@ impl Actor {
             if previous_target.is_none() {
                 self.parked = Some(previous);
             }
+            if let Some(info) = self.now_playing.load_full() {
+                self.sink.now_playing(&info);
+            }
             return;
         }
         let mut refused = std::mem::replace(&mut self.sink, previous);
@@ -2549,6 +2616,7 @@ impl Actor {
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
                 output,
+                on_target: self.target.is_some(),
             },
             None => EngineStatus {
                 token: self.last_token,
@@ -2567,6 +2635,7 @@ impl Actor {
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
                 output,
+                on_target: self.target.is_some(),
             },
         };
         self.status.store(Arc::new(status));
@@ -2639,6 +2708,7 @@ impl Actor {
         let eq_settings = self.eq_settings.clone();
         let channel_mode = self.channel_mode;
         let meter = Arc::clone(&self.meter);
+        let spectrum = Arc::clone(&self.spectrum);
 
         let wake_advance = self
             .sink
@@ -2656,6 +2726,7 @@ impl Actor {
                 eq_settings,
                 channel_mode,
                 meter,
+                spectrum,
             );
             state.set_advance_wake(wake_advance);
             Box::new(move |data: &mut [f32]| state.process(data))

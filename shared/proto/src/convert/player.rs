@@ -36,7 +36,7 @@ pub fn external_device_to_proto(value: &api::ExternalDevice) -> ExternalDevice {
         icon: Some(icon_to_proto(&value.icon)),
         active: value.active,
         output: value.output.map(|kind| output_kind_to_proto(kind) as i32),
-        picker: value.picker.clone(),
+        pairing: value.pairing,
     }
 }
 
@@ -48,7 +48,7 @@ pub fn external_device_from_proto(value: &ExternalDevice) -> api::ExternalDevice
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
         active: value.active,
         output: value.output.map(output_kind_from_proto),
-        picker: value.picker.clone(),
+        pairing: value.pairing,
     }
 }
 
@@ -320,7 +320,7 @@ mod tests {
             icon: api::Icon::Class("ph-speaker-high".into()),
             active: true,
             output: None,
-            picker: None,
+            pairing: false,
         };
         assert_eq!(
             device,
@@ -337,7 +337,7 @@ mod tests {
             icon: api::Icon::default(),
             active: false,
             output: Some(api::OutputKind::Cast),
-            picker: None,
+            pairing: false,
         };
         assert_eq!(
             device,
@@ -346,16 +346,17 @@ mod tests {
     }
 
     #[test]
-    fn an_airplay_target_keeps_its_picker_context() {
+    fn an_airplay_target_keeps_that_it_needs_pairing() {
         let device = api::ExternalDevice {
             id: "airplay:D2F1A3".into(),
             name: "Living Room".into(),
             kind: "AirPlay".into(),
             icon: api::Icon::default(),
-            active: true,
+            active: false,
             output: Some(api::OutputKind::AirPlay),
-            picker: Some("D2F1A3".into()),
+            pairing: true,
         };
+        assert!(external_device_to_proto(&device).pairing);
         assert_eq!(
             device,
             external_device_from_proto(&external_device_to_proto(&device))

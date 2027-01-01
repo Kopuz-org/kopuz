@@ -510,6 +510,9 @@ pub trait ReadStore: Send + Sync {
         album_id: &str,
     ) -> Result<Option<reader::Album>, DbError>;
 
+    /// Whether an album is known only through tracks filed under it, so it may be missing the rest.
+    async fn album_is_derived(&self, source: &Source, album_id: &str) -> Result<bool, DbError>;
+
     /// Per-artist images: `(overrides, photos)` — see [`ArtistImages`].
     async fn artist_images(&self) -> Result<ArtistImages, DbError>;
 
@@ -631,6 +634,9 @@ pub trait ReadStore: Send + Sync {
 
     /// Every downloaded copy, item id to file path.
     async fn offline_tracks(&self) -> Result<std::collections::HashMap<String, String>, DbError>;
+
+    /// The downloads registered under no source whose items only `source` knows.
+    async fn downloads_only_of(&self, source: &Source) -> Result<Vec<String>, DbError>;
 
     /// Every downloaded copy as `(source, item_id, path)`.
     async fn offline_tracks_scoped(&self) -> Result<Vec<(String, String, String)>, DbError>;

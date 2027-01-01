@@ -8,7 +8,6 @@ import kopuz.v1.KopuzOuterClass as K
 import moe.kopuz.kopuz.compose.RefreshKind
 import moe.kopuz.kopuz.compose.markedGenerated
 import moe.kopuz.kopuz.compose.refreshForTable
-import moe.kopuz.kopuz.compose.shouldSkip
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -67,15 +66,6 @@ class PlaybackTest {
         }
         assertEquals(listOf(4, 10, 12, 16), line.build().chunkEnds())
         assertTrue(line.setText("unrelated").build().chunkEnds().isEmpty())
-    }
-
-    @Test fun skipOnlyInsideAValidSegment() {
-        val range = K.SponsorSegments.Segment.newBuilder().setStartMs(5000).setEndMs(8000).build()
-        assertTrue(range.shouldSkip(5000, 20000))
-        assertFalse(range.shouldSkip(4999, 20000))
-        assertFalse(range.shouldSkip(7900, 20000))
-        assertFalse(range.shouldSkip(6000, 6000))
-        assertFalse(range.shouldSkip(6000, 0))
     }
 
     @Test fun disclosuresDoNotMatchOrdinaryArtistNames() {

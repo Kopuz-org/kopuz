@@ -118,7 +118,7 @@ struct SourcesSettings: View {
         guard !deleting.contains(id) else { return }
         ConfirmCenter.shared.ask(
             String(localized: "Remove \u{201C}\(source.name)\u{201D}?"),
-            message: String(localized: "Its library goes with it. Music files on disk and accounts on the service stay as they are."),
+            message: String(localized: "Its library and any offline downloads from it go with it. Local music files and accounts on the service stay as they are."),
             confirmTitle: String(localized: "Remove"),
             destructive: true,
             in: .settings

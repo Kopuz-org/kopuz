@@ -1,0 +1,29 @@
+{
+    "checksum": "116a548571f671b57b1debabd81856e6",
+    "wallpaper": "/home/kopuz/wallpaper.png",
+    "alpha": "100",
+
+    "special": {
+        "background": "#2c662c",
+        "foreground": "#cad8ca",
+        "cursor": "#cad8ca"
+    },
+    "colors": {
+        "color0": "#2c662c",
+        "color1": "#86793F",
+        "color2": "#324F26",
+        "color3": "#5D581E",
+        "color4": "#2C2A48",
+        "color5": "#5BE253",
+        "color6": "#6CA70E",
+        "color7": "#cad8ca",
+        "color8": "#7c937c",
+        "color9": "#86793F",
+        "color10": "#324F26",
+        "color11": "#5D581E",
+        "color12": "#2C2A48",
+        "color13": "#5BE253",
+        "color14": "#6CA70E",
+        "color15": "#cad8ca"
+    }
+}

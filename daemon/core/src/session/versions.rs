@@ -155,7 +155,7 @@ impl Session {
             *slot = other;
         }
         if playing {
-            if !self.start_load(idx, false, false) {
+            if !self.start_load(idx, false) {
                 if let (Some(slot), Some(prev)) = (self.model.track_at_mut(idx), previous_track) {
                     *slot = prev;
                 }

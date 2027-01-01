@@ -46,9 +46,6 @@ impl Session {
                 phase: phase @ (EnginePhase::Playing | EnginePhase::Paused),
             } => {
                 if token == self.intent.token() {
-                    if phase == EnginePhase::Playing {
-                        self.clear_auto_skip_state();
-                    }
                     let next_phase = engine_phase(phase);
                     if self.phase != next_phase {
                         self.phase = next_phase;
@@ -107,7 +104,6 @@ impl Session {
                         idx,
                         deferred: false,
                         from_token: token,
-                        auto_advance: true,
                     });
                     self.phase = ApiPhase::Ended;
                     self.publish(state_tx, false);
@@ -125,7 +121,7 @@ impl Session {
                     let _ = self.revert_transition();
                 }
                 self.phase = ApiPhase::Ended;
-                let _ = self.play_next(false, true, state_tx);
+                let _ = self.play_next(false, state_tx);
                 self.publish(state_tx, false);
             }
             EngineEvent::TrackSwitched { token, .. }
@@ -140,7 +136,6 @@ impl Session {
                     .is_some_and(|pending| pending.gapless);
                 let committed = self.commit_transition(token);
                 debug_assert!(committed);
-                self.clear_auto_skip_state();
                 if gapless && let Some(track) = self.model.current_track().cloned() {
                     self.track_committed(track, token);
                 }
@@ -186,7 +181,7 @@ impl Session {
                     None
                 };
                 let idx = self.model.current_position();
-                if self.start_load(idx, false, false) {
+                if self.start_load(idx, false) {
                     if let Some(position_ms) = recovery_ms {
                         self.pending_seek_notify = Some((self.intent.token(), position_ms));
                     }
@@ -220,8 +215,8 @@ impl Session {
                 if self.fail_load(
                     token,
                     super::load::engine_failure_code(message.kind),
+                    super::load::song_is_broken(message.kind),
                     message,
-                    state_tx,
                 ) {
                     self.publish(state_tx, false);
                 }
@@ -270,7 +265,7 @@ impl Session {
                 }
                 if resume && matches!(self.phase, ApiPhase::Playing | ApiPhase::Ended) {
                     let idx = self.model.current_position();
-                    if !self.start_load(idx, false, false) {
+                    if !self.start_load(idx, false) {
                         self.fail_unresolvable(idx);
                     }
                 }
@@ -463,7 +458,7 @@ impl Session {
             length: mix.length,
             deck: mix.incoming,
         });
-        let loading = self.start_load(idx, true, true);
+        let loading = self.start_load(idx, true);
         self.mixes.staged = None;
 
         let carried = self
@@ -482,7 +477,7 @@ impl Session {
         let Some(idx) = self.peek_next_index() else {
             return;
         };
-        self.start_load(idx, true, true);
+        self.start_load(idx, true);
     }
 
     /// The queue position that plays next, skipping what cannot play.
@@ -490,19 +485,6 @@ impl Session {
         let gate = self.offline_gate();
         let playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
         match self.model.peek_next_where(playable) {
-            NextOutcome::Play(idx) => Some(idx),
-            _ => None,
-        }
-    }
-
-    pub(super) fn peek_next_auto_skip_index(&mut self) -> Option<usize> {
-        let gate = self.offline_gate();
-        let base_playable = super::playable(self.settings.playback.skip_explicit, gate.as_ref());
-        let failed = &self.auto_skip_failed;
-        match self
-            .model
-            .peek_next_where(|track| base_playable(track) && !failed.contains(&track.id.uid()))
-        {
             NextOutcome::Play(idx) => Some(idx),
             _ => None,
         }

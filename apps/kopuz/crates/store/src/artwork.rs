@@ -13,7 +13,7 @@ struct LoadedArtwork {
 
 static LOADED_ARTWORK: Mutex<Vec<LoadedArtwork>> = Mutex::new(Vec::new());
 
-use api::{ArtworkRef, ArtworkRequest, ArtworkTarget};
+use api::{ArtworkRef, ArtworkRequest, ArtworkSize, ArtworkTarget};
 use gpui_kit::{
     App, Asset, Image, ImageCacheError, ImageFormat, ImageSource, Pixels, RenderImage, Window,
 };
@@ -51,8 +51,13 @@ impl Asset for ArtworkBytes {
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let hq = source.hq;
         let target = source.target.clone();
+        let size = if hq {
+            ArtworkSize::Hq
+        } else {
+            ArtworkSize::Thumb
+        };
         let call = Link::global(cx)
-            .call(move |api| async move { api.artwork(ArtworkRequest { target, hq }).await });
+            .call(move |api| async move { api.artwork(ArtworkRequest { target, size }).await });
         async move {
             let span = tracing::debug_span!("artwork.load", hq);
             let _entered = span.enter();
@@ -93,8 +98,13 @@ pub(crate) fn thumbnail_bytes(
         .map(|image| image.bytes.clone());
     let call = resident.is_none().then(|| {
         let target = key.target.clone();
-        Link::global(cx)
-            .call(move |api| async move { api.artwork(ArtworkRequest { target, hq: false }).await })
+        Link::global(cx).call(move |api| async move {
+            api.artwork(ArtworkRequest {
+                target,
+                size: ArtworkSize::Thumb,
+            })
+            .await
+        })
     });
     async move {
         match resident {

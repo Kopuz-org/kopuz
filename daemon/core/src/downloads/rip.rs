@@ -106,7 +106,7 @@ impl RipArtwork {
         }
         if self.cached.as_ref().is_none_or(|(key, _)| key != &cover) {
             let bytes = match service
-                .fetch_cover(self.server.as_ref(), cover.clone(), true)
+                .fetch_cover(self.server.as_ref(), cover.clone(), api::ArtworkSize::Hq)
                 .await
             {
                 Ok(payload) => tokio::task::spawn_blocking(move || {
@@ -453,7 +453,11 @@ mod tests {
         }
         track.cover = Some(format!("http://{address}/cover"));
         service
-            .fetch_cover(None, reader::CoverRef::for_track(&track), true)
+            .fetch_cover(
+                None,
+                reader::CoverRef::for_track(&track),
+                api::ArtworkSize::Hq,
+            )
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), http)

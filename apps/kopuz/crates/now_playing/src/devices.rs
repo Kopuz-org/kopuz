@@ -1,15 +1,19 @@
 //! Where the active source can play, when it plays somewhere other than this app.
 
 use api::ExternalDevice;
-use components::format::t;
-use components::{DeviceRow, Loading, icons};
+use components::dialogs::{DialogSize, FormDialog, FormFooter};
+use components::format::{t, t_with};
+use components::{DeviceRow, FieldProblem, Loading, icons};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled, WeakEntity,
-    Window, div, px,
+    Anchor, App, AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement as _, Render,
+    SharedString, Styled, WeakEntity, Window, div, px,
 };
 use store::{Chrome, Link, Notices, PlayerModel, SourcesModel};
 
@@ -123,8 +127,6 @@ impl NowPlaying {
     }
 
     pub(crate) fn select_device(&mut self, device_id: Option<String>, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
-        crate::airplay::cancel_pending();
         let source = device_source(cx);
         self.selecting = Some(device_id.clone());
         cx.notify();
@@ -155,26 +157,24 @@ pub(crate) fn device_list(
             .map(|device| device.id.clone())
     });
     let retry = owner.clone();
-    let pick = |target: Option<String>, picker: Option<String>| {
+    let pick = |target: Option<ExternalDevice>| {
         let owner = owner.clone();
         move |window: &mut Window, cx: &mut App| {
-            let select = {
-                let owner = owner.clone();
-                let target = target.clone();
-                let source = device_source(cx);
-                move |cx: &mut App| {
-                    if device_source(cx) != source {
-                        return;
-                    }
-                    owner
-                        .update(cx, |this, cx| this.select_device(target, cx))
-                        .ok();
-                }
-            };
-            // Speakers are chosen only in the system picker, so the output moves once it is open.
-            match &picker {
-                Some(context) => show_picker(context, window, cx, select),
-                None => select(cx),
+            if let Some(device) = target.as_ref().filter(|device| device.pairing) {
+                owner
+                    .update(cx, |this, cx| {
+                        this.outputs_open = false;
+                        this.devices_open = false;
+                        cx.notify();
+                    })
+                    .ok();
+                PairPrompt::open(device, owner.clone(), window, cx);
+            } else {
+                owner
+                    .update(cx, |this, cx| {
+                        this.select_device(target.as_ref().map(|device| device.id.clone()), cx);
+                    })
+                    .ok();
             }
         }
     };
@@ -187,9 +187,13 @@ pub(crate) fn device_list(
                         .output
                         .map_or(icons::SPEAKER, crate::output::output_glyph),
                 )
-                .subtitle((!device.kind.is_empty()).then(|| device.kind.clone().into()))
+                .subtitle(if device.pairing {
+                    Some(t("output_pair_required"))
+                } else {
+                    (!device.kind.is_empty()).then(|| device.kind.clone().into())
+                })
                 .chosen(chosen.as_deref() == Some(device.id.as_str()))
-                .on_select(pick(Some(device.id.clone()), device.picker.clone()))
+                .on_select(pick(Some(device.clone())))
         })
         .collect();
 
@@ -208,7 +212,7 @@ pub(crate) fn device_list(
             DeviceRow::new("external-this-app", t("external_this_app"))
                 .glyph(icons::MUSIC)
                 .chosen(chosen.is_none())
-                .on_select(pick(None, None)),
+                .on_select(pick(None)),
         )
         .children(rows)
         .when(loading, |list| list.child(Loading::new().compact()))
@@ -232,27 +236,177 @@ pub(crate) fn device_list(
         }))
 }
 
-/// The output stays where it is when the speaker list cannot open.
-pub(crate) fn picker_failed(cx: &mut App) {
-    Notices::error(t("output_airplay_picker_failed"), cx);
+struct PairPrompt {
+    owner: WeakEntity<NowPlaying>,
+    source: String,
+    id: String,
+    prompt: SharedString,
+    field: Entity<InputState>,
+    busy: bool,
+    error: Option<SharedString>,
 }
 
-#[cfg(target_os = "macos")]
-fn show_picker(
-    context: &str,
-    window: &mut Window,
-    cx: &mut App,
-    opened: impl FnOnce(&mut App) + 'static,
-) {
-    crate::airplay::show(context, window, cx, opened);
+impl PairPrompt {
+    fn new(
+        device: &ExternalDevice,
+        owner: WeakEntity<NowPlaying>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = cx.new(|cx| {
+            InputState::new(window, cx).validate(|text, _| text.bytes().all(|b| b.is_ascii_digit()))
+        });
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        Self {
+            owner,
+            source: device_source(cx),
+            id: device.id.clone(),
+            prompt: t_with(
+                "output_pair_prompt",
+                &[("device", device.name.clone().into())],
+            ),
+            field,
+            busy: false,
+            error: None,
+        }
+    }
+
+    fn open(
+        device: &ExternalDevice,
+        owner: WeakEntity<NowPlaying>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let prompt = cx.new(|cx| Self::new(device, owner, window, cx));
+        let submit = prompt.clone();
+        FormDialog::new(t("output_pair_required"))
+            .size(DialogSize::Prompt)
+            .footer(FormFooter::None)
+            .on_submit(move |window, cx| submit.update(cx, |this, cx| this.submit(window, cx)))
+            .open(prompt.clone(), window, cx);
+        prompt.update(cx, |this, cx| this.pair(None, window, cx));
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let code = self.field.read(cx).value();
+        if self.error.is_some() {
+            self.pair(None, window, cx);
+        } else if !code.is_empty() {
+            self.pair(Some(code.to_string()), window, cx);
+        }
+    }
+
+    fn pair(&mut self, code: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if device_source(cx) != self.source {
+            window.close_dialog(cx);
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let id = self.id.clone();
+        let finishing = code.is_some();
+        let call = Link::global(cx)
+            .call(move |api| async move { api.pair_external_device(id, code).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            this.update_in(cx, |this, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    return;
+                }
+                this.busy = false;
+                match result {
+                    Ok(()) if finishing => {
+                        window.close_dialog(cx);
+                        if device_source(cx) == this.source {
+                            this.owner
+                                .update(cx, |owner, cx| {
+                                    owner.select_device(Some(this.id.clone()), cx)
+                                })
+                                .ok();
+                        }
+                    }
+                    Ok(()) => this.field.update(cx, |field, cx| {
+                        field.set_value("", window, cx);
+                        field.focus(window, cx);
+                    }),
+                    Err(error) => this.error = Some(store::human(&error)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn show_picker(
-    _context: &str,
-    _window: &mut Window,
-    cx: &mut App,
-    _opened: impl FnOnce(&mut App) + 'static,
-) {
-    picker_failed(cx);
+impl Render for PairPrompt {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let retry = self.error.is_some();
+        let action = Button::new("pair")
+            .primary()
+            .label(if retry {
+                t("output_pair_new_code")
+            } else {
+                t("output_pair")
+            })
+            .loading(self.busy)
+            .disabled(self.busy || (!retry && self.field.read(cx).value().is_empty()))
+            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+        v_flex()
+            .gap_3()
+            .child(self.prompt.clone())
+            .children(self.error.clone().map(FieldProblem::new))
+            .when(!retry, |body| {
+                body.child(
+                    Input::new(&self.field)
+                        .aria_label(self.prompt.clone())
+                        .content_type(InputContentType::OneTimeCode)
+                        .disabled(self.busy),
+                )
+            })
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(components::phone::touch_height(
+                        Button::new("cancel")
+                            .label(t("cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                        cx,
+                    ))
+                    .child(components::phone::touch_height(action, cx)),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn pairing_field_preserves_leading_zeros_and_rejects_letters(cx: &mut TestAppContext) {
+        crate::playhead_tests::boot(cx);
+        let device = ExternalDevice {
+            id: "tv".into(),
+            name: "Den".into(),
+            pairing: true,
+            ..Default::default()
+        };
+        let (prompt, cx) = cx.add_window_view(|window, cx| {
+            PairPrompt::new(&device, WeakEntity::new_invalid(), window, cx)
+        });
+        let field = prompt.read_with(cx, |prompt, _| prompt.field.clone());
+        field.update_in(cx, |field, window, cx| field.focus(window, cx));
+        cx.simulate_input("0042");
+        cx.simulate_input("x");
+        assert_eq!(
+            field.read_with(cx, |field, _| field.value()).as_ref(),
+            "0042"
+        );
+    }
 }
