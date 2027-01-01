@@ -92,7 +92,18 @@ Row {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 0
+                ArtistLinks {
+                    visible: cell.field === "artist"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    track: cells.track
+                    color: cells.row.detail
+                    hoverColor: cells.row.detail
+                    fontSize: Theme.font.normal
+                    disabled: cells.row.picking
+                }
                 AppText {
+                    visible: cell.field !== "artist"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     text: cells.table.cell(cells.track, cell.field)

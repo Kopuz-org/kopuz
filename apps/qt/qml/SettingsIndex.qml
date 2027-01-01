@@ -66,7 +66,7 @@ QtObject {
             (Nav.effectivePosition === "left") && Api.t("interface_nav_controls_up_top"), Api.t("interface_nav_start"),
             Api.t("interface_sidebar"), Api.t("interface_panel"),
             !UiPrefs.values.panelAlwaysVisible && Api.t("interface_panel_shown"), Api.t("interface_panel_side"),
-            Api.t("interface_panel_width"), (!Store.pins.length) && Api.t("interface_panel_no_pins"),
+            Api.t("interface_panel_width"), (!Store.visiblePins.length) && Api.t("interface_panel_no_pins"),
             Api.t("interface_panel_show_pins"), Api.t("interface_panel_show_playlists"),
             Api.t("interface_panel_playlist_covers"), Api.t("interface_player"), Api.t("player_bar_position"),
             Api.t("interface_player_size"), Api.t("interface_player_cover"), Api.t("interface_player_shuffle"),
@@ -87,7 +87,7 @@ QtObject {
             Api.t("interface_notifications_errors"), Api.t("interface_notifications_track"),
             Api.t("notifications")
         ].concat(Theme.sectioned ? [] : Nav.destinations.map(item => item.label), UiPrefs.home.map(item => item.label),
-            UiPrefs.jobKinds.map(item => item.label), Store.pins.map(item => item.title)),
+            UiPrefs.jobKinds.map(item => item.label), Store.visiblePins.map(item => item.title)),
         playback: [
             Api.t("settings_group_output"), Api.t("output_device"),
             (Store.config.outputDevice || Store.config.exclusiveOutput) && Api.t("mac_exclusive_access"),

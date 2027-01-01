@@ -329,16 +329,23 @@ Rectangle {
                 Layout.fillWidth: false
                 Layout.maximumWidth: column.width
                 spacing: Theme.unit
-                Link {
+                ArtistLinks {
+                    id: sheetArtist
                     objectName: "sheetArtist"
+                    visible: !!text
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     horizontalAlignment: Text.AlignRight
-                    text: player.song?.artist || ""
-                    onOpen: Nav.openArtistOf(player.song)
+                    track: player.song
+                    color: player.subtle
+                    hoverColor: Theme.m3onSurface
+                    fontSize: player.tight ? Theme.font.normal : Theme.font.larger
+                    allowFallbackSearch: true
+                    onActivated: player.close()
                 }
                 AppText {
-                    visible: !!player.song?.album && !!player.song?.artist
+                    visible: !!player.song?.album && !!sheetArtist.text
                     text: "·"
                     color: player.subtle
                 }

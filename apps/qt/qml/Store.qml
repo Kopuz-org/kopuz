@@ -1041,13 +1041,24 @@ Item {
     }
 
     property var pins: []
+    readonly property var visiblePins: pins.filter(pin => pinMatchesSource(pin, sourceId))
+
+    function pinMatchesSource(pin, active = store.sourceId) {
+        return !pin?.sourceId || (!!active && pin.sourceId === active)
+    }
 
     function isPinned(kind, id) {
-        return pins.some(pin => pin.kind === kind && pin.id === id)
+        return pins.some(pin => pin.kind === kind && pin.id === id && pinMatchesSource(pin, sourceId))
     }
 
     function togglePin(pin) {
-        setPins(isPinned(pin.kind, pin.id) ? pins.filter(item => !(item.kind === pin.kind && item.id === pin.id)) : pins.concat([pin]))
+        const current = sourceId
+        if (isPinned(pin.kind, pin.id)) {
+            setPins(pins.filter(item => !(item.kind === pin.kind && item.id === pin.id && pinMatchesSource(item, current))))
+        } else {
+            const entry = current ? Object.assign({}, pin, { sourceId: current }) : pin
+            setPins(pins.concat([entry]))
+        }
     }
 
     function resetPanelOrder() {
@@ -1062,10 +1073,17 @@ Item {
     }
 
     function movePin(from, to) {
-        if (from === to || from < 0 || to < 0 || from >= pins.length || to >= pins.length)
+        const visible = []
+        for (let i = 0; i < pins.length; i++)
+            if (pinMatchesSource(pins[i], sourceId))
+                visible.push(i)
+        if (from === to || from < 0 || to < 0 || from >= visible.length || to >= visible.length)
             return
+        const fromIndex = visible[from]
+        const toIndex = visible[to]
         const next = pins.slice()
-        next.splice(to, 0, next.splice(from, 1)[0])
+        const [moved] = next.splice(fromIndex, 1)
+        next.splice(toIndex, 0, moved)
         setPins(next)
     }
 
@@ -1154,7 +1172,8 @@ Item {
     }
 
     function pinMenu(pin) {
-        const index = pins.findIndex(item => item.kind === pin.kind && item.id === pin.id)
+        const visible = visiblePins
+        const index = visible.findIndex(item => item.kind === pin.kind && item.id === pin.id)
         const entries = pin.kind === "album" ? Nav.albumMenu({ id: pin.id, title: pin.title, artist: pin.subtitle })
             : pin.kind === "artist" ? Nav.artistMenu({ key: pin.id, name: pin.title })
             : pin.kind === "folder" ? Nav.folderMenu({ id: pin.id, name: pin.title })
@@ -1162,7 +1181,7 @@ Item {
         const own = []
         if (index > 0)
             own.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => store.movePin(index, index - 1) })
-        if (index < pins.length - 1)
+        if (index >= 0 && index < visible.length - 1)
             own.push({ label: Api.t("move_down"), icon: "arrow_down", action: () => store.movePin(index, index + 1) })
         if (!entries.length)
             own.push({ label: Api.t("unpin_from_sidebar"), icon: "star", action: () => store.togglePin(pin) })

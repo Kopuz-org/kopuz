@@ -14,9 +14,9 @@ PaneSurface {
     readonly property bool compactHeader: width < UiPrefs.defaults.panelWidth
     readonly property real desired: Math.max(merged ? UiPrefs.defaults.panelWidth * 0.75 : 0, grip.pressed ? grip.preview : UiPrefs.values.panelWidth)
     readonly property bool collapsed: compactRail || (!floating && !merged && width <= UiPrefs.railWidth)
-    readonly property int pinCount: UiPrefs.values.pins ? Store.pins.length : 0
+    readonly property int pinCount: UiPrefs.values.pins ? Store.visiblePins.length : 0
     readonly property var rows: (UiPrefs.values.pins
-        ? Store.pins.map(pin => ({ kind: "pin", pin, playlist: pin.kind === "playlist"
+        ? Store.visiblePins.map(pin => ({ kind: "pin", pin, playlist: pin.kind === "playlist"
             ? Store.playlists.find(item => item.id === pin.id) : null })) : [])
         .concat(UiPrefs.values.playlists ? Store.panelEntries : [])
     property real slide: 0

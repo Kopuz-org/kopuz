@@ -302,9 +302,9 @@ SettingsPane {
             readonly property var sizes: [200, 260, 320, 380]
             options: (sizes.includes(value) ? sizes : [value].concat(sizes)).map(size => ({ value: size, label: size + " px" }))
         }
-        SettingRow { visible: !Store.pins.length; title: Api.t("interface_panel_no_pins") }
+        SettingRow { visible: !Store.visiblePins.length; title: Api.t("interface_panel_no_pins") }
         Repeater {
-            model: Store.pins
+            model: Store.visiblePins
             delegate: SettingRow {
                 required property int index
                 required property var modelData
@@ -319,7 +319,7 @@ SettingsPane {
                 IconButton {
                     icon: "arrow_down"
                     tip: Api.t("move_down")
-                    disabled: index === Store.pins.length - 1
+                    disabled: index === Store.visiblePins.length - 1
                     onClicked: Store.movePin(index, index + 1)
                 }
                 IconButton {

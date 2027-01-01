@@ -294,7 +294,7 @@ QtObject {
         const addAlbum = album => add("album", "a:" + album.id, album, "album")
         const addTrack = track => add("track", "t:" + track.key, track, "note")
         const addCatalog = entry => add("catalog", "c:" + entry.kind + ":" + entry.id, entry, glyph(entry.kind))
-        for (const pin of Store.pins) {
+        for (const pin of Store.visiblePins) {
             const match = item => item.id === pin.id
             const source = pin.kind === "playlist" ? Store.playlists.find(match)
                 : pin.kind === "album" ? byId.get(pin.id) || jump.find(match) || added.find(match)

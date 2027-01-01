@@ -540,8 +540,13 @@ QtObject {
         entries.push({ divider: true })
         if (track.albumId)
             entries.push({ label: Api.t("go_to_album"), icon: "album", action: () => nav.openAlbum(track.albumId, track.album) })
-        if ((track.credits || []).some(credit => credit.key))
-            entries.push({ label: Api.t("go_to_artist"), icon: "person", action: () => nav.openArtistOf(track) })
+        const artists = (track.credits || []).filter(credit => credit.key)
+        if (artists.length === 1)
+            entries.push({ label: Api.t("go_to_artist"), icon: "person", action: () => nav.openArtist(artists[0].key, artists[0].name) })
+        else if (artists.length > 1)
+            entries.push({ label: Api.t("go_to_artist"), icon: "person", submenu: true, action: () => nav.submenu(artists.map(credit => ({
+                label: credit.name, icon: "person", action: () => nav.openArtist(credit.key, credit.name)
+            }))) })
         const more = []
         more.push({ label: Api.t("view_metadata"), icon: "info", action: () => nav.editRequested(track) })
         if (Store.capabilities.downloads)

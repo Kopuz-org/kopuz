@@ -95,20 +95,28 @@ fn bridge_round_trip() {
     fs::write(music.join("Orchid.wav"), silence()).unwrap();
     fs::write(music.join("Tulip.wav"), silence()).unwrap();
 
-    let mut daemon = Daemon(
-        Command::new(binary)
-            .env_clear()
-            .env("HOME", dir)
-            .env("XDG_CONFIG_HOME", dir)
-            .env("XDG_CACHE_HOME", dir)
-            .env("XDG_DATA_HOME", dir)
-            .env("KOPUZ_DB_PATH", dir.join("test.db"))
-            .env("KOPUZ_CONFIG_PATH", dir.join("settings.toml"))
-            .arg("--socket")
-            .arg(&socket)
-            .spawn()
-            .unwrap(),
-    );
+    let mut cmd = Command::new(binary);
+    cmd.env_clear()
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir)
+        .env("XDG_CACHE_HOME", dir)
+        .env("XDG_DATA_HOME", dir)
+        .env("KOPUZ_DB_PATH", dir.join("test.db"))
+        .env("KOPUZ_CONFIG_PATH", dir.join("settings.toml"))
+        .arg("--socket")
+        .arg(&socket);
+    // Keep audio server discovery intact on PipeWire/PulseAudio desktops while isolating state.
+    for key in [
+        "XDG_RUNTIME_DIR",
+        "PIPEWIRE_RUNTIME_DIR",
+        "PULSE_SERVER",
+        "ALSA_PLUGIN_DIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let mut daemon = Daemon(cmd.spawn().unwrap());
     for _ in 0..200 {
         if socket.exists() {
             break;

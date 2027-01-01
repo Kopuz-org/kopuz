@@ -301,7 +301,7 @@ ApplicationWindow {
             && (!window.popupOpen || libraryPopup.visible && Nav.openPopups === 1) && !commandPalette.opened
         onActivated: window.toggleLibrary()
     }
-    readonly property bool hasLibraryRows: (UiPrefs.values.pins && Store.pins.length > 0)
+    readonly property bool hasLibraryRows: (UiPrefs.values.pins && Store.visiblePins.length > 0)
         || (UiPrefs.values.playlists && Store.panelEntries.length > 0)
     readonly property bool libraryVisible: librarySlot.open || libraryPopup.visible
     function toggleLibrary() {

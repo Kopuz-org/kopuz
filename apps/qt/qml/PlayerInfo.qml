@@ -137,10 +137,16 @@ RowLayout {
             }
             Tooltip { text: title.text; shown: heading.distance > 0 && titleLink.containsMouse }
         }
-        Link {
-            visible: !!info.song?.artist
-            text: info.song?.artist || ""
-            onClicked: Nav.openArtistOf(info.song)
+        ArtistLinks {
+            visible: !!info.song?.artist || !!(info.song?.credits && info.song.credits.length)
+            Layout.fillWidth: true
+            track: info.song
+            color: Theme.m3onSurfaceVariant
+            hoverColor: Theme.m3onSurface
+            fontSize: Math.round(Theme.font.smaller * info.factor)
+            allowContextMenu: true
+            allowFallbackSearch: true
+            onMenuRequested: (item, x, y) => info.menu(item, x, y)
         }
         Link {
             visible: !!info.song && !!info.sourceLink

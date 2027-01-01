@@ -51,8 +51,8 @@ ScrollPage {
             const { albumId: id, album: name, artist } = moved
             moved = null
             if (Store.isPinned("album", albumId))
-                Store.setPins(Store.pins.map(pin => pin.kind === "album" && pin.id === albumId
-                    ? { kind: "album", id, title: name, subtitle: artist } : pin))
+                Store.setPins(Store.pins.map(pin => pin.kind === "album" && pin.id === albumId && Store.pinMatchesSource(pin)
+                    ? Object.assign({}, pin, { id, title: name, subtitle: artist }) : pin))
             Nav.replace("AlbumPage", { albumId: id, title: name })
             return
         }

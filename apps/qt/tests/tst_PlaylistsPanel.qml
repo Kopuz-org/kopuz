@@ -146,4 +146,33 @@ TestCase {
         verify(!!afterSwitch)
         compare(view.artwork.get("artist:a"), null)
     }
+
+    function test_pins_scoped_per_source() {
+        Store.pins = []
+        Store.activeSource = { id: "local" }
+        Store.togglePin({ kind: "artist", id: "1", title: "Local Artist" })
+        Store.togglePin({ kind: "album", id: "a1", title: "Local Album" })
+        Store.activeSource = { id: "jellyfin" }
+        Store.togglePin({ kind: "artist", id: "1", title: "Jellyfin Artist" })
+        Store.togglePin({ kind: "album", id: "j1", title: "Jellyfin Album" })
+        // Legacy pin without sourceId stays visible across all sources.
+        Store.pins = Store.pins.concat([{ kind: "album", id: "legacy", title: "Legacy Album" }])
+
+        compare(Store.visiblePins.map(p => p.title), ["Jellyfin Artist", "Jellyfin Album", "Legacy Album"])
+        verify(Store.isPinned("artist", "1"))
+        verify(!Store.isPinned("album", "a1"))
+
+        Store.movePin(0, 1)
+        compare(Store.visiblePins.map(p => p.title), ["Jellyfin Album", "Jellyfin Artist", "Legacy Album"])
+
+        Store.activeSource = { id: "local" }
+        compare(Store.visiblePins.map(p => p.title), ["Local Artist", "Local Album", "Legacy Album"])
+        verify(Store.isPinned("artist", "1"))
+        verify(!Store.isPinned("album", "j1"))
+
+        Store.togglePin({ kind: "artist", id: "1", title: "Local Artist" })
+        verify(!Store.isPinned("artist", "1"))
+        Store.activeSource = { id: "jellyfin" }
+        verify(Store.isPinned("artist", "1"))
+    }
 }

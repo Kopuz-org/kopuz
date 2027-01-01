@@ -78,4 +78,39 @@ TestCase {
         Store.track = { key: "new", title: "Next" }
         compare(findChild(player, "sheetTitle").text, "Next")
     }
+
+    function test_multiple_credited_artist_links() {
+        Nav.trail = []
+        Nav.nowPlaying = true
+        Store.capabilities = { artists: "ARTIST_PRESENTATION_LOCAL" }
+        Store.track = {
+            key: "collab",
+            title: "Duet",
+            album: "Split",
+            albumId: "alb",
+            artist: "First, Second",
+            credits: [
+                { key: "art-1", name: "First" },
+                { key: "art-2", name: "Second" }
+            ],
+            durationMs: 180000
+        }
+        const player = createTemporaryObject(sheet, test)
+        waitForRendering(player)
+        const artistRow = findChild(player, "sheetArtist")
+        verify(!!artistRow)
+        compare(artistRow.text, "First, Second")
+        const secondLink = findChild(artistRow, "artistLink.1")
+        verify(!!secondLink)
+        mouseClick(secondLink)
+        verify(!Nav.nowPlaying)
+        compare(Nav.trail.length, 1)
+        compare(Nav.trail[0].page, "ArtistPage")
+        compare(Nav.trail[0].properties.artistKey, "art-2")
+        compare(Nav.trail[0].properties.name, "Second")
+
+        const entries = Nav.trackMenu(Store.track)
+        const goArtist = entries.find(e => e.label === "go_to_artist")
+        verify(!!goArtist && !!goArtist.submenu)
+    }
 }
