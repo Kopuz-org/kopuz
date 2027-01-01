@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use api::{
     AlbumPage, AlbumQuery, ArtistPage, CatalogDetailRequest, CatalogItem, CatalogItemKind, Page,
-    StatsView, Table, TrackFilter, TrackPage, TrackSort,
+    QuickDial, StatsView, Table, TrackFilter, TrackPage, TrackSort,
 };
 use components::dialogs::{self, ConfirmKind};
 use components::format::t;
@@ -131,6 +131,7 @@ pub struct Home {
     windowed: components::scroll::Windowed,
     // The catalog section, and the source and page it was built for.
     catalog: Option<(String, CatalogViews)>,
+    quick_dial: Entity<Query<QuickDial>>,
     catalog_history: Entity<Query<Vec<CatalogItem>>>,
     catalog_history_page: Option<String>,
     // The feed Home last claimed the opening line of.
@@ -241,6 +242,13 @@ impl Home {
                 cx,
             )
         });
+        let quick_dial = cx.new(|cx| {
+            Query::new(
+                &[Table::Recents, Table::Albums, Table::Tracks, Table::Servers],
+                |client| async move { client.quick_dial(36).await },
+                cx,
+            )
+        });
         let catalog_history = cx.new(|cx| {
             Query::new(
                 &[Table::Servers, Table::Recents],
@@ -262,6 +270,7 @@ impl Home {
             cx.observe(&stats, |this, _, cx| this.rebuild(cx)),
             cx.observe(&played, |this, _, cx| this.rebuild(cx)),
             cx.observe(&genre, |this, _, cx| this.rebuild(cx)),
+            cx.observe(&quick_dial, |this, _, cx| this.rebuild(cx)),
             cx.observe(&catalog_history, |this, _, cx| this.rebuild(cx)),
             cx.observe(&PlaylistsModel::global(cx), |this, _, cx| this.rebuild(cx)),
             cx.observe(&SourcesModel::global(cx), |this, _, cx| {
@@ -305,6 +314,7 @@ impl Home {
             page: ScrollHandle::default(),
             windowed: Default::default(),
             catalog: None,
+            quick_dial,
             catalog_history,
             catalog_history_page: None,
             handed: None,
@@ -400,6 +410,12 @@ impl Home {
             genre: self.genre.read(cx).value().and_then(|genre| genre.as_ref()),
             playlists: &playlists,
             for_you,
+            quick_dial: self
+                .quick_dial
+                .read(cx)
+                .value()
+                .map(|dial| dial.items.as_slice())
+                .unwrap_or(&[]),
             catalog_history: self
                 .catalog_history
                 .read(cx)

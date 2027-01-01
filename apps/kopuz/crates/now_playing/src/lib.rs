@@ -17,6 +17,7 @@ mod stage;
 mod swap;
 mod transport;
 mod video;
+mod visualizer;
 mod volume;
 mod window;
 
@@ -144,6 +145,7 @@ pub struct NowPlaying {
     restore_focus: FocusHandle,
     /// The bar's button for plugin controls; only the main bar has one.
     quick: Option<(Entity<quick::QuickControls>, Subscription)>,
+    visualizer: Option<Entity<visualizer::VisualizerView>>,
     _devices_fetch: Option<Task<()>>,
     _outputs_fetch: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -307,6 +309,15 @@ impl NowPlaying {
                 let subscription = cx.observe(&quick, |_, _, cx| cx.notify());
                 (quick, subscription)
             }),
+            visualizer: match presentation {
+                Presentation::Bar | Presentation::SheetBar => {
+                    Some(cx.new(|cx| visualizer::VisualizerView::new(visualizer::Surface::Bar, cx)))
+                }
+                Presentation::Sheet => Some(
+                    cx.new(|cx| visualizer::VisualizerView::new(visualizer::Surface::Sheet, cx)),
+                ),
+                Presentation::Panel | Presentation::Mini => None,
+            },
             _devices_fetch: None,
             _outputs_fetch: None,
             _subscriptions: subscriptions,

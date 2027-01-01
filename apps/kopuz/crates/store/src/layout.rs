@@ -560,6 +560,38 @@ impl PlayerSize {
     }
 }
 
+/// How the live audio visualizer is drawn, when enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerStyle {
+    #[default]
+    Off,
+    Bars,
+    Wave,
+    Mirror,
+    Radial,
+}
+
+/// Which surfaces show the live audio visualizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerPlace {
+    #[default]
+    NowPlaying,
+    Bar,
+    Both,
+}
+
+impl VisualizerPlace {
+    pub fn on_bar(self) -> bool {
+        matches!(self, Self::Bar | Self::Both)
+    }
+
+    pub fn on_sheet(self) -> bool {
+        matches!(self, Self::NowPlaying | Self::Both)
+    }
+}
+
 /// The player bar's size, and which of its optional controls are drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -577,8 +609,9 @@ pub struct Player {
     pub mini_frameless: bool,
     pub mini_hides_main: bool,
     pub tray_lyrics: bool,
-    /// Automatically seek past SponsorBlock segments returned by the daemon.
-    pub skip_sponsors: bool,
+    pub visualizer: VisualizerStyle,
+    pub visualizer_place: VisualizerPlace,
+    pub visualizer_intensity: u8,
 }
 
 impl Default for Player {
@@ -596,7 +629,9 @@ impl Default for Player {
             mini_frameless: false,
             mini_hides_main: false,
             tray_lyrics: false,
-            skip_sponsors: false,
+            visualizer: VisualizerStyle::Off,
+            visualizer_place: VisualizerPlace::NowPlaying,
+            visualizer_intensity: 70,
         }
     }
 }

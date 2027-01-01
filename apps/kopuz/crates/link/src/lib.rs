@@ -164,6 +164,30 @@ impl Link {
         })
         .detach();
     }
+
+    /// Stream live audio spectrum frames from the daemon onto a GPUI-pollable channel.
+    pub fn watch_spectrum(
+        &self,
+        bands: u32,
+        fps: u32,
+    ) -> futures::channel::mpsc::UnboundedReceiver<api::SpectrumFrame> {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        if self.gate.refusal().is_some() {
+            return rx;
+        }
+        let api = self.api.clone();
+        self.runtime.spawn(async move {
+            let Ok(mut stream) = api.watch_spectrum(bands, fps).await else {
+                return;
+            };
+            while let Some(frame) = stream.next().await {
+                if tx.unbounded_send(frame).is_err() {
+                    return;
+                }
+            }
+        });
+        rx
+    }
 }
 
 /// A daemon call in flight on the link's runtime.

@@ -10,11 +10,11 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled, Subscription, Window,
 };
-use store::LayoutModel;
 use store::layout::{
     Backdrop, HeroSize, LyricsScale, PlayerSize, QueueStyle, Section as Group, SheetTab, Side,
-    TileSize,
+    TileSize, VisualizerPlace, VisualizerStyle,
 };
+use store::{ConfigModel, LayoutModel, SpectrumModel};
 
 /// Contribute both sections; call once at startup, after `settings_interface::init`.
 pub fn register(cx: &mut App) {
@@ -36,11 +36,30 @@ pub fn register(cx: &mut App) {
     );
 }
 
-struct PlayerSettings;
+struct PlayerSettings {
+    visualizer_intensity: Entity<SliderState>,
+    _subscriptions: Vec<Subscription>,
+}
 
 impl PlayerSettings {
-    fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
-        Self
+    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        let held = store::layout(cx).player.visualizer_intensity.clamp(15, 100);
+        let visualizer_intensity = cx.new(|_| slider_state(15., 100., 5., f32::from(held)));
+        let moved = on_slider_change(&visualizer_intensity, cx, |value, cx| {
+            let percent = value.clamp(15., 100.) as u8;
+            LayoutModel::edit(cx, move |layout| {
+                layout.player.visualizer_intensity = percent;
+            });
+        });
+        let subscriptions = vec![
+            moved,
+            cx.observe(&LayoutModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&ConfigModel::global(cx), |_, _, cx| cx.notify()),
+        ];
+        Self {
+            visualizer_intensity,
+            _subscriptions: subscriptions,
+        }
     }
 }
 
@@ -181,7 +200,61 @@ impl Render for PlayerSettings {
                         )
                         .description(t("interface_player_tray_lyrics_description"))
                         .shown(cx),
-                    ),
+                    )
+                    .children(
+                        SettingRow::new(t("visualizer"))
+                            .description(if SpectrumModel::motion_allowed(cx) {
+                                t("visualizer_description")
+                            } else {
+                                t("visualizer_needs_motion")
+                            })
+                            .control(choice(
+                                "player-visualizer",
+                                &player.visualizer,
+                                vec![
+                                    (VisualizerStyle::Off, t("disabled")),
+                                    (VisualizerStyle::Bars, t("visualizer_bars")),
+                                    (VisualizerStyle::Wave, t("visualizer_wave")),
+                                    (VisualizerStyle::Mirror, t("visualizer_mirror")),
+                                    (VisualizerStyle::Radial, t("visualizer_radial")),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| layout.player.visualizer = value)
+                                },
+                            ))
+                            .shown(cx),
+                    )
+                    .children(if player.visualizer != VisualizerStyle::Off {
+                        SettingRow::new(t("visualizer_place"))
+                            .control(choice(
+                                "player-visualizer-place",
+                                &player.visualizer_place,
+                                vec![
+                                    (VisualizerPlace::NowPlaying, t("now_playing")),
+                                    (VisualizerPlace::Bar, t("visualizer_place_bar")),
+                                    (VisualizerPlace::Both, t("visualizer_place_both")),
+                                ],
+                                |value, cx| {
+                                    LayoutModel::edit(cx, |layout| {
+                                        layout.player.visualizer_place = value
+                                    })
+                                },
+                            ))
+                            .shown(cx)
+                    } else {
+                        None
+                    })
+                    .children(if player.visualizer != VisualizerStyle::Off {
+                        SettingRow::new(t("visualizer_intensity"))
+                            .control(
+                                SliderRow::new(&self.visualizer_intensity).readout(|value| {
+                                    SharedString::from(format!("{}%", value as i32))
+                                }),
+                            )
+                            .shown(cx)
+                    } else {
+                        None
+                    }),
             )
             .into_any_element()
     }

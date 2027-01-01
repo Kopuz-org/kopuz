@@ -250,7 +250,8 @@ impl NowPlaying {
                         cx.theme().popover
                     })
             })
-            .child(room.probe());
+            .child(room.probe())
+            .children(self.visualizer.clone());
         let frame = match plan.rows {
             Rows::One => frame.child(self.bar_row(plan, wanted, true, window, cx)),
             Rows::SeekBelow => frame
