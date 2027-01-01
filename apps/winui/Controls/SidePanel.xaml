@@ -26,6 +26,10 @@
                 <FontIcon Glyph="&#xE712;" FontSize="14" />
                 <Button.Flyout>
                     <MenuFlyout x:Name="QueueMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnQueueMenuOpening">
+                        <ToggleMenuFlyoutItem x:Name="AutoplayItem" Text="Autoplay" Click="OnToggleAutoplay">
+                            <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE93E;" /></ToggleMenuFlyoutItem.Icon>
+                        </ToggleMenuFlyoutItem>
+                        <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="Shuffle upcoming" Click="OnShuffleUpcoming">
                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B1;" /></MenuFlyoutItem.Icon>
                         </MenuFlyoutItem>

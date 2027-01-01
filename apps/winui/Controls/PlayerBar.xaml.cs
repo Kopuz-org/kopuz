@@ -294,25 +294,22 @@ public sealed partial class PlayerBar : UserControl
         try
         {
             var outputsTask = Session.Daemon.Api.GetOutputDevicesAsync(new GetOutputDevicesRequest(), cancellationToken: Session.Lifetime).ResponseAsync;
-            // Device ids belong to the source they were listed for, so the section stays bound to it.
-            var listedFor = Session.Source is { Authenticated: true } src && Session.Capabilities.ExternalDevices ? src.Id : null;
-            Task<ExternalDeviceList>? externalTask = listedFor is not null
-                ? Session.Daemon.Api.GetExternalDevicesAsync(new ExternalDevicesRequest { SourceId = listedFor }, cancellationToken: Session.Lifetime).ResponseAsync
-                : null;
+            // Daemon-native targets (AirPlay/Cast, Hub) are listed regardless of the active source's own external device capability.
+            var listedFor = Session.Source?.Id ?? "";
+            var externalTask = Session.Daemon.Api.GetExternalDevicesAsync(
+                new ExternalDevicesRequest { SourceId = listedFor },
+                cancellationToken: Session.Lifetime).ResponseAsync;
 
             var outputs = await outputsTask;
             ExternalDeviceList? external = null;
-            if (externalTask is not null)
-            {
-                try { external = await externalTask; }
-                catch (Grpc.Core.RpcException) { }
-            }
+            try { external = await externalTask; }
+            catch (Grpc.Core.RpcException) { }
             if (opening != _devicesOpening) return;
 
             DevicesMenu.Items.Clear();
             var activeRoute = Session.Daemon.State?.Output;
             var configuredDevice = Session.Config?.HasOutputDevice == true ? Session.Config.OutputDevice : null;
-            if (listedFor is not null && Session.Source?.Id != listedFor) external = null;
+            if ((Session.Source?.Id ?? "") != listedFor) external = null;
             // Playing on a target rather than one of this machine's outputs.
             var elsewhere = external?.Devices.Any(device => device.Active) == true
                 || activeRoute is { SystemDefault: false } route && outputs.Devices.All(dev => dev.Id != route.Id);
@@ -338,22 +335,29 @@ public sealed partial class PlayerBar : UserControl
                 DevicesMenu.Items.Add(item);
             }
 
-            if (external is not null && listedFor is { } sourceId)
+            if (external is not null && external.Devices.Count > 0)
             {
+                var sourceId = listedFor;
                 DevicesMenu.Items.Add(new MenuFlyoutSeparator());
                 var here = new RadioMenuFlyoutItem { Text = WireText.T("This PC"), GroupName = "target", IsChecked = external.Devices.All(device => !device.Active) };
                 here.Click += (_, _) => _ = SelectDeviceAsync(sourceId, null);
                 DevicesMenu.Items.Add(here);
                 foreach (var device in external.Devices)
                 {
+                    var target = device;
+                    var detail = target.Pairing ? WireText.T("Pairing required") : target.Kind;
                     var item = new RadioMenuFlyoutItem
                     {
-                        Text = Format.Join(device.Name, device.Kind),
+                        Text = Format.Join(target.Name, detail),
                         GroupName = "target",
-                        IsChecked = device.Active,
-                        Icon = device.HasOutput ? new FontIcon { Glyph = OutputGlyph(device.Output) } : null,
+                        IsChecked = target.Active,
+                        Icon = target.HasOutput ? new FontIcon { Glyph = OutputGlyph(target.Output) } : null,
                     };
-                    item.Click += (_, _) => _ = SelectDeviceAsync(sourceId, device.Id);
+                    item.Click += (_, _) =>
+                    {
+                        if (target.Pairing) _ = PairDeviceAsync(sourceId, target);
+                        else _ = SelectDeviceAsync(sourceId, target.Id);
+                    };
                     DevicesMenu.Items.Add(item);
                 }
             }
@@ -391,6 +395,44 @@ public sealed partial class PlayerBar : UserControl
         var request = new SelectExternalDeviceRequest { SourceId = source };
         if (device is not null) request.DeviceId = device;
         await Session.Try(token => Session.Daemon.Api.SelectExternalDeviceAsync(request, cancellationToken: token).ResponseAsync);
+    }
+
+    private static async Task PairDeviceAsync(string source, ExternalDevice device)
+    {
+        // Trigger the receiver to display its pairing PIN before prompting the user.
+        if (!await Session.Try(token => Session.Daemon.Api.PairExternalDeviceAsync(
+                new PairExternalDeviceRequest { DeviceId = device.Id },
+                cancellationToken: token).ResponseAsync))
+            return;
+
+        var codeBox = new TextBox
+        {
+            PlaceholderText = WireText.T("Enter the code shown on the device"),
+            MaxLength = 16,
+        };
+        var body = new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                new TextBlock { Text = device.Name, TextWrapping = TextWrapping.Wrap },
+                codeBox,
+            },
+        };
+        var paired = await Dialogs.EditAsync(
+            "Pairing required",
+            body,
+            async token =>
+            {
+                var code = codeBox.Text.Trim();
+                if (code.Length == 0) return "Enter the code shown on the device";
+                await Session.Daemon.Api.PairExternalDeviceAsync(
+                    new PairExternalDeviceRequest { DeviceId = device.Id, Code = code },
+                    cancellationToken: token).ResponseAsync;
+                return null;
+            },
+            button: "Pair");
+        if (paired) await SelectDeviceAsync(source, device.Id);
     }
 
     private void OnFavorite(object sender, RoutedEventArgs args)

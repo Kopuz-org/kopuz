@@ -124,16 +124,13 @@ public sealed partial class MainWindow : Window
         _taskbarClock.Interval = TimeSpan.FromMilliseconds(500);
         _taskbarClock.Tick += (_, _) =>
         {
-            var needSponsor = SponsorBlock.Enabled && SponsorBlock.Segments.Count > 0;
-            if (!Daemon.Playing || (!AppWindow.IsVisible && !needSponsor))
+            if (!Daemon.Playing || !AppWindow.IsVisible)
             {
                 _taskbarClock.Stop();
                 return;
             }
-            if (AppWindow.IsVisible) UpdateTaskbar();
-            if (needSponsor) SponsorBlock.Tick(Daemon);
+            UpdateTaskbar();
         };
-        SponsorBlock.SegmentsChanged += SyncTaskbarClock;
         if (WindowLog.IsEnabled)
         {
             _heartbeatClock = DispatcherQueue.CreateTimer();
@@ -183,6 +180,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         ApplyLayout();
         SyncTrayState();
+        SponsorBlock.SyncConfig();
         if (_snowPending && _firstRun is null) LetItSnow();
         _ = RefreshDynamicThemeAsync();
     }
@@ -203,7 +201,7 @@ public sealed partial class MainWindow : Window
     private void SyncTaskbarClock()
     {
         if (_closed || _taskbarClock is null) return;
-        var shouldRun = Daemon.Playing && (AppWindow.IsVisible || (SponsorBlock.Enabled && SponsorBlock.Segments.Count > 0));
+        var shouldRun = Daemon.Playing && AppWindow.IsVisible;
         if (shouldRun && !_taskbarClock.IsRunning) _taskbarClock.Start();
         else if (!shouldRun && _taskbarClock.IsRunning) _taskbarClock.Stop();
     }
@@ -448,7 +446,6 @@ public sealed partial class MainWindow : Window
         Daemon.Noticed -= OnDaemonNotice;
         Daemon.JobsChanged -= OnDaemonJobsChanged;
         Daemon.Resynced -= OnDaemonResynced;
-        SponsorBlock.SegmentsChanged -= SyncTaskbarClock;
         _taskbarClock?.Stop();
         _heartbeatClock?.Stop();
         _taskbar?.Dispose();

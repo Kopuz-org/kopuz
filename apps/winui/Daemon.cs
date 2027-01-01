@@ -49,6 +49,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     private string _commandError = "";
     private double _positionMs;
     private long _positionTime;
+    private long _stateReceivedAt;
     private ulong _bufferedMs;
     private ulong? _stateRev;
     internal ulong? PositionToken { get; private set; }
@@ -245,6 +246,13 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     }
 
     internal float Speed => State is { Speed: > 0 } state ? state.Speed : 1;
+
+    internal ulong DaemonNowMs => State is null
+        ? 0
+        : State.NowMs + (ulong)Math.Max(0, Stopwatch.GetElapsedTime(_stateReceivedAt).TotalMilliseconds);
+
+    internal void SetSleepTimer(V1.SetSleepTimer request) => Send(token =>
+        _client.SetSleepTimerAsync(request, cancellationToken: token).ResponseAsync);
 
     internal void Seek(ulong milliseconds) => Send(token =>
         _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync);
@@ -623,6 +631,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             if (_stateRev is { } seen && state.Rev < seen) return;
             _stateRev = state.Rev;
             State = state;
+            _stateReceivedAt = receivedAt;
             PositionToken = state.Fading?.FromToken ?? state.Intent?.Committed?.Token ?? state.Intent?.Loading?.Token;
             var anchor = state.Position;
             var speed = state.Speed > 0 ? state.Speed : 1;
