@@ -14,13 +14,22 @@ FocusScope {
     property bool awaiting: false
     property bool readsActive: false
     property int generation: 0
+    property real grabWidth: 0
+    property real grabHeight: 0
     readonly property bool snapshot: cover.status === Image.Ready
     property bool settled: false
     readonly property bool waiting: awaiting || !settled || Api.initialReads > 0
     onWaitingChanged: if (!waiting && frozen) Qt.callLater(whenReady)
+    onSnapshotChanged: if (snapshot && frozen && !leave.running) pages.opacity = 0
     function whenReady() { if (frozen && !waiting) reveal() }
     Component.onDestruction: if (readsActive) { readsActive = false; Api.endPageReads() }
     Binding { target: Nav; property: "depth"; value: host.depth }
+
+    Item {
+        id: pages
+        objectName: "pageHostPages"
+        anchors.fill: parent
+    }
 
     Component {
         id: entry
@@ -47,10 +56,12 @@ FocusScope {
         let target = recent.find(loader => loader.route === route)
         const order = recent.filter(loader => loader !== target)
         if (!target) {
-            target = entry.createObject(host,{route,survives:url === "SettingsPage.qml" || url === "DownloadsPage.qml"})
+            target = entry.createObject(pages,{route,survives:url === "SettingsPage.qml" || url === "DownloadsPage.qml"})
             target.setSource(Qt.resolvedUrl(url),args)
         }
         const changed = selected !== target
+        if (changed && (leave.running || (frozen && target.survives)))
+            release()
         if (changed) {
             enter.stop()
             target.opacity = 1
@@ -105,18 +116,28 @@ FocusScope {
         function onSwitchingToChanged() {
             if (Store.switchingTo) host.freeze(true)
         }
-        function onSourceSwitchFailed() { host.reveal() }
+        function onSourceSwitchFailed() { host.release() }
         function onSourceIdChanged() {
             const previous = host.source
             host.source = Store.sourceId
             if (previous || host.awaiting) host.rebuild()
         }
     }
+    Connections {
+        target: Theme
+        function onSpatialChanged() {
+            if (!Theme.spatial && leave.running) host.release()
+        }
+    }
     function freeze(requested) {
+        if (leave.running) release()
         if (!selected || selected.survives || frozen) return
         const mine = ++generation
-        leave.stop()
         cover.source = ""
+        cover.opacity = 1
+        pages.opacity = 1
+        grabWidth = selected.width
+        grabHeight = selected.height
         frozen = true
         awaiting = requested
         settled = false
@@ -127,11 +148,20 @@ FocusScope {
         })
     }
     function rebuild() {
-        freeze(false)
+        const hadSnapshot = snapshot
+        if (leave.running) release()
         const old = recent.filter(loader => !loader.survives)
         recent = recent.filter(loader => loader.survives)
-        if (selected && !selected.survives) selected = null
-        if (frozen) {
+        const rebuildingSelected = !!selected && !selected.survives
+        if (rebuildingSelected) selected = null
+        if (!hadSnapshot) {
+            // Cancel any in-flight grab of the destroyed page so it cannot flash over the new one.
+            ++generation
+            cover.source = ""
+            pages.opacity = 1
+        }
+        if (frozen || rebuildingSelected) {
+            frozen = true
             settled = false
             awaiting = false
             patience.restart()
@@ -154,33 +184,70 @@ FocusScope {
             readsActive = false
             Api.endPageReads()
         }
-        if (snapshot && Theme.spatial) leave.start()
-        else release()
+        if (snapshot && Theme.spatial) {
+            cover.opacity = 1
+            pages.opacity = 0
+            leave.start()
+        } else {
+            release()
+        }
     }
     function release() {
+        leave.stop()
+        patience.stop()
+        settle.stop()
+        settled = false
+        awaiting = false
+        if (readsActive) {
+            readsActive = false
+            Api.endPageReads()
+        }
         frozen = false
         cover.source = ""
+        cover.opacity = 1
+        pages.opacity = 1
+        grabWidth = 0
+        grabHeight = 0
     }
     Timer { id: settle; interval:50; onTriggered: host.settled = true }
     Timer { id: patience; interval:1500; onTriggered: host.reveal() }
-    Image {
-        id: cover
+    Item {
         anchors.fill: parent
         z: 1
+        clip: true
         visible: host.snapshot
-    }
-    NumberAnimation {
-        id: leave
-        target: cover
-        property: "opacity"
-        from: 1
-        to: 0
-        duration: Theme.anim.effects
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: Theme.curve.effects
-        onFinished: {
-            host.release()
-            cover.opacity = 1
+        Image {
+            id: cover
+            objectName: "pageHostCover"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            width: host.grabWidth > 0 ? host.grabWidth : parent.width
+            height: host.grabHeight > 0 ? host.grabHeight : parent.height
         }
+    }
+    SequentialAnimation {
+        id: leave
+        NumberAnimation {
+            target: cover
+            property: "opacity"
+            from: 1
+            to: 0
+            duration: Theme.anim.small
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.standardAccel
+        }
+        ScriptAction {
+            script: cover.source = ""
+        }
+        NumberAnimation {
+            target: pages
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.anim.fastEffects
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.curve.fastEffects
+        }
+        onFinished: host.release()
     }
 }

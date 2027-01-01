@@ -83,6 +83,7 @@ TestCase {
     function test_switch(data) {
         const win = open(data)
         const host = findChild(win.contentItem,"pageHost")
+        const pages = findChild(host,"pageHostPages")
         Nav.go("downloads")
         const downloads = host.currentItem
         Nav.go("settings")
@@ -92,19 +93,24 @@ TestCase {
         Store.switchingTo = "b"
         verify(host.frozen && !radio.enabled)
         tryCompare(host, "snapshot", true)
+        compare(pages.opacity, 0)
         Store.activeSource = {name:"Library",id:"b"}
         Store.switchingTo = ""
         Api.initialReads = 1
         wait(100)
         verify(host.frozen)
         verify(host.currentItem !== radio)
+        verify(host.selected.visible)
+        compare(pages.opacity, 0)
         Api.initialReads = 0
         tryVerify(() => !host.frozen)
+        compare(pages.opacity, 1)
         verify(host.currentItem.enabled)
         Nav.go("settings")
         compare(host.currentItem,settings)
         Store.activeSource = {name:"Library",id:"c"}
         verify(!host.frozen)
+        compare(pages.opacity, 1)
         compare(host.currentItem,settings)
         Nav.go("downloads")
         compare(host.currentItem,downloads)
@@ -113,24 +119,48 @@ TestCase {
         verify(host.frozen)
         Store.sourceSwitchFailed()
         verify(!host.frozen)
+        compare(pages.opacity, 1)
         host.freeze(true)
         tryVerify(() => !host.frozen,2000)
+        compare(pages.opacity, 1)
     }
     function test_motion() {
         const win = open({tag:"material"})
         Store.configView = {config:{}}
         const host = findChild(win.contentItem,"pageHost")
+        const pages = findChild(host,"pageHostPages")
+        const cover = findChild(host,"pageHostCover")
         Nav.go("radio")
         Nav.open("GenrePage",{genre:"Blues"})
         Nav.back()
         tryCompare(host.selected,"opacity",1)
         Store.switchingTo = "b"
         tryCompare(host, "snapshot", true)
+        compare(pages.opacity, 0)
         Store.activeSource = {id:"b",name:"Studio"}
         Store.switchingTo = ""
+        Api.initialReads = 1
+        wait(100)
+        // New page loads behind the frozen snapshot without painting through it.
+        verify(host.snapshot)
+        compare(pages.opacity, 0)
+        compare(cover.opacity, 1)
+        let overlapped = false
+        const checkOverlap = () => {
+            if (host.snapshot && cover.opacity > 0 && pages.opacity > 0)
+                overlapped = true
+        }
+        cover.opacityChanged.connect(checkOverlap)
+        pages.opacityChanged.connect(checkOverlap)
+        Api.initialReads = 0
         tryVerify(() => !host.frozen)
+        cover.opacityChanged.disconnect(checkOverlap)
+        pages.opacityChanged.disconnect(checkOverlap)
+        verify(!overlapped)
         verify(host.selected.visible && host.selected.enabled)
         compare(host.selected.opacity,1)
+        compare(pages.opacity,1)
+        verify(!host.snapshot)
     }
     function test_margin_data() { return styles }
     function test_margin(data) {
