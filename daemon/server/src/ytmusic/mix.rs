@@ -1,3 +1,4 @@
+use rand::seq::SliceRandom;
 use reader::models::{ArtistCredit, Counterpart, SharedSegment, Track};
 use serde_json::{Value, json};
 
@@ -12,6 +13,12 @@ const ISSUED_MIX: &str = "mix:";
 
 /// Joins an issued mix id to the channel whose songs alone it should play.
 const ARTIST_ONLY: char = '@';
+
+/// The ref for a shuffled My Supermix, YouTube's own mix of everything the account plays.
+pub const RANDOM: &str = "mix:random";
+
+/// My Supermix has the same id on every account; the account decides what is in it.
+const SUPERMIX: &str = "RDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY";
 
 pub fn issued_mix_ref(playlist_id: &str) -> String {
     format!("{ISSUED_MIX}{playlist_id}")
@@ -38,10 +45,16 @@ pub(super) enum MixSeed<'a> {
         id: &'a str,
         artist: Option<&'a str>,
     },
+    /// My Supermix, shuffled here: YouTube answers its own shuffle params with
+    /// an empty queue for an `RD…` mix.
+    Random,
 }
 
 impl<'a> MixSeed<'a> {
     pub(super) fn from_playlist_ref(playlist_ref: &'a str) -> Self {
+        if playlist_ref == RANDOM {
+            return Self::Random;
+        }
         match playlist_ref.strip_prefix(ISSUED_MIX) {
             Some(issued) => match issued.split_once(ARTIST_ONLY) {
                 Some((id, artist)) => Self::Issued {
@@ -63,6 +76,7 @@ impl<'a> MixSeed<'a> {
             Self::Video(id) => format!("RDAMVM{id}"),
             Self::Playlist(id) => format!("RDAMPL{}", id.strip_prefix("VL").unwrap_or(id)),
             Self::Issued { id, .. } => id.to_string(),
+            Self::Random => SUPERMIX.to_string(),
         }
     }
 
@@ -72,7 +86,7 @@ impl<'a> MixSeed<'a> {
     fn pinned_video_id(&self) -> Option<&str> {
         match self {
             Self::Video(id) => Some(id),
-            Self::Playlist(_) | Self::Issued { .. } => None,
+            Self::Playlist(_) | Self::Issued { .. } | Self::Random => None,
         }
     }
 
@@ -80,7 +94,7 @@ impl<'a> MixSeed<'a> {
     fn artist(&self) -> Option<&'a str> {
         match self {
             Self::Issued { artist, .. } => *artist,
-            Self::Video(_) | Self::Playlist(_) => None,
+            Self::Video(_) | Self::Playlist(_) | Self::Random => None,
         }
     }
 }
@@ -95,6 +109,7 @@ impl std::fmt::Display for MixSeed<'_> {
                 artist: Some(artist),
             } => write!(f, "{ISSUED_MIX}{id}{ARTIST_ONLY}{artist}"),
             Self::Issued { id, artist: None } => write!(f, "{ISSUED_MIX}{id}"),
+            Self::Random => f.write_str(RANDOM),
         }
     }
 }
@@ -163,7 +178,11 @@ pub(super) async fn fetch(seed: MixSeed<'_>, cookies: &str) -> Result<MixPage, S
         obj.insert("videoId".into(), json!(video_id));
     }
     let resp = innertube::post(WEB_REMIX, "next", payload, Some(cookies)).await?;
-    Ok(walk_queue(&resp).first_confined_to(seed.artist()))
+    let mut page = walk_queue(&resp).first_confined_to(seed.artist());
+    if matches!(seed, MixSeed::Random) {
+        page.tracks.shuffle(&mut rand::rng());
+    }
+    Ok(page)
 }
 
 #[tracing::instrument(name = "yt.mix_continuation", skip(token, cookies), fields(playlist = %playlist_id))]
@@ -542,6 +561,13 @@ mod tests {
         assert_eq!(seed.pinned_video_id(), None);
         let playlist = MixSeed::from_playlist_ref("PLabc");
         assert_eq!(playlist.mix_playlist_id(), "RDAMPLPLabc");
+    }
+
+    #[test]
+    fn random_plays_the_supermix() {
+        let seed = MixSeed::from_playlist_ref(RANDOM);
+        assert_eq!(seed.mix_playlist_id(), SUPERMIX);
+        assert_eq!(seed.pinned_video_id(), None);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 import UniformTypeIdentifiers
@@ -9,35 +10,84 @@ enum ThemeColors {
         "accent-alt", "accent-deep", "highlight", "highlight-dark", "progress", "danger",
     ]
 
+    /// The colors the app draws, with their labels in the editor.
+    static let editableSlots: [(key: String, label: String)] = [
+        ("bg", "Background"),
+        ("raised", "Hover Surface"),
+        ("surface", "Divider"),
+        ("text", "Primary Text"),
+        ("text-muted", "Secondary Text"),
+        ("accent", "Accent"),
+        ("accent-soft", "Playing Accent"),
+        ("accent-alt", "Secondary Accent"),
+        ("highlight", "Favorite Heart"),
+        ("highlight-dark", "Control Highlight"),
+        ("progress", "Progress Bar"),
+        ("danger", "Error"),
+    ]
+
+    static let displayNames: [String: String] = [
+        "amoled": "AMOLED",
+        "gruvbox": "Gruvbox",
+        "gruvbox-classic": "Gruvbox Classic",
+        "gruvbox-dark-soft": "Gruvbox Dark Soft",
+        "dracula": "Dracula",
+        "nord": "Nord",
+        "catppuccin": "Catppuccin Mocha",
+        "ef-night": "Ef Night",
+        "ayu-dark": "Ayu Dark",
+        "ayu-mirage": "Ayu Mirage",
+        "vague": "Vague",
+        "onedarkpro": "One Dark Pro",
+        "osmium": "Osmium",
+        "kanagawa-dragon": "Kanagawa Dragon",
+        "everforest": "Everforest",
+        "rosepine": "Rosé Pine",
+        "kettek16": "Kettek 16",
+        "flexoki": "Flexoki",
+        "default-light": "Default Light",
+        "catppuccin-latte": "Catppuccin Latte",
+        "rosepine-dawn": "Rosé Pine Dawn",
+        "everforest-light": "Everforest Light",
+        "ayu-light": "Ayu Light",
+        "one-light": "One Light",
+        "gruvbox-light": "Gruvbox Light",
+        "flexoki-light": "Flexoki Light",
+    ]
+
+    static func displayName(for id: String) -> String {
+        displayNames[id] ?? id.replacingOccurrences(of: "-", with: " ").capitalized
+    }
+
     // In the order of apps/kopuz/crates/theme/src/palettes.rs, one color per key above.
     static let builtIns: [(id: String, vars: Variables)] = [
         ("default", "000000 171717 64748b ffffff 94a3b8 d9842f e8a866 b86a22 3a2410 cf7a3a a85f28 22c55e f87171"),
-        ("amoled", "000000 000000 6b6b6b ffffff a3a3a3 d9842f e8a866 b86a22 1c1206 cf7a3a a85f28 22c55e f87171"),
+        ("amoled", "000000 141414 525252 ffffff a3a3a3 d9842f e8a866 b86a22 1c1206 cf7a3a a85f28 22c55e f87171"),
         ("gruvbox", "1d2021 282828 7c6f64 d4be98 a89984 7daea3 89b482 d3869b 1b1b1b d3869b b16286 a9b665 ea6962"),
         ("gruvbox-classic", "282828 3c3836 665c54 ebdbb2 aea08d 458588 83a598 fabd2f 1d2021 d3869b b16286 b8bb26 fb4934"),
         ("gruvbox-dark-soft", "32302f 3c3836 7c6f64 fbf1c7 aea08d 83a598 8ec07c 458588 3c3836 d3869b b16286 b8bb26 fb4934"),
-        ("dracula", "282a36 21222c 44475a f8f8f2 8390b7 bd93f9 caa7fc bd93f9 191a21 ff79c6 ff79c6 50fa7b ff5555"),
+        ("dracula", "282a36 343746 44475a f8f8f2 8390b7 bd93f9 caa7fc bd93f9 191a21 ff79c6 ff79c6 50fa7b ff5555"),
         ("nord", "2e3440 3b4252 4c566a d8dee9 97b1cb 88c0d0 8fbcbb 5e81ac 242933 b48ead a3799d a3be8c bf616a"),
-        ("catppuccin", "1e1e2e 181825 585b70 cdd6f4 bac2de 89b4fa 89dceb 7287fd 11111b cba6f7 b4befe a6e3a1 f38ba8"),
+        ("catppuccin", "1e1e2e 2a2b3d 585b70 cdd6f4 bac2de 89b4fa 89dceb 7287fd 11111b cba6f7 b4befe a6e3a1 f38ba8"),
         ("ef-night", "000e17 1a202b 3a4a66 afbcbf 7787a4 379cf6 6fafff 6a88ff 000810 af8aff d570af 1fa526 ef656a"),
-        ("ayu-dark", "0a0e14 0d1017 3d424d b3b1ad 747d88 39bae6 59c2ff 59c2ff 050810 d2a6ff c7a1eb c2d94c f07178"),
-        ("ayu-mirage", "1f2430 242936 3e4b59 cbccc6 87909f 5ccfe6 73d0ff 73d0ff 171b24 d4bfff c7a1eb bae67e f28779"),
-        ("vague", "141415 1c1c24 333738 cdcdcd 82829b 6e94b2 7e98e8 90a0b5 0e0e0f bb9dbd aeaed1 7fa563 d8647e"),
-        ("onedarkpro", "282c34 21252b 3e4452 abb2bf 8f939b 61afef 61afef 528bcc 1e2127 c678dd b15fcf 98c379 e06c75"),
+        ("ayu-dark", "0a0e14 141923 3d424d b3b1ad 747d88 39bae6 59c2ff 59c2ff 050810 d2a6ff c7a1eb c2d94c f07178"),
+        ("ayu-mirage", "1f2430 282f3e 3e4b59 cbccc6 87909f 5ccfe6 73d0ff 73d0ff 171b24 d4bfff c7a1eb bae67e f28779"),
+        ("vague", "141415 1e1e26 333738 cdcdcd 82829b 6e94b2 7e98e8 90a0b5 0e0e0f bb9dbd aeaed1 7fa563 d8647e"),
+        ("onedarkpro", "282c34 323844 3e4452 abb2bf 8f939b 61afef 61afef 528bcc 1e2127 c678dd b15fcf 98c379 e06c75"),
         ("osmium", "14131e 1f1d2d 353553 c8d5f1 949bb9 b0a8eb 9abfe8 9abfe8 0e0d16 d9a1e8 b0a8eb c9de96 e55376"),
-        ("kanagawa-dragon", "181616 1d1c19 393836 c5c9c5 a6a69c 949fb5 8ba4b0 8992a7 0d0c0c a292a3 8992a7 87a987 c4746e"),
-        ("everforest", "272e33 2d353b 414b50 d3c6aa 949f97 7fbbb3 7fbbb3 83c092 1e2326 d699b6 c48da6 a7c080 e67e80"),
-        ("rosepine", "191724 1f1d2e 403d52 e0def4 908caa 31748f c4a7e7 c4a7e7 110f1c c4a7e7 31748f 9ccfd8 eb6f92"),
-        ("kettek16", "090909 1d1f21 bbbbbb fef638 dddddd 33bbee 66ccee 0077bb 1d1f21 ee3377 aa3377 009988 ee6677"),
+        ("kanagawa-dragon", "181616 242220 393836 c5c9c5 a6a69c 949fb5 8ba4b0 8992a7 0d0c0c a292a3 8992a7 87a987 c4746e"),
+        ("everforest", "272e33 323b41 414b50 d3c6aa 949f97 7fbbb3 7fbbb3 83c092 1e2326 d699b6 c48da6 a7c080 e67e80"),
+        ("rosepine", "191724 232033 403d52 e0def4 908caa 31748f c4a7e7 c4a7e7 110f1c c4a7e7 31748f 9ccfd8 eb6f92"),
+        ("kettek16", "090909 1d1f21 555555 fef638 dddddd 33bbee 66ccee 0077bb 1d1f21 ee3377 aa3377 009988 ee6677"),
         ("flexoki", "100f0f 1c1b1a 575653 cecdc3 878580 3aa99f 5abdac 4385be 100f0f 8b7ec8 5e409d 879a39 d14d41"),
-        ("default-light", "f8fafc f1f5f9 cbd5e1 1e293b 475569 4f46e5 6366f1 4338ca e8eaf0 7c3aed 6d28d9 16a34a ef4444"),
-        ("catppuccin-latte", "eff1f5 e6e9ef bcc0cc 4c4f69 65687d 1e66f5 209fb5 1e66f5 dce0e8 8839ef 7c2ee0 40a02b d20f39"),
-        ("rosepine-dawn", "faf4ed fffaf3 cecacd 575279 6e6a86 286983 286983 9076c4 f2e9e1 9076c4 7c5ead 569486 b4637a"),
-        ("everforest-light", "fdf6e3 f8f0dc d4cfc4 5c6a72 637162 3a94c5 35a77c 3a94c5 f4f0d9 df69ba c55ba4 8da101 f85552"),
-        ("ayu-light", "fafafa f3f3f3 d8d8d8 5c6166 697079 399ee6 55b4d4 399ee6 f0f0f0 a37acc 9063b8 86b300 f07171"),
-        ("one-light", "fafafa f0f0f0 d3d5db 383a42 696c77 4078f2 0184bc 4078f2 ecedf0 a626a4 9118a1 50a14f e45649"),
-        ("gruvbox-light", "f2e5bc f9f5d7 d5c4a1 3c3836 665c54 458588 076678 458588 ebdbb2 8f3f71 b16286 79740e cc241d"),
-        ("flexoki-light", "fffcf0 f2f0e5 cecdc3 100f0f 575653 24837b 3aa99f 205ea6 e6e4d9 5e409d 4f3685 66800b af3029"),
+        ("default-light", "f8fafc eef2f7 cbd5e1 1e293b 475569 4f46e5 4338ca 4338ca e8eaf0 7c3aed 6d28d9 16a34a ef4444"),
+        ("catppuccin-latte", "eff1f5 e3e6ee bcc0cc 4c4f69 65687d 1e66f5 17758a 1e66f5 dce0e8 8839ef 7c2ee0 40a02b d20f39"),
+        ("rosepine-dawn", "faf4ed f0e8df cecacd 575279 6e6a86 286983 286983 9076c4 f2e9e1 7956a8 7c5ead 569486 b4637a"),
+        ("everforest-light", "fdf6e3 f2ead4 d4cfc4 5c6a72 637162 2a6d93 26785a 2a6d93 f4f0d9 b03f8c c55ba4 8da101 f85552"),
+        ("ayu-light", "fafafa eeeeee d8d8d8 5c6166 697079 1d73b8 237694 1d73b8 f0f0f0 7e52b0 9063b8 86b300 f07171"),
+        ("one-light", "fafafa eceef2 d3d5db 383a42 696c77 2c62d9 016c9b 2c62d9 ecedf0 a626a4 9118a1 50a14f e45649"),
+        ("gruvbox-light", "f2e5bc e8d9ae d5c4a1 3c3836 665c54 2f6a6d 076678 2f6a6d ebdbb2 8f3f71 b16286 79740e cc241d"),
+        ("flexoki-light", "fffcf0 f2efe2 cecdc3 100f0f 575653 20746d 1f736b 205ea6 e6e4d9 5e409d 4f3685 66800b af3029"),
     ].map { id, colors in
         (id, Dictionary(uniqueKeysWithValues: zip(keys, colors.split(separator: " ").map { "#" + $0 })))
     }
@@ -54,12 +104,78 @@ enum ThemeColors {
         }
     }
 
-    static func vars(for config: Kopuz_V1_Config) -> Variables {
+    static func vars(for config: Kopuz_V1_Config, live: Variables = [:]) -> Variables {
+        if config.theme == "live", !live.isEmpty {
+            return builtIns[0].vars.merging(live) { _, new in new }
+        }
         let base = builtIns[0].vars
         if let custom = config.customThemes[config.theme] {
             return base.merging(custom.vars) { _, new in new }
         }
         return builtIns.first { $0.id == config.theme }?.vars ?? base
+    }
+
+    /// The theme's colors, with `raised` set apart from `bg` and text, accents and errors at 4.5:1 or
+    /// more against it.
+    static func resolvedPalette(_ vars: Variables) -> [String: Color] {
+        var palette = vars.compactMapValues(Color.init(hex:))
+        guard let bg = palette["bg"] else { return palette }
+        let isLight = scheme(bg) == .light
+        if palette["raised"].map({ contrastRatio($0, bg) < 1.08 }) ?? true {
+            palette["raised"] = elevated(bg, light: isLight)
+        }
+        for key in ["text", "text-muted", "accent", "accent-soft", "highlight", "danger"] {
+            if let fg = palette[key] {
+                palette[key] = ensureContrast(fg, against: bg, minimum: 4.5)
+            }
+        }
+        return palette
+    }
+
+    static func contrastRatio(_ a: Color, _ b: Color) -> CGFloat {
+        let la = luminance(a)
+        let lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// Mixes `foreground` toward white or black until it reaches `minimum` contrast on `background`.
+    static func ensureContrast(_ foreground: Color, against background: Color, minimum: CGFloat = 4.5) -> Color {
+        if contrastRatio(foreground, background) >= minimum { return foreground }
+        let bgLum = luminance(background)
+        let brighten = bgLum <= 0.179
+        let rgb = foreground.resolve(in: EnvironmentValues())
+        let target: Double = brighten ? 1 : 0
+
+        func mixed(_ t: Double) -> Color {
+            let r = Double(rgb.linearRed) * (1 - t) + target * t
+            let g = Double(rgb.linearGreen) * (1 - t) + target * t
+            let b = Double(rgb.linearBlue) * (1 - t) + target * t
+            return Color(.sRGBLinear, red: r, green: g, blue: b)
+        }
+
+        var lo = 0.0
+        var hi = 1.0
+        for _ in 0..<12 {
+            let mid = (lo + hi) * 0.5
+            if contrastRatio(mixed(mid), background) >= minimum {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+        return mixed(hi)
+    }
+
+    private static func elevated(_ bg: Color, light: Bool) -> Color {
+        let rgb = bg.resolve(in: EnvironmentValues())
+        let target: Double = light ? 0 : 1
+        let t = light ? 0.06 : 0.08
+        return Color(
+            .sRGB,
+            red: Double(rgb.red) * (1 - t) + target * t,
+            green: Double(rgb.green) * (1 - t) + target * t,
+            blue: Double(rgb.blue) * (1 - t) + target * t
+        )
     }
 
     static func parse(_ data: Data) throws -> Variables {
@@ -68,14 +184,38 @@ enum ThemeColors {
         }
         var raw = object["vars"] as? Variables ?? object.compactMapValues { $0 as? String }
         if let colors = object["colors"] as? Variables, let special = object["special"] as? Variables {
-            let indices = [0, 0, 7, 0, 8, 4, 12, 6, 0, 13, 5, 2, 1]
+            let indices = [0, 0, 8, 0, 8, 4, 12, 6, 0, 13, 5, 2, 1]
             for (key, index) in zip(keys, indices) { raw[key] = colors["color\(index)"] }
             raw["bg"] = special["background"]
             raw["text"] = special["foreground"]
+            if let bgHex = raw["bg"], let raised = elevatedHex(bgHex) {
+                raw["raised"] = raised
+            }
         }
         let vars = raw.filter { keys.contains($0.key) && Color(hex: $0.value) != nil }
         guard !vars.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         return vars
+    }
+
+    /// Works on the hex string, as pywal files are read off the main actor.
+    private static func elevatedHex(_ hex: String) -> String? {
+        var text = hex.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255
+        let g = Double((value >> 8) & 0xFF) / 255
+        let b = Double(value & 0xFF) / 255
+        func linear(_ v: Double) -> Double {
+            v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let lum = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        let isLight = lum > 0.179
+        let target: Double = isLight ? 0 : 1
+        let t = isLight ? 0.06 : 0.08
+        let nr = UInt8(clamping: Int(((r * (1 - t) + target * t) * 255).rounded()))
+        let ng = UInt8(clamping: Int(((g * (1 - t) + target * t) * 255).rounded()))
+        let nb = UInt8(clamping: Int(((b * (1 - t) + target * t) * 255).rounded()))
+        return String(format: "#%02x%02x%02x", nr, ng, nb)
     }
 
     static func readLive(path: String, since last: Date?) async -> (Date, Variables)? {
@@ -139,6 +279,58 @@ enum ThemeColors {
     }
 }
 
+/// Watches the live theme's file and samples cover accents once for all windows.
+@MainActor
+@Observable
+final class AppearanceStore {
+    static let shared = AppearanceStore()
+
+    private(set) var live: ThemeColors.Variables = [:]
+    private(set) var samples: [Color] = []
+
+    @ObservationIgnored private var livePath: String?
+    @ObservationIgnored private var liveTask: Task<Void, Never>?
+    @ObservationIgnored private var sampledArt: Kopuz_V1_ArtworkRef?
+    @ObservationIgnored private var sampleTask: Task<Void, Never>?
+
+    func watchLive(path: String?) {
+        guard path != livePath else { return }
+        livePath = path
+        liveTask?.cancel()
+        liveTask = nil
+        if !live.isEmpty { live = [:] }
+        guard let path else { return }
+        liveTask = Task {
+            var last: Date?
+            while !Task.isCancelled {
+                if let (date, vars) = await ThemeColors.readLive(path: path, since: last) {
+                    guard !Task.isCancelled else { return }
+                    if self.live != vars { self.live = vars }
+                    last = date
+                }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+    }
+
+    func sampleArtwork(_ ref: Kopuz_V1_ArtworkRef?) {
+        guard ref != sampledArt else { return }
+        sampledArt = ref
+        sampleTask?.cancel()
+        sampleTask = nil
+        guard let ref else {
+            if !samples.isEmpty { samples = [] }
+            return
+        }
+        sampleTask = Task {
+            let image = await ArtworkStore.shared.image(for: ref, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
+            guard !Task.isCancelled else { return }
+            let next = image.flatMap { CoverWash.sample($0) } ?? []
+            if self.samples != next { self.samples = next }
+        }
+    }
+}
+
 struct AppLanguage: ViewModifier {
     func body(content: Content) -> some View {
         let saved = Preferences.shared.config.language
@@ -154,34 +346,38 @@ extension EnvironmentValues {
     @Entry var themeColors: [String: Color] = [:]
     @Entry var playerAccent: Color? = nil
     @Entry var artworkAccent: Color? = nil
-    /// What the theme lays over Liquid Glass and over the sidebar and inspector materials. Nil
-    /// leaves the system's own.
+    /// The tint a custom theme lays over glass and the split columns. Nil leaves them as they are.
     @Entry var glassTint: Color? = nil
     @Entry var columnTint: Color? = nil
 }
 
 struct AppAppearance: ViewModifier {
-    @State private var live: ThemeColors.Variables = [:]
-    @State private var samples: [Color] = []
+    private var store: AppearanceStore { .shared }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
+    /// Nothing applies without a valid `bg`: the theme's text could be unreadable on the system's own.
     func body(content: Content) -> some View {
         let config = Preferences.shared.config
         let track = config.theme == "album-art" ? Daemon.shared.track : nil
         let art = track?.hasArtwork == true ? track?.artwork : nil
-        let path = config.theme == "live" ? config.liveThemePath : nil
-        let bg = contrast == .increased ? nil : ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
-        let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
-        let vars = config.theme == "live" ? live : (bg == nil ? [:] : ThemeColors.vars(for: config))
-        let palette: [String: Color] = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
-        // The album-art theme has no palette: the cover gives it an accent, and a deep shade of
-        // the same hue for glass and the columns, where the accent itself would wash them out.
+        let livePath = config.theme == "live" ? config.liveThemePath : nil
+        let liveVars = config.theme == "live" ? store.live : [:]
+        let bg = contrast == .increased ? nil : ThemeColors.background(for: config, live: liveVars).flatMap(Color.init(hex:))
+        let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(store.samples, scheme: scheme) : nil
+        let palette: [String: Color] = if contrast == .increased || bg == nil {
+            [:]
+        } else if config.theme == "live" {
+            ThemeColors.resolvedPalette(liveVars)
+        } else {
+            ThemeColors.resolvedPalette(ThemeColors.vars(for: config))
+        }
         let colors: [String: Color] = coverAccent.map { ["accent": $0, "accent-soft": $0] } ?? palette
         let coverSurface: Color? = coverAccent.flatMap { ThemeColors.surface(of: $0, scheme: scheme) }
         let surface: Color? = colors["bg"]
-        let glassTint: Color? = surface?.opacity(0.85) ?? coverSurface?.opacity(0.55)
-        let columnTint: Color? = surface?.opacity(0.82) ?? coverSurface?.opacity(0.35)
+        let glassTint: Color? = surface?.opacity(0.32) ?? coverSurface?.opacity(0.28)
+        let columnTint: Color? = surface?.opacity(0.68) ?? coverSurface?.opacity(0.24)
+
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
@@ -192,24 +388,11 @@ struct AppAppearance: ViewModifier {
             .environment(\.themeColors, colors)
             .environment(\.playerAccent, colors["accent"])
             .tint(colors["accent"])
-            .task(id: art) {
-                guard let art else { samples = []; return }
-                let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
-                guard !Task.isCancelled else { return }
-                samples = image.flatMap { CoverWash.sample($0) } ?? []
+            .onChange(of: art, initial: true) { _, next in
+                store.sampleArtwork(next)
             }
-            .task(id: path) {
-                live = [:]
-                guard let path else { return }
-                var last: Date?
-                while !Task.isCancelled {
-                    if let (date, vars) = await ThemeColors.readLive(path: path, since: last) {
-                        guard !Task.isCancelled else { return }
-                        live = vars
-                        last = date
-                    }
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                }
+            .onChange(of: livePath, initial: true) { _, next in
+                store.watchLive(path: next)
             }
     }
 }
@@ -236,13 +419,13 @@ private struct ThemedColumn: ViewModifier {
 
 @available(macOS 26.0, *)
 extension Glass {
-    /// The glass tinted with the theme's background or the playing cover's color, so floating
-    /// glass reads as part of the theme. Without a theme the glass is returned untouched.
     func themed(_ color: Color?) -> Glass {
         color.map { tint($0) } ?? self
     }
 }
 
+/// The system drops a glass tint while the window is inactive, so the theme's color is
+/// painted over the glass there instead.
 @available(macOS 26.0, *)
 struct ThemedGlass<S: Shape>: ViewModifier {
     var glass: Glass = .regular
@@ -250,35 +433,10 @@ struct ThemedGlass<S: Shape>: ViewModifier {
     @Environment(\.glassTint) private var tint
     @Environment(\.appearsActive) private var active
 
-    // The system drops a glass tint while the window is inactive, so the theme's color is
-    // painted over the glass there instead.
     func body(content: Content) -> some View {
         content
             .background { if !active, let tint { shape.fill(tint) } }
             .glassEffect(glass.themed(tint), in: shape)
-    }
-}
-
-/// The glass button styles with the theme. Both take their color from the tint: the plain one the
-/// theme's background like `ThemedGlass`, the prominent one the window's tint, the theme's accent,
-/// with a label dark or light enough to read on it. An inactive window draws the prominent one as
-/// plain glass, where the system's own label is the one that reads.
-@available(macOS 26.0, *)
-struct ThemedGlassButton: ViewModifier {
-    let prominent: Bool
-    @Environment(\.themeColors) private var colors
-    @Environment(\.glassTint) private var tint
-    @Environment(\.appearsActive) private var active
-
-    func body(content: Content) -> some View {
-        if !prominent {
-            content.buttonStyle(.glass)
-        } else if active, let accent = colors["accent"] {
-            content.buttonStyle(.glassProminent)
-                .foregroundStyle(ThemeColors.scheme(accent) == .light ? Color.black : Color.white)
-        } else {
-            content.buttonStyle(.glassProminent)
-        }
     }
 }
 
@@ -298,29 +456,38 @@ struct ArtworkBackground: View {
 
 struct AppearanceSettings: View {
     private var prefs: Preferences { .shared }
+    @Environment(\.colorScheme) private var scheme
     @State private var editing = false
     @State private var editingNew = false
     @State private var community = false
-    @State private var removing = false
+    @State private var customizingSidebar = false
+    @State private var confirmDelete: ConfirmRequest?
     @State private var error: String?
+    @State private var languages: [String: String] = [:]
 
     var body: some View {
         let config = prefs.config
         let custom = config.customThemes[config.theme]
+        let customLock = prefs.lock(.customThemes)
         let normalizedTheme = (config.theme.isEmpty || config.theme == "default") ? "system" : config.theme
         let knownTheme = ["system", "album-art", "live"].contains(normalizedTheme)
             || ThemeColors.builtIns.dropFirst().contains(where: { $0.id == normalizedTheme })
             || config.customThemes[normalizedTheme] != nil
+        let canExport = normalizedTheme != "system" && normalizedTheme != "album-art"
+            && (normalizedTheme != "live" || !AppearanceStore.shared.live.isEmpty)
+
         SettingsForm {
             Section {
                 Picker(fluent("language"), selection: prefs.binding(\.language) { .language($0) }) {
                     Text(fluent("language_auto")).tag("auto")
-                    ForEach(Strings.languages.keys.sorted(), id: \.self) { code in
-                        Text(Strings.languages[code] ?? code).tag(code)
+                    ForEach(languages.keys.sorted(), id: \.self) { code in
+                        Text(languages[code] ?? code).tag(code)
                     }
-                }.setting(.language)
-                Text("This macOS preview is in English. The selected language applies to shared labels and messages.")
-                    .foregroundStyle(.secondary)
+                    if !config.language.isEmpty, config.language != "auto", languages[config.language] == nil {
+                        Text(config.language).tag(config.language)
+                    }
+                }
+                .setting(.language)
             }
             Section("Theme") {
                 Picker("Colors", selection: Binding(
@@ -332,7 +499,7 @@ struct AppearanceSettings: View {
                     Text("Live Theme").tag("live")
                     Divider()
                     ForEach(ThemeColors.builtIns.dropFirst(), id: \.id) { item in
-                        Text(item.id == "amoled" ? "AMOLED" : item.id.replacingOccurrences(of: "-", with: " ").capitalized).tag(item.id)
+                        Text(ThemeColors.displayName(for: item.id)).tag(item.id)
                     }
                     if !config.customThemes.isEmpty {
                         Divider()
@@ -344,86 +511,149 @@ struct AppearanceSettings: View {
                         Divider()
                         Text(normalizedTheme).tag(normalizedTheme)
                     }
-                }.setting(.theme)
+                }
+                .setting(.theme)
+
                 if config.theme == "live" {
+                    let livePath = ThemeColors.liveURL(config.liveThemePath).path
                     LabeledContent("JSON File") {
                         HStack(spacing: 8) {
-                            Text(ThemeColors.liveURL(config.liveThemePath).path)
+                            Text((livePath as NSString).abbreviatingWithTildeInPath)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                            Button("Choose…") { chooseFile(live: true) }
-                            Button("Reset") { prefs.edit(.liveThemePath("")) }
+                                .help(livePath)
+                            Button("Choose…") { Task { await chooseFile(live: true) } }
+                            if !config.liveThemePath.isEmpty {
+                                Button("Reset") { prefs.edit(.liveThemePath("")) }
+                            }
                         }
-                    }.setting(.liveThemePath)
-                }
-                HStack {
-                    Button("New Theme…") {
-                        editingNew = true
-                        editing = true
                     }
-                    if custom != nil {
-                        Button("Edit Theme…") {
-                            editingNew = false
+                    .setting(.liveThemePath)
+                }
+
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Button("New…") {
+                            editingNew = true
                             editing = true
                         }
+                        .disabled(customLock != nil)
+                        if custom != nil {
+                            Button("Edit…") {
+                                editingNew = false
+                                editing = true
+                            }
+                            .disabled(customLock != nil)
+                        }
+                        Menu("More") {
+                            Button("Import Theme…", systemImage: "square.and.arrow.down") {
+                                Task { await chooseFile(live: false) }
+                            }
+                            .disabled(customLock != nil)
+                            Button("Export Current Theme…", systemImage: "square.and.arrow.up") {
+                                Task { await export() }
+                            }
+                            .disabled(!canExport)
+                            Button("Browse Community Themes…", systemImage: "globe") {
+                                community = true
+                            }
+                            if custom != nil {
+                                Divider()
+                                Button("Delete Theme…", systemImage: "trash", role: .destructive) {
+                                    let themeID = config.theme
+                                    let themeName = custom?.name ?? themeID
+                                    confirmDelete = ConfirmRequest(
+                                        String(localized: "Delete \u{201C}\(themeName)\u{201D}?"),
+                                        confirmTitle: String(localized: "Delete"),
+                                        destructive: true
+                                    ) {
+                                        prefs.editAll([
+                                            .theme("system"),
+                                            .customThemes(.with { $0.delete = .with { $0.name = themeID } }),
+                                        ])
+                                    }
+                                }
+                                .disabled(customLock != nil || prefs.lock(.theme) != nil)
+                            }
+                        }
+                        .fixedSize()
                     }
-                    Button("Import…") { chooseFile(live: false) }
-                    if custom != nil {
-                        Button("Delete…", role: .destructive) { removing = true }
-                            .disabled(prefs.lock(.theme) != nil)
+                } label: {
+                    Text("Custom Themes")
+                    if let customLock {
+                        LockNote(text: customLock)
                     }
-                }.setting(.customThemes)
-                HStack {
-                    Button("Export Current Theme…") { export() }
-                    Button("Browse Community Themes…") { community = true }
                 }
+
                 if let error {
-                    Text(error)
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Section(fluent("interface_sidebar")) {
+                LabeledContent {
+                    Button("Customize…") { customizingSidebar = true }
+                } label: {
+                    Text("Pages and Sections")
+                    Text("Choose what the sidebar shows and in which order.")
+                }
+                SidebarStyleControls()
+            }
         }
+        .sheet(isPresented: $customizingSidebar) { SidebarCustomizeSheet() }
         .sheet(isPresented: $editing) {
             ThemeEditor(
                 id: editingNew ? nil : (custom == nil ? nil : config.theme),
                 name: editingNew ? "" : (custom?.name ?? ""),
-                vars: ThemeColors.vars(for: config)
+                vars: editorVars(for: config, normalizedTheme: normalizedTheme)
             )
         }
         .sheet(isPresented: $community) { CommunityThemes() }
-        .confirmationDialog("Delete this theme?", isPresented: $removing) {
-            Button("Delete", role: .destructive) {
-                prefs.editAll([.theme("default"), .customThemes(.with { $0.delete = .with { $0.name = config.theme } })])
-            }
-        }
+        .confirmDialog($confirmDelete)
+        .task { languages = await Strings.loadLanguages() }
     }
 
-    private func chooseFile(live: Bool) {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    private func editorVars(for config: Kopuz_V1_Config, normalizedTheme: String) -> ThemeColors.Variables {
+        if editingNew,
+           normalizedTheme == "system" || normalizedTheme == "album-art",
+           scheme == .light,
+           let lightBase = ThemeColors.builtIns.first(where: { $0.id == "default-light" })?.vars {
+            return lightBase
+        }
+        return ThemeColors.vars(for: config, live: AppearanceStore.shared.live)
+    }
+
+    @MainActor
+    private func chooseFile(live: Bool) async {
+        guard let url = await pickFiles(types: [.json], multiple: false).first else { return }
         do {
             let vars = try ThemeColors.parse(Data(contentsOf: url))
             error = nil
-            if live { prefs.edit(.liveThemePath(url.path)) }
-            else { prefs.saveTheme(name: url.deletingPathExtension().lastPathComponent, vars: vars) }
+            if live {
+                prefs.edit(.liveThemePath(url.path))
+            } else {
+                prefs.saveTheme(name: url.deletingPathExtension().lastPathComponent, vars: vars)
+            }
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    private func export() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "Theme.json"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    @MainActor
+    private func export() async {
+        let name = prefs.config.customThemes[prefs.config.theme]?.name
+            ?? ThemeColors.displayName(for: prefs.config.theme)
+        guard let url = await pickSaveLocation(types: [.json], suggestedName: "\(name).json") else { return }
         do {
-            let data = try JSONSerialization.data(withJSONObject: ThemeColors.vars(for: prefs.config), options: [.prettyPrinted, .sortedKeys])
+            let vars = ThemeColors.vars(for: prefs.config, live: AppearanceStore.shared.live)
+            let data = try JSONSerialization.data(withJSONObject: vars, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: url, options: .atomic)
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 
@@ -454,9 +684,10 @@ private struct ThemeEditor: View {
     @State var vars: ThemeColors.Variables
     @State private var author = ""
     @State private var details = ""
-    @State private var confirming = false
+    @State private var confirmPublish: ConfirmRequest?
     @State private var submitting = false
-    @State private var result: String?
+    @State private var submitSuccess: String?
+    @State private var submitError: String?
     @State private var saving = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -464,16 +695,22 @@ private struct ThemeEditor: View {
     var body: some View {
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         let trimmedAuthor = author.trimmingCharacters(in: .whitespaces)
-        VStack(spacing: 0) {
+        SheetScaffold(
+            title: id == nil ? "New Theme" : "Edit Theme",
+            error: error,
+            busy: saving || submitting,
+            width: 460,
+            height: 540
+        ) {
             GroupedSettingsForm {
                 Section {
                     TextField("Name", text: $name)
                 }
                 Section("Colors") {
-                    ForEach(ThemeColors.keys, id: \.self) { key in
-                        ColorPicker(key.replacingOccurrences(of: "-", with: " ").capitalized, selection: Binding(
-                            get: { Color(hex: vars[key] ?? "") ?? .primary },
-                            set: { vars[key] = ThemeColors.hex($0) }
+                    ForEach(ThemeColors.editableSlots, id: \.key) { slot in
+                        ColorPicker(LocalizedStringKey(slot.label), selection: Binding(
+                            get: { Color(hex: vars[slot.key] ?? "") ?? .primary },
+                            set: { vars[slot.key] = ThemeColors.hex($0) }
                         ), supportsOpacity: false)
                     }
                 }
@@ -481,10 +718,30 @@ private struct ThemeEditor: View {
                     DisclosureGroup("Share with the Community") {
                         TextField("Author", text: $author)
                         TextField("Description", text: $details)
-                        Button("Submit…") { confirming = true }
+                        HStack(spacing: 8) {
+                            Spacer()
+                            if submitting {
+                                ProgressView().controlSize(.small)
+                            }
+                            Button("Submit…") {
+                                confirmPublish = ConfirmRequest(
+                                    String(localized: "Publish this theme to the community?"),
+                                    message: String(localized: "Your theme colors, author name, and description will be shared publicly."),
+                                    confirmTitle: String(localized: "Submit"),
+                                    destructive: false
+                                ) {
+                                    submit()
+                                }
+                            }
                             .disabled(submitting || trimmedAuthor.isEmpty || trimmedName.isEmpty)
-                        if let result {
-                            Text(result)
+                        }
+                        if let submitError {
+                            Text(submitError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if let submitSuccess {
+                            Text(submitSuccess)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -492,36 +749,23 @@ private struct ThemeEditor: View {
                     }
                 }
             }
-            .disabled(saving)
-            Divider()
-            HStack {
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Spacer()
-                if let error {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
+        } actions: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(saving)
+            Button("Save") {
+                saving = true
+                let saved = Preferences.shared.saveTheme(id: id, name: trimmedName, vars: vars)
+                Task {
+                    error = await saved.value
+                    saving = false
+                    if error == nil { dismiss() }
                 }
-                Button("Save") {
-                    saving = true
-                    let saved = Preferences.shared.saveTheme(id: id, name: trimmedName, vars: vars)
-                    Task {
-                        error = await saved.value
-                        saving = false
-                        if error == nil { dismiss() }
-                    }
-                }
-                .disabled(saving || trimmedName.isEmpty)
-                .keyboardShortcut(.defaultAction)
             }
-            .padding(16)
+            .disabled(saving || trimmedName.isEmpty)
+            .keyboardShortcut(.defaultAction)
         }
-        .frame(width: 460, height: 540)
-        .interactiveDismissDisabled(saving)
-        .confirmationDialog("Publish this theme, author name and description to the community?", isPresented: $confirming) {
-            Button("Submit") { submit() }
-        }
+        .confirmDialog($confirmPublish)
     }
 
     private func submit() {
@@ -532,16 +776,20 @@ private struct ThemeEditor: View {
             $0.vars = vars
         }
         submitting = true
+        submitError = nil
+        submitSuccess = nil
         Task {
             defer { submitting = false }
             guard let api = Daemon.shared.api else {
-                result = fluent("daemon_unreachable")
+                submitError = fluent("daemon_unreachable")
                 return
             }
             do {
                 _ = try await api.submitCommunityTheme(submission)
-                result = String(localized: "Theme submitted.")
-            } catch { result = Daemon.describe(error) }
+                submitSuccess = String(localized: "Theme submitted.")
+            } catch {
+                submitError = Daemon.describe(error)
+            }
         }
     }
 }
@@ -550,70 +798,80 @@ private struct CommunityThemes: View {
     @Environment(\.dismiss) private var dismiss
     @State private var catalog: Kopuz_V1_ThemeCatalog?
     @State private var error: String?
+    @State private var installError: String?
+    @State private var installingID: String?
 
     var body: some View {
         let locked = Preferences.shared.lock(.customThemes)
-        VStack(spacing: 12) {
-            Text("Community Themes").font(.headline)
-            if let locked {
-                LockNote(text: locked)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let error {
-                ContentUnavailableView {
-                    Label("Couldn't Load Themes", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(error)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let catalog {
-                if catalog.hasMarketplaceError {
-                    Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
+        SheetScaffold(
+            title: "Community Themes",
+            error: installError,
+            busy: installingID != nil,
+            width: 500,
+            height: 440
+        ) {
+            VStack(spacing: 10) {
+                if let locked {
+                    LockNote(text: locked)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
                 }
-                List(catalog.themes, id: \.id) { theme in
-                    HStack {
-                        Circle().fill(Color(hex: theme.vars["accent"] ?? "") ?? .secondary).frame(width: 20, height: 20)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(theme.name).bold()
-                            if !theme.author.isEmpty {
-                                Text(theme.author).font(.callout).foregroundStyle(.secondary)
-                            }
-                            if !theme.description_p.isEmpty {
-                                Text(theme.description_p)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer()
-                        Button("Install") {
-                            Preferences.shared.saveTheme(id: "community-" + theme.id, name: theme.name, vars: theme.vars)
-                            dismiss()
-                        }
-                        .disabled(locked != nil)
+                if let error {
+                    ContentUnavailableView {
+                        Label("Couldn't Load Themes", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(error)
                     }
-                }
-                .listStyle(.bordered)
-                .overlay {
-                    if catalog.themes.isEmpty {
-                        ContentUnavailableView("No Themes Available", systemImage: "paintpalette")
-                    }
-                }
-            } else {
-                ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let catalog {
+                    if catalog.hasMarketplaceError {
+                        Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.top, locked == nil ? 12 : 0)
+                    }
+                    List(catalog.themes, id: \.id) { theme in
+                        HStack(spacing: 12) {
+                            ThemeSwatch(vars: theme.vars)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(theme.name).font(.callout.weight(.semibold))
+                                if !theme.author.isEmpty {
+                                    Text(theme.author).font(.caption).foregroundStyle(.secondary)
+                                }
+                                if !theme.description_p.isEmpty {
+                                    Text(theme.description_p)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer()
+                            Button(installingID == theme.id ? "Installing…" : "Install") {
+                                install(theme)
+                            }
+                            .disabled(locked != nil || installingID != nil)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listStyle(.inset)
+                    .overlay {
+                        if catalog.themes.isEmpty {
+                            ContentUnavailableView("No Themes Available", systemImage: "paintpalette")
+                        }
+                    }
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
+        } actions: {
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.cancelAction)
         }
-        .padding(16)
-        .frame(width: 480, height: 420)
         .task {
             guard let api = Daemon.shared.api else {
                 error = fluent("daemon_unreachable")
@@ -622,5 +880,44 @@ private struct CommunityThemes: View {
             do { catalog = try await api.getCommunityThemes(.init()) }
             catch { self.error = Daemon.describe(error) }
         }
+    }
+
+    private func install(_ theme: Kopuz_V1_CommunityTheme) {
+        installingID = theme.id
+        installError = nil
+        let task = Preferences.shared.saveTheme(id: "community-" + theme.id, name: theme.name, vars: theme.vars)
+        Task {
+            let refusal = await task.value
+            installingID = nil
+            if let refusal {
+                installError = refusal
+            } else {
+                dismiss()
+            }
+        }
+    }
+}
+
+private struct ThemeSwatch: View {
+    let vars: ThemeColors.Variables
+
+    var body: some View {
+        let bg = Color(hex: vars["bg"] ?? "") ?? Color(nsColor: .windowBackgroundColor)
+        let accent = Color(hex: vars["accent"] ?? "") ?? .accentColor
+        let text = Color(hex: vars["text"] ?? "") ?? .primary
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(bg)
+            HStack(spacing: 3) {
+                Circle().fill(accent).frame(width: 8, height: 8)
+                Circle().fill(text).frame(width: 6, height: 6)
+            }
+        }
+        .frame(width: 28, height: 22)
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(.primary.opacity(0.18), lineWidth: 0.75)
+        }
+        .accessibilityHidden(true)
     }
 }

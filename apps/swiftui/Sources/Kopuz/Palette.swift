@@ -1,3 +1,4 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 
@@ -53,99 +54,145 @@ struct PaletteItem: Identifiable {
     let run: () -> Void
 }
 
+/// Tells a moved pointer from rows scrolling under a still one, which must not change the selection.
+@MainActor
+private final class PalettePointer {
+    var lastPoint: CGPoint?
+    var suppressHover = false
+
+    func shouldSelect(at point: CGPoint) -> Bool {
+        guard let last = lastPoint else {
+            lastPoint = point
+            return false
+        }
+        guard hypot(point.x - last.x, point.y - last.y) >= (suppressHover ? 4 : 2) else { return false }
+        lastPoint = point
+        suppressHover = false
+        return true
+    }
+}
+
 /// The Command-K panel: type to filter commands, places and settings, and to search the library;
-/// arrows move, Return runs, Escape closes. Drawn the way Spotlight is, as a glass panel near the
-/// top of the window over a quiet scrim.
+/// arrows move, Return runs, Escape closes. Drawn like Spotlight as a glass panel near the top of
+/// the window over a quiet scrim.
 struct PaletteView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     private var palette: Palette { .shared }
     @Environment(\.openSettings) private var openSettings
     @Environment(\.themeColors) private var colors
+    @Environment(\.colorScheme) private var colorScheme
     @State private var query = ""
     @State private var selection = 0
     @State private var results: Kopuz_V1_SearchResults?
     @State private var searchedFor = ""
-    @State private var lastPointer: CGPoint?
+    @State private var searchError: String?
+    @State private var items: [PaletteItem] = []
+    @State private var grouped: [Rows] = []
+    @State private var pointer = PalettePointer()
     @FocusState private var focused: Bool
 
+    private struct RecomputeKey: Equatable {
+        let trimmed: String
+        let searchedFor: String
+        let results: Kopuz_V1_SearchResults?
+        let trackKey: String?
+        let currentFavorite: Bool
+        let playing: Bool
+        let shuffle: Bool
+        let loop: Kopuz_V1_LoopMode
+        let muted: Bool
+        let offlineRequested: Bool
+        let fullPlayer: Bool
+        let playlistSignatures: [String]
+        let sourceCount: Int
+        let activeSourceID: String?
+        let recent: [String]
+        let pluginActions: [PluginAction]
+    }
+
+    private var recomputeKey: RecomputeKey {
+        RecomputeKey(
+            trimmed: trimmed,
+            searchedFor: searchedFor,
+            results: results,
+            trackKey: daemon.track?.key,
+            currentFavorite: daemon.track.map { daemon.isFavorite($0.key) } ?? false,
+            playing: daemon.playing,
+            shuffle: daemon.shuffle,
+            loop: daemon.loop,
+            muted: daemon.muted,
+            offlineRequested: daemon.network.offlineMode == .requested,
+            fullPlayer: shell.fullPlayer,
+            playlistSignatures: daemon.playlists.map { "\($0.id)|\($0.name)" },
+            sourceCount: daemon.sources.count,
+            activeSourceID: daemon.activeSource?.id,
+            recent: palette.recent,
+            pluginActions: Plugins.shared.actions
+        )
+    }
+
     var body: some View {
-        let items = visibleItems
         GeometryReader { proxy in
             let topPadding = min(72, max(20, proxy.size.height * 0.1))
-            let listMaxHeight = min(400, max(140, proxy.size.height - topPadding - 140))
+            let listMaxHeight = min(400, max(140, proxy.size.height - topPadding - 110))
             let panelWidth = min(640, max(320, proxy.size.width - 40))
             ZStack(alignment: .top) {
-                Color.black.opacity(0.18)
+                Color.black.opacity(colorScheme == .dark ? 0.26 : 0.16)
                     .ignoresSafeArea()
                     .contentShape(.rect)
                     .onTapGesture(perform: close)
                     .accessibilityHidden(true)
                 VStack(spacing: 0) {
-                    field(items)
+                    field
                     if !items.isEmpty || !trimmed.isEmpty {
                         Divider()
-                        list(items, maxHeight: listMaxHeight)
-                        Divider()
-                        footer
+                        list(maxHeight: listMaxHeight)
                     }
                 }
                 .frame(width: panelWidth)
+                .clipShape(.rect(cornerRadius: 22, style: .continuous))
                 .glassPanel(radius: 22)
-                .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.22), radius: 30, y: 12)
                 .padding(.top, topPadding)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .defaultFocus($focused, true)
-        .onKeyPress(.downArrow) {
-            move(1, in: items)
-            return .handled
-        }
-        .onKeyPress(.upArrow) {
-            move(-1, in: items)
-            return .handled
-        }
-        .onKeyPress(.escape) {
-            if query.isEmpty { close() } else { query = ""; focused = true }
-            return .handled
-        }
-        .onExitCommand(perform: close)
-        .task {
+        .onExitCommand(perform: handleEscape)
+        .onAppear {
             focused = true
-            try? await Task.sleep(for: .milliseconds(60))
-            focused = true
+            rebuildItems()
         }
+        .task(id: recomputeKey) { rebuildItems() }
         .task(id: trimmed) { await search() }
         .onChange(of: trimmed) { selection = 0 }
-        .onChange(of: items.count) { _, count in
-            if selection >= count { selection = max(0, count - 1) }
-        }
         .accessibilityAddTraits(.isModal)
     }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
 
-    private func field(_ items: [PaletteItem]) -> some View {
+    private var field: some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(colors["text-muted"] ?? .secondary)
             TextField("Search or type a command", text: $query)
                 .textFieldStyle(.plain)
                 .font(.title2)
+                .foregroundStyle(colors["text"] ?? .primary)
                 .focused($focused)
-                .onSubmit { activate(items) }
+                .onSubmit { activate() }
                 .onKeyPress(.downArrow) {
-                    move(1, in: items)
+                    move(1)
                     return .handled
                 }
                 .onKeyPress(.upArrow) {
-                    move(-1, in: items)
+                    move(-1)
                     return .handled
                 }
                 .onKeyPress(.escape) {
-                    if query.isEmpty { close() } else { query = "" }
+                    handleEscape()
                     return .handled
                 }
             if searching {
@@ -159,45 +206,64 @@ struct PaletteView: View {
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle((colors["text-muted"] ?? .secondary).opacity(0.75))
+                .help("Clear")
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 20)
         .padding(.vertical, 14)
     }
 
-    private func list(_ items: [PaletteItem], maxHeight: CGFloat) -> some View {
+    private func list(maxHeight: CGFloat) -> some View {
         let selectedID = items.indices.contains(selection) ? items[selection].id : nil
+        let onlyFallbackSearch = !trimmed.isEmpty && items.count == 1 && items.first?.id == "search"
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(sections(items), id: \.section) { (group: Rows) in
-                        Text(group.section.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let searchError, !trimmed.isEmpty {
+                        Label(searchError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(colors["danger"] ?? .red)
                             .padding(.horizontal, 20)
                             .padding(.top, 10)
                             .padding(.bottom, 4)
-                        ForEach(group.rows, id: \.item.id) { (entry: Rows.Entry) in
+                    } else if onlyFallbackSearch, trimmed.count >= 2, !searching {
+                        Text("No Results")
+                            .font(.callout)
+                            .foregroundStyle(colors["text-muted"] ?? .secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 10)
+                            .padding(.bottom, 2)
+                    }
+                    ForEach(grouped, id: \.section) { group in
+                        Text(group.section.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(colors["text-muted"] ?? .secondary)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 10)
+                            .padding(.bottom, 4)
+                        ForEach(group.rows, id: \.item.id) { entry in
                             row(entry.item, selected: entry.item.id == selectedID)
                                 .id(entry.item.id)
                                 .onTapGesture { run(entry.item) }
-                                .onContinuousHover { phase in
-                                    guard case .active(let location) = phase, location != lastPointer else { return }
-                                    lastPointer = location
+                                .onContinuousHover(coordinateSpace: .named("paletteList")) { phase in
+                                    guard case .active(let location) = phase,
+                                          pointer.shouldSelect(at: location) else { return }
                                     if selection != entry.index { selection = entry.index }
                                 }
                         }
                     }
                     if items.isEmpty {
                         Text(searching ? "Searching…" : "No Results")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(colors["text-muted"] ?? .secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                     }
                 }
                 .padding(.bottom, 8)
             }
+            .coordinateSpace(name: "paletteList")
             .frame(maxHeight: maxHeight)
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: selectedID) { _, id in
@@ -229,20 +295,23 @@ struct PaletteView: View {
     }
 
     private var selectedForeground: Color {
-        colors["accent"].map { ThemeColors.scheme($0) == .light ? .black : .white } ?? .white
+        let tintColor = colors["accent"] ?? Color(nsColor: .controlAccentColor)
+        return ThemeColors.scheme(tintColor) == .light ? .black : .white
     }
 
     private func row(_ item: PaletteItem, selected: Bool) -> some View {
         let onTint = selectedForeground
+        let primaryText: AnyShapeStyle = selected ? AnyShapeStyle(onTint) : AnyShapeStyle(colors["text"] ?? .primary)
+        let mutedText: AnyShapeStyle = selected ? AnyShapeStyle(onTint.opacity(0.78)) : AnyShapeStyle(colors["text-muted"] ?? .secondary)
         return HStack(spacing: 12) {
             Group {
                 if let artwork = item.artwork {
-                    Artwork(ref: artwork, symbol: item.symbol)
-                        .cover(30, radius: item.round ? 15 : 5)
+                    Artwork(ref: artwork, symbol: item.symbol, size: 30)
+                        .cover(30, radius: 5, circle: item.round)
                 } else {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? AnyShapeStyle(onTint) : AnyShapeStyle(.secondary))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(mutedText)
                         .frame(width: 30, height: 30)
                 }
             }
@@ -252,7 +321,7 @@ struct PaletteView: View {
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(selected ? AnyShapeStyle(onTint.opacity(0.78)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(mutedText)
                         .lineLimit(1)
                 }
             }
@@ -260,10 +329,14 @@ struct PaletteView: View {
             if let shortcut = item.shortcut {
                 Text(shortcut)
                     .font(.callout.monospaced())
-                    .foregroundStyle(selected ? AnyShapeStyle(onTint.opacity(0.78)) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(
+                        selected
+                            ? AnyShapeStyle(onTint.opacity(0.78))
+                            : AnyShapeStyle((colors["text-muted"] ?? .secondary).opacity(0.82))
+                    )
             }
         }
-        .foregroundStyle(selected ? AnyShapeStyle(onTint) : AnyShapeStyle(.primary))
+        .foregroundStyle(primaryText)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background {
@@ -275,42 +348,27 @@ struct PaletteView: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 16) {
-            hint("\u{21A9}", "Open")
-            hint("\u{2191}\u{2193}", "Move")
-            hint("esc", "Close")
-            Spacer()
-            Text(Shortcuts.shared.label(.palette) ?? "\u{2318}K")
-                .foregroundStyle(.tertiary)
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
-    }
-
-    private func hint(_ key: String, _ label: LocalizedStringKey) -> some View {
-        HStack(spacing: 5) {
-            Text(key)
-                .font(.caption.monospaced().weight(.medium))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(.quaternary, in: .rect(cornerRadius: 4))
-            Text(label)
-        }
+        .accessibilityAction { run(item) }
     }
 
     private var searching: Bool { trimmed.count >= 2 && searchedFor != trimmed }
 
-    private func move(_ step: Int, in items: [PaletteItem]) {
+    private func handleEscape() {
+        if query.isEmpty {
+            close()
+        } else {
+            query = ""
+            focused = true
+        }
+    }
+
+    private func move(_ step: Int) {
         guard !items.isEmpty else { return }
+        pointer.suppressHover = true
         selection = (selection + step + items.count) % items.count
     }
 
-    private func activate(_ items: [PaletteItem]) {
+    private func activate() {
         guard items.indices.contains(selection) else { return }
         run(items[selection])
     }
@@ -327,20 +385,42 @@ struct PaletteView: View {
 
     private func search() async {
         let text = trimmed
+        searchError = nil
         guard text.count >= 2 else {
             results = nil
             searchedFor = text
             return
         }
         try? await Task.sleep(for: .milliseconds(180))
-        guard !Task.isCancelled, let api = daemon.api else { return }
-        let answer = try? await api.search(.with { $0.query = text })
         guard !Task.isCancelled else { return }
-        results = answer
-        searchedFor = text
+        guard let api = daemon.api else {
+            results = nil
+            searchError = fluent("daemon_unreachable")
+            searchedFor = text
+            return
+        }
+        do {
+            let answer = try await api.search(.with { $0.query = text })
+            guard !Task.isCancelled else { return }
+            results = answer
+            searchError = nil
+            searchedFor = text
+        } catch {
+            guard !Task.isCancelled else { return }
+            results = nil
+            searchError = Daemon.describe(error)
+            searchedFor = text
+        }
     }
 
-    private var visibleItems: [PaletteItem] {
+    private func rebuildItems() {
+        let next = computeVisibleItems()
+        items = next
+        grouped = sections(next)
+        if selection >= next.count { selection = max(0, next.count - 1) }
+    }
+
+    private func computeVisibleItems() -> [PaletteItem] {
         let fixed = commands + places + settings
         guard !trimmed.isEmpty else {
             let recent = palette.recent.compactMap { id in fixed.first { $0.id == id } }
@@ -353,7 +433,7 @@ struct PaletteView: View {
             let suggested = commands.filter { !shown.contains($0.id) }.prefix(6)
             return recent + suggested
         }
-        let scored = fixed.compactMap { item -> (Int, PaletteItem)? in
+        let scored = (fixed + localPlaylists).compactMap { item -> (Int, PaletteItem)? in
             let words = [item.title] + item.keywords + [item.subtitle ?? ""]
             guard let score = words.compactMap({ Self.score($0, trimmed) }).max() else { return nil }
             return (score, item)
@@ -370,6 +450,23 @@ struct PaletteView: View {
         return PaletteItem(id: "search", section: .search, title: String(localized: "Search for \u{201C}\(text)\u{201D}"), subtitle: String(localized: "Show all results"), symbol: "magnifyingglass") {
             shell.fullPlayer = false
             shell.query = text
+        }
+    }
+
+    private var localPlaylists: [PaletteItem] {
+        daemon.playlists.map { playlist in
+            PaletteItem(
+                id: "playlist-\(playlist.id)",
+                section: .playlists,
+                title: playlist.name,
+                subtitle: String(localized: "Playlist"),
+                symbol: "music.note.list",
+                artwork: playlist.hasArtwork ? playlist.artwork : nil,
+                keywords: ["playlist"]
+            ) {
+                shell.fullPlayer = false
+                shell.select(.playlist(playlist.id))
+            }
         }
     }
 
@@ -402,13 +499,6 @@ struct PaletteView: View {
         for item in catalog.filter({ $0.kind == .playlist }).prefix(3) {
             items.append(PaletteItem(id: "cplaylist-\(item.id)", section: .playlists, title: item.title, subtitle: item.hasSubtitle ? item.subtitle : nil, symbol: "music.note.list", artwork: item.hasArtwork ? item.artwork : nil) {
                 shell.open(item)
-            })
-        }
-        let local = daemon.playlists.filter { Self.score($0.name, trimmed) != nil }.prefix(3)
-        for playlist in local {
-            items.append(PaletteItem(id: "playlist-\(playlist.id)", section: .playlists, title: playlist.name, subtitle: String(localized: "Your playlist"), symbol: "music.note.list", artwork: playlist.hasArtwork ? playlist.artwork : nil) {
-                shell.fullPlayer = false
-                shell.select(.playlist(playlist.id))
             })
         }
         return items
@@ -454,7 +544,7 @@ struct PaletteView: View {
         if daemon.capabilities.playlists != .none {
             add("newplaylist", String(localized: "New Playlist…"), "plus", shortcut: Shortcuts.shared.label(.newPlaylist), keywords: ["create"]) { shell.prompt = .newPlaylist([]) }
         }
-        add("mute", daemon.state.muted ? String(localized: "Unmute") : String(localized: "Mute"), daemon.state.muted ? "speaker.wave.2" : "speaker.slash", keywords: ["volume", "sound"]) { daemon.toggleMute() }
+        add("mute", daemon.muted ? String(localized: "Unmute") : String(localized: "Mute"), daemon.muted ? "speaker.wave.2" : "speaker.slash", keywords: ["volume", "sound"]) { daemon.toggleMute() }
         let offline = daemon.network.offlineMode == .requested
         add("offline", offline ? String(localized: "Go Online") : String(localized: "Work Offline"), offline ? "wifi" : "wifi.slash", keywords: ["network", "internet"]) { daemon.setOffline(!offline) }
         if daemon.capabilities.scanFolders {
@@ -475,17 +565,25 @@ struct PaletteView: View {
     }
 
     private var places: [PaletteItem] {
-        let destinations = Sidebar.listen(daemon.capabilities) + Sidebar.library(daemon.capabilities) + [.playlists]
+        let destinations = Sidebar.listen(daemon.capabilities) + Sidebar.library(daemon.capabilities)
         var items = destinations.map { destination in
-            PaletteItem(id: "go-\(destination)", section: .places, title: destination.name, symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
+            PaletteItem(id: "go-\(destination)", section: .places, title: destination.title, symbol: destination.symbol, keywords: ["go", "open", "page"], remembered: true) {
                 shell.fullPlayer = false
                 shell.select(destination)
             }
         }
-        items += daemon.playlists.map { playlist in
-            PaletteItem(id: "playlist-\(playlist.id)", section: .places, title: playlist.name, subtitle: String(localized: "Playlist"), symbol: "music.note.list", artwork: playlist.hasArtwork ? playlist.artwork : nil, keywords: ["playlist"]) {
+        items += LibraryTab.allCases.map { tab in
+            PaletteItem(
+                id: "go-library-\(tab.rawValue)",
+                section: .places,
+                title: tab.title,
+                subtitle: fluent("library"),
+                symbol: tab.symbol,
+                keywords: ["go", "open", "library", "page", tab.rawValue],
+                remembered: true
+            ) {
                 shell.fullPlayer = false
-                shell.select(.playlist(playlist.id))
+                shell.openLibrary(tab)
             }
         }
         return items
@@ -502,6 +600,7 @@ struct PaletteView: View {
             ("account", "Account Settings", "person.crop.circle", ["hub", "sync", "jam", "devices"]),
             ("integrations", "Integrations", "link", ["discord", "lastfm", "scrobble"]),
             ("plugins", "Plugins", "puzzlepiece.extension", ["install", "extensions"]),
+            ("shortcuts", "Shortcuts Settings", "keyboard", ["keys", "hotkeys", "bindings"]),
             ("advanced", "Advanced Settings", "wrench.and.screwdriver", ["remote", "logging", "socket"]),
         ]
         return tabs.map { tab, title, symbol, keywords in
@@ -527,26 +626,5 @@ struct PaletteView: View {
             rest = rest[rest.index(after: found)...]
         }
         return 300 - text.count
-    }
-}
-
-extension Destination {
-    /// The page's name for places that show it as plain text.
-    var name: String {
-        switch self {
-        case .home: fluent("home")
-        case .artists: fluent("artists")
-        case .albums: fluent("albums")
-        case .library: fluent("search_filter_songs")
-        case .favorites: fluent("favorites")
-        case .playlists: fluent("playlists")
-        case .discover: fluent("discover")
-        case .radio: fluent("radio")
-        case .genres: fluent("genres")
-        case .stats: String(localized: "Listening")
-        case .downloads: fluent("downloads")
-        case .folders: fluent("folders")
-        case .playlist: fluent("pinned_playlist")
-        }
     }
 }

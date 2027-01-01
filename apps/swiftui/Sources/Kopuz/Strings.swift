@@ -18,22 +18,36 @@ func fluentIfKey(_ text: String) -> String {
 }
 
 enum Strings {
-    private final class Catalog: Observable, Sendable {
-        private let registrar = ObservationRegistrar()
-        private let messages = Mutex((language: "en", patterns: parse(catalog("en") ?? "")))
-        var table: (language: String, patterns: [String: String]) {
-            get {
-                registrar.access(self, keyPath: \.table)
-                return messages.withLock { $0 }
-            }
-            set {
-                registrar.withMutation(of: self, keyPath: \.table) {
-                    messages.withLock { $0 = newValue }
-                }
-            }
+    fileprivate enum Entry: Sendable {
+        case plain(String)
+        case template(String)
+    }
+
+    fileprivate struct Table: Sendable {
+        let language: String
+        let entries: [String: Entry]
+    }
+
+    /// The language in use. `fluent()` reads it from the main actor.
+    @MainActor @Observable
+    fileprivate final class MainCatalog {
+        var table: Table
+
+        init(_ table: Table) {
+            self.table = table
         }
     }
-    private static let current = Catalog()
+
+    private static let initialTable: Table = {
+        let parsed = parse(catalog("en") ?? "")
+        parsedCache.withLock { $0["en"] = parsed }
+        return buildTable(language: "en", raw: parsed)
+    }()
+
+    @MainActor private static let mainCatalog = MainCatalog(initialTable)
+    private static let backgroundTable = Mutex(initialTable)
+    private static let parsedCache = Mutex<[String: [String: String]]>([:])
+    private static let languagesCache = Mutex<[String: String]?>(nil)
 
     static let directory: URL = {
         if let url = Bundle.main.url(forResource: "locales", withExtension: nil) { return url }
@@ -41,16 +55,52 @@ enum Strings {
             .appendingPathComponent("../../../common/i18n/locales").standardizedFileURL
     }()
 
-    static let languages: [String: String] = {
+    /// From the file names alone, without reading the catalogs.
+    private static let availableCodes: [String] = {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files
+            .filter { $0.pathExtension == "ftl" }
+            .map { $0.deletingPathExtension().lastPathComponent }
+            .sorted()
+    }()
+
+    /// Each language's name in that language.
+    static var languages: [String: String] {
+        if let cached = languagesCache.withLock({ $0 }) { return cached }
+        let loaded = readLanguageNames()
+        languagesCache.withLock { $0 = loaded }
+        return loaded
+    }
+
+    /// Reads the names off the main thread.
+    static func loadLanguages() async -> [String: String] {
+        if let cached = languagesCache.withLock({ $0 }) { return cached }
+        let loaded = await Task.detached(priority: .utility) { readLanguageNames() }.value
+        languagesCache.withLock { $0 = loaded }
+        return loaded
+    }
+
+    private static func readLanguageNames() -> [String: String] {
         var names: [String: String] = [:]
-        for file in files where file.pathExtension == "ftl" {
-            let code = file.deletingPathExtension().lastPathComponent
-            let line = catalog(code)?.split(separator: "\n").first { $0.hasPrefix("language-name = ") }
-            names[code] = line.map { String($0.dropFirst("language-name = ".count)) } ?? code
+        names.reserveCapacity(availableCodes.count)
+        for code in availableCodes {
+            names[code] = readLanguageHeader(code) ?? code
         }
         return names
-    }()
+    }
+
+    /// The name is on the first line, so the rest of the catalog isn't read.
+    private static func readLanguageHeader(_ code: String) -> String? {
+        let url = directory.appendingPathComponent(code + ".ftl")
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 512) else { return nil }
+        let text = String(decoding: head, as: UTF8.self)
+        for line in text.split(separator: "\n") where line.hasPrefix("language-name = ") {
+            return String(line.dropFirst("language-name = ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
 
     static func language(for locale: String) -> String? {
         let bare = locale.prefix { $0 != "." && $0 != "@" }.lowercased()
@@ -58,31 +108,88 @@ enum Strings {
         guard let first = parts.first else { return nil }
         let code = first == "el" ? "gr" : String(first)
         if code == "zh", parts.contains("hans") { return "zh-CN" }
-        let codes = languages.keys.sorted()
+        let codes = availableCodes
         if let region = parts.dropFirst().last,
            let match = codes.first(where: { $0.lowercased() == "\(code)-\(region)" }) { return match }
         if codes.contains(code) { return code }
         return parts.count == 1 ? codes.first { $0.hasPrefix(code + "-") } : nil
     }
 
-    static var selected: String { current.table.language }
+    static var selected: String { currentTable().language }
 
-    @MainActor static func useLanguage(_ saved: String) {
-        let code = (saved.isEmpty || saved == "auto"
+    private static func resolveCode(_ saved: String) -> String {
+        (saved.isEmpty || saved == "auto"
             ? Locale.preferredLanguages.lazy.compactMap(language(for:)).first
             : language(for: saved)) ?? "en"
-        guard code != selected else { return }
-        var merged = parse(catalog("en") ?? "")
-        if code != "en" { merged.merge(parse(catalog(code) ?? "")) { _, localized in localized } }
-        current.table = (code, merged)
     }
 
-    static func contains(_ key: String) -> Bool { current.table.patterns[key] != nil }
+    @MainActor static func useLanguage(_ saved: String) {
+        let code = resolveCode(saved)
+        guard code != mainCatalog.table.language else { return }
+        let table = loadTable(code: code)
+        apply(table)
+    }
+
+    /// Reads the catalog off the main thread, then switches to it.
+    static func useLanguageAsync(_ saved: String) async {
+        let code = resolveCode(saved)
+        let current = await MainActor.run { mainCatalog.table.language }
+        guard code != current else { return }
+        let table = await Task.detached(priority: .utility) { loadTable(code: code) }.value
+        await MainActor.run { if !Task.isCancelled { apply(table) } }
+    }
+
+    @MainActor private static func apply(_ table: Table) {
+        backgroundTable.withLock { $0 = table }
+        mainCatalog.table = table
+    }
+
+    private static func loadTable(code: String) -> Table {
+        var merged = parsedCatalog("en")
+        if code != "en" {
+            merged.merge(parsedCatalog(code)) { _, localized in localized }
+        }
+        return buildTable(language: code, raw: merged)
+    }
+
+    private static func parsedCatalog(_ code: String) -> [String: String] {
+        if let cached = parsedCache.withLock({ $0[code] }) { return cached }
+        let parsed = parse(catalog(code) ?? "")
+        parsedCache.withLock { $0[code] = parsed }
+        return parsed
+    }
+
+    private static func buildTable(language: String, raw: [String: String]) -> Table {
+        var entries: [String: Entry] = [:]
+        entries.reserveCapacity(raw.count)
+        for (key, value) in raw {
+            if value.contains("{") {
+                entries[key] = .template(value)
+            } else {
+                entries[key] = .plain(value.replacingOccurrences(of: "\n", with: " "))
+            }
+        }
+        return Table(language: language, entries: entries)
+    }
+
+    private static func currentTable() -> Table {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { mainCatalog.table }
+        }
+        return backgroundTable.withLock { $0 }
+    }
+
+    static func contains(_ key: String) -> Bool { currentTable().entries[key] != nil }
 
     static func lookup(_ key: String, _ arguments: [String: String]) -> String {
-        let table = current.table
-        guard let pattern = table.patterns[key] else { return humanized(key) }
-        return render(pattern, arguments, language: table.language)
+        let table = currentTable()
+        guard let entry = table.entries[key] else { return humanized(key) }
+        switch entry {
+        case .plain(let text):
+            return text
+        case .template(let pattern):
+            return render(pattern, arguments, language: table.language)
+        }
     }
 
     private static func catalog(_ language: String) -> String? {
@@ -94,7 +201,11 @@ enum Strings {
         var key: String?
         var lines: [String] = []
         func flush() {
-            if let key { messages[key] = lines.joined(separator: "\n").trimmingCharacters(in: .whitespaces) }
+            if let key {
+                let hasPlaceable = lines.contains { $0.contains("{") }
+                let joined = lines.joined(separator: hasPlaceable ? "\n" : " ")
+                messages[key] = joined.trimmingCharacters(in: .whitespaces)
+            }
             key = nil
             lines = []
         }
@@ -128,7 +239,10 @@ enum Strings {
         var rest = Substring(pattern)
         while let open = rest.firstIndex(of: "{") {
             output += rest[..<open]
-            guard let close = matchingBrace(in: rest, from: open) else { break }
+            guard let close = matchingBrace(in: rest, from: open) else {
+                rest = rest[open...]
+                break
+            }
             let inner = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespacesAndNewlines)
             output += placeable(inner, arguments, language: language)
             rest = rest[rest.index(after: close)...]

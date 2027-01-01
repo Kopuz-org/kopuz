@@ -20,14 +20,12 @@ public sealed partial class HubPage : KopuzPage
             if (_subscribed) return;
             _subscribed = true;
             Session.ConfigChanged += SyncSwitches;
-            Session.HubChanged += Reload;
         };
         Unloaded += (_, _) =>
         {
             if (!_subscribed) return;
             _subscribed = false;
             Session.ConfigChanged -= SyncSwitches;
-            Session.HubChanged -= Reload;
         };
         var title = new TextBlock { Text = WireText.T("Kopuz Hub"), Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 28, 36, 0) };
         var root = new Grid();
@@ -41,6 +39,8 @@ public sealed partial class HubPage : KopuzPage
     }
 
     public override string? Section => "Hub";
+
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Hub];
 
     protected override void ShowDisconnected()
     {

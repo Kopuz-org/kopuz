@@ -31,6 +31,10 @@ public sealed partial class HomePage : KopuzPage
 
     public override string? Section => "Home";
 
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Albums, Table.Tracks, Table.Playlists];
+
+    protected override IReadOnlyList<Table> RevisitTables => [Table.Recents, Table.Artists];
+
     private void ClearShelves()
     {
         _hasShelves = false;

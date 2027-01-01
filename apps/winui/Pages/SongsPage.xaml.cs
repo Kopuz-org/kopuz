@@ -55,6 +55,8 @@ public sealed partial class SongsPage : KopuzPage
 
     public override string? Section => Favorites ? "Favorites" : "Songs";
 
+    protected override IReadOnlyList<Table> WatchedTables => Favorites ? [Table.Tracks, Table.Favorites] : [Table.Tracks];
+
     private ViewState StateFor(string key) =>
         _states.TryGetValue(key, out var existing) ? existing : _states[key] = new ViewState();
 
@@ -75,7 +77,11 @@ public sealed partial class SongsPage : KopuzPage
         var nextKey = args.Parameter as string == "Favorites" ? "Favorites" : "Songs";
         if (!_stateInitialized || nextKey != _modeKey)
         {
-            if (_stateInitialized) SaveCurrentState();
+            if (_stateInitialized)
+            {
+                SaveCurrentState();
+                List.ItemsSource = null;
+            }
             _modeKey = nextKey;
             _stateInitialized = true;
             var saved = StateFor(_modeKey);
@@ -175,9 +181,22 @@ public sealed partial class SongsPage : KopuzPage
         Own(feed);
         set = Track(new TrackSet(TrackColumns.Library, () => new QueueContext { Filter = filter }, feed));
         _set = set;
-        List.Footer = FeedFooter(feed);
+        var attached = false;
+        if (List.ItemsSource is null)
+        {
+            State.Content = LoadingView(Favorites ? "Loading favorites…" : "Loading songs…");
+            List.Footer = FeedFooter(feed);
+            List.ItemsSource = feed;
+            attached = true;
+        }
         feed.PageLoaded += () =>
         {
+            if (!attached)
+            {
+                attached = true;
+                List.Footer = FeedFooter(feed);
+                List.ItemsSource = feed;
+            }
             CountText.Text = feed.Total is { } total ? Format.Count(total, "song") : "";
             State.Content = feed.Count > 0 ? null : Empty();
             PlayAllButton.IsEnabled = ShuffleAllButton.IsEnabled = SortButton.IsEnabled = feed.Count > 0;
@@ -186,12 +205,20 @@ public sealed partial class SongsPage : KopuzPage
         feed.Failed += error =>
         {
             if (feed.Count == 0)
+            {
+                if (!attached)
+                {
+                    attached = true;
+                    List.Footer = null;
+                    List.ItemsSource = null;
+                }
                 State.Content = Message("\uE783", "Couldn't load your songs", Session.DescribeError(error), ("Try again", Reload, false));
+            }
             else
+            {
                 Session.Error(error, "Try again", () => _ = feed.RetryAsync());
+            }
         };
-        State.Content = LoadingView(Favorites ? "Loading favorites…" : "Loading songs…");
-        List.ItemsSource = feed;
         return feed.LoadNextAsync();
     }
 

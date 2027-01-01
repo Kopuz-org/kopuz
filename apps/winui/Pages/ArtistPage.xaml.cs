@@ -33,6 +33,8 @@ public sealed partial class ArtistPage : KopuzPage
 
     private ArtistInfo? Artist => Parameter as ArtistInfo;
 
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Artists, Table.Albums, Table.Tracks];
+
     protected override void ShowDisconnected()
     {
         List.ItemsSource = null;

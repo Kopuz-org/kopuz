@@ -17,6 +17,8 @@ public sealed partial class RadioPage : GridPage
 
     public override string? Section => "Radio";
 
+    protected override IReadOnlyList<Table> WatchedTables => [Table.Stations];
+
     protected override async Task LoadAsync(CancellationToken token)
     {
         SetOrders();

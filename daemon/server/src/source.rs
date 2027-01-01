@@ -302,6 +302,11 @@ pub trait MediaSource: Send + Sync {
         None
     }
 
+    /// The playlist whose radio is a random pick of what the source thinks the account likes.
+    fn random_playlist(&self) -> Option<&str> {
+        None
+    }
+
     /// Only a source that hands out a cursor is ever asked.
     async fn more_radio(&self, _cursor: &str) -> Result<RadioPage, SourceError> {
         Err(SourceError::unsupported("radio continuation"))

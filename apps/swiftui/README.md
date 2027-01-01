@@ -116,20 +116,23 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
 ## What it covers
 
-- Home (the library's recents plus the source's own feed), Library (songs table, albums,
+- Home (a Speed Dial of recent and suggested picks, the library's recents and the source's own
+  feed), Library (songs table, albums,
   artists, playlists), Favorites, Genres, Radio, Listening stats, and Discover and the source's
   pages (Explore, Charts, Moods and so on) where `SourceCapabilities` says it has them.
 - Album, artist, playlist and genre pages, and the source's catalog albums, playlists and artists
   with their shelves, chips, Save and Follow.
 - Search with the source's filters, suggestions as you type, its shelves and more results on
   request. The player bar, a full-window Now Playing (Shift-Command-F) with lyrics or the queue,
-  and the inspector with Up Next (reorder, remove, clear, shuffle) and synced, romanized lyrics.
+  and the inspector with Up Next (reorder, remove, clear, shuffle, autoplay) and synced, romanized
+  lyrics with duet lines and backing vocals. Each credited artist has a link of their own.
 - Playlists: create, rename, delete, add from any song's menu or by dropping songs on the sidebar,
   remove from a playlist. Stations from a song, album or playlist. Tag editing where the source
   allows it.
 - Settings (Command-comma): updates, library sync, offline mode and the offline cache, output
-  device, crossfade, ReplayGain, the equalizer with live preview, lyrics, sources (add with the
-  service's own form, sign in, test, edit, remove), integrations, Discord, remote access, Hub
+  device, crossfade, ReplayGain, the equalizer with live preview, SponsorBlock skipping, lyrics,
+  sources (add with the service's own form, sign in or use a browser's session, test, edit,
+  remove), integrations, Discord, remote access, Hub
   sync and logging. A setting a managed file, drop-in or environment variable pins shows as locked
   with the file or variable that pins it.
 - Daemon notices as a toast, running jobs and offline state under the sidebar, and a first-run

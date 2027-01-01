@@ -59,6 +59,8 @@ public sealed partial class MainWindow : Window
     private Banners? _banners;
     private RectInt32? _normalBounds;
     private bool _wasMaximizedBeforeMini;
+    private bool? _reduceAnimations;
+    private string? _playlistsMenuKey;
     private InfoBarSeverity _currentNoticeSeverity = InfoBarSeverity.Informational;
 
     public MainWindow()
@@ -658,7 +660,11 @@ public sealed partial class MainWindow : Window
         Player.BorderOnTop = !top;
         if (_firstRun is null)
             SourceButton.Visibility = config.ShowSourceToggle && NowPlayingHost.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
-        ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new TransitionCollection { new NavigationThemeTransition() };
+        if (_reduceAnimations != config.ReduceAnimations)
+        {
+            _reduceAnimations = config.ReduceAnimations;
+            ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new TransitionCollection { new NavigationThemeTransition() };
+        }
         var language = WireText.ActiveLocale;
         WireText.ApplyLanguage(config.Language);
         var direction = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
@@ -950,8 +956,12 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePlaylists()
     {
-        PlaylistsItem.MenuItems.Clear();
         var playlists = Session.Playlists.Playlists;
+        var canEdit = Session.CanEditPlaylists;
+        var key = $"{canEdit}|{WireText.ActiveLocale}|{string.Join('\u001f', playlists.Select(p => $"{p.Id}\u001e{p.Name}"))}";
+        if (key == _playlistsMenuKey) return;
+        _playlistsMenuKey = key;
+        PlaylistsItem.MenuItems.Clear();
         foreach (var playlist in playlists)
         {
             var item = new NavigationViewItem
@@ -969,7 +979,7 @@ public sealed partial class MainWindow : Window
             };
             PlaylistsItem.MenuItems.Add(item);
         }
-        if (Session.CanEditPlaylists)
+        if (canEdit)
             PlaylistsItem.MenuItems.Add(new NavigationViewItem
             {
                 Content = WireText.T("New playlist…"), Tag = "NewPlaylist", SelectsOnInvoked = false,
@@ -1032,7 +1042,8 @@ public sealed partial class MainWindow : Window
         var source = Session.Source;
         var offline = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;
         var label = !Daemon.Connected ? WireText.T("Connecting…") : source?.Name ?? WireText.T("No source");
-        SourceText.Text = label;
+        var labelChanged = SourceText.Text != label;
+        if (labelChanged) SourceText.Text = label;
         var spoken = offline ? $"{WireText.T("Source")}: {label} ({WireText.T("Offline")})" : $"{WireText.T("Source")}: {label}";
         AutomationProperties.SetName(SourceButton, spoken);
         StatusDot.Fill = global::Kopuz.Theme.Brush(
@@ -1040,13 +1051,15 @@ public sealed partial class MainWindow : Window
             : source?.State == SourceState.AuthExpired ? "SystemFillColorCriticalBrush"
             : offline ? "SystemFillColorCautionBrush"
             : "SystemFillColorSuccessBrush");
-        OfflineBadge.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
+        var offlineVis = offline ? Visibility.Visible : Visibility.Collapsed;
+        var offlineChanged = OfflineBadge.Visibility != offlineVis;
+        if (offlineChanged) OfflineBadge.Visibility = offlineVis;
         var showDiscover = Session.Capabilities.Discover || Session.Capabilities.CompletePlayHistory;
         DiscoverItem.Visibility = showDiscover ? Visibility.Visible : Visibility.Collapsed;
         GenresItem.Visibility = Session.HasGenres ? Visibility.Visible : Visibility.Collapsed;
         if (!showDiscover && ContentFrame.Content is DiscoverPage) Navigate(typeof(HomePage));
         UpdatePlaylists();
-        UpdateDragRegions();
+        if (labelChanged || offlineChanged) UpdateDragRegions();
     }
 
     private void OnSourceMenuOpening(object? sender, object args)

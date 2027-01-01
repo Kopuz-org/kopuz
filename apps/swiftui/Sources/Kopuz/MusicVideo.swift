@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import KopuzProto
 import SwiftUI
@@ -25,10 +26,17 @@ struct CutPicker: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            .controlSize(.regular)
             .fixedSize()
             .disabled(daemon.loading)
-            .padding(4)
-            .glassPanel(radius: 12)
+            .overlay(alignment: .trailing) {
+                if daemon.loading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .offset(x: 22)
+                }
+            }
+            .frame(height: 36)
             .help("Switch between song and video")
         }
     }
@@ -38,13 +46,25 @@ struct CutPicker: View {
 struct MusicVideo: View {
     let key: String
     let bounds: CGSize
+    var artwork: Kopuz_V1_ArtworkRef? = nil
     @State private var pictureSize = CGSize(width: 16, height: 9)
     private var daemon: Daemon { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var player = AVQueuePlayer()
     @State private var layer = AVPlayerLayer()
     @State private var waitingForPicture = true
     @State private var failure: String?
     @State private var retry = 0
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+
+    private struct LoadKey: Equatable {
+        let key: String
+        let connected: Bool
+        let retry: Int
+    }
 
     static func fittedSize(_ picture: CGSize, in bounds: CGSize) -> CGSize {
         AVMakeRect(aspectRatio: picture, insideRect: CGRect(origin: .zero, size: bounds)).size
@@ -52,30 +72,75 @@ struct MusicVideo: View {
 
     var body: some View {
         let size = Self.fittedSize(pictureSize, in: bounds)
+        let coverSide = min(bounds.width, bounds.height)
+        let cornerRadius = min(max(coverSide * 0.025, 10), 16)
         ZStack {
+            if waitingForPicture || failure != nil {
+                Artwork(ref: artwork, hq: true, size: coverSide)
+                    .cover(coverSide, radius: cornerRadius)
+                    .overlay {
+                        Color.black.opacity(0.48)
+                            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+                    }
+            }
             if let failure {
-                VStack {
-                    Text(failure).multilineTextAlignment(.center)
-                    Button("Retry") { retry += 1 }
+                VStack(spacing: 10) {
+                    Image(systemName: "video.slash")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.88))
+                    Text(failure)
+                        .font(.callout)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                    HStack(spacing: 8) {
+                        Button("Retry") { retry += 1 }
+                            .buttonStyle(.plain)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.black.opacity(0.86))
+                            .padding(.horizontal, 12)
+                            .frame(height: 24)
+                            .background(Color.white.opacity(0.92), in: .capsule)
+                        Button("Switch to Song") { daemon.setVersion(.song) }
+                            .chromeButton()
+                            .controlSize(.regular)
+                    }
                 }
-                .padding()
+                .padding(16)
+                .frame(maxWidth: max(bounds.width - 16, 220))
             } else {
                 PictureLayer(layer: layer)
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+                    .opacity(waitingForPicture ? 0 : 1)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waitingForPicture)
                     .accessibilityLabel("Music video")
                 if waitingForPicture {
-                    ProgressView("Loading video…")
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.regular)
+                            .tint(.white)
+                        Text(daemon.connected ? "Loading video…" : "Waiting for connection…")
+                            .font(.callout)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: max(coverSide - 16, 180))
                 }
             }
         }
-        .frame(width: size.width, height: size.height)
-        .clipShape(.rect(cornerRadius: 12))
-        .task(id: retry) { await follow() }
+        .frame(width: bounds.width, height: bounds.height)
+        .task(id: LoadKey(key: key, connected: daemon.connected, retry: retry)) {
+            await follow()
+        }
     }
 
     private func follow() async {
-        guard let api = daemon.api else { return }
         failure = nil
         waitingForPicture = true
+        guard daemon.connected, let api = daemon.api else { return }
         layer.player = player
         layer.videoGravity = .resizeAspect
         let session = VideoSession(api: api, key: key, player: player)
@@ -83,17 +148,24 @@ struct MusicVideo: View {
         do {
             try await session.prepare()
             while !Task.isCancelled {
-                if waitingForPicture && layer.isReadyForDisplay {
-                    let size = layer.videoRect.size
-                    if size.width > 0, size.height > 0 {
-                        pictureSize = size
-                        waitingForPicture = false
+                if layer.isReadyForDisplay {
+                    let native = player.currentItem?.presentationSize ?? .zero
+                    let resolved = (native.width > 0 && native.height > 0) ? native : layer.videoRect.size
+                    if resolved.width > 0, resolved.height > 0 {
+                        let oldAspect = pictureSize.width / max(pictureSize.height, 1)
+                        let newAspect = resolved.width / resolved.height
+                        if waitingForPicture || abs(oldAspect - newAspect) > 0.01 {
+                            pictureSize = resolved
+                        }
+                        if waitingForPicture { waitingForPicture = false }
                     }
                 }
                 let playing = daemon.playing && !daemon.loading && Shell.shared.onScreen
-                let latency = Double(daemon.state.outputLatencyMs) / 1000
-                try await session.follow(position: max(0, daemon.position() - latency),
-                                         rate: playing ? Float(daemon.speed) : 0)
+                let latency = Double(daemon.outputLatencyMs) / 1000
+                try await session.follow(
+                    position: max(0, daemon.position() - latency),
+                    rate: playing ? Float(daemon.speed) : 0
+                )
                 try await Task.sleep(for: .milliseconds(100))
             }
         } catch {
@@ -204,13 +276,28 @@ final class VideoSession {
     private var queue: [(number: Int, item: AVPlayerItem, feed: VideoFeed)] = []
     private var lastSeek: ContinuousClock.Instant?
     private var lead = 0.0
+    private var sleepActivity: NSObjectProtocol?
 
     init(api: KopuzClient, key: String, player: AVQueuePlayer) {
         self.api = api
         self.key = key
         self.player = player
         player.isMuted = true
-        player.preventsDisplaySleepDuringVideoPlayback = false
+        player.preventsDisplaySleepDuringVideoPlayback = true
+    }
+
+    private func setDisplayAwake(_ awake: Bool) {
+        if awake {
+            if sleepActivity == nil {
+                sleepActivity = ProcessInfo.processInfo.beginActivity(
+                    options: .idleDisplaySleepDisabled,
+                    reason: "Playing music video"
+                )
+            }
+        } else if let activity = sleepActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            sleepActivity = nil
+        }
     }
 
     func prepare() async throws {
@@ -239,6 +326,7 @@ final class VideoSession {
     }
 
     func close() {
+        setDisplayAwake(false)
         player.pause()
         player.removeAllItems()
         for entry in queue { entry.feed.cancel() }
@@ -260,6 +348,7 @@ final class VideoSession {
     }
 
     func follow(position: Double, rate: Float) async throws {
+        setDisplayAwake(rate > 0)
         let desired = index?.index(at: position) ?? 0
         while let first = queue.first, first.item !== player.currentItem {
             first.feed.cancel()
@@ -273,6 +362,7 @@ final class VideoSession {
                 queue.removeFirst().feed.cancel()
             } else {
                 close()
+                setDisplayAwake(rate > 0)
             }
             lastSeek = nil
             lead = 0

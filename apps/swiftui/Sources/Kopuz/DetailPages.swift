@@ -3,6 +3,8 @@ import CoreImage
 import GRPCCore
 import KopuzProto
 import SwiftUI
+import Synchronization
+import UniformTypeIdentifiers
 
 /// A cover, or a 2x2 mosaic when `mosaic` holds four covers, for pages whose subject has no art of
 /// its own.
@@ -12,21 +14,23 @@ struct HeaderCover: View {
     var symbol = "square.stack"
     var hq = false
     var showsPlaceholder = true
+    var size: CGFloat? = nil
 
     var body: some View {
         if artwork == nil, mosaic.count >= 4 {
+            let half = size.map { $0 / 2 }
             Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
-                    Artwork(ref: mosaic[0], hq: hq, showsPlaceholder: showsPlaceholder)
-                    Artwork(ref: mosaic[1], hq: hq, showsPlaceholder: showsPlaceholder)
+                    Artwork(ref: mosaic[0], hq: hq, showsPlaceholder: showsPlaceholder, size: half)
+                    Artwork(ref: mosaic[1], hq: hq, showsPlaceholder: showsPlaceholder, size: half)
                 }
                 GridRow {
-                    Artwork(ref: mosaic[2], hq: hq, showsPlaceholder: showsPlaceholder)
-                    Artwork(ref: mosaic[3], hq: hq, showsPlaceholder: showsPlaceholder)
+                    Artwork(ref: mosaic[2], hq: hq, showsPlaceholder: showsPlaceholder, size: half)
+                    Artwork(ref: mosaic[3], hq: hq, showsPlaceholder: showsPlaceholder, size: half)
                 }
             }
         } else {
-            Artwork(ref: artwork ?? mosaic.first, symbol: symbol, hq: hq, showsPlaceholder: showsPlaceholder)
+            Artwork(ref: artwork ?? mosaic.first, symbol: symbol, hq: hq, showsPlaceholder: showsPlaceholder, size: size)
         }
     }
 }
@@ -37,7 +41,6 @@ struct HeaderCover: View {
 private struct HeaderWash: View {
     let artwork: Kopuz_V1_ArtworkRef?
     var mosaic: [Kopuz_V1_ArtworkRef] = []
-    var symbol = "square.stack"
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var wash: NSImage?
@@ -93,13 +96,23 @@ private struct HeaderWash: View {
                 }
                 if Task.isCancelled { return }
             }
-            guard !images.isEmpty else { return }
+            guard !images.isEmpty else {
+                wash = nil
+                return
+            }
             let cgImages = images.compactMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
-            guard !cgImages.isEmpty else { return }
-            let rendered = await Task.detached(priority: .userInitiated) {
+            guard !cgImages.isEmpty else {
+                wash = nil
+                return
+            }
+            let rendered = await Task.detached(priority: .utility) {
                 Self.render(cgImages, light: key.light)
             }.value
-            guard !Task.isCancelled, let rendered else { return }
+            guard !Task.isCancelled else { return }
+            guard let rendered else {
+                wash = nil
+                return
+            }
             let result = NSImage(cgImage: rendered, size: NSSize(width: rendered.width, height: rendered.height))
             Self.store(result, for: key)
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) {
@@ -116,8 +129,21 @@ private struct HeaderWash: View {
         return cache
     }()
 
+    @MainActor private static func targetKey(_ ref: Kopuz_V1_ArtworkRef) -> String {
+        switch ref.target.entity {
+        case .track(let key): "t:" + key
+        case .album(let id): "a:" + id
+        case .playlist(let id): "p:" + id
+        case .catalog(let id): "c:" + id
+        case .station(let id): "s:" + id
+        case .artistKey(let key): "r:" + key
+        case .account(let id): "u:" + id
+        case nil: "-"
+        }
+    }
+
     @MainActor private static func cacheKey(_ key: Key) -> NSString {
-        let parts = key.refs.map { "\($0.target.entity.debugDescription)|\($0.version)" }.joined(separator: ",")
+        let parts = key.refs.map { "\(targetKey($0))|\($0.version)" }.joined(separator: ",")
         return "\(key.light ? "L" : "D")|\(parts)" as NSString
     }
 
@@ -139,8 +165,14 @@ private struct HeaderWash: View {
                                   space: space, bitmapInfo: CGImageAlphaInfo.none.rawValue),
               let gradient = CGGradient(
                   colorsSpace: space,
-                  colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 0.7, alpha: 1), CGColor(gray: 0, alpha: 1)] as CFArray,
-                  locations: [0, 0.45, 1]
+                  colors: [
+                      CGColor(gray: 1.0, alpha: 1),
+                      CGColor(gray: 0.78, alpha: 1),
+                      CGColor(gray: 0.42, alpha: 1),
+                      CGColor(gray: 0.14, alpha: 1),
+                      CGColor(gray: 0.0, alpha: 1),
+                  ] as CFArray,
+                  locations: [0, 0.32, 0.60, 0.82, 1]
               )
         else { return nil }
         ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: CGFloat(height)), end: .zero, options: [])
@@ -190,13 +222,20 @@ private struct HeaderWash: View {
     }
 }
 
-/// Leave room for four icon buttons beside the cover when the inspector is open.
+private let narrowHeaderBreakpoint: CGFloat = 480
+
+/// An even size, so a mosaic divides into whole points.
 private func headerCoverSize(_ width: CGFloat) -> CGFloat {
-    min(270, max(170, (width - 56) * 0.26), max(130, width - 236))
+    let raw: CGFloat = if width < narrowHeaderBreakpoint {
+        min(180, max(120, width - 80))
+    } else {
+        min(260, max(164, (width - 56) * 0.25))
+    }
+    return (raw / 2).rounded() * 2
 }
 
-/// Cover left, then title, byline, a small line of facts and the actions, the way Music heads an
-/// album or a playlist.
+/// Cover left, then title, byline, a small line of facts and the actions. Stacked and centered below
+/// 480 points.
 struct DetailHeader<Byline: View, Actions: View>: View {
     let title: String
     let artwork: Kopuz_V1_ArtworkRef?
@@ -206,133 +245,150 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var summary = ""
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
-    @State private var width: CGFloat = 440
+    @State private var width: CGFloat = 760
 
     var body: some View {
+        let narrow = width < narrowHeaderBreakpoint
         let size = headerCoverSize(width)
-        let titleSize: CGFloat = size >= 230 ? 30 : 25
-        HStack(alignment: .bottom, spacing: size >= 230 ? 30 : 22) {
-            HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
-                .cover(size, radius: 10)
-                .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(.background)
-                        .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+        let titleSize: CGFloat = narrow ? 22 : (size >= 220 ? 28 : 24)
+
+        Group {
+            if narrow {
+                VStack(alignment: .center, spacing: 14) {
+                    cover(size: size)
+                    metadata(titleSize: titleSize, centered: true)
                 }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.system(size: titleSize, weight: .bold))
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
-                byline
-                    .font(.system(size: titleSize))
-                    .lineLimit(1)
-                if !facts.isEmpty {
-                    Text(facts)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .lineLimit(1)
-                        .padding(.top, 6)
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(alignment: .bottom, spacing: size >= 220 ? 28 : 22) {
+                    cover(size: size)
+                    metadata(titleSize: titleSize, centered: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if !summary.isEmpty {
-                    Text(summary)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .help(summary)
-                        .padding(.top, 10)
-                }
-                actions
-                    .padding(.top, 16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 0 { width = $0 } }
         .background(alignment: .top) {
-            HeaderWash(artwork: artwork, mosaic: mosaic, symbol: symbol)
+            HeaderWash(artwork: artwork, mosaic: mosaic)
+        }
+    }
+
+    private func cover(size: CGFloat) -> some View {
+        HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true, size: size)
+            .coverFrame(size, radius: 10)
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
+    }
+
+    private func metadata(titleSize: CGFloat, centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: titleSize, weight: .bold))
+                .lineLimit(2)
+                .multilineTextAlignment(centered ? .center : .leading)
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+            byline
+                .font(.title3)
+                .lineLimit(1)
+                .padding(.top, 2)
+            if !facts.isEmpty {
+                Text(facts)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .lineLimit(1)
+                    .padding(.top, 6)
+            }
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(centered ? .center : .leading)
+                    .help(summary)
+                    .padding(.top, 8)
+            }
+            actions
+                .padding(.top, 14)
         }
     }
 }
 
-/// A round portrait beside the name, larger and centered on it, for artists.
+/// A round portrait beside the name, stacked below 480 points.
 struct ArtistHeader<Actions: View>: View {
     let name: String
     let artwork: Kopuz_V1_ArtworkRef?
     var facts = ""
     var summary = ""
     @ViewBuilder var actions: Actions
-    @State private var width: CGFloat = 440
+    @State private var width: CGFloat = 760
 
     var body: some View {
-        let size = headerCoverSize(width) * 0.85
-        HStack(alignment: .center, spacing: size >= 200 ? 34 : 24) {
-            Artwork(ref: artwork, symbol: "music.microphone", hq: true)
-                .cover(size, radius: size / 2)
-                .background {
-                    Circle()
-                        .fill(.background)
-                        .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+        let narrow = width < narrowHeaderBreakpoint
+        let size = headerCoverSize(width) * (narrow ? 0.9 : 0.84)
+
+        Group {
+            if narrow {
+                VStack(alignment: .center, spacing: 14) {
+                    portrait(size: size)
+                    metadata(size: size, centered: true)
                 }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(name)
-                    .font(.system(size: size >= 200 ? 44 : 34, weight: .bold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .textSelection(.enabled)
-                    .accessibilityAddTraits(.isHeader)
-                if !facts.isEmpty {
-                    Text(facts)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .lineLimit(1)
-                        .padding(.top, 4)
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(alignment: .center, spacing: size >= 190 ? 32 : 24) {
+                    portrait(size: size)
+                    metadata(size: size, centered: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if !summary.isEmpty {
-                    Text(summary)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .help(summary)
-                        .padding(.top, 10)
-                }
-                actions
-                    .padding(.top, 16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 28)
         .padding(.top, 24)
         .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 0 { width = $0 } }
         .background(alignment: .top) {
-            HeaderWash(artwork: artwork, symbol: "music.microphone")
+            HeaderWash(artwork: artwork)
         }
     }
-}
 
-/// A section title in the shelf style, with a See All link when it opens more.
-struct SectionHeading: View {
-    let title: Text
-    var more: (() -> Void)?
-
-    init(title: LocalizedStringKey, more: (() -> Void)? = nil) {
-        self.title = Text(title)
-        self.more = more
+    private func portrait(size: CGFloat) -> some View {
+        Artwork(ref: artwork, symbol: "music.microphone", hq: true, size: size)
+            .cover(size, circle: true)
+            .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
     }
 
-    init(verbatim title: String, more: (() -> Void)? = nil) {
-        self.title = Text(verbatim: title)
-        self.more = more
-    }
-
-    var body: some View {
-        SectionHeader(title: title, seeAll: more)
+    private func metadata(size: CGFloat, centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 0) {
+            Text(name)
+                .font(.system(size: centered ? 26 : (size >= 190 ? 40 : 32), weight: .bold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(centered ? .center : .leading)
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+            if !facts.isEmpty {
+                Text(facts)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .lineLimit(1)
+                    .padding(.top, 4)
+            }
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(centered ? .center : .leading)
+                    .help(summary)
+                    .padding(.top, 8)
+            }
+            actions
+                .padding(.top, 14)
+        }
     }
 }
 
@@ -364,15 +420,22 @@ struct AlbumPage: View {
     private var shell: Shell { .shared }
     let id: String
     let title: String
+
     @State private var album: Album?
     @State private var tracks: [Track]?
+    @State private var groups: [(disc: UInt32, indices: [Int])] = []
+    @State private var summaryLine = ""
     @State private var error: String?
-
     @State private var catalog = false
+    @State private var attempt = 0
+
+    private var useCatalog: Bool {
+        daemon.network.offlineMode == .off && (catalog || daemon.capabilities.albums == .remote)
+    }
 
     var body: some View {
         Group {
-            if catalog {
+            if useCatalog {
                 CatalogDetailPage(kind: .album, id: id, title: title)
             } else {
                 libraryAlbum
@@ -402,23 +465,34 @@ struct AlbumPage: View {
                         }
                     }
                 } actions: {
-                    HStack(spacing: ActionButtonStyle.spacing) {
+                    HStack(spacing: ActionMetrics.spacing) {
                         PlayButtons(target: .album(id)) {
                             Playback.shared.play(.album(id))
                         } shuffle: {
                             Playback.shared.play(.album(id), shuffle: true)
                         }
+                        .disabled(tracks?.isEmpty ?? true)
                         MoreActionsMenu { AlbumMenu(id: id, title: album?.title ?? title, tracks: tracks, playback: false) }
                     }
                 }
-                Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
+                Loadable(
+                    value: tracks,
+                    error: error,
+                    isEmpty: \.isEmpty,
+                    retry: {
+                        error = nil
+                        attempt += 1
+                    }
+                ) { tracks in
                     VStack(alignment: .leading, spacing: 0) {
                         discs(tracks)
-                        Text(songsAndLength(tracks))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 28)
-                            .padding(.top, 14)
+                        if !summaryLine.isEmpty {
+                            Text(summaryLine)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 28)
+                                .padding(.top, 14)
+                        }
                     }
                 }
                 .padding(.top, 26)
@@ -428,12 +502,12 @@ struct AlbumPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(album?.title ?? title)
-        .task(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
-            guard let api = daemon.api else { return }
+        .task(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))-\(daemon.network.offlineMode.rawValue)-\(attempt)") {
+            guard !useCatalog, let api = daemon.api else { return }
             do {
                 let answer = try await api.getAlbum(.with { $0.id = id })
                 guard !Task.isCancelled else { return }
-                if daemon.network.offlineMode == .off, !answer.hasAlbum || daemon.capabilities.albums == .remote {
+                if daemon.network.offlineMode == .off, !answer.hasAlbum {
                     catalog = true
                     return
                 }
@@ -447,6 +521,8 @@ struct AlbumPage: View {
                 guard !Task.isCancelled else { return }
                 album = answer.hasAlbum ? answer.album : nil
                 tracks = loaded
+                groups = Self.discGroups(loaded)
+                summaryLine = songsAndLength(loaded)
                 error = nil
             } catch {
                 if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
@@ -456,10 +532,8 @@ struct AlbumPage: View {
         }
     }
 
-    /// The songs, under a heading per disc when the album spans more than one.
     @ViewBuilder
     private func discs(_ tracks: [Track]) -> some View {
-        let groups = Self.discGroups(tracks)
         if groups.count > 1 {
             ForEach(groups, id: \.disc) { group in
                 Text("Disc \(group.disc)")
@@ -481,8 +555,7 @@ struct AlbumPage: View {
         }
     }
 
-    /// A source's own remote albums are not files on disk to delete.
-    private var deletable: Bool { daemon.capabilities.albums != .remote }
+    private var deletable: Bool { daemon.capabilities.albums != .remote && daemon.capabilities.deleteFromDisk }
 
     private static func discGroups(_ tracks: [Track]) -> [(disc: UInt32, indices: [Int])] {
         var groups: [(disc: UInt32, indices: [Int])] = []
@@ -511,6 +584,7 @@ struct ArtistPage: View {
     private var shell: Shell { .shared }
     let key: String
     let name: String
+
     @State private var artist: Artist?
     @State private var albums: [Album] = []
     @State private var tracks: [Track]?
@@ -518,14 +592,20 @@ struct ArtistPage: View {
     @State private var allSongs = false
     @State private var width: CGFloat = 900
     @State private var remote: Kopuz_V1_CatalogDetail?
-    /// The library files no such artist, as with one a station played, so the source's page stands in.
     @State private var catalog = false
+    @State private var attempt = 0
+    @State private var albumsHover = ShelfHover()
 
     var body: some View {
-        if catalog {
-            CatalogDetailPage(kind: .artist, id: key, title: name)
-        } else {
-            libraryArtist
+        Group {
+            if catalog && daemon.network.offlineMode == .off {
+                CatalogDetailPage(kind: .artist, id: key, title: name)
+            } else {
+                libraryArtist
+            }
+        }
+        .onChange(of: daemon.network.offlineMode) {
+            if daemon.network.offlineMode != .off { catalog = false }
         }
     }
 
@@ -537,12 +617,13 @@ struct ArtistPage: View {
                     artwork: artist?.hasArtwork == true ? artist?.artwork : nil,
                     facts: facts
                 ) {
-                    HStack(spacing: ActionButtonStyle.spacing) {
+                    HStack(spacing: ActionMetrics.spacing) {
                         PlayButtons(target: .artist(key)) {
                             Playback.shared.play(.artist(key))
                         } shuffle: {
                             Playback.shared.play(.artist(key), shuffle: true)
                         }
+                        .disabled(tracks?.isEmpty ?? true)
                         if let remote, CatalogMarks.shared.offers(.follow, remote.actions) {
                             CatalogMarkButton(mark: .follow, actions: remote.actions)
                         }
@@ -550,12 +631,35 @@ struct ArtistPage: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 34) {
-                    Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
+                    Loadable(
+                        value: tracks,
+                        error: error,
+                        isEmpty: \.isEmpty,
+                        retry: {
+                            error = nil
+                            attempt += 1
+                        }
+                    ) { tracks in
                         topSongs(tracks)
                     }
                     if !albums.isEmpty {
-                        Shelf(title: LocalizedStringKey(fluent("albums"))) {
-                            ForEach(albums, id: \.id) { album in
+                        Shelf(
+                            verbatim: fluent("albums"),
+                            tileWidth: 170,
+                            hover: albumsHover,
+                            itemCount: albums.count,
+                            onTap: { index in
+                                guard albums.indices.contains(index) else { return }
+                                let album = albums[index]
+                                shell.open(.album(id: album.id, title: album.title))
+                            },
+                            contextMenu: { index in
+                                guard albums.indices.contains(index) else { return (nil, nil, "") }
+                                let album = albums[index]
+                                return (AnyView(AlbumMenu(id: album.id, title: album.title)), album.hasArtwork ? album.artwork : nil, album.title)
+                            }
+                        ) {
+                            ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
                                 Tile(
                                     title: album.title,
                                     subtitle: album.year > 0 ? String(album.year) : "",
@@ -563,9 +667,11 @@ struct ArtistPage: View {
                                     target: .album(album.id),
                                     play: { Playback.shared.play(.album(album.id)) },
                                     open: { shell.open(.album(id: album.id, title: album.title)) },
-                                    menu: AnyView(AlbumMenu(id: album.id, title: album.title))
+                                    width: 170,
+                                    shelfHover: albumsHover,
+                                    shelfIndex: index,
+                                    lazyMenu: { AnyView(AlbumMenu(id: album.id, title: album.title)) }
                                 )
-                                .frame(width: 170)
                             }
                         }
                     }
@@ -575,12 +681,12 @@ struct ArtistPage: View {
                 .padding(.top, 30)
             }
             .padding(.bottom, 24)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 0 { width = $0 } }
         }
         .navigationTitle(artist?.name ?? name)
-        .task(id: "\(key)-\(daemon.activeSource?.id ?? "")") {
-            // The source's own profile of the artist carries its subscribe ref, mix and page.
+        .task(id: "\(key)-\(daemon.activeSource?.id ?? "")-\(daemon.network.offlineMode.rawValue)") {
             remote = nil
+            guard daemon.network.offlineMode == .off else { return }
             let capabilities = daemon.capabilities
             guard capabilities.follow || capabilities.artists == .remote, let api = daemon.api else { return }
             remote = try? await api.getCatalogDetail(.with {
@@ -588,7 +694,7 @@ struct ArtistPage: View {
                 $0.id = key
             })
         }
-        .task(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))") {
+        .task(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))-\(daemon.network.offlineMode.rawValue)-\(attempt)") {
             guard let api = daemon.api else { return }
             do {
                 async let detail = api.getArtist(.with { $0.key = key })
@@ -615,7 +721,8 @@ struct ArtistPage: View {
                 tracks = loaded
                 error = nil
             } catch {
-                if !Task.isCancelled, daemon.capabilities.artists == .remote, (error as? RPCError)?.code == .notFound {
+                if !Task.isCancelled, daemon.network.offlineMode == .off,
+                   daemon.capabilities.artists == .remote, (error as? RPCError)?.code == .notFound {
                     catalog = true
                     return
                 }
@@ -626,16 +733,13 @@ struct ArtistPage: View {
         }
     }
 
-    /// The first few songs, in two columns read top to bottom on a wide window, or all of them.
     private func topSongs(_ tracks: [Track]) -> some View {
         let columns = width >= 1000 && tracks.count > 4 ? 2 : 1
         let limit = columns * 4
         let shown = allSongs ? tracks : Array(tracks.prefix(limit))
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionHeading(verbatim: fluent("search_filter_songs"))
-                Spacer()
+            SectionHeader(verbatim: fluent("search_filter_songs")) {
                 if tracks.count > limit {
                     Button(allSongs ? "Show Less" : "Show All") {
                         withAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
@@ -648,7 +752,11 @@ struct ArtistPage: View {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
                     let slice = Array(shown.dropFirst(start).prefix(perColumn))
-                    TrackRows(tracks: slice, showsAlbum: columns == 1 && width >= 620, deletable: true) {
+                    TrackRows(
+                        tracks: slice,
+                        showsAlbum: columns == 1 && width >= 620,
+                        deletable: daemon.capabilities.deleteFromDisk
+                    ) {
                         Playback.shared.play(row: start + $0, of: tracks, from: .artist(key))
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
@@ -670,40 +778,122 @@ struct ArtistPage: View {
 struct PlaylistPage: View {
     private var daemon: Daemon { .shared }
     let id: String
+
     @State private var tracks: [Track]?
     /// Where each shown song sits in the playlist, which differs from its row when a key in the
     /// playlist no longer resolves to a song.
     @State private var positions: [Int] = []
+    @State private var mosaicCovers: [Kopuz_V1_ArtworkRef] = []
+    @State private var summaryLine = ""
     @State private var error: String?
-    /// The source is being asked for the playlist's songs, so an empty one may just not have them yet.
     @State private var refreshing = false
+    @State private var attempt = 0
+    @State private var editChain: Task<Void, Never>?
+    @State private var pendingEdits = 0
+    /// Counts the times every edit had finished, when the page reads the playlist again.
+    @State private var settledEdits = 0
+    /// An edit was refused, so the rows no longer match the playlist until it is read again.
+    @State private var stale = false
+    /// The playlist was edited since `daemon.playlists` was last read.
+    @State private var unread = false
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
+    private var reorderable: Bool { daemon.capabilities.playlists == .reorder }
+
+    /// Edits run one after another, as each works on the `positions` the last one left. Once one is
+    /// refused the rest are dropped, since their positions count on it.
+    private func enqueueEdit(_ work: @escaping @MainActor () async -> Bool) {
+        let previous = editChain
+        pendingEdits += 1
+        editChain = Task {
+            await previous?.value
+            if !stale, await !work() { stale = true }
+            unread = true
+            pendingEdits -= 1
+            if pendingEdits == 0 { settledEdits += 1 }
+        }
+    }
+
+    /// Reads the playlists again when another read, such as the one an edit sets off, takes over.
+    private func readPlaylists() async -> Bool {
+        for _ in 0..<3 {
+            if await daemon.loadPlaylists() { return true }
+            if Task.isCancelled { break }
+        }
+        return false
+    }
 
     private func remove(at row: Int) {
-        guard positions.indices.contains(row) else { return }
-        let index = positions[row]
-        Task {
-            _ = await daemon.perform { [id] in try await $0.removePlaylistTrack(.with {
-                $0.id = id
-                $0.index = UInt32(index)
-            }) }
-            await daemon.loadPlaylists()
+        guard !stale, var currentTracks = tracks,
+              currentTracks.indices.contains(row),
+              positions.indices.contains(row) else { return }
+        let removedIndex = positions[row]
+        currentTracks.remove(at: row)
+        positions.remove(at: row)
+        for i in positions.indices where positions[i] > removedIndex {
+            positions[i] -= 1
+        }
+        applyTracks(currentTracks)
+
+        enqueueEdit {
+            await daemon.perform { [id] in
+                try await $0.removePlaylistTrack(.with {
+                    $0.id = id
+                    $0.index = UInt32(removedIndex)
+                })
+            } != nil
         }
     }
 
     private func move(from row: Int, to target: Int) {
-        guard positions.indices.contains(row), positions.indices.contains(target) else { return }
-        let from = positions[row], to = positions[target]
-        Task {
-            _ = await daemon.perform { [id] in try await $0.reorderPlaylist(.with {
-                $0.id = id
-                $0.from = UInt32(from)
-                $0.to = UInt32(to)
-            }) }
-            await daemon.loadPlaylists()
+        guard !stale, row != target,
+              var currentTracks = tracks,
+              currentTracks.indices.contains(row),
+              currentTracks.indices.contains(target),
+              positions.indices.contains(row),
+              positions.indices.contains(target) else { return }
+        let fromIndex = positions[row]
+        let toIndex = positions[target]
+
+        let movedTrack = currentTracks.remove(at: row)
+        currentTracks.insert(movedTrack, at: target)
+        var updatedPositions = positions
+        updatedPositions.remove(at: row)
+        if fromIndex < toIndex {
+            for i in updatedPositions.indices where updatedPositions[i] > fromIndex && updatedPositions[i] <= toIndex {
+                updatedPositions[i] -= 1
+            }
+        } else {
+            for i in updatedPositions.indices where updatedPositions[i] >= toIndex && updatedPositions[i] < fromIndex {
+                updatedPositions[i] += 1
+            }
         }
+        updatedPositions.insert(toIndex, at: target)
+        positions = updatedPositions
+        applyTracks(currentTracks)
+
+        enqueueEdit {
+            await daemon.perform { [id] in
+                try await $0.reorderPlaylist(.with {
+                    $0.id = id
+                    $0.from = UInt32(fromIndex)
+                    $0.to = UInt32(toIndex)
+                })
+            } != nil
+        }
+    }
+
+    private func applyTracks(_ loaded: [Track]) {
+        tracks = loaded
+        mosaicCovers = distinctCovers(loaded)
+        summaryLine = songsAndLength(loaded)
+    }
+
+    private var displayedTracks: [Track]? {
+        if playlist == nil && !daemon.sourcesLoaded { return nil }
+        if refreshing && (tracks?.isEmpty ?? true) { return nil }
+        return tracks
     }
 
     var body: some View {
@@ -712,13 +902,13 @@ struct PlaylistPage: View {
                 DetailHeader(
                     title: playlist?.name ?? "",
                     artwork: playlist?.hasArtwork == true ? playlist?.artwork : nil,
-                    mosaic: distinctCovers(tracks ?? []),
+                    mosaic: mosaicCovers,
                     symbol: "music.note.list",
-                    facts: tracks.map(songsAndLength) ?? ""
+                    facts: summaryLine
                 ) {
                     EmptyView()
                 } actions: {
-                    HStack(spacing: ActionButtonStyle.spacing) {
+                    HStack(spacing: ActionMetrics.spacing) {
                         PlayButtons(target: .playlist(id)) {
                             Playback.shared.play(.playlist(id))
                         } shuffle: {
@@ -733,30 +923,56 @@ struct PlaylistPage: View {
                     }
                 }
                 Loadable(
-                    value: refreshing && tracks?.isEmpty == true ? nil : tracks,
+                    value: displayedTracks,
                     error: error,
                     isEmpty: \.isEmpty,
                     empty: ("This Playlist Is Empty", "music.note.list"),
                     emptyDescription: editable
-                        ? "Add songs from their menu, or drag them onto the playlist in the sidebar."
-                        : "Songs added to this playlist appear here."
-                ) { tracks in
-                    TrackRows(
-                        tracks: tracks,
-                        playlistID: id,
-                        remove: editable ? { remove(at: $0) } : nil,
-                        move: daemon.capabilities.playlists == .reorder ? { move(from: $0, to: $1) } : nil,
-                        deletable: true
-                    ) {
-                        Playback.shared.play(row: $0, of: tracks, from: .playlist(id))
+                        ? "Add songs from their menu, or drag them onto this playlist."
+                        : "Songs added to this playlist appear here.",
+                    retry: {
+                        error = nil
+                        attempt += 1
                     }
-                    .padding(.horizontal, 18)
+                ) { currentTracks in
+                    if reorderable {
+                        ReorderablePlaylistTracks(
+                            tracks: currentTracks,
+                            playlistID: id,
+                            deletable: daemon.capabilities.deleteFromDisk,
+                            remove: editable ? { remove(at: $0) } : nil,
+                            move: { move(from: $0, to: $1) },
+                            addExternalKeys: { keys in addExternal(keys) }
+                        ) {
+                            play($0, of: currentTracks)
+                        }
+                        .padding(.horizontal, 18)
+                    } else {
+                        TrackRows(
+                            tracks: currentTracks,
+                            playlistID: id,
+                            remove: editable ? { remove(at: $0) } : nil,
+                            move: nil,
+                            deletable: daemon.capabilities.deleteFromDisk
+                        ) {
+                            play($0, of: currentTracks)
+                        }
+                        .padding(.horizontal, 18)
+                    }
                 }
                 .padding(.top, 26)
             }
             .padding(.bottom, 24)
         }
         .navigationTitle(playlist?.name ?? "")
+        .dropDestination(for: String.self) { items, _ in
+            guard editable, !items.isEmpty else { return false }
+            if PlaylistDragTracker.shared.consumeIfActive(playlistID: id, key: items.first) != nil {
+                return false
+            }
+            addExternal(items)
+            return true
+        }
         .task(id: daemon.capabilities.sync ? id : nil) {
             guard daemon.capabilities.sync else { return }
             refreshing = true
@@ -766,32 +982,280 @@ struct PlaylistPage: View {
         .onChange(of: id) {
             tracks = nil
             positions = []
+            mosaicCovers = []
+            summaryLine = ""
             error = nil
         }
-        .task(id: [AnyHashable(playlist), AnyHashable(daemon.generation(.tracks))]) {
-            guard let api = daemon.api else { return }
+        .task(id: [AnyHashable(playlist), AnyHashable(daemon.generation(.tracks)), AnyHashable(daemon.sourcesLoaded), AnyHashable(attempt), AnyHashable(settledEdits)]) {
+            guard pendingEdits == 0, let api = daemon.api else { return }
+            let settled = settledEdits
+            if unread {
+                let read = await readPlaylists()
+                guard pendingEdits == 0, settled == settledEdits else { return }
+                if read { unread = false }
+                guard !Task.isCancelled else { return }
+                guard read else {
+                    tracks = nil
+                    error = fluent("daemon_unreachable")
+                    return
+                }
+            }
             guard let playlist else {
-                tracks = []
-                positions = []
-                error = nil
+                if daemon.sourcesLoaded {
+                    stale = false
+                    positions = []
+                    applyTracks([])
+                    error = nil
+                }
                 return
             }
             do {
                 let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, pendingEdits == 0, settled == settledEdits else { return }
+                stale = false
                 let byKey = Dictionary(resolved.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
                 let found = playlist.trackKeys.enumerated().compactMap { position, key in
                     byKey[key].map { (position, $0) }
                 }
                 positions = found.map(\.0)
-                tracks = found.map(\.1)
+                applyTracks(found.map(\.1))
                 error = nil
             } catch {
-                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil {
+                if !Task.isCancelled, !Daemon.cancelled(error), tracks == nil || stale {
+                    tracks = nil
                     self.error = Daemon.describe(error)
                 }
             }
         }
+    }
+
+    private func addExternal(_ keys: [String]) {
+        guard let playlist else { return }
+        daemon.drop(keys, on: playlist)
+    }
+
+    /// The daemon plays its own copy of the playlist, so a row waits for the edits before it.
+    private func play(_ row: Int, of rows: [Track]) {
+        let edits = pendingEdits > 0 ? editChain : nil
+        let source = daemon.sourceMark
+        Playback.shared.play(row: row, of: rows, from: .playlist(id)) {
+            await edits?.value
+            return !stale && daemon.sourceMark == source
+        }
+    }
+}
+
+/// The row being dragged. The drag itself carries only the track's key, which a playlist can hold twice.
+private final class PlaylistDragTracker: Sendable {
+    static let shared = PlaylistDragTracker()
+    private let active = Mutex<(playlistID: String, index: Int, key: String, drag: UUID)?>(nil)
+
+    /// SwiftUI doesn't say when a drag is cancelled, so the row is forgotten once the button is up
+    /// and a drop has had time to arrive.
+    func begin(playlistID: String, index: Int, key: String) -> String {
+        let drag = UUID()
+        active.withLock { $0 = (playlistID, index, key, drag) }
+        Task { @MainActor in
+            repeat { try? await Task.sleep(for: .milliseconds(500)) } while NSEvent.pressedMouseButtons & 1 != 0
+            active.withLock { if $0?.drag == drag { $0 = nil } }
+        }
+        return key
+    }
+
+    func peekIndex(playlistID: String) -> Int? {
+        active.withLock { state in
+            guard let current = state, current.playlistID == playlistID else { return nil }
+            return current.index
+        }
+    }
+
+    func consumeIfActive(playlistID: String, key: String?) -> Int? {
+        guard let key else { return nil }
+        return active.withLock { state in
+            guard let current = state, current.playlistID == playlistID, current.key == key else { return nil }
+            state = nil
+            return current.index
+        }
+    }
+
+    func clear() {
+        active.withLock { $0 = nil }
+    }
+}
+
+/// The songs of a playlist that can be reordered by dragging or with Move Up and Move Down.
+private struct ReorderablePlaylistTracks: View {
+    let tracks: [Track]
+    let playlistID: String
+    let deletable: Bool
+    var remove: ((Int) -> Void)?
+    var move: (Int, Int) -> Void
+    var addExternalKeys: ([String]) -> Void
+    var play: (Int) -> Void
+
+    private let entries: [Entry]
+    /// Songs the playlist holds more than once.
+    private let repeated: Set<String>
+    @State private var listHover = TrackListHover()
+    @State private var queuedRow: Int?
+    @State private var dropTarget: (index: Int, edge: VerticalAlignment)?
+
+    private struct Entry: Identifiable {
+        let id: String
+        let index: Int
+        let track: Track
+    }
+
+    init(
+        tracks: [Track],
+        playlistID: String,
+        deletable: Bool,
+        remove: ((Int) -> Void)?,
+        move: @escaping (Int, Int) -> Void,
+        addExternalKeys: @escaping ([String]) -> Void,
+        play: @escaping (Int) -> Void
+    ) {
+        self.tracks = tracks
+        self.playlistID = playlistID
+        self.deletable = deletable
+        self.remove = remove
+        self.move = move
+        self.addExternalKeys = addExternalKeys
+        self.play = play
+        var counts: [String: Int] = [:]
+        counts.reserveCapacity(tracks.count)
+        self.entries = tracks.enumerated().map { index, track in
+            let seen = counts[track.key, default: 0]
+            counts[track.key] = seen + 1
+            let id = seen == 0 ? track.key : "\(track.key)#\(seen)"
+            return Entry(id: id, index: index, track: track)
+        }
+        repeated = Set(counts.lazy.filter { $0.value > 1 }.map(\.key))
+    }
+
+    /// Whether the row is the one playing, if its song is. Once the playlist and the queue differ
+    /// only a song it holds once can be told.
+    private func isQueued(_ entry: Entry) -> Bool {
+        queuedRow.map { $0 == entry.index } ?? !repeated.contains(entry.track.key)
+    }
+
+    private func edits(for index: Int) -> RowEdits {
+        RowEdits(
+            moveUp: index > 0 ? { move(index, index - 1) } : nil,
+            moveDown: index + 1 < tracks.count ? { move(index, index + 1) } : nil,
+            remove: remove.map { action in { action(index) } },
+            delete: deletable
+        )
+    }
+
+    var body: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(entries) { entry in
+                TrackRow(
+                    track: entry.track,
+                    index: entry.index,
+                    inPlayingList: isQueued(entry),
+                    separator: entry.index < tracks.count - 1,
+                    edits: edits(for: entry.index),
+                    listHover: listHover,
+                    play: { play(entry.index) }
+                )
+                .draggable(DraggedSongs.shared.begin(
+                    PlaylistDragTracker.shared.begin(playlistID: playlistID, index: entry.index, key: entry.track.key)
+                ))
+                .overlay(alignment: .top) {
+                    if let target = dropTarget, target.index == entry.index, target.edge == .top {
+                        insertionLine
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if let target = dropTarget, target.index == entry.index, target.edge == .bottom {
+                        insertionLine
+                    }
+                }
+                .dropDestination(for: String.self) { items, _ in
+                    dropTarget = nil
+                    guard let first = items.first else { return false }
+                    if let sourceIndex = PlaylistDragTracker.shared.consumeIfActive(playlistID: playlistID, key: first) {
+                        guard sourceIndex != entry.index else { return false }
+                        move(sourceIndex, entry.index)
+                        return true
+                    }
+                    addExternalKeys(items)
+                    return true
+                } isTargeted: { targeted in
+                    if targeted {
+                        let source = PlaylistDragTracker.shared.peekIndex(playlistID: playlistID)
+                        if source == entry.index {
+                            dropTarget = nil
+                        } else if let source, source < entry.index {
+                            dropTarget = (entry.index, .bottom)
+                        } else {
+                            dropTarget = (entry.index, .top)
+                        }
+                    } else if dropTarget?.index == entry.index {
+                        dropTarget = nil
+                    }
+                }
+            }
+        }
+        .background { TrackListAnchor(hover: listHover) }
+        .queuedRow($queuedRow, playlistID: playlistID, tracks: tracks)
+        .onChange(of: tracks.count) {
+            dropTarget = nil
+        }
+        .contentShape(.rect)
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let point):
+                listHover.update(y: point.y, count: tracks.count)
+            case .ended:
+                listHover.end()
+            }
+        }
+        .onDisappear {
+            listHover.end()
+            PlaylistDragTracker.shared.clear()
+        }
+        .contextMenu {
+            if let index = listHover.contextIndex(count: tracks.count), tracks.indices.contains(index) {
+                let track = tracks[index]
+                TrackMenu(track: track, play: { play(index) }, edits: edits(for: index))
+                if track.hasArtwork {
+                    PictureItems(ref: track.artwork, name: "\(track.artist) - \(track.title)")
+                }
+            }
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(.downArrow) {
+            guard !tracks.isEmpty else { return .ignored }
+            listHover.step(1, count: tracks.count)
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            guard !tracks.isEmpty else { return .ignored }
+            listHover.step(-1, count: tracks.count)
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard let index = listHover.selectedIndex, tracks.indices.contains(index) else { return .ignored }
+            play(index)
+            return .handled
+        }
+    }
+
+    private var insertionLine: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .fill(.tint)
+                .frame(width: 6, height: 6)
+            Capsule()
+                .fill(.tint)
+                .frame(height: 2)
+        }
+        .padding(.horizontal, 8)
+        .allowsHitTesting(false)
     }
 }
 
@@ -843,7 +1307,9 @@ struct PlaylistActions: View {
                     ))
                 }
                 if !daemon.folders.isEmpty { Divider() }
-                Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder(moving: playlist) }
+                Button("New Folder…", systemImage: "folder.badge.plus") {
+                    shell.folderPrompt = .new(moving: playlist)
+                }
             }
         }
         if holder != nil {
@@ -856,16 +1322,16 @@ struct PlaylistActions: View {
             Button("Rename Playlist…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
             Divider()
             Button("Delete Playlist…", systemImage: "trash", role: .destructive) {
-                let alert = NSAlert()
-                alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
-                alert.informativeText = String(localized: "The songs stay in your library.")
-                alert.addButton(withTitle: String(localized: "Delete"))
-                alert.addButton(withTitle: String(localized: "Cancel"))
-                alert.buttons.first?.hasDestructiveAction = true
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                if shell.section == .playlist(playlist.id) { shell.section = .playlists }
-                else if shell.path.last == .playlist(playlist.id) { shell.path.removeLast() }
-                daemon.delete(playlist)
+                ConfirmCenter.shared.ask(
+                    String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?"),
+                    message: String(localized: "The songs stay in your library."),
+                    confirmTitle: String(localized: "Delete"),
+                    destructive: true,
+                    in: .main
+                ) {
+                    Shell.shared.leavePlaylist(id: playlist.id)
+                    Daemon.shared.delete(playlist)
+                }
             }
         }
     }
@@ -878,7 +1344,6 @@ struct PlaylistActions: View {
         return keys.compactMap { byKey[$0] }
     }
 
-    /// Into `folder`, or out of every folder when it is nil.
     private func move(to folder: String?) {
         let id = playlist.id
         Task {
@@ -890,62 +1355,35 @@ struct PlaylistActions: View {
         }
     }
 
-    /// An `.m3u8` of the playlist: a local song by its path, any other as a comment with its key.
     private func exportM3U() {
-        let panel = NSSavePanel()
         let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|")
         let cleaned = playlist.name.unicodeScalars.map { unsafe.contains($0) ? "_" : String($0) }.joined()
             .trimmingCharacters(in: .whitespaces)
-        panel.nameFieldStringValue = (cleaned.isEmpty ? "playlist" : cleaned) + ".m3u8"
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        writeM3U(to: url)
-    }
-
-    private func writeM3U(to url: URL) {
+        let suggested = (cleaned.isEmpty ? "playlist" : cleaned) + ".m3u8"
         let keys = playlist.trackKeys
+        let m3uType = UTType(filenameExtension: "m3u8") ?? .plainText
         Task {
-            guard let answer = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
-            var text = "#EXTM3U\n"
-            for track in answer.items {
-                let seconds = track.hasDurationMs ? Int64(track.durationMs / 1000) : -1
-                text += "#EXTINF:\(seconds),\(track.artist) - \(track.title)\n"
-                text += track.key.hasPrefix("/") ? track.key : "# \(track.key)"
-                text += "\n"
-            }
-            do {
-                try text.write(to: url, atomically: true, encoding: .utf8)
-                daemon.raise(Notice(level: .info, text: String(localized: "Saved \(counted(answer.items.count, "song")) to the playlist file")))
-            } catch {
-                daemon.raise(Notice(level: .error, text: error.localizedDescription))
-            }
+            guard let url = await pickSaveLocation(types: [m3uType, .plainText], suggestedName: suggested) else { return }
+            await writeM3U(keys: keys, to: url)
         }
     }
-}
 
-extension Daemon {
-    func newFolder(moving playlist: Playlist? = nil) {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "New Folder")
-        if let playlist { alert.informativeText = String(localized: "“\(playlist.name)” moves into it.") }
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.placeholderString = String(localized: "Folder Name")
-        alert.accessoryView = field
-        alert.addButton(withTitle: String(localized: "Create"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        Task {
-            guard let folder = await perform({ try await $0.createPlaylistFolder(.with { $0.name = name }) }) else { return }
-            if let playlist {
-                _ = await perform { try await $0.movePlaylist(.with {
-                    $0.playlistID = playlist.id
-                    $0.folderID = folder.id
-                }) }
-            }
-            await loadPlaylists()
+    private func writeM3U(keys: [String], to url: URL) async {
+        guard let answer = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
+        let byKey = Dictionary(answer.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = keys.compactMap { byKey[$0] }
+        var text = "#EXTM3U\n"
+        for track in ordered {
+            let seconds = track.hasDurationMs ? Int64(track.durationMs / 1000) : -1
+            text += "#EXTINF:\(seconds),\(track.artist) - \(track.title)\n"
+            text += track.key.hasPrefix("/") ? track.key : "# \(track.key)"
+            text += "\n"
+        }
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            daemon.raise(Notice(level: .info, text: String(localized: "Saved \(counted(ordered.count, "song")) to the playlist file")))
+        } catch {
+            daemon.raise(Notice(level: .error, text: error.localizedDescription))
         }
     }
 }

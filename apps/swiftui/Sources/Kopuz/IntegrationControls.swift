@@ -5,7 +5,8 @@ struct IntegrationControls: View {
     var quick = false
     @State private var panels: [Kopuz_V1_IntegrationPanel] = []
     @State private var loaded = false
-    @State private var error: String?
+    @State private var pollError: String?
+    @State private var actionError: String?
     @State private var revision = 0
     private var daemon: Daemon { .shared }
 
@@ -22,7 +23,7 @@ struct IntegrationControls: View {
             panel.sections.compactMap { section in
                 let controls = section.controls.filter { !quick || $0.quick }
                 guard !controls.isEmpty else { return nil }
-                let heading = [panel.name.string, section.title].filter { !$0.isEmpty }.joined(separator: " · ")
+                let heading = [panel.name.string, section.title].filter { !$0.isEmpty }.joined(separator: ": ")
                 return VisibleSection(panelID: panel.id, sectionKey: section.key, heading: heading, controls: controls)
             }
         }
@@ -30,10 +31,11 @@ struct IntegrationControls: View {
 
     var body: some View {
         let sections = visibleSections
+        let visibleError = actionError ?? pollError
         Group {
-            if let error {
+            if let visibleError {
                 Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    Label(visibleError, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -42,7 +44,7 @@ struct IntegrationControls: View {
                 Section {
                     ForEach(section.controls, id: \.key) { control in
                         PanelRow(control: control) { value, text in
-                            send(.with {
+                            await send(.with {
                                 $0.id = section.panelID
                                 $0.section = section.sectionKey
                                 $0.control = control.key
@@ -55,18 +57,25 @@ struct IntegrationControls: View {
                     if !section.heading.isEmpty { Text(section.heading) }
                 }
             }
-            if quick, sections.isEmpty, error == nil {
+            if quick, sections.isEmpty, visibleError == nil {
                 Section {
                     if !loaded {
-                        ProgressView().frame(maxWidth: .infinity)
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: 160)
                     } else {
-                        Text("No quick controls available").foregroundStyle(.secondary)
+                        ContentUnavailableView(
+                            "No Quick Controls",
+                            systemImage: "slider.horizontal.3",
+                            description: Text("Connect an integration with quick controls to manage it here.")
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 160)
                     }
                 }
             }
         }
         .task(id: "\(revision)-\(daemon.connected)") {
             guard let api = daemon.api else {
+                if !panels.isEmpty { panels = [] }
                 loaded = true
                 return
             }
@@ -75,12 +84,12 @@ struct IntegrationControls: View {
                     let updated = try await api.getIntegrationPanels(.init()).panels
                     try Task.checkCancellation()
                     if panels != updated { panels = updated }
-                    error = nil
+                    pollError = nil
                     loaded = true
                     try await Task.sleep(for: .seconds(2))
                 } catch {
                     if Task.isCancelled { return }
-                    self.error = Daemon.describe(error)
+                    pollError = Daemon.describe(error)
                     loaded = true
                     try? await Task.sleep(for: .seconds(5))
                 }
@@ -88,52 +97,118 @@ struct IntegrationControls: View {
         }
     }
 
-    private func send(_ request: Kopuz_V1_ActOnIntegrationRequest) {
-        Task {
-            guard let api = daemon.api else { return }
-            do {
-                _ = try await api.actOnIntegration(request)
-                error = nil
-            } catch { self.error = Daemon.describe(error) }
+    @MainActor
+    private func send(_ request: Kopuz_V1_ActOnIntegrationRequest) async -> Bool {
+        guard let api = daemon.api else {
+            let message = fluent("daemon_unreachable")
+            actionError = message
+            daemon.raise(Notice(level: .error, text: message))
+            return false
+        }
+        do {
+            _ = try await api.actOnIntegration(request)
+            actionError = nil
             revision += 1
+            return true
+        } catch {
+            let message = Daemon.describe(error)
+            actionError = message
+            daemon.raise(Notice(level: .error, text: message))
+            return false
         }
     }
 }
 
 private struct PanelRow: View {
     let control: Kopuz_V1_PanelControl
-    let send: (Float, String) -> Void
+    let send: @MainActor (Float, String) async -> Bool
     @State private var dragging: Float?
     @State private var submitted: Float?
+    @State private var pendingToggle: Bool?
+    @State private var pendingChoice: String?
+    @State private var busy = false
 
+    /// A value just set is let go after a refresh, even if the daemon clamped it back to the old one.
     var body: some View {
         let kind = control.kind
         switch kind.tag {
         case .status:
             LabeledContent(control.label, value: control.text)
+
         case .meter:
             ProgressView(control.label, value: Double(min(max(control.value, 0), 1)))
+
         case .button:
-            Button(control.label) { send(0, "") }
+            HStack(spacing: 8) {
+                Button(control.label) {
+                    guard !busy else { return }
+                    busy = true
+                    Task {
+                        _ = await send(0, "")
+                        busy = false
+                    }
+                }
+                .disabled(busy)
+                if busy {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
         case .toggle:
-            Toggle(control.label, isOn: Binding(get: { control.value >= 0.5 }, set: { send($0 ? 1 : 0, "") }))
+            let on = pendingToggle ?? (control.value >= 0.5)
+            Toggle(control.label, isOn: Binding(
+                get: { on },
+                set: { next in
+                    pendingToggle = next
+                    Task {
+                        let ok = await send(next ? 1 : 0, "")
+                        if ok, (control.value >= 0.5) != next {
+                            try? await Task.sleep(for: .milliseconds(450))
+                        }
+                        if pendingToggle == next { pendingToggle = nil }
+                    }
+                }
+            ))
+            .onChange(of: control.value) { pendingToggle = nil }
+
         case .slider where kind.max > kind.min:
-            let step = kind.step > 0 ? kind.step : (kind.max - kind.min) / 100
             let shown = min(max(dragging ?? submitted ?? control.value, kind.min), kind.max)
-            Slider(value: Binding(get: { shown }, set: { dragging = $0 }),
-                   in: kind.min...kind.max, step: step) {
-                Text(control.label)
-            } onEditingChanged: { editing in
+            let binding = Binding(get: { shown }, set: { dragging = $0 })
+            let finish: (Bool) -> Void = { editing in
                 guard !editing, let value = dragging else { return }
                 submitted = value
-                send(value, "")
                 dragging = nil
+                Task {
+                    let ok = await send(value, "")
+                    if ok { try? await Task.sleep(for: .milliseconds(450)) }
+                    if submitted == value { submitted = nil }
+                }
             }
-            .onChange(of: control.value) { submitted = nil }
+            if kind.step > 0 {
+                Slider(value: binding, in: kind.min...kind.max, step: kind.step, label: { Text(control.label) }, onEditingChanged: finish)
+                    .onChange(of: control.value) { submitted = nil }
+            } else {
+                Slider(value: binding, in: kind.min...kind.max, label: { Text(control.label) }, onEditingChanged: finish)
+                    .onChange(of: control.value) { submitted = nil }
+            }
+
         case .choice:
-            Picker(control.label, selection: Binding(get: { control.text }, set: { send(0, $0) })) {
-                if !kind.options.contains(where: { $0.value == control.text }) {
-                    Text(control.text.isEmpty ? String(localized: "Choose…") : control.text).tag(control.text)
+            let current = pendingChoice ?? control.text
+            Picker(control.label, selection: Binding(
+                get: { current },
+                set: { next in
+                    pendingChoice = next
+                    Task {
+                        let ok = await send(0, next)
+                        if ok, control.text != next {
+                            try? await Task.sleep(for: .milliseconds(450))
+                        }
+                        if pendingChoice == next { pendingChoice = nil }
+                    }
+                }
+            )) {
+                if !kind.options.contains(where: { $0.value == current }) {
+                    Text(current.isEmpty ? String(localized: "Choose…") : current).tag(current)
                 }
                 ForEach(kind.options, id: \.value) { option in
                     Text(option.hasUnavailable ? "\(option.label.string) (\(option.unavailable.string))" : option.label.string)
@@ -141,7 +216,10 @@ private struct PanelRow: View {
                         .disabled(option.hasUnavailable)
                 }
             }
-        default: EmptyView()
+            .onChange(of: control.text) { pendingChoice = nil }
+
+        default:
+            EmptyView()
         }
     }
 }

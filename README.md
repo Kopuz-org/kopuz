@@ -8,9 +8,7 @@
     for managing and enjoying your local music collection.
   </p>
   <p><a href="https://kopuz.moe">kopuz.moe</a></p>
-  <a href="https://discord.gg/K6Bmzw2E4M">
-    <img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord">
-  </a>
+  <a href="https://discord.gg/K6Bmzw2E4M"><img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord"></a>
   <img src="https://img.shields.io/badge/Rust-000000?style=flat&logo=rust&logoColor=white" alt="Rust">
   <img src="https://github.com/Kopuz-org/kopuz/actions/workflows/build.yml/badge.svg" alt="Build">
   <img src="https://github.com/user-attachments/assets/4af320bb-4653-4bc0-b3ed-1afcf29db8ec" alt="Kopuz">
@@ -18,12 +16,25 @@
 <br/>
   <br/>
   <p>
-    <a href="https://flathub.org/apps/moe.kopuz.kopuz">
-      <img src="https://dl.flathub.org/assets/badges/flathub-badge-en.svg" alt="Download on Flathub" height="60" align="middle">
-    </a>
-    <a href="https://play.google.com/store/apps/details?id=moe.kopuz.kopuz">
-      <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="88" align="middle">
-    </a>
+    &emsp;<a href="https://flathub.org/apps/moe.kopuz.kopuz"><img src="https://dl.flathub.org/assets/badges/flathub-badge-en.svg" alt="Download on Flathub" height="60" align="middle"></a>&emsp;<a href="https://play.google.com/store/apps/details?id=moe.kopuz.kopuz"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="88" align="middle"></a>&#8203;<a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kopuz-org/kopuz"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="88" align="middle"></a>
+  </p>
+  <p>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz-WinUI_1.5.0_x64-setup.exe"><img src="https://img.shields.io/badge/Windows-WinUI%20x64-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTF2MTFIMHptMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwem0xMyAwaDExdjExSDEzeiIvPjwvc3ZnPg==" alt="Download Kopuz WinUI for Windows x64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz-WinUI_1.5.0_arm64-setup.exe"><img src="https://img.shields.io/badge/Windows-WinUI%20ARM64-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTF2MTFIMHptMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwem0xMyAwaDExdjExSDEzeiIvPjwvc3ZnPg==" alt="Download Kopuz WinUI for Windows ARM64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz_1.5.0_x64-setup.exe"><img src="https://img.shields.io/badge/Windows-GPUI%20EXE-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTF2MTFIMHptMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwem0xMyAwaDExdjExSDEzeiIvPjwvc3ZnPg==" alt="Download Kopuz GPUI EXE for Windows x64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz_1.5.0_x64.msi"><img src="https://img.shields.io/badge/Windows-GPUI%20MSI-0078D4?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTF2MTFIMHptMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwem0xMyAwaDExdjExSDEzeiIvPjwvc3ZnPg==" alt="Download Kopuz GPUI MSI for Windows x64"></a>
+  </p>
+  <p>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz_1.5.0_aarch64.dmg"><img src="https://img.shields.io/badge/macOS-GPUI%20DMG-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download Kopuz GPUI for macOS Apple Silicon"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz-SwiftUI_1.5.0_aarch64.dmg"><img src="https://img.shields.io/badge/macOS-SwiftUI%20DMG-F05138?style=for-the-badge&logo=swift&logoColor=white" alt="Download Kopuz SwiftUI for macOS Apple Silicon"></a>
+  </p>
+  <p>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz_1.5.0_x86_64.AppImage"><img src="https://img.shields.io/badge/Linux-AppImage-3584E4?style=for-the-badge&logo=linux&logoColor=white" alt="Download Kopuz AppImage for Linux x86_64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz_1.5.0-1_amd64.deb"><img src="https://img.shields.io/badge/Linux-DEB%20x64-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download Kopuz DEB for Linux x86_64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz_1.5.0-1_arm64.deb"><img src="https://img.shields.io/badge/Linux-DEB%20ARM64-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download Kopuz DEB for Linux ARM64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz-1.5.0-1.x86_64.rpm"><img src="https://img.shields.io/badge/Linux-RPM%20x64-51A2DA?style=for-the-badge&logo=fedora&logoColor=white" alt="Download Kopuz RPM for Linux x86_64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz-1.5.0-1.aarch64.rpm"><img src="https://img.shields.io/badge/Linux-RPM%20ARM64-51A2DA?style=for-the-badge&logo=fedora&logoColor=white" alt="Download Kopuz RPM for Linux ARM64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz-1.5.0-arm64-v8a.apk"><img src="https://img.shields.io/badge/Android-APK%20ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download Kopuz APK for Android ARM64"></a>
   </p>
 
 <br/>

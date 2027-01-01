@@ -275,6 +275,12 @@ impl MediaSource for YtSource {
         self.client.is_authenticated().then_some(LIKED_MUSIC_ID)
     }
 
+    fn random_playlist(&self) -> Option<&str> {
+        self.client
+            .is_authenticated()
+            .then_some(crate::ytmusic::mix::RANDOM)
+    }
+
     async fn more_radio(&self, cursor: &str) -> Result<RadioPage, SourceError> {
         let mut parts = cursor.splitn(3, RADIO_CURSOR_SEPARATOR);
         let (Some(playlist_id), Some(token)) = (parts.next(), parts.next()) else {

@@ -58,6 +58,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal PlayerState? State { get; private set; }
     internal event Action? CatalogChanged;
     internal event Action<Table>? TableInvalidated;
+    internal event Action<SourceStatusEvent>? SourceStatusChanged;
     internal event Action? QueueChanged;
     internal event Action? StateChanged;
     internal event Action? JobsChanged;
@@ -568,14 +569,11 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.LibraryInvalidated:
                 var table = update.LibraryInvalidated.Table;
-                Dispatch(() =>
-                {
-                    TableInvalidated?.Invoke(table);
-                    CatalogChanged?.Invoke();
-                });
+                Dispatch(() => TableInvalidated?.Invoke(table));
                 break;
             case Event.KindOneofCase.SourceStatus:
-                Dispatch(() => CatalogChanged?.Invoke());
+                var sourceStatus = update.SourceStatus;
+                Dispatch(() => SourceStatusChanged?.Invoke(sourceStatus));
                 break;
             case Event.KindOneofCase.QueueChanged:
                 Dispatch(() => QueueChanged?.Invoke());
@@ -612,7 +610,6 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 Dispatch(() => NetworkChanged?.Invoke(network));
                 break;
             case Event.KindOneofCase.FrontendPrefsChanged:
-                Dispatch(() => ConfigChanged?.Invoke());
                 break;
         }
     }

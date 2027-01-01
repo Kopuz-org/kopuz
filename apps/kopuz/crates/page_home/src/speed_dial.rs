@@ -199,6 +199,12 @@ fn random_cell(tiles: Rc<[Tile]>, window: &mut Window, cx: &mut App) -> AnyEleme
 }
 
 fn play_random(tiles: &[Tile], cx: &mut App) {
+    let capabilities = SourcesModel::global(cx).read(cx).capabilities();
+    if let Some(id) = capabilities.random_playlist.clone() {
+        actions::start_playlist_radio(id, cx);
+        return;
+    }
+    let track_radio = capabilities.track_radio;
     let playable: Vec<&Play> = tiles
         .iter()
         .map(|tile| &tile.play)
@@ -211,7 +217,6 @@ fn play_random(tiles: &[Tile], cx: &mut App) {
         .build_hasher()
         .finish() as usize)
         % playable.len();
-    let track_radio = SourcesModel::global(cx).read(cx).capabilities().track_radio;
     match playable[pick] {
         Play::Track(key) if track_radio => actions::start_track_radio(key.clone(), cx),
         other => start(other, false, cx),
