@@ -167,7 +167,6 @@ pub fn init(cx: &mut App) {
     register(cx, SourcesModel::new);
     register(cx, PlayerModel::new);
     register(cx, Playhead::new);
-    register(cx, SpectrumModel::new);
     register(cx, QueueModel::new);
     register(cx, FavoritesModel::new);
     register(cx, PlaylistsModel::new);
@@ -177,6 +176,7 @@ pub fn init(cx: &mut App) {
     register(cx, DownloadsModel::new);
     register(cx, Navigator::new);
     register(cx, Chrome::new);
+    register(cx, SpectrumModel::new);
     register(cx, SettingsFilter::new);
     register(cx, SetupModel::new);
     register(cx, UpdateModel::new);
