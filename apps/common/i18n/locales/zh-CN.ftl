@@ -1758,9 +1758,6 @@ qt_upload = 上传无效
 qt_method = 未知的守护进程方法：{ $method }
 qt_stream = 数据流已结束，未收到响应
 qt_cache = 没有缓存目录
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

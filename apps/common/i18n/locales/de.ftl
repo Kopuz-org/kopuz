@@ -1799,9 +1799,6 @@ qt_upload = Ungültiger Upload
 qt_method = Unbekannte Daemon-Methode: { $method }
 qt_stream = Datenstrom ohne Antwort beendet
 qt_cache = Kein Cache-Verzeichnis
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

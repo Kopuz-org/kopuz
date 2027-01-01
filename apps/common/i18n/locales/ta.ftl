@@ -1784,9 +1784,6 @@ qt_upload = தவறான பதிவேற்றம்
 qt_method = தெரியாத சேவை முறை: { $method }
 qt_stream = பதிலின்றி ஓடை முடிந்தது
 qt_cache = தற்காலிக சேமிப்பக அடைவு இல்லை
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

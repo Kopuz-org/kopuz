@@ -1756,9 +1756,6 @@ qt_upload = アップロードが無効です
 qt_method = 不明なデーモンメソッド：{ $method }
 qt_stream = 応答がないままストリームが終了しました
 qt_cache = キャッシュディレクトリがありません
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

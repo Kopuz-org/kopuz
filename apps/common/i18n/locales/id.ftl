@@ -1757,9 +1757,6 @@ qt_upload = Unggahan tidak valid
 qt_method = Metode layanan tidak dikenal: { $method }
 qt_stream = Aliran berakhir tanpa jawaban
 qt_cache = Tidak ada direktori tembolok
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

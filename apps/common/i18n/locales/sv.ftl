@@ -1776,9 +1776,6 @@ qt_upload = Ogiltig uppladdning
 qt_method = Okänd tjänstemetod: { $method }
 qt_stream = Strömmen avslutades utan svar
 qt_cache = Ingen cachemapp
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

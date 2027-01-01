@@ -44,6 +44,7 @@ if [[ "$channel" != release ]]; then
 fi
 
 bash scripts/pin-frontend.sh apps/kopuz "$version"
+bash scripts/pin-frontend.sh apps/qt "$version"
 
 nightly=false
 prerelease=false

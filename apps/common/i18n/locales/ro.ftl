@@ -1812,9 +1812,6 @@ qt_upload = Încărcare nevalidă
 qt_method = Metodă necunoscută a serviciului: { $method }
 qt_stream = Fluxul s-a încheiat fără răspuns
 qt_cache = Lipsește directorul cache
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

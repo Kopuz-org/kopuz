@@ -1791,9 +1791,6 @@ qt_upload = העלאה שגויה
 qt_method = שיטת שירות לא מוכרת: { $method }
 qt_stream = הזרם הסתיים ללא תשובה
 qt_cache = אין תיקיית מטמון
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

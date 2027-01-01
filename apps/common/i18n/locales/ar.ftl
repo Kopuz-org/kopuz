@@ -1839,9 +1839,6 @@ qt_upload = رفع غير صالح
 qt_method = طريقة خدمة غير معروفة: { $method }
 qt_stream = انتهى البث بلا رد
 qt_cache = لا يوجد مجلد للتخزين المؤقت
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

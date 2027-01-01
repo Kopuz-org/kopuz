@@ -1760,9 +1760,6 @@ qt_upload = 󱥌 󱤪 󱤧 󱥈
 qt_method = 󱤿 󱤎 󱥍 󱥡 󱤂: { $method }
 qt_stream = 󱤩 󱤧 󱥐 󱤧 󱥬 󱤂
 qt_cache = 󱥓 󱤈 󱤧 󱤬 󱤂
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

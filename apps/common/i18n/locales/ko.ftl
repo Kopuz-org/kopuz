@@ -1735,9 +1735,6 @@ qt_upload = 잘못된 업로드
 qt_method = 알 수 없는 데몬 메서드: { $method }
 qt_stream = 응답 없이 스트림이 종료되었습니다
 qt_cache = 캐시 디렉터리가 없습니다
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

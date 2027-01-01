@@ -1792,9 +1792,6 @@ qt_upload = Carga no válida
 qt_method = Método del servicio desconocido: { $method }
 qt_stream = La transmisión terminó sin respuesta
 qt_cache = No hay directorio de caché
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

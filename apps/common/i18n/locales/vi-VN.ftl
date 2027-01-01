@@ -1728,9 +1728,6 @@ qt_upload = Tệp tải lên không hợp lệ
 qt_method = Phương thức dịch vụ không xác định: { $method }
 qt_stream = Luồng kết thúc mà không có phản hồi
 qt_cache = Không có thư mục bộ nhớ đệm
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 

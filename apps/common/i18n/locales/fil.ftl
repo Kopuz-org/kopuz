@@ -1748,9 +1748,6 @@ qt_upload = Di-wastong pag-upload
 qt_method = Di-kilalang paraan ng serbisyo: { $method }
 qt_stream = Natapos ang stream nang walang tugon
 qt_cache = Walang direktoryo ng cache
-qt_apple = Apple
-qt_google = Google
-qt_facebook = Facebook
 qt_json_format = JSON
 qt_png_format = PNG
 
