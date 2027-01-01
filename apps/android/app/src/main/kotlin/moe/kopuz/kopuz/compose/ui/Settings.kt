@@ -315,6 +315,9 @@ internal fun PlaybackPage(viewModel: KopuzViewModel, padding: PaddingValues, onB
                 setting(t("smart_crossfade"), config.smartCrossfade, locks.lock(SettingKey.SETTING_KEY_SMART_CROSSFADE)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setSmartCrossfade(it).build())
                 }
+                setting(t("soft_switch"), config.softSwitch, locks.lock(SettingKey.SETTING_KEY_SOFT_SWITCH), t("soft_switch_description")) {
+                    viewModel.editConfig(ConfigEdit.newBuilder().setSoftSwitch(it).build())
+                }
                 setting(t("autoplay"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO), t("autoplay_radio")) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(it).build())
                 }
@@ -433,6 +436,20 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
                                     },
                                 ) { Text(t(option.label), maxLines = 1) }
                             }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            val visualizer by viewModel.visualizer.value.collectAsStateWithLifecycle()
+            SettingsGroup(t("visualizer")) {
+                if (config.reduceAnimations) {
+                    entry(t("visualizer"), t("visualizer_needs_motion"), enabled = false)
+                } else {
+                    VISUALIZER_STYLES.forEach { (id, labelKey) ->
+                        option(t(labelKey), visualizer == id, if (id == "off") t("visualizer_description") else null) {
+                            viewModel.visualizer.set(id)
                         }
                     }
                 }

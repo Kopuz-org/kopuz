@@ -17,6 +17,17 @@ class PhoneOption(context: Context, private val key: String, default: Boolean = 
     }
 }
 
+class PhoneChoice(context: Context, private val key: String, default: String) {
+    private val prefs = context.getSharedPreferences("kopuz", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(prefs.getString(key, default) ?: default)
+    val value = state.asStateFlow()
+
+    fun set(next: String) {
+        prefs.edit { putString(key, next) }
+        state.value = next
+    }
+}
+
 // Only explicit disclosures in metadata. An artist's name alone is not a classification.
 private val generated = Regex(
     """(?i)\b(?:ai[- ](?:generated|cover|version|vocals?)|generated (?:by|with) (?:ai|suno|udio)|made with (?:suno|udio))\b""",

@@ -2,6 +2,7 @@ package moe.kopuz.kopuz.compose
 
 import com.google.protobuf.ByteString
 import kopuz.v1.KopuzOuterClass as K
+import kotlinx.coroutines.flow.Flow
 
 /** The rest of the contract: library depth, track actions, downloads, settings, plugins, integrations, Hub and Jam. */
 
@@ -355,3 +356,9 @@ suspend fun Daemon.jamEnqueue(keys: List<String>, next: Boolean) {
 suspend fun Daemon.openListenLink(link: String) {
     stub.openListenLink(K.OpenListenLinkRequest.newBuilder().setLink(link).build())
 }
+
+suspend fun Daemon.quickDial(limit: Int = 36): List<K.QuickDialItem> =
+    stub.getQuickDial(K.GetQuickDialRequest.newBuilder().setLimit(limit).build()).itemsList
+
+fun Daemon.watchSpectrum(bands: Int = 32, fps: Int = 30): Flow<K.SpectrumFrame> =
+    stub.watchSpectrum(K.WatchSpectrumRequest.newBuilder().setBands(bands).setFps(fps).build())

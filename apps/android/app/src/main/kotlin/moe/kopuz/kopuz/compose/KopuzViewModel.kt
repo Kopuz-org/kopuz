@@ -75,6 +75,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val motionArtwork = PhoneOption(app, "motion_artwork")
     val christmasSnow = PhoneOption(app, "christmas_snow", default = true)
+    val visualizer = PhoneChoice(app, "visualizer", "off")
     internal val snowLaunch = moe.kopuz.kopuz.compose.ui.SnowLaunch()
     private var daemon: Daemon? = null
 
@@ -338,6 +339,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun forYou(): ForYou? = fetch { forYou() }
+    suspend fun quickDial(limit: Int = 36): List<kopuz.v1.KopuzOuterClass.QuickDialItem> = fetch { quickDial(limit) }.orEmpty()
     suspend fun recentTracks(): List<TrackInfo> = fetch { recentTracks(HOME_ROW) }.orEmpty()
     suspend fun recentlyAdded(): List<AlbumInfo> = fetch { recentlyAdded(HOME_ROW) }.orEmpty()
     suspend fun discoverRows(): DiscoverRows? = fetch { discoverRows() }
@@ -373,6 +375,9 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setOffline(offline: Boolean) = command { _network.value = setOffline(offline) }
     fun download(keys: List<String>) = command { download(keys) }
+
+    fun spectrum(bands: Int = 32, fps: Int = 30): Flow<kopuz.v1.KopuzOuterClass.SpectrumFrame> =
+        daemon?.watchSpectrum(bands, fps) ?: kotlinx.coroutines.flow.emptyFlow()
 
     fun selectSource(source: SourceInfo) = command {
         selectSource(source.id)

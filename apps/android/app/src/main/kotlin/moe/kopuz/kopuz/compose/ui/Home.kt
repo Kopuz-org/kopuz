@@ -93,6 +93,7 @@ import kopuz.v1.KopuzOuterClass.CatalogItem
 import kopuz.v1.KopuzOuterClass.CatalogItemKind
 import kopuz.v1.KopuzOuterClass.CatalogShelf
 import kopuz.v1.KopuzOuterClass.DiscoverRows
+import kopuz.v1.KopuzOuterClass.QuickDialItem
 import kopuz.v1.KopuzOuterClass.SourceCapabilities
 import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
@@ -100,6 +101,7 @@ import moe.kopuz.kopuz.compose.KopuzViewModel
 
 /** Local shelves can appear while the streaming catalog is still loading. */
 private data class HomeData(
+    val dial: List<QuickDialItem>,
     val history: List<CatalogItem>,
     val recent: List<TrackInfo>,
     val added: List<AlbumInfo>,
@@ -157,6 +159,7 @@ fun HomeScreen(
         moreFailed = false
         if (library.loading) return@LaunchedEffect
         val catalog = async { if (capabilities.discover) viewModel.catalog() else null }
+        val dial = async { viewModel.quickDial(36) }
         val history = async {
             val page = capabilities.pagesList.firstOrNull { it.label.value == "catalog_page_history" }
             if (page == null) emptyList() else loadHistory(viewModel, page.id)
@@ -164,6 +167,7 @@ fun HomeScreen(
         val discover = async { viewModel.discoverRows() }
         val recent = async { viewModel.recentTracks() }
         val local = HomeData(
+            dial = dial.await(),
             history = emptyList(),
             added = viewModel.recentlyAdded(),
             recent = recent.await(),
@@ -171,7 +175,7 @@ fun HomeScreen(
             shelves = emptyList(),
             continuation = null,
         )
-        if (data == null && (local.recent.isNotEmpty() || local.added.isNotEmpty())) data = local
+        if (data == null && (local.dial.isNotEmpty() || local.recent.isNotEmpty() || local.added.isNotEmpty())) data = local
         val page = catalog.await()
         data = local.copy(
             history = history.await(),
@@ -395,7 +399,7 @@ private fun Tile(
     }
 }
 
-/** One speed dial square: the source's synced listening history, then what its home leads with, then what was added last. */
+/** One speed dial square: daemon quick dial first, else synced listening history, home lead shelf, and recently added. */
 private sealed interface Dial {
     val key: String
 
@@ -405,9 +409,25 @@ private sealed interface Dial {
     data class Album(val album: AlbumInfo) : Dial {
         override val key get() = "a:" + album.id
     }
+    data class Track(val track: TrackInfo) : Dial {
+        override val key get() = "t:" + track.key
+    }
 }
 
 private fun speedDial(home: HomeData): List<Dial> {
+    if (home.dial.isNotEmpty()) {
+        val catalogItems = home.dial.filter { it.targetCase == QuickDialItem.TargetCase.CATALOG }.map { it.catalog }
+        return buildList<Dial> {
+            home.dial.forEach { entry ->
+                when (entry.targetCase) {
+                    QuickDialItem.TargetCase.ALBUM -> add(Dial.Album(entry.album))
+                    QuickDialItem.TargetCase.TRACK -> add(Dial.Track(entry.track))
+                    QuickDialItem.TargetCase.CATALOG -> add(Dial.Catalog(entry.catalog, catalogItems))
+                    else -> Unit
+                }
+            }
+        }.distinctBy { it.key }
+    }
     val history = home.history.distinctBy { it.track.key.ifBlank { it.id } }
     val picks = buildList<Dial> {
         history.forEach { add(Dial.Catalog(it, history)) }
@@ -472,16 +492,19 @@ private fun DialTile(entry: Dial, row: Int, rows: Int, viewModel: KopuzViewModel
     val (art, title) = when (entry) {
         is Dial.Catalog -> entry.item.art() to entry.item.title
         is Dial.Album -> Art.Album(entry.album.id) to entry.album.title
+        is Dial.Track -> Art.Track(entry.track.key) to entry.track.title
     }
     val open = {
         when (entry) {
             is Dial.Catalog -> openCatalog(entry.item, entry.shelf, viewModel, onCatalog)
             is Dial.Album -> onAlbum(entry.album)
+            is Dial.Track -> viewModel.play(listOf(entry.track), 0)
         }
     }
     if (!kopuzLook()) {
         val subtitle = when (entry) {
             is Dial.Album -> entry.album.artist
+            is Dial.Track -> entry.track.artist
             is Dial.Catalog -> entry.item.subtitle.ifBlank { entry.item.track.artist }
         }
         Row(
