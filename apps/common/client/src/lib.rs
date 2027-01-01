@@ -348,6 +348,25 @@ impl api::PlayerApi for GrpcApi {
             bytes: chunk.data,
         })
     }
+
+    async fn watch_spectrum(&self, bands: u32, fps: u32) -> Result<api::SpectrumStream, ApiError> {
+        use futures_util::StreamExt as _;
+        let stream = self
+            .client()
+            .watch_spectrum(Request::new(proto::WatchSpectrumRequest { bands, fps }))
+            .await
+            .map_err(wire_error)?
+            .into_inner()
+            .take_while(|item| futures_util::future::ready(item.is_ok()))
+            .filter_map(|item| {
+                futures_util::future::ready(item.ok().map(|frame| api::SpectrumFrame {
+                    bands: frame.bands,
+                    waveform: frame.waveform,
+                    active: frame.active,
+                }))
+            });
+        Ok(Box::pin(stream))
+    }
 }
 
 #[async_trait::async_trait]

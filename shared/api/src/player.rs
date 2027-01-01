@@ -265,3 +265,14 @@ pub struct VideoChunk {
     pub total: Option<u64>,
     pub bytes: Vec<u8>,
 }
+
+/// One real-time frequency spectrum + waveform frame from `WatchSpectrum`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpectrumFrame {
+    /// Normalized 0..1 logarithmic spectrum band magnitudes.
+    pub bands: Vec<f32>,
+    /// Normalized -1..1 downsampled time-domain waveform points.
+    pub waveform: Vec<f32>,
+    /// True while audio energy is flowing or decaying.
+    pub active: bool,
+}
