@@ -947,6 +947,7 @@ save_queue_as_playlist = Warteschlange als Playlist speichern
 related = Ähnlich
 related_soon = Ähnliche Songs gibt es noch nicht
 playback_extras = Wiedergabe
+show_sleep_timer_button = Schaltfläche für den Sleep-Timer anzeigen
 sleep_timer = Schlaftimer
 playback_speed = Wiedergabegeschwindigkeit
 interface_player = Player-Leiste

@@ -936,6 +936,7 @@ save_queue_as_playlist = Salva la coda come playlist
 related = Correlati
 related_soon = I brani correlati non sono ancora disponibili
 playback_extras = Riproduzione
+show_sleep_timer_button = Mostra il pulsante del timer di spegnimento
 sleep_timer = Timer di spegnimento
 playback_speed = Velocità di riproduzione
 interface_player = Barra del lettore

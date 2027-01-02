@@ -915,6 +915,7 @@ save_queue_as_playlist = Sırayı çalma listesi olarak kaydet
 related = İlgili
 related_soon = İlgili parçalar henüz burada değil
 playback_extras = Oynatma
+show_sleep_timer_button = Uyku zamanlayıcısı düğmesini göster
 sleep_timer = Uyku zamanlayıcısı
 playback_speed = Oynatma hızı
 interface_player = Oynatıcı çubuğu

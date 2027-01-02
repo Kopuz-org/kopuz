@@ -946,6 +946,7 @@ save_queue_as_playlist = Salvar a fila como playlist
 related = Relacionados
 related_soon = As faixas relacionadas ainda não estão aqui
 playback_extras = Reprodução
+show_sleep_timer_button = Mostrar botão do temporizador de sono
 sleep_timer = Temporizador de desligamento
 playback_speed = Velocidade de reprodução
 interface_player = Barra do reprodutor

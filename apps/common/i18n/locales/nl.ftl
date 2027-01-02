@@ -940,6 +940,7 @@ save_queue_as_playlist = Wachtrij opslaan als afspeellijst
 related = Gerelateerd
 related_soon = Gerelateerde nummers zijn er nog niet
 playback_extras = Afspelen
+show_sleep_timer_button = Knop voor slaaptimer tonen
 sleep_timer = Slaaptimer
 playback_speed = Afspeelsnelheid
 interface_player = Spelerbalk

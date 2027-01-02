@@ -952,6 +952,7 @@ save_queue_as_playlist = Guardar cola como lista de reproducción
 related = Relacionado
 related_soon = Las canciones relacionadas aún no están aquí
 playback_extras = Reproducción
+show_sleep_timer_button = Mostrar el botón del temporizador de apagado
 sleep_timer = Temporizador de apagado
 playback_speed = Velocidad de reproducción
 interface_player = Barra del reproductor

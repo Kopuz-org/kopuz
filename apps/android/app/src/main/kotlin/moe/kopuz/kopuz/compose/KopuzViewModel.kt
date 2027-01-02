@@ -73,6 +73,7 @@ data class LibraryState(
 class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    val showSleepTimer = PhoneOption(app, "show_sleep_timer")
     val motionArtwork = PhoneOption(app, "motion_artwork")
     val christmasSnow = PhoneOption(app, "christmas_snow", default = true)
     val visualizer = PhoneChoice(app, "visualizer", "off")

@@ -898,6 +898,7 @@ save_queue_as_playlist = Lưu hàng đợi thành danh sách phát
 related = Liên quan
 related_soon = Chưa có bài hát liên quan
 playback_extras = Phát nhạc
+show_sleep_timer_button = Hiện nút hẹn giờ ngủ
 sleep_timer = Hẹn giờ tắt
 playback_speed = Tốc độ phát
 interface_player = Thanh trình phát

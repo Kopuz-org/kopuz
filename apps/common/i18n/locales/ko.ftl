@@ -905,6 +905,7 @@ save_queue_as_playlist = 대기열을 재생목록으로 저장
 related = 관련 항목
 related_soon = 관련 트랙은 아직 준비되지 않았습니다
 playback_extras = 재생
+show_sleep_timer_button = 취침 타이머 버튼 표시
 sleep_timer = 취침 타이머
 playback_speed = 재생 속도
 interface_player = 플레이어 바

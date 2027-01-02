@@ -948,6 +948,7 @@ save_queue_as_playlist = Enregistrer la file d'attente comme playlist
 related = Similaire
 related_soon = Les morceaux similaires ne sont pas encore là
 playback_extras = Lecture
+show_sleep_timer_button = Afficher le bouton du timer de sommeil
 sleep_timer = Timer de sommeil
 playback_speed = Vitesse de lecture
 interface_player = Barre du lecteur

@@ -915,6 +915,7 @@ save_queue_as_playlist = 将播放队列保存为播放列表
 related = 相关
 related_soon = 相关歌曲暂不可用
 playback_extras = 播放
+show_sleep_timer_button = 显示睡眠定时器按钮
 sleep_timer = 睡眠定时器
 playback_speed = 播放速度
 interface_player = 播放栏

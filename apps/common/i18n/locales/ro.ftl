@@ -959,6 +959,7 @@ save_queue_as_playlist = Salvează coada ca listă de redare
 related = Similare
 related_soon = Piesele similare nu sunt încă aici
 playback_extras = Redare
+show_sleep_timer_button = Afișează butonul temporizatorului de somn
 sleep_timer = Temporizator de somn
 playback_speed = Viteza de redare
 interface_player = Bara playerului

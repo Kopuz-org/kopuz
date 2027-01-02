@@ -936,6 +936,7 @@ save_queue_as_playlist = Spara kön som spellista
 related = Relaterat
 related_soon = Relaterade låtar finns inte här än
 playback_extras = Uppspelning
+show_sleep_timer_button = Visa knappen för insomningstimer
 sleep_timer = Insomningstimer
 playback_speed = Uppspelningshastighet
 interface_player = Spelarfält

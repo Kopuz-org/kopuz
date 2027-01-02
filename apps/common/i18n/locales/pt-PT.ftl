@@ -949,6 +949,7 @@ save_queue_as_playlist = Guardar a fila como lista de reprodução
 related = Relacionadas
 related_soon = As faixas relacionadas ainda não estão aqui
 playback_extras = Reprodução
+show_sleep_timer_button = Mostrar botão do temporizador de suspensão
 sleep_timer = Temporizador de suspensão
 playback_speed = Velocidade de reprodução
 interface_player = Barra do leitor

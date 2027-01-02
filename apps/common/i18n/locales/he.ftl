@@ -947,6 +947,7 @@ save_queue_as_playlist = שמירת התור כרשימת השמעה
 related = קשורים
 related_soon = שירים קשורים עדיין לא זמינים כאן
 playback_extras = ניגון
+show_sleep_timer_button = הצגת כפתור טיימר השינה
 sleep_timer = טיימר שינה
 playback_speed = מהירות ניגון
 interface_player = סרגל הנגן
