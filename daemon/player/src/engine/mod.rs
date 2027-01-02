@@ -12,6 +12,8 @@ mod deck;
 mod filter;
 mod mix;
 mod resample;
+#[cfg(target_os = "linux")]
+mod reserve;
 mod rt;
 mod sink;
 #[cfg(test)]

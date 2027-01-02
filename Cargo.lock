@@ -3727,6 +3727,7 @@ dependencies = [
  "tokio",
  "tracing",
  "windows 0.62.2",
+ "zbus 5.17.0",
 ]
 
 [[package]]

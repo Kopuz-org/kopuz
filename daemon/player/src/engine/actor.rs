@@ -24,6 +24,8 @@ use crate::player::PlayerInitError;
 use crate::systemint;
 
 const TICK: Duration = Duration::from_millis(100);
+/// How long a reserved card is kept after a track ends or is skipped, for the next one to load.
+const CARD_HOLD: Duration = Duration::from_secs(5);
 const SEEK_END_GUARD: Duration = Duration::from_millis(2000);
 
 /// Whether a seek stays `SEEK_END_GUARD` clear of the track's end.
@@ -439,6 +441,8 @@ struct Actor {
     /// the rebuild on the next tick past it instead of dropping the signal.
     /// Carries the strongest `device_lost` seen while deferred.
     pending_device_rebuild: Option<bool>,
+    /// When to give back a card kept for a next track.
+    card_hold_until: Option<Instant>,
     /// Generation of the most recently started crossfade; a `FadeComplete`
     /// carrying an older one raced the start of this fade and is ignored
     /// (the ring epoch's analogue for fades).
@@ -496,6 +500,7 @@ impl Actor {
             last_output_rebuild: None,
             rt_rings_outstanding: 0,
             pending_device_rebuild: None,
+            card_hold_until: None,
             fade_generation: 0,
             shutting_down: false,
         }
@@ -535,6 +540,7 @@ impl Actor {
             && self.graveyard.is_empty()
             && self.rt_rings_outstanding == 0
             && self.pending_device_rebuild.is_none()
+            && self.card_hold_until.is_none()
     }
 
     fn handle(&mut self, msg: ActorMsg) {
@@ -2122,14 +2128,18 @@ impl Actor {
         }
     }
 
-    fn handle_stop(&mut self, _pause_device: bool) {
+    fn handle_stop(&mut self, pause_device: bool) {
         self.discard_pending();
         self.drop_queued();
         if let Some(current) = self.current.take() {
             self.retire_session(current);
         }
         self.stop_fading();
-        self.close_output();
+        match pause_device {
+            true => self.close_output(),
+            // Skipping to another track stops this one first.
+            false => self.close_keeping_card(),
+        }
         self.paused.store(false, Ordering::Relaxed);
         self.publish();
     }
@@ -2391,6 +2401,7 @@ impl Actor {
         self.drop_unmixable_plan();
         self.recover_cancelled_mix();
         self.release_paused_exclusive();
+        self.release_held_card();
         self.emit_throttled_position();
 
         // Finished detached workers just get dropped (JoinHandle drop detaches);
@@ -2442,7 +2453,7 @@ impl Actor {
                 .flatten();
             if self.queued.is_none() && ended_token.is_some() && deferred.is_none() {
                 self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
-                self.close_output();
+                self.close_keeping_card();
             }
             self.publish();
             if let Some(token) = self.current.as_ref().map(|c| c.token) {
@@ -2554,7 +2565,7 @@ impl Actor {
                     return;
                 }
                 self.rebase_sessions_for_speed(self.speed.load(Ordering::Relaxed));
-                self.close_output();
+                self.close_keeping_card();
             }
             self.publish();
             self.emit(Event::Ended { token });
@@ -2959,7 +2970,32 @@ impl Actor {
     }
 
     fn close_output(&mut self) {
+        self.card_hold_until = None;
         self.sink.close();
+        self.forget_rt();
+    }
+
+    /// Close when another track may follow, keeping the card for `CARD_HOLD`.
+    fn close_keeping_card(&mut self) {
+        self.card_hold_until = Some(Instant::now() + CARD_HOLD);
+        self.sink.close_between_tracks();
+        self.forget_rt();
+    }
+
+    fn release_held_card(&mut self) {
+        if self
+            .card_hold_until
+            .is_some_and(|until| Instant::now() >= until)
+        {
+            self.card_hold_until = None;
+            // A track that started meanwhile holds the card itself.
+            if self.sink.config().is_none() {
+                self.sink.close();
+            }
+        }
+    }
+
+    fn forget_rt(&mut self) {
         self.rt_tx = None;
         self.retire_rx = None;
         self.rt_rings_outstanding = 0;

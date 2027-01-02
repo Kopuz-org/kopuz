@@ -30,6 +30,8 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   - --own-name=org.mpris.MediaPlayer2.kopuz
   - --own-name=org.mpris.MediaPlayer2.kopuz.*
+  # Exclusive output reserves the sound card from PipeWire or PulseAudio.
+  - --own-name=org.freedesktop.ReserveDevice1.*
   # Every copy of the app shares this folder, and the host sees it, so the app, its daemon and kopuzctl find one socket.
   - --env=KOPUZ_RUNTIME_DIR=app/moe.kopuz.kopuz.nightly
   # Flatpak delivers the updates, so Kopuz's own check would only point at downloads that do not apply.
