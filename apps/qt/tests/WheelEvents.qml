@@ -53,12 +53,13 @@ TestCase {
         findChild(dial, "shelfBack").clicked()
         compare(list.contentX, start)
         mouseWheel(list, list.width / 2, list.height / 2, 0, -120, Qt.NoButton)
-        verify(page.contentY > 0)
+        compare(page.contentY, page.wheel.step)
         compare(list.contentX, start)
+        page.contentY = 0
         wheelInput.send(list, Qt.point(-25, 1), Qt.point(-50, 2), Qt.ScrollBegin, Qt.NoModifier)
         compare(list.contentX, start + 25)
         wheelInput.send(list, Qt.point(0, 0), Qt.point(0, 0), Qt.ScrollEnd, Qt.NoModifier)
-        compare(page.contentY, page.wheel.step)
+        compare(page.contentY, 0)
     }
 
     function init() {
