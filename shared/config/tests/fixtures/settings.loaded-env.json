@@ -33,6 +33,7 @@
     }
   },
   "device_change_behavior": "Pause",
+  "device_warmup_ms": 0,
   "discord_presence": false,
   "discord_presence_listen_button": true,
   "discord_presence_source": true,

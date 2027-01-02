@@ -291,6 +291,8 @@ pub const DEFAULT_FIXED_SAMPLE_RATE: u32 = 48_000;
 pub const AUDIO_BUFFER_FRAMES_OPTIONS: &[u32] = &[0, 128, 256, 512, 1024, 2048, 4096, 8192];
 pub const MIN_AUDIO_BUFFER_FRAMES: u32 = 128;
 pub const MAX_AUDIO_BUFFER_FRAMES: u32 = 8192;
+pub const DEVICE_WARMUP_MS_OPTIONS: &[u32] = &[0, 100, 250, 500, 750, 1000, 1500, 2000];
+pub const MAX_DEVICE_WARMUP_MS: u32 = 2000;
 
 fn default_fixed_sample_rate() -> u32 {
     DEFAULT_FIXED_SAMPLE_RATE
@@ -934,6 +936,10 @@ pub struct Playback {
     #[serde(default)]
     #[garde(custom(valid_audio_buffer_frames))]
     pub audio_buffer_frames: u32,
+    /// Milliseconds of silence before the music when the device starts or changes rate (`0` = none).
+    #[serde(default)]
+    #[garde(range(max = MAX_DEVICE_WARMUP_MS))]
+    pub device_warmup_ms: u32,
     /// A cpal device id (`host:device`, e.g. `alsa:hw:CARD=0,DEV=0`); `None` follows the system default.
     #[serde(default)]
     #[garde(skip)]
@@ -971,6 +977,7 @@ impl Default for Playback {
             sample_rate_mode: SampleRateMode::System,
             fixed_sample_rate: DEFAULT_FIXED_SAMPLE_RATE,
             audio_buffer_frames: 0,
+            device_warmup_ms: 0,
             output_device: None,
             exclusive_output: false,
             stream_quality: StreamQuality::High,

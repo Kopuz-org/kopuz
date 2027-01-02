@@ -221,6 +221,8 @@ pub enum Command {
     SetFixedSampleRate(u32),
     /// Preferred output buffer size in frames (`0` = automatic).
     SetAudioBufferFrames(u32),
+    /// Milliseconds of silence a cold or re-clocked device gets before the music.
+    SetDeviceWarmupMs(u32),
     /// Move output to this cpal device id (`None`: the system default), rebuilding a live stream there.
     SetOutputDevice(Option<String>),
     /// Hold the chosen device's hardware path alone at each track's rate, rebuilding a live stream.

@@ -5064,3 +5064,46 @@ fn paused_seek_with_closed_output_clears_drift_and_rejects_stale_seeked() {
 
     engine.shutdown();
 }
+
+/// Whether the next samples the device gets are the music, once the decoder has filled its ring.
+fn music_comes_first(sink: &FakeSinkHandle) -> bool {
+    std::thread::sleep(Duration::from_millis(200));
+    sink.pull(64).iter().any(|s| *s != 0.0)
+}
+
+#[test]
+fn only_a_cold_or_reclocked_device_is_warmed_up() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    engine.send(Command::SetDeviceWarmupMs(100));
+    let play = |token| {
+        let (factory, duration) = wav_factory(30.0);
+        load(&engine, token, factory, duration);
+    };
+    let skip = || {
+        engine.send(Command::Stop {
+            pause_device: false,
+        })
+    };
+
+    play(1);
+    assert!(!music_comes_first(&sink), "first start");
+    wait_until("music after the warm-up", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+
+    skip();
+    play(2);
+    assert!(music_comes_first(&sink), "same rate");
+
+    skip();
+    sink.set_device_config(SinkConfig::basic(TEST_CONFIG.channels, 48_000));
+    play(3);
+    assert!(!music_comes_first(&sink), "new rate");
+
+    engine.send(Command::Pause);
+    engine.send(Command::Resume);
+    engine.drain_barrier();
+    assert!(!music_comes_first(&sink), "resume");
+    engine.shutdown();
+}

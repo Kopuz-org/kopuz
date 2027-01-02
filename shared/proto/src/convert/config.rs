@@ -434,6 +434,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         sample_rate_mode: sample_rate_mode_to_proto(playback.sample_rate_mode) as i32,
         fixed_sample_rate: Some(playback.fixed_sample_rate),
         audio_buffer_frames: Some(playback.audio_buffer_frames),
+        device_warmup_ms: Some(playback.device_warmup_ms),
         output_device: playback.output_device.clone(),
         exclusive_output: playback.exclusive_output,
         titlebar_mode: titlebar_mode_to_proto(ui.titlebar_mode) as i32,
@@ -493,6 +494,7 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
                 .fixed_sample_rate
                 .unwrap_or(config::DEFAULT_FIXED_SAMPLE_RATE),
             audio_buffer_frames: value.audio_buffer_frames.unwrap_or(0),
+            device_warmup_ms: value.device_warmup_ms.unwrap_or(0),
             output_device: value.output_device.clone(),
             exclusive_output: value.exclusive_output,
             stream_quality: stream_quality_from_proto(value.stream_quality),

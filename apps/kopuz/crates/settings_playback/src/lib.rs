@@ -14,9 +14,9 @@ use components::{
     signal_path, style,
 };
 use config::{
-    AUDIO_BUFFER_FRAMES_OPTIONS, ChannelMode, DeviceChangeBehavior, FIXED_SAMPLE_RATES,
-    LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit, OfflineQuality, PlaybackEdit, ReplayGainMode,
-    SampleRateMode, SettingsEdit, StreamQuality, SystemEdit,
+    AUDIO_BUFFER_FRAMES_OPTIONS, ChannelMode, DEVICE_WARMUP_MS_OPTIONS, DeviceChangeBehavior,
+    FIXED_SAMPLE_RATES, LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit, OfflineQuality,
+    PlaybackEdit, ReplayGainMode, SampleRateMode, SettingsEdit, StreamQuality, SystemEdit,
 };
 use equalizer::Equalizer;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -393,6 +393,7 @@ impl PlaybackSettings {
         let sample_rate = config.playback.sample_rate_mode;
         let fixed_sample_rate = config.playback.fixed_sample_rate;
         let audio_buffer_frames = config.playback.audio_buffer_frames;
+        let device_warmup_ms = config.playback.device_warmup_ms;
         let output_device = config.playback.output_device.clone();
         let devices_failed = self.output_devices.read(cx).error().is_some();
         let listed = self
@@ -650,11 +651,31 @@ impl PlaybackSettings {
                         Choice::listed(
                             "audio_buffer_frames",
                             audio_buffer_frames,
-                            buffer_frames_options(audio_buffer_frames),
+                            options_with(AUDIO_BUFFER_FRAMES_OPTIONS, audio_buffer_frames),
                             format_buffer_frames,
                         )
                         .on_change(ConfigModel::writer(|frames| {
                             SettingsEdit::Playback(PlaybackEdit::AudioBufferFrames(frames))
+                        })),
+                    )
+                    .shown(cx),
+            )
+            .children(
+                SettingRow::new(t("device_warmup"))
+                    .bind("device_warmup_ms", cx)
+                    .description(t("device_warmup_description"))
+                    .setting(
+                        Choice::listed(
+                            "device_warmup",
+                            device_warmup_ms,
+                            options_with(DEVICE_WARMUP_MS_OPTIONS, device_warmup_ms),
+                            |ms| match ms {
+                                0 => t("disabled"),
+                                ms => format!("{ms} ms").into(),
+                            },
+                        )
+                        .on_change(ConfigModel::writer(|ms| {
+                            SettingsEdit::Playback(PlaybackEdit::DeviceWarmupMs(ms))
                         })),
                     )
                     .shown(cx),
@@ -939,9 +960,9 @@ fn sample_rate_label(mode: SampleRateMode) -> SharedString {
     })
 }
 
-/// The usual sizes, and the one in force when a settings file sets another.
-fn buffer_frames_options(current: u32) -> Vec<u32> {
-    let mut sizes = AUDIO_BUFFER_FRAMES_OPTIONS.to_vec();
+/// The usual values, and the one in force when a settings file sets another.
+fn options_with(usual: &[u32], current: u32) -> Vec<u32> {
+    let mut sizes = usual.to_vec();
     if !sizes.contains(&current) {
         sizes.push(current);
         sizes.sort_unstable();
@@ -1054,9 +1075,12 @@ mod tests {
     #[test]
     fn a_buffer_size_from_the_settings_file_is_listed() {
         assert_eq!(
-            buffer_frames_options(480),
+            options_with(AUDIO_BUFFER_FRAMES_OPTIONS, 480),
             [0, 128, 256, 480, 512, 1024, 2048, 4096, 8192]
         );
-        assert_eq!(buffer_frames_options(512), AUDIO_BUFFER_FRAMES_OPTIONS);
+        assert_eq!(
+            options_with(AUDIO_BUFFER_FRAMES_OPTIONS, 512),
+            AUDIO_BUFFER_FRAMES_OPTIONS
+        );
     }
 }
