@@ -1,8 +1,11 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use config::Browser;
 use tokio::process::Child;
+use tokio::sync::{OwnedMutexGuard, watch};
 
 use super::browser::{
     BrowserBin, browser_candidates, find_browser_bin, in_flatpak, prepare_profile, signin_command,
@@ -10,6 +13,65 @@ use super::browser::{
 };
 use super::profile::profile_dir;
 use super::store::{Cookie, read_cookies};
+
+/// How long the cookies may stay undecryptable before the sign-in gives up.
+const UNREADABLE_GRACE: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct Slot {
+    newest: watch::Sender<u64>,
+    running: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// The right to use a profile. A newer sign-in on the same profile takes it over,
+/// so two browsers never share a folder that one of them just wiped.
+struct Turn {
+    number: u64,
+    newest: watch::Receiver<u64>,
+    _running: OwnedMutexGuard<()>,
+}
+
+impl Turn {
+    async fn take(profile: &Path) -> Self {
+        static SLOTS: LazyLock<Mutex<HashMap<PathBuf, Arc<Slot>>>> = LazyLock::new(Mutex::default);
+        let slot = SLOTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(profile.to_path_buf())
+            .or_default()
+            .clone();
+        let mut number = 0;
+        slot.newest.send_modify(|newest| {
+            *newest += 1;
+            number = *newest;
+        });
+        Self {
+            number,
+            newest: slot.newest.subscribe(),
+            _running: slot.running.clone().lock_owned().await,
+        }
+    }
+
+    async fn replaced(&mut self) {
+        let number = self.number;
+        if self
+            .newest
+            .wait_for(|newest| *newest > number)
+            .await
+            .is_err()
+        {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// The store has the cookies, but their values do not decrypt.
+fn undecryptable(read: &Result<Vec<Cookie>, String>) -> bool {
+    match read {
+        Ok(cookies) => !cookies.is_empty() && cookies.iter().all(|c| c.value.is_empty()),
+        Err(error) => error.contains("decrypt"),
+    }
+}
 
 /// Wipe the `<prefix>-<server_id>` profile, launch `browser` at `signin_url`,
 /// then hand the profile's `domain` cookies to `extract` until it yields the
@@ -27,6 +89,7 @@ where
     F: Fn(&[Cookie]) -> Option<String>,
 {
     let profile = profile_dir(prefix, server_id);
+    let mut turn = Turn::take(&profile).await;
     tracing::debug!(prefix, url = signin_url, profile = %profile.display(), timeout_s = signin_timeout.as_secs(), "preparing isolated sign-in profile");
     match tokio::fs::remove_dir_all(&profile).await {
         Ok(()) => {}
@@ -79,7 +142,10 @@ where
         domain,
         timeout: signin_timeout,
     };
-    let outcome = wait_for_signin(&wait, &mut child, &extract).await;
+    let outcome = tokio::select! {
+        outcome = wait_for_signin(&wait, &mut child, &extract) => outcome,
+        () = turn.replaced() => Err("A newer sign-in replaced this one.".to_string()),
+    };
     stop_browser(&mut child).await;
     outcome
 }
@@ -133,6 +199,7 @@ where
     let mut last_extract_err: Option<String> = None;
 
     let mut child_exited_at: Option<Instant> = None;
+    let mut unreadable_since: Option<Instant> = None;
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if Instant::now() > deadline {
@@ -175,7 +242,17 @@ where
             tracing::debug!(bin = %w.bin, %status, "browser exited — still polling cookies");
             child_exited_at = Some(Instant::now());
         }
-        match read_cookies(w.browser, w.profile, w.domain).await {
+        let read = read_cookies(w.browser, w.profile, w.domain).await;
+        if !undecryptable(&read) {
+            unreadable_since = None;
+        } else if unreadable_since.get_or_insert_with(Instant::now).elapsed() > UNREADABLE_GRACE {
+            tracing::warn!(bin = %w.bin, "the sign-in cookies cannot be decrypted");
+            return Err(format!(
+                "Kopuz cannot read the cookies of {}. Choose another browser, such as Firefox, and sign in again.",
+                w.browser.label()
+            ));
+        }
+        match read {
             Ok(cookies) => {
                 if let Some(value) = extract(&cookies) {
                     tracing::info!(
@@ -193,6 +270,49 @@ where
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cookie(value: &str) -> Cookie {
+        Cookie {
+            domain: ".example.test".to_string(),
+            name: "token".to_string(),
+            value: value.to_string(),
+        }
+    }
+
+    #[test]
+    fn only_cookies_that_do_not_decrypt_count_as_unreadable() {
+        assert!(undecryptable(&Err(
+            "decrypt_encrypted_value failed".to_string()
+        )));
+        assert!(undecryptable(&Ok(vec![cookie("")])));
+        assert!(!undecryptable(&Ok(vec![cookie(""), cookie("secret")])));
+        assert!(!undecryptable(&Ok(Vec::new())));
+        assert!(!undecryptable(&Err("no Cookies database".to_string())));
+    }
+
+    #[tokio::test]
+    async fn a_newer_sign_in_waits_for_the_older_one_to_let_go() {
+        let profile = Path::new("/kopuz-test/turn");
+        let mut first = Turn::take(profile).await;
+        let second = tokio::spawn(async move { Turn::take(profile).await });
+        tokio::time::timeout(Duration::from_secs(5), first.replaced())
+            .await
+            .expect("the older sign-in hears of the newer one");
+        assert!(!second.is_finished());
+        drop(first);
+        let mut second = second.await.expect("second turn");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), second.replaced())
+                .await
+                .is_err()
+        );
+        let _other = Turn::take(Path::new("/kopuz-test/other")).await;
     }
 }
 
