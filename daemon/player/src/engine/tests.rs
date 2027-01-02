@@ -5064,3 +5064,70 @@ fn paused_seek_with_closed_output_clears_drift_and_rejects_stale_seeked() {
 
     engine.shutdown();
 }
+
+fn is_closed(sink: &FakeSinkHandle) -> bool {
+    sink.0.lock().unwrap().opened.is_none()
+}
+
+#[test]
+fn pausing_an_exclusive_output_with_a_track_queued_closes_the_device() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(5.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(5.0);
+    assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+
+    engine.send(Command::Pause);
+    wait_until("device closed", || is_closed(&sink));
+    wait_until("queued track let go", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Unqueued { token: 2 })
+    });
+    assert_eq!(engine.status().phase, Phase::Paused);
+    assert_eq!(engine.status().token, 1);
+
+    engine.send(Command::Resume);
+    wait_until("audio after resume", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    assert_eq!(engine.status().token, 1);
+    engine.shutdown();
+}
+
+#[test]
+fn pausing_an_exclusive_output_mid_crossfade_closes_the_device() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(30.0);
+    let fade = Transition::Crossfade(Duration::from_secs(10));
+    assert!(load_with(&engine, 2, factory_b, duration_b, fade).crossfaded);
+
+    engine.send(Command::Pause);
+    wait_until("device closed", || is_closed(&sink));
+    wait_until("switched to the incoming track", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::TrackSwitched {
+            token: 2,
+            from_token: 1,
+        })
+    });
+    assert_eq!(engine.status().phase, Phase::Paused);
+
+    engine.send(Command::Resume);
+    wait_until("audio after resume", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    assert_eq!(engine.status().token, 2);
+    engine.shutdown();
+}

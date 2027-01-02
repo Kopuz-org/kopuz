@@ -2390,6 +2390,7 @@ impl Actor {
         self.report_refused_mix();
         self.drop_unmixable_plan();
         self.recover_cancelled_mix();
+        self.release_paused_exclusive();
         self.emit_throttled_position();
 
         // Finished detached workers just get dropped (JoinHandle drop detaches);
@@ -2921,6 +2922,40 @@ impl Actor {
         // stream; the fresh one starts owning nothing.
         self.rt_rings_outstanding = 0;
         Ok(config)
+    }
+
+    /// Give an exclusive device back while paused, even with a track queued or
+    /// fading. Both are let go as in `rebuild_output`, and resuming reopens.
+    fn release_paused_exclusive(&mut self) {
+        if !self.paused.load(Ordering::Relaxed)
+            || self.sink.config().is_none()
+            || !self.sink.exclusive()
+        {
+            return;
+        }
+        self.rebase_current_to_audible();
+        let faded_from = self.fading.take().map(|fading| {
+            let from_token = fading.token;
+            self.retire_session(fading);
+            from_token
+        });
+        let unqueued = self
+            .queued
+            .as_ref()
+            .map(|queued| queued.token)
+            .or_else(|| self.deferred_gapless.as_ref().map(|d| d.plan.token));
+        self.drop_queued();
+        self.close_output();
+        if let Some(token) = unqueued {
+            self.emit(Event::Unqueued { token });
+        }
+        self.publish();
+        if let (Some(from_token), Some(current)) = (faded_from, self.current.as_ref()) {
+            self.emit(Event::TrackSwitched {
+                token: current.token,
+                from_token,
+            });
+        }
     }
 
     fn close_output(&mut self) {
