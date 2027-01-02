@@ -52,7 +52,7 @@ QtObject {
             Api.t("reduce_animations")
         ],
         interface: [
-            Api.t("qt_corner_radius"), Api.t("qt_spacing"), Api.t("qt_hero_image"),
+            Api.t("qt_corner_radius"), Api.t("qt_spacing"), Api.t("qt_scroll_sensitivity"), Api.t("qt_hero_image"),
             Api.t("qt_hero_height"), Api.t("qt_dial_rows"),
             (!UiPrefs.catalog && ("quickDialRandom" in UiPrefs.defaults)) && (Api.t("qt_dial") + " · " + Api.t("shuffle")),
             Api.t("interface_general"), Api.t("qt_interface_file"), Api.t("interface_motion"), Api.t("interface_accent"),

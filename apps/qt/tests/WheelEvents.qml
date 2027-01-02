@@ -63,6 +63,7 @@ TestCase {
     }
 
     function init() {
+        UiPrefs.load([])
         Store.configView = { config: { reduceAnimations: true } }
     }
     function test_routing_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
@@ -73,7 +74,7 @@ TestCase {
         const list = shelf.viewport
         waitForRendering(page)
         const start = list.contentX
-        verify(page.wheel.step >= 120)
+        verify(page.wheel.step > 0)
         mouseWheel(list, list.width / 2, list.height / 2, 0, -120, Qt.NoButton)
         compare(page.contentY, page.wheel.step)
         compare(list.contentX, start)
@@ -173,5 +174,30 @@ TestCase {
         // NoScrollPhase, pixelDelta=(0,-15), angleDelta=(0,-120). It must scroll by step, not 15px.
         wheelInput.sendWaylandMouse(page, Qt.point(0, -15), Qt.point(0, -120))
         compare(page.contentY, page.wheel.step)
+    }
+
+    function test_rapidNotchesStayLinear() {
+        Store.configView = { config: { reduceAnimations: false } }
+        const page = createTemporaryObject(sample, test)
+        waitForRendering(page)
+        for (let i = 0; i < 5; ++i)
+            mouseWheel(page, page.width / 2, page.height / 2, 0, -120, Qt.NoButton)
+        tryCompare(page, "contentY", page.wheel.step * 5)
+        wait(200)
+        compare(page.contentY, page.wheel.step * 5)
+    }
+
+    function test_sensitivity_data() { return [{ tag: "half", percent: 50 }, { tag: "double", percent: 200 }] }
+    function test_sensitivity(data) {
+        UiPrefs.load([{ key: "ui.scrollSensitivity", value: String(data.percent) }])
+        const page = createTemporaryObject(sample, test)
+        waitForRendering(page)
+        const factor = data.percent / 100
+        mouseWheel(page, page.width / 2, page.height / 2, 0, -120, Qt.NoButton)
+        compare(page.contentY, page.wheel.step * factor)
+        page.contentY = 0
+        wheelInput.send(page, Qt.point(0, -20), Qt.point(0, -40), Qt.ScrollBegin, Qt.NoModifier)
+        compare(page.contentY, 20 * factor)
+        wheelInput.send(page, Qt.point(0, 0), Qt.point(0, 0), Qt.ScrollEnd, Qt.NoModifier)
     }
 }

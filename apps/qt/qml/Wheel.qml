@@ -16,7 +16,8 @@ MouseArea {
                 return true
         return false
     }
-    readonly property real step: Math.max(120, metrics.lineSpacing * Math.max(3, Application.styleHints.wheelScrollLines) * 2.5)
+    readonly property real step: metrics.lineSpacing * Application.styleHints.wheelScrollLines * 1.5
+    readonly property real sensitivity: UiPrefs.values.scrollSensitivity / 100
     readonly property Wheel enclosing: {
         if (horizontal) {
             for (let item = flick.parent; item; item = item.parent)
@@ -72,9 +73,6 @@ MouseArea {
     property bool coasting: false
     property var samples: []
     property bool sawMomentum: false
-    property double lastWheelAt: 0
-    property int wheelDir: 0
-    property int wheelBurst: 0
     readonly property int wheelDuration: Theme.spatial ? Math.min(Theme.anim.normal, 150) : 0
 
     NumberAnimation {
@@ -95,7 +93,7 @@ MouseArea {
         glide.stop()
     }
 
-    function move(delta, smooth, durationOverride = 0) {
+    function move(delta, smooth) {
         const now = horizontal ? flick.contentX : flick.contentY
         const sameDir = (glide.to - now) * delta > 0
         const base = smooth && glide.running && !coasting && sameDir ? glide.to : now
@@ -103,7 +101,7 @@ MouseArea {
         glide.stop()
         const target = clamp(base + delta)
         if (smooth && Theme.spatial) {
-            glide.duration = durationOverride > 0 ? durationOverride : wheelDuration
+            glide.duration = wheelDuration
             glide.to = target
             glide.start()
         } else if (horizontal)
@@ -142,7 +140,7 @@ MouseArea {
         // OutCubic starts at slope 3 * distance / duration, so distance = v * t / 3 keeps release speed continuous.
         const decel = 1200
         const seconds = Math.max(0.28, Math.min(1.15, Math.abs(velocity) / decel))
-        const desired = velocity * seconds / 3
+        const desired = velocity * sensitivity * seconds / 3
         const current = horizontal ? flick.contentX : flick.contentY
         const target = clamp(current + desired)
         const actual = target - current
@@ -221,26 +219,11 @@ MouseArea {
         if (target && target.horizontal === lateral && distance) {
             if (pixels) {
                 const travel = -distance
-                target.move(travel, false)
+                target.move(travel * target.sensitivity, false)
                 if (phased && event.phase !== Qt.ScrollMomentum)
                     target.recordSample(travel, now)
             } else {
-                const dir = distance > 0 ? -1 : 1
-                let boost = 1
-                let dur = target.wheelDuration
-                if (!phased && Theme.spatial) {
-                    if (now - target.lastWheelAt <= 160 && target.wheelDir === dir)
-                        target.wheelBurst = Math.min(4, target.wheelBurst + 1)
-                    else
-                        target.wheelBurst = 0
-                    target.lastWheelAt = now
-                    target.wheelDir = dir
-                    boost = 1 + target.wheelBurst * 0.25
-                    dur = Math.min(Theme.anim.normal, target.wheelDuration + target.wheelBurst * 30)
-                } else {
-                    target.wheelBurst = 0
-                }
-                target.move(-distance * target.step * boost / 120, !phased, dur)
+                target.move(-distance * target.step * target.sensitivity / 120, !phased)
             }
         }
         if (event.phase === Qt.ScrollEnd && !owner.sawMomentum && target && target.horizontal === lateral)

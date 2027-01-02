@@ -58,6 +58,11 @@ const OPTIONS: &[(&str, &str, Kind)] = &[
     ),
     ("navigation.position", "navPosition", Choice("top left")),
     ("navigation.controls_up_top", "controlsUpTop", Flag),
+    (
+        "navigation.scroll_sensitivity",
+        "scrollSensitivity",
+        Number(20, 300),
+    ),
     ("navigation.start", "start", Choice(DESTINATIONS)),
     ("navigation.order", "navOrder", List(DESTINATIONS)),
     ("navigation.hidden", "hiddenNav", List(DESTINATIONS)),

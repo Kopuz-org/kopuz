@@ -190,6 +190,15 @@ SettingsPane {
             to: 12
             format: value => value ? value + " px" : Api.t("default_theme")
         }
+        SettingSlider {
+            title: Api.t("qt_scroll_sensitivity")
+            subtitle: Api.t("qt_scroll_sensitivity_description")
+            preference: "scrollSensitivity"
+            from: 20
+            to: 300
+            step: 10
+            format: value => value + "%"
+        }
         SettingChoice {
             title: Api.t("interface_page_width")
             preference: "pageWidth"

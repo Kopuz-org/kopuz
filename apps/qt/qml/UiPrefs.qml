@@ -6,7 +6,7 @@ QtObject {
     id: prefs
     readonly property var builtin: ({
         customStyle: "", accentColor: "", cornerRadius: -1, spacingUnit: 0, heroImage: "", dialRows: 2,
-        controlsUpTop: false, playerZoom: 1, navPosition: "",
+        controlsUpTop: false, playerZoom: 1, navPosition: "", scrollSensitivity: 100,
         themeSource: "style", appearance: "style", automaticFrame: true,
         motion: "full", snow: true, accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", tipsClosed: false, railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
@@ -189,6 +189,7 @@ QtObject {
         }
         if ("homeHeroHeight" in next) next.homeHeroHeight = heroHeight(next.homeHeroHeight)
         if ("scale" in next) next.scale = Math.max(80, Math.min(140, next.scale))
+        if ("scrollSensitivity" in next) next.scrollSensitivity = Math.max(20, Math.min(300, next.scrollSensitivity))
         if ("panelWidth" in next) next.panelWidth = panelSize(next.panelWidth, next.panelWidth)
         for (const key of ["queueWidth", "lyricsWidth"])
             if (key in next) next[key] = Math.max(280, Math.min(600, next[key]))
