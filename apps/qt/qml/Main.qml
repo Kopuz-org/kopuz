@@ -151,6 +151,12 @@ ApplicationWindow {
         function onMenuRequested(entries, point) {
             const host = stage.active && stage.visible ? stage : window
             const popup = host === stage ? stage.popup : menu
+            const anchor = Nav.menuAnchor
+            if (popup.visible && anchor && popup.anchor === anchor) {
+                popup.close()
+                return
+            }
+            popup.anchor = anchor
             popup.entries = entries
             popup.x = Math.max(8, Math.min(Api.rtl ? point.x - popup.width * Desktop.uiScale : point.x, host.width - popup.width * Desktop.uiScale - 8))
             const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : popup.rowHeight), 16) * Desktop.uiScale, host.height - 16)

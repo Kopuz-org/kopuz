@@ -17,16 +17,22 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField as MaterialTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -69,10 +75,16 @@ private enum class Sheet { Speed, Sleep, Devices, Panels }
 
 private val SLEEP_MINUTES = listOf(5, 15, 30, 45, 60)
 
-/** Now Playing's overflow: speed, sleep timer, output device, stop, plugin panels, and the track's own menu. */
+/** Now Playing's overflow: track actions, speed, sleep timer, output device, stop, plugin panels, and the track's own menu. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.PlayerState?, actions: TrackActions?) {
+fun NowPlayingMenu(
+    viewModel: KopuzViewModel,
+    track: K.TrackInfo,
+    player: K.PlayerState?,
+    actions: TrackActions?,
+    onClose: () -> Unit = {},
+) {
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val source = sources.firstOrNull { it.active }
     var menu by remember { mutableStateOf(false) }
@@ -82,6 +94,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
     val panels by produceState(emptyList<K.PluginPanel>()) {
         value = viewModel.pluginPanels().filter { K.PanelPlace.PANEL_PLACE_NOW_PLAYING in it.placesList }
     }
+    val artists = remember(track) { creditedArtists(track) }
     Box {
         if (kopuzLook()) {
             QuietButton(Icons.Rounded.MoreVert, t("more_options"), onClick = { menu = true }, tone = Tone.Scrim)
@@ -90,6 +103,46 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             val close = { menu = false }
+            val hasTopActions = actions != null && (
+                actions.addToPlaylist != null ||
+                    actions.startRadio != null ||
+                    (actions.download != null && !track.offline) ||
+                    (actions.openAlbum != null && track.albumId.isNotBlank()) ||
+                    (actions.openArtist != null && artists.isNotEmpty())
+                )
+            actions?.addToPlaylist?.let { add ->
+                DropdownMenuItem(text = { Text(t("add_to_playlist")) }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) }, onClick = {
+                    close()
+                    add(track)
+                })
+            }
+            actions?.startRadio?.let { radio ->
+                DropdownMenuItem(text = { Text(t("start_radio")) }, leadingIcon = { Icon(Icons.Rounded.Radio, null) }, onClick = {
+                    close()
+                    radio(track)
+                })
+            }
+            actions?.download?.takeIf { !track.offline }?.let { download ->
+                DropdownMenuItem(text = { Text(t("download_offline")) }, leadingIcon = { Icon(Icons.Rounded.Download, null) }, onClick = {
+                    close()
+                    download(track)
+                })
+            }
+            if (actions?.openAlbum != null && track.albumId.isNotBlank()) {
+                DropdownMenuItem(text = { Text(t("go_to_album")) }, leadingIcon = { Icon(Icons.Rounded.Album, null) }, onClick = {
+                    close()
+                    onClose()
+                    actions.openAlbum.invoke(track)
+                })
+            }
+            if (actions?.openArtist != null && artists.isNotEmpty()) {
+                DropdownMenuItem(text = { Text(t("go_to_artist")) }, leadingIcon = { Icon(Icons.Rounded.Person, null) }, onClick = {
+                    close()
+                    if (artists.size == 1) onClose()
+                    actions.openArtist.invoke(track)
+                })
+            }
+            if (hasTopActions) HorizontalDivider()
             DropdownMenuItem(text = { Text(t("playback_speed")) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, onClick = {
                 close()
                 sheet = Sheet.Speed
@@ -128,7 +181,10 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
                 close()
                 viewModel.command { stop() }
             })
-            actions?.more?.invoke(track, close)
+            if (actions?.more != null) {
+                HorizontalDivider()
+                actions.more.invoke(track, close)
+            }
         }
     }
     when (sheet) {

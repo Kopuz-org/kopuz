@@ -469,7 +469,6 @@ final class Daemon {
             if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
         }
         Playback.shared.notifyDaemonStateChanged()
-        SponsorSkip.shared.follow()
     }
 
     private func reloadEverything() async {

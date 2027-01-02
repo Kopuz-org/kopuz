@@ -3,9 +3,9 @@
   <img src="data/banner.png" alt="Kopuz Logo" height="300"/>
   <h1>Kopuz</h1>
   <p>
-    Kopuz is a modern, lightweight, music player application built with Rust
-    and GPUI. It provides a clean and responsive interface
-    for managing and enjoying your local music collection.
+    Kopuz is a modern, lightweight music player built with Rust and GPUI, with
+    native WinUI 3, Android (Jetpack Compose), and experimental SwiftUI and Qt
+    frontends backed by the shared <code>kopuzd</code> daemon.
   </p>
   <p><a href="https://kopuz.moe">kopuz.moe</a></p>
   <a href="https://discord.gg/K6Bmzw2E4M"><img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord"></a>
@@ -27,9 +27,11 @@
   <p>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz_1.5.0_aarch64.dmg"><img src="https://img.shields.io/badge/macOS-GPUI%20DMG-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download Kopuz GPUI for macOS Apple Silicon"></a>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz-SwiftUI_1.5.0_aarch64.dmg"><img src="https://img.shields.io/badge/macOS-SwiftUI%20DMG-F05138?style=for-the-badge&logo=swift&logoColor=white" alt="Download Kopuz SwiftUI for macOS Apple Silicon"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases?q=nightly&expanded=true"><img src="https://img.shields.io/badge/macOS-Qt%20DMG%20(Experimental)-41CD52?style=for-the-badge&logo=qt&logoColor=white" alt="Download Kopuz Qt (Experimental) for macOS Apple Silicon"></a>
   </p>
   <p>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/Kopuz_1.5.0_x86_64.AppImage"><img src="https://img.shields.io/badge/Linux-AppImage-3584E4?style=for-the-badge&logo=linux&logoColor=white" alt="Download Kopuz AppImage for Linux x86_64"></a>
+    <a href="https://github.com/Kopuz-org/kopuz/releases?q=nightly&expanded=true"><img src="https://img.shields.io/badge/Linux-Qt%20AppImage%20(Experimental)-41CD52?style=for-the-badge&logo=qt&logoColor=white" alt="Download Kopuz Qt AppImage (Experimental) for Linux x86_64"></a>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz_1.5.0-1_amd64.deb"><img src="https://img.shields.io/badge/Linux-DEB%20x64-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download Kopuz DEB for Linux x86_64"></a>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz_1.5.0-1_arm64.deb"><img src="https://img.shields.io/badge/Linux-DEB%20ARM64-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download Kopuz DEB for Linux ARM64"></a>
     <a href="https://github.com/Kopuz-org/kopuz/releases/download/v1.5.0/kopuz-1.5.0-1.x86_64.rpm"><img src="https://img.shields.io/badge/Linux-RPM%20x64-51A2DA?style=for-the-badge&logo=fedora&logoColor=white" alt="Download Kopuz RPM for Linux x86_64"></a>
@@ -191,8 +193,12 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
 ## Installation
 
 [Desktop releases](https://github.com/Kopuz-org/kopuz/releases) include the GPUI
-app, its daemon `kopuzd` and the command-line client `kopuzctl`. Android uses
-Jetpack Compose.
+app, its daemon `kopuzd` and the command-line client `kopuzctl`, along with the
+native WinUI 3 (Windows), experimental SwiftUI (macOS), and experimental Qt 6 /
+QML (Linux x86_64 AppImage and macOS Apple Silicon DMG in
+[Nightly releases](https://github.com/Kopuz-org/kopuz/releases?q=nightly&expanded=true),
+or `nix run github:Kopuz-org/kopuz#kopuz-qt` on Linux — see
+[apps/qt/README.md](apps/qt/README.md)) frontends. Android uses Jetpack Compose.
 
 Every way to install Kopuz is in the
 [wiki](https://github.com/Kopuz-org/kopuz/wiki):
@@ -281,7 +287,8 @@ How Kopuz stays quick with large libraries is on the
 
 ## Tech Stack
 
-- **GPUI**: UI framework of the Kopuz app
+- **GPUI**: UI framework of the primary desktop Kopuz app
+- **Qt 6 / QML (cxx-qt)**: Experimental Qt desktop frontend (Linux & macOS)
 - **Symphonia**: Audio decoding library
 - **Cpal**: Audio I/O library
 - **Lofty**: Metadata parsing

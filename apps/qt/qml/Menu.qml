@@ -7,10 +7,21 @@ Popup {
     readonly property int rowHeight: Math.max(Desktop.touchNavigation ? 52 : (Theme.material ? 44 : 42), Theme.font.normal + 22)
     property var entries: []
     property int current: -1
+    property Item anchor: null
     readonly property color selectedInk: Theme.material ? Theme.m3onTertiaryContainer : Theme.m3onSecondaryContainer
     readonly property PopupCount counter: PopupCount { shown: menu.visible }
     onEntriesChanged: current = -1
     onOpened: scroller.forceActiveFocus()
+    onAboutToHide: {
+        const closedAnchor = anchor
+        anchor = null
+        if (!pending) {
+            if (closedAnchor)
+                Nav.noteMenuDismissed(closedAnchor)
+            if (Nav.menuAnchor === closedAnchor)
+                Nav.menuAnchor = null
+        }
+    }
     onClosed: {
         entries = []
         flush()
@@ -19,9 +30,14 @@ Popup {
     onAboutToShow: flush()
     function flush() {
         const action = pending
+        const keep = Nav.menuAnchor
         pending = null
         if (action)
-            Qt.callLater(action)
+            Qt.callLater(() => {
+                action()
+                if (!menu.visible && Nav.menuAnchor === keep)
+                    Nav.menuAnchor = null
+            })
     }
 
     function step(by) {

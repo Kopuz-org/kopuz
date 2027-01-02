@@ -289,7 +289,12 @@ fun KopuzApp(
         toggleFavorite = viewModel::toggleFavorite,
         openAlbum = { t -> if (t.albumId.isNotBlank()) stack += Route.Album(t.albumId) },
         openArtist = { t ->
-            t.creditsList.firstNotNullOfOrNull { it.key.takeIf { _ -> it.hasKey() } }?.let { stack += Route.Artist(it) }
+            val artists = creditedArtists(t)
+            when (artists.size) {
+                0 -> Unit
+                1 -> stack += Route.Artist(artists.first().key)
+                else -> trackDialog = TrackDialog.Artists(t, artists)
+            }
         },
         saveSelection = if (capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE) {
             { tracks -> adding = tracks }
@@ -636,7 +641,14 @@ fun KopuzApp(
     }
     }
 
-    TrackDialogHost(viewModel, trackDialog) { trackDialog = null }
+    TrackDialogHost(
+        viewModel,
+        trackDialog,
+        onOpenArtist = { key ->
+            expanded = false
+            open(Route.Artist(key))
+        },
+    ) { trackDialog = null }
 
     val showLogConsent = configView?.let { view ->
         !view.config.hasLogCollectionEnabled() &&

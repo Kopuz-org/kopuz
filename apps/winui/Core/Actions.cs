@@ -98,9 +98,7 @@ internal static partial class Actions
         Separate(menu);
         if (track.AlbumId.Length > 0)
             Add(menu, "Go to album", "\uE93C", () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(track.AlbumId)));
-        var credit = track.Credits.FirstOrDefault(entry => entry.HasKey);
-        if (credit is not null)
-            Add(menu, "Go to artist", "\uE77B", () => Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name }));
+        AddArtistItems(menu, track, closeNowPlaying: false);
         Separate(menu);
         if (Session.Capabilities.Downloads)
             Add(menu, track.Offline ? "Remove download" : "Download", track.Offline ? "\uE74D" : "\uE896", () => _ = ChangeDownloadAsync(track));
@@ -155,12 +153,7 @@ internal static partial class Actions
                 Session.Window.ShowNowPlaying(false);
                 Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(track.AlbumId));
             });
-        if (track.Credits.FirstOrDefault(credit => credit.HasKey) is { } credit)
-            Add(menu, "Go to artist", "\uE77B", () =>
-            {
-                Session.Window.ShowNowPlaying(false);
-                Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name });
-            });
+        AddArtistItems(menu, track, closeNowPlaying: true);
         Separate(menu);
         if (Session.Capabilities.Downloads)
             Add(menu, track.Offline ? "Remove download" : "Download", track.Offline ? "\uE74D" : "\uE896", () => _ = ChangeDownloadAsync(track));
@@ -184,6 +177,45 @@ internal static partial class Actions
         Separate(menu);
         AddSpeed(menu);
         AddSleepTimer(menu);
+    }
+
+    private static void AddArtistItems(MenuFlyout menu, TrackInfo track, bool closeNowPlaying)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var credits = new List<ArtistCredit>();
+        foreach (var entry in track.Credits)
+        {
+            if (entry.HasKey && !string.IsNullOrWhiteSpace(entry.Key) && seen.Add(entry.Key))
+                credits.Add(entry);
+        }
+        if (credits.Count == 0) return;
+        if (credits.Count == 1)
+        {
+            var credit = credits[0];
+            Add(menu, "Go to artist", "\uE77B", () =>
+            {
+                if (closeNowPlaying) Session.Window.ShowNowPlaying(false);
+                Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name });
+            });
+            return;
+        }
+        var sub = new MenuFlyoutSubItem
+        {
+            Text = WireText.T("Go to artist"),
+            Icon = new FontIcon { Glyph = "\uE77B" },
+        };
+        foreach (var entry in credits)
+        {
+            var credit = entry;
+            var item = new MenuFlyoutItem { Text = credit.Name, Tag = "data" };
+            item.Click += (_, _) =>
+            {
+                if (closeNowPlaying) Session.Window.ShowNowPlaying(false);
+                Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name });
+            };
+            sub.Items.Add(item);
+        }
+        menu.Items.Add(sub);
     }
 
     public static MenuFlyout SelectionMenu(IReadOnlyList<TrackItem> items)

@@ -85,4 +85,43 @@ class PlaybackTest {
         assertEquals(setOf(RefreshKind.Library), refreshForTable(K.Table.TABLE_ARTISTS))
         assertEquals(setOf(RefreshKind.Library, RefreshKind.Favorites), refreshForTable(K.Table.TABLE_TRACKS))
     }
+
+    @Test fun creditedArtistsDeduplicatesAndSkipsUnkeyedCredits() {
+        val track = K.TrackInfo.newBuilder()
+            .addCredits(K.ArtistCredit.newBuilder().setName("Alpha").setKey("a"))
+            .addCredits(K.ArtistCredit.newBuilder().setName("Unkeyed"))
+            .addCredits(K.ArtistCredit.newBuilder().setName("Beta").setKey("b"))
+            .addCredits(K.ArtistCredit.newBuilder().setName("Alpha Again").setKey("a"))
+            .build()
+        assertEquals(listOf("a", "b"), creditedArtists(track).map { it.key })
+        assertTrue(creditedArtists(K.TrackInfo.getDefaultInstance()).isEmpty())
+    }
+
+    @Test fun jamQueuePermissionsFollowHostAndPolicy() {
+        assertFalse(canQueueJam(null))
+        assertFalse(canQueueJam(K.JamStatus.getDefaultInstance()))
+        val hostOnlyGuest = K.JamStatus.newBuilder().setActive(
+            K.JamRoomState.newBuilder().setIsHost(false).setPolicy(K.JamControlPolicy.JAM_CONTROL_POLICY_HOST_ONLY),
+        ).build()
+        assertFalse(canQueueJam(hostOnlyGuest))
+        val hostOnlyHost = K.JamStatus.newBuilder().setActive(
+            K.JamRoomState.newBuilder().setIsHost(true).setPolicy(K.JamControlPolicy.JAM_CONTROL_POLICY_HOST_ONLY),
+        ).build()
+        assertTrue(canQueueJam(hostOnlyHost))
+        val sharedGuest = K.JamStatus.newBuilder().setActive(
+            K.JamRoomState.newBuilder().setIsHost(false).setPolicy(K.JamControlPolicy.JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE),
+        ).build()
+        assertTrue(canQueueJam(sharedGuest))
+    }
+
+    @Test fun spectrumValuesAreClampedToRenderBounds() {
+        assertArrayEquals(floatArrayOf(0f, 0.5f, 1f), clampSpectrum(listOf(-0.2f, 0.5f, 1.8f)), 0.0001f)
+        assertArrayEquals(floatArrayOf(-1f, 0f, 1f), clampSpectrum(listOf(-2f, 0f, 2f), -1f, 1f), 0.0001f)
+    }
+
+    @Test fun sampleRateFormatsHertzAsKilohertz() {
+        assertEquals("44.1", formatKhz(44100))
+        assertEquals("48", formatKhz(48000))
+        assertEquals("96", formatKhz(96000))
+    }
 }

@@ -111,6 +111,7 @@ Rectangle {
             tip: Api.t("add_to_playlist")
             onClicked: bar.picked.perform(items => {
                 Nav.menuPoint = add.mapToItem(null, 0, 0)
+                Nav.menuAnchor = add
                 Nav.addToPlaylist(items)
             })
         }

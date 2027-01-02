@@ -161,7 +161,7 @@ internal fun KopuzNowPlaying(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuietButton(Icons.Rounded.KeyboardArrowDown, t("close"), onClick = onClose, tone = Tone.Scrim)
                 PlayerHeading(track, viewModel, playingFrom, onPlayingFrom) { pane = null }
-                NowPlayingMenu(viewModel, track, player, actions)
+                NowPlayingMenu(viewModel, track, player, actions, onClose)
             }
             val artistModifier = Modifier.playerArtist(track, actions, onClose)
             when (pane) {
@@ -196,6 +196,7 @@ internal fun KopuzNowPlaying(
                     }
                 }
             }
+            AudioVisualizer(viewModel, playing, Modifier.fillMaxWidth().height(40.dp))
             ThinSeek(track, playhead, viewModel::seek)
             Row(
                 Modifier.fillMaxWidth(),

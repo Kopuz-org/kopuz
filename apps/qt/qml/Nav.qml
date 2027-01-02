@@ -181,6 +181,31 @@ QtObject {
     signal folderRequested(var done)
 
     property point menuPoint: Qt.point(0, 0)
+    property Item menuAnchor: null
+    property Item dismissedMenuAnchor: null
+    property int dismissedMenuToken: 0
+
+    // Remember the anchor of a menu closed on press so the same click's release does not reopen it.
+    function noteMenuDismissed(anchor) {
+        dismissedMenuAnchor = anchor
+        const token = ++dismissedMenuToken
+        Qt.callLater(() => {
+            if (nav.dismissedMenuToken === token)
+                nav.dismissedMenuAnchor = null
+        })
+    }
+
+    function dismissedMenuFor(item) {
+        if (!dismissedMenuAnchor)
+            return false
+        for (let node = item; node; node = node.parent) {
+            if (node === dismissedMenuAnchor) {
+                dismissedMenuAnchor = null
+                return true
+            }
+        }
+        return false
+    }
 
     function submenu(entries) {
         menuRequested(entries, menuPoint)
@@ -474,7 +499,10 @@ QtObject {
             if (cover.contains(point) && dx * dx + dy * dy <= radius * radius)
                 entries = entries.concat(imageMenu(cover.artwork, name, !entries.length))
         }
-        if (entries.length) menuRequested(entries, menuPoint)
+        if (entries.length) {
+            menuAnchor = item || null
+            menuRequested(entries, menuPoint)
+        }
     }
 
     function catalogEntries(actions) {

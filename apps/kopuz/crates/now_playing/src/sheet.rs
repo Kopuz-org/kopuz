@@ -137,6 +137,7 @@ impl NowPlaying {
                 .bg(cx.theme().background)
                 .text_color(cx.theme().foreground)
                 .children(self.backdrop(layout.backdrop, artwork.as_ref(), window, cx))
+                .children(self.visualizer.clone())
                 .child(body);
             return div()
                 .size_full()
@@ -189,6 +190,7 @@ impl NowPlaying {
                     .ok();
             })
             .children(self.backdrop(layout.backdrop, artwork.as_ref(), window, cx))
+            .children(self.visualizer.clone())
             .child(
                 v_flex()
                     .size_full()

@@ -1,5 +1,5 @@
+using Grpc.Core;
 using Kopuz.V1;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,8 +22,7 @@ public sealed partial class NowPlayingView : UserControl
     private readonly Rectangle[] _bars = new Rectangle[VisualizerBars];
     private readonly Microsoft.UI.Xaml.Media.ScaleTransform[] _barScales = new Microsoft.UI.Xaml.Media.ScaleTransform[VisualizerBars];
     private readonly double[] _barHeights = new double[VisualizerBars];
-    private readonly DispatcherQueueTimer _vizTimer;
-    private double _vizPhase;
+    private CancellationTokenSource? _vizCts;
 
     public NowPlayingView()
     {
@@ -31,9 +30,6 @@ public sealed partial class NowPlayingView : UserControl
         Queue.HeaderVisible = false;
         BottomTransport.Active = false;
         BuildVisualizer();
-        _vizTimer = DispatcherQueue.CreateTimer();
-        _vizTimer.Interval = TimeSpan.FromMilliseconds(33);
-        _vizTimer.Tick += (_, _) => StepVisualizer();
         Loaded += (_, _) =>
         {
             Session.Daemon.TrackChanged += Update;
@@ -47,7 +43,7 @@ public sealed partial class NowPlayingView : UserControl
         };
         Unloaded += (_, _) =>
         {
-            _vizTimer.Stop();
+            StopVisualizerStream();
             Session.Daemon.TrackChanged -= Update;
             Session.Daemon.StateChanged -= SyncVisualizerTimer;
             Session.FavoritesChanged -= UpdateFavorite;
@@ -107,39 +103,98 @@ public sealed partial class NowPlayingView : UserControl
 
     private void SyncVisualizerTimer()
     {
-        var shouldRun = _active && _windowVisible && _visualizer && Session.Daemon.Playing && !global::Kopuz.Theme.ReduceAnimations;
+        var shouldRun = _active && _windowVisible && _visualizer && Session.Daemon.Connected && Session.Daemon.Playing && !global::Kopuz.Theme.ReduceAnimations;
         if (shouldRun)
         {
-            if (!_vizTimer.IsRunning) _vizTimer.Start();
+            if (_vizCts is null) StartVisualizerStream();
         }
         else
         {
-            if (_vizTimer.IsRunning) _vizTimer.Stop();
-            if (_visualizer)
-            {
-                for (var i = 0; i < VisualizerBars; i++)
-                {
-                    _barHeights[i] = 4.0;
-                    _barScales[i].ScaleY = 4.0 / VisualizerMaxHeight;
-                }
-            }
+            StopVisualizerStream();
+            if (_visualizer) ResetVisualizerBars();
         }
     }
 
-    private void StepVisualizer()
+    private void ResetVisualizerBars()
     {
-        if (!_visualizer || !_active || !_windowVisible || Visibility != Visibility.Visible) return;
-        var playing = Session.Daemon.Playing;
-        if (!playing)
-        {
-            SyncVisualizerTimer();
-            return;
-        }
-        _vizPhase += 0.24;
         for (var i = 0; i < VisualizerBars; i++)
         {
-            var target = 6 + 28 * Math.Abs(Math.Sin(_vizPhase * (0.7 + (i % 5) * 0.18) + i * 0.55) * Math.Cos(_vizPhase * 0.41 + i * 0.27));
-            _barHeights[i] = _barHeights[i] * 0.55 + target * 0.45;
+            _barHeights[i] = 4.0;
+            _barScales[i].ScaleY = 4.0 / VisualizerMaxHeight;
+        }
+    }
+
+    private void StopVisualizerStream()
+    {
+        var cts = Interlocked.Exchange(ref _vizCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        cts.Dispose();
+    }
+
+    private void StartVisualizerStream()
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+        _vizCts = cts;
+        _ = RunVisualizerStreamAsync(cts);
+    }
+
+    private async Task RunVisualizerStreamAsync(CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    using var call = Session.Daemon.Api.WatchSpectrum(
+                        new WatchSpectrumRequest { Bands = VisualizerBars, Fps = 30 },
+                        cancellationToken: token);
+                    await foreach (var frame in call.ResponseStream.ReadAllAsync(token))
+                    {
+                        if (token.IsCancellationRequested || !_visualizer || !_active || !_windowVisible || Visibility != Visibility.Visible)
+                            return;
+                        ApplySpectrumFrame(frame);
+                    }
+                }
+                catch (RpcException) when (!token.IsCancellationRequested)
+                {
+                }
+                if (_visualizer) ResetVisualizerBars();
+                if (!_visualizer || !_active || !_windowVisible || !Session.Daemon.Connected || !Session.Daemon.Playing)
+                    break;
+                await Task.Delay(1000, token);
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_vizCts, cts))
+            {
+                _vizCts = null;
+                cts.Dispose();
+            }
+            if (_visualizer) ResetVisualizerBars();
+        }
+    }
+
+    private void ApplySpectrumFrame(SpectrumFrame frame)
+    {
+        if (!frame.Active || frame.Bands.Count == 0)
+        {
+            ResetVisualizerBars();
+            return;
+        }
+        var count = frame.Bands.Count;
+        for (var i = 0; i < VisualizerBars; i++)
+        {
+            var raw = i < count ? frame.Bands[i] : 0f;
+            var level = float.IsFinite(raw) ? Math.Clamp(raw, 0f, 1f) : 0f;
+            var target = 4.0 + (VisualizerMaxHeight - 4.0) * level;
+            _barHeights[i] = _barHeights[i] * 0.4 + target * 0.6;
             _barScales[i].ScaleY = _barHeights[i] / VisualizerMaxHeight;
         }
     }
@@ -166,7 +221,7 @@ public sealed partial class NowPlayingView : UserControl
     {
         _active = false;
         _activationGeneration++;
-        _vizTimer.Stop();
+        StopVisualizerStream();
         BottomTransport.Active = false;
         Lyrics.Active = false;
         Queue.Show(SidePane.None);

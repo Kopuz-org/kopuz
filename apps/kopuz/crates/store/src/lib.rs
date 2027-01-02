@@ -38,6 +38,7 @@ mod setup;
 mod signin;
 mod sonic_path;
 mod sources;
+mod spectrum;
 mod target;
 mod updates;
 
@@ -92,6 +93,7 @@ pub use signin::{
 };
 pub use sonic_path::SonicPathStart;
 pub use sources::{NetworkNotice, SourceStatus, SourcesModel, SwitchStarted};
+pub use spectrum::SpectrumModel;
 pub use target::{CatalogEntry, Kind, RowEdit, RowScope, Target, TrackActions};
 pub use updates::UpdateModel;
 
@@ -174,6 +176,7 @@ pub fn init(cx: &mut App) {
     register(cx, DownloadsModel::new);
     register(cx, Navigator::new);
     register(cx, Chrome::new);
+    register(cx, SpectrumModel::new);
     register(cx, SettingsFilter::new);
     register(cx, SetupModel::new);
     register(cx, UpdateModel::new);

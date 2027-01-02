@@ -746,13 +746,14 @@ public sealed partial class SettingsPage : KopuzPage
             SettingKey.CrossfadeSeconds);
         Card("\uE945", "Smart crossfade", "Skip the fade where an album plays gaplessly.",
             Toggle(!config.HasSmartCrossfade || config.SmartCrossfade, value => new ConfigEdit { SmartCrossfade = value }), SettingKey.SmartCrossfade);
+        Card("\uE8AB", "Soft track switch", "Fade smoothly when you manually skip or pick another song instead of cutting abruptly.",
+            Toggle(config.SoftSwitch, value => new ConfigEdit { SoftSwitch = value }), SettingKey.SoftSwitch);
         Card("\uE93E", "Keep the music going", "Play similar songs when the queue runs out.",
             Toggle(config.AutoplayRadio, value => new ConfigEdit { AutoplayRadio = value }), SettingKey.AutoplayRadio);
         Card("\uE7BA", "Skip explicit tracks", "Automatically skip songs marked explicit.",
             Toggle(config.SkipExplicit, value => new ConfigEdit { SkipExplicit = value }), SettingKey.SkipExplicit);
-        var sponsorBlock = new ToggleSwitch { IsOn = SponsorBlock.Enabled, OnContent = WireText.T("On"), OffContent = WireText.T("Off"), MinWidth = 0 };
-        sponsorBlock.Toggled += (_, _) => SponsorBlock.Enabled = sponsorBlock.IsOn;
-        Card("\uE897", "Skip non-music segments (SponsorBlock)", "Skip intros, outros, and sponsor segments on supported sources.", sponsorBlock);
+        Card("\uE897", "Skip non-music segments (SponsorBlock)", "Skip intros, outros, and sponsor segments on supported sources.",
+            Toggle(config.SkipSponsors, value => new ConfigEdit { SkipSponsors = value }), SettingKey.SkipSponsors);
         AddPlaybackMore(config, gainModePicker);
     }
 

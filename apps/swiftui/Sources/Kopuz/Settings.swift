@@ -108,6 +108,8 @@ final class Preferences {
         "stream_quality": .streamQuality,
         "autoplay_radio": .autoplayRadio,
         "skip_explicit": .skipExplicit,
+        "skip_sponsors": .skipSponsors,
+        "soft_switch": .softSwitch,
         "pause_watch_history": .pauseWatchHistory,
         "smart_crossfade": .smartCrossfade,
         "sync_interval_minutes": .syncIntervalMinutes,
@@ -567,6 +569,7 @@ private func settingLabel(
 private struct GeneralSettings: View {
     private static let intervals: [UInt32] = [0, 15, 30, 60, 360, 720, 1440, 10080]
     @AppStorage(SnowOverlay.key) private var snows = true
+    @AppStorage(VisualizerStyle.key) private var visualizerStyle = VisualizerStyle.off.rawValue
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
 
@@ -663,6 +666,21 @@ private struct GeneralSettings: View {
                 .disabled(motionLock != nil)
                 Toggle(isOn: $snows) {
                     settingLabel(verbatim: fluent("interface_snow"), subtitle: fluent("interface_snow_description"))
+                }
+                LabeledContent {
+                    Picker(fluent("visualizer"), selection: $visualizerStyle) {
+                        ForEach(VisualizerStyle.allCases, id: \.rawValue) { style in
+                            Text(verbatim: style.title).tag(style.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                } label: {
+                    settingLabel(
+                        verbatim: fluent("visualizer"),
+                        subtitle: preferences.config.reduceAnimations
+                            ? fluent("visualizer_needs_motion")
+                            : fluent("visualizer_description")
+                    )
                 }
             }
         }
@@ -878,7 +896,6 @@ private struct UpdateRow: View {
 }
 
 private struct PlaybackSettings: View {
-    @AppStorage(SponsorSkip.key) private var skipsSponsors = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var devices: [Kopuz_V1_OutputDevice] = []
@@ -892,9 +909,11 @@ private struct PlaybackSettings: View {
         let deviceChangeLock = preferences.lock(.deviceChangeBehavior)
         let channelLock = preferences.lock(.channelMode)
         let smartCrossfadeLock = preferences.lock(.smartCrossfade)
+        let softSwitchLock = preferences.lock(.softSwitch)
         let backLock = preferences.lock(.backBehavior)
         let qualityLock = preferences.lock(.streamQuality)
         let autoplayLock = preferences.lock(.autoplayRadio)
+        let skipSponsorsLock = preferences.lock(.skipSponsors)
         let explicitLock = preferences.lock(.skipExplicit)
         let historyLock = preferences.lock(.pauseWatchHistory)
 
@@ -998,6 +1017,18 @@ private struct PlaybackSettings: View {
                 }
                 .disabled(config.crossfadeSeconds == 0 || smartCrossfadeLock != nil)
 
+                Toggle(isOn: Binding(
+                    get: { config.softSwitch },
+                    set: { value in preferences.edit(.softSwitch(value)) { $0.softSwitch = value } }
+                )) {
+                    settingLabel(
+                        verbatim: fluent("soft_switch"),
+                        subtitle: fluent("soft_switch_description"),
+                        lock: softSwitchLock
+                    )
+                }
+                .disabled(softSwitchLock != nil)
+
                 LabeledContent {
                     Picker("Previous button", selection: preferences.binding(\.backBehavior) { .backBehavior($0) }) {
                         Text("Rewind, then go back").tag(Kopuz_V1_BackBehavior.rewindThenPrev)
@@ -1032,10 +1063,17 @@ private struct PlaybackSettings: View {
                     )
                 }
                 .disabled(autoplayLock != nil)
-                Toggle(isOn: $skipsSponsors) {
-                    settingLabel(verbatim: fluent("skip_sponsors"), subtitle: fluent("skip_sponsors_hint"))
+                Toggle(isOn: Binding(
+                    get: { config.skipSponsors },
+                    set: { value in preferences.edit(.skipSponsors(value)) { $0.skipSponsors = value } }
+                )) {
+                    settingLabel(
+                        verbatim: fluent("skip_sponsors"),
+                        subtitle: fluent("skip_sponsors_hint"),
+                        lock: skipSponsorsLock
+                    )
                 }
-                .onChange(of: skipsSponsors) { SponsorSkip.shared.follow() }
+                .disabled(skipSponsorsLock != nil)
                 if daemon.capabilities.explicitFlags {
                     Toggle(isOn: preferences.binding(\.skipExplicit) { .skipExplicit($0) }) {
                         settingLabel("Skip explicit songs", lock: explicitLock)

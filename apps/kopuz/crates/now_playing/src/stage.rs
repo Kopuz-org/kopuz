@@ -47,6 +47,7 @@ pub fn close_stage(cx: &mut App) {
         return;
     };
     cx.set_global(StageHandle(None));
+    store::Chrome::global(cx).update(cx, |chrome, cx| chrome.set_stage(false, cx));
     cx.defer(move |cx| {
         handle
             .update(cx, |_, window, _| window.remove_window())
@@ -88,13 +89,22 @@ pub fn toggle_stage(cx: &mut App) {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
-        let stage = cx.new(|cx| StageWindow {
-            player: cx.new(|cx| NowPlaying::detached_sheet(window, cx)),
+        let stage = cx.new(|cx| {
+            cx.on_release(|_, cx| {
+                store::Chrome::global(cx).update(cx, |chrome, cx| chrome.set_stage(false, cx));
+            })
+            .detach();
+            StageWindow {
+                player: cx.new(|cx| NowPlaying::detached_sheet(window, cx)),
+            }
         });
         cx.new(|cx| Root::new(stage, window, cx))
     });
     match opened {
-        Ok(handle) => cx.set_global(StageHandle(Some(handle.into()))),
+        Ok(handle) => {
+            cx.set_global(StageHandle(Some(handle.into())));
+            store::Chrome::global(cx).update(cx, |chrome, cx| chrome.set_stage(true, cx));
+        }
         Err(error) => tracing::warn!(%error, "could not open the player on another display"),
     }
 }

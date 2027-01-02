@@ -200,7 +200,16 @@ public sealed partial class SidePanel : UserControl
 
     private void OnClose(object sender, RoutedEventArgs args) => Session.Window.SetPane(SidePane.None);
 
-    private void OnQueueMenuOpening(object? sender, object args) => UiText.Apply(QueueMenuFlyout);
+    private void OnQueueMenuOpening(object? sender, object args)
+    {
+        AutoplayItem.IsChecked = Session.Config?.AutoplayRadio == true;
+        AutoplayItem.IsEnabled = Session.Daemon.Connected
+            && Session.ConfigView?.Locks.Any(entry => entry.Key == SettingKey.AutoplayRadio) != true;
+        UiText.Apply(QueueMenuFlyout);
+    }
+
+    private void OnToggleAutoplay(object sender, RoutedEventArgs args) =>
+        _ = Session.Edit(new ConfigEdit { AutoplayRadio = AutoplayItem.IsChecked });
 
     private async Task RefreshQueueAsync(bool scroll = false, bool force = false, uint? explicitOffset = null)
     {

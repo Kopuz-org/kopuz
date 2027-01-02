@@ -264,7 +264,7 @@ fun NowPlaying(
                     Icon(Icons.Rounded.KeyboardArrowDown, t("close"))
                 }
                 PlayerHeading(track, viewModel, playingFrom, onPlayingFrom) { pane = null }
-                NowPlayingMenu(viewModel, track, player, actions)
+                NowPlayingMenu(viewModel, track, player, actions, onClose)
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(bottom = 12.dp)) {
                 val split = maxWidth >= 560.dp && (maxWidth > maxHeight || maxWidth >= 840.dp)
@@ -318,9 +318,10 @@ fun NowPlaying(
 
 internal fun Modifier.playerArtist(track: TrackInfo, actions: TrackActions?, onClose: () -> Unit): Modifier {
     val openArtist = actions?.openArtist ?: return this
-    if (track.artist.isBlank() || track.creditsList.none { it.key.isNotBlank() }) return this
+    val artists = creditedArtists(track)
+    if (track.artist.isBlank() || artists.isEmpty()) return this
     return clickable(onClickLabel = t("go_to_artist")) {
-        onClose()
+        if (artists.size == 1) onClose()
         openArtist(track)
     }
 }
@@ -370,6 +371,7 @@ private fun PlayerControls(
                 }
             }
             Spacer(Modifier.height(if (short) 4.dp else 16.dp))
+            AudioVisualizer(viewModel, playing, Modifier.fillMaxWidth().height(if (short) 36.dp else 48.dp))
             SeekBar(track, playing, playhead, viewModel::seek)
             Spacer(Modifier.height(if (short) 4.dp else 12.dp))
             Row(

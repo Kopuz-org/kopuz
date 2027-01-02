@@ -2214,6 +2214,8 @@ struct Shelf<Content: View>: View {
     var tileWidth: CGFloat = 170
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
+    var refresh: (() -> Void)?
+    var refreshing = false
     var hover: ShelfHover?
     var itemCount = 0
     var onTap: ((Int) -> Void)?
@@ -2231,6 +2233,8 @@ struct Shelf<Content: View>: View {
         strapline: String? = nil,
         tileWidth: CGFloat = 170,
         seeAll: (() -> Void)? = nil,
+        refresh: (() -> Void)? = nil,
+        refreshing: Bool = false,
         hover: ShelfHover? = nil,
         itemCount: Int = 0,
         onTap: ((Int) -> Void)? = nil,
@@ -2241,6 +2245,8 @@ struct Shelf<Content: View>: View {
         self.strapline = strapline
         self.tileWidth = tileWidth
         self.seeAll = seeAll
+        self.refresh = refresh
+        self.refreshing = refreshing
         self.hover = hover
         self.itemCount = itemCount
         self.onTap = onTap
@@ -2253,6 +2259,8 @@ struct Shelf<Content: View>: View {
         strapline: String? = nil,
         tileWidth: CGFloat = 170,
         seeAll: (() -> Void)? = nil,
+        refresh: (() -> Void)? = nil,
+        refreshing: Bool = false,
         hover: ShelfHover? = nil,
         itemCount: Int = 0,
         onTap: ((Int) -> Void)? = nil,
@@ -2263,6 +2271,8 @@ struct Shelf<Content: View>: View {
         self.strapline = strapline
         self.tileWidth = tileWidth
         self.seeAll = seeAll
+        self.refresh = refresh
+        self.refreshing = refreshing
         self.hover = hover
         self.itemCount = itemCount
         self.onTap = onTap
@@ -2282,7 +2292,27 @@ struct Shelf<Content: View>: View {
                         .lineLimit(1)
                 }
                 SectionHeader(title: title, seeAll: seeAll) {
-                    ShelfPager(scroll: scroll, position: $position)
+                    HStack(spacing: 6) {
+                        if let refresh {
+                            Button(action: refresh) {
+                                if refreshing {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .frame(width: 24, height: 24)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 24, height: 24)
+                                        .contentShape(.rect)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(refreshing)
+                            .help(fluent("refresh"))
+                            .accessibilityLabel(fluent("refresh"))
+                        }
+                        ShelfPager(scroll: scroll, position: $position)
+                    }
                 }
             }
             .padding(.horizontal, Self.margin)

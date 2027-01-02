@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use api::{
     AlbumInfo, AlbumPage, ArtistPage, ArtworkRef, CatalogItem, CatalogItemKind, PlaylistInfo,
-    TrackInfo, TrackPage,
+    QuickDialItem, TrackInfo, TrackPage,
 };
 use components::format::t_with;
 use components::icons;
@@ -105,6 +105,7 @@ pub(crate) struct Inputs<'a> {
     pub genre: Option<&'a String>,
     pub playlists: &'a [PlaylistInfo],
     pub for_you: &'a [TrackInfo],
+    pub quick_dial: &'a [QuickDialItem],
     pub catalog_history: &'a [CatalogItem],
     pub seed: u64,
 }
@@ -182,6 +183,7 @@ pub(crate) fn build(inputs: Inputs<'_>) -> Vec<Shelf> {
         Shelf::new(
             "speed_dial",
             speed_dial(
+                inputs.quick_dial,
                 inputs.catalog_history,
                 recents,
                 inputs.for_you,
@@ -239,6 +241,7 @@ pub(crate) fn build(inputs: Inputs<'_>) -> Vec<Shelf> {
 }
 
 fn speed_dial(
+    quick_dial: &[QuickDialItem],
     history: &[CatalogItem],
     recents: &[TrackInfo],
     for_you: &[TrackInfo],
@@ -247,6 +250,31 @@ fn speed_dial(
 ) -> Vec<Tile> {
     let mut seen = HashSet::new();
     let mut tiles = Vec::new();
+    for item in quick_dial {
+        if tiles.len() >= SPEED_DIAL {
+            break;
+        }
+        let tile = match item {
+            QuickDialItem::Album(album) => {
+                if !named(album) || !seen.insert(format!("a:{}", album.id)) {
+                    None
+                } else {
+                    Some(album_tile("speed-dial", album))
+                }
+            }
+            QuickDialItem::Track(track) => {
+                if track.title.trim().is_empty() || !seen.insert(format!("t:{}", track.key)) {
+                    None
+                } else {
+                    Some(track_dial_tile(track))
+                }
+            }
+            QuickDialItem::Catalog(catalog) => catalog_dial_tile(catalog, &mut seen),
+        };
+        if let Some(tile) = tile {
+            tiles.push(tile);
+        }
+    }
     for item in history {
         if tiles.len() >= SPEED_DIAL {
             break;
@@ -706,6 +734,7 @@ mod tests {
             genre: None,
             playlists: &[],
             for_you: &[],
+            quick_dial: &[],
             catalog_history: &[],
             seed: 1,
         });
@@ -762,11 +791,26 @@ mod tests {
             genre: None,
             playlists: &[],
             for_you: &[],
+            quick_dial: &[],
             catalog_history: &[],
             seed: 1,
         });
         let names: Vec<&str> = shelves.iter().map(|shelf| shelf.name).collect();
         assert_eq!(names, store::layout::SHELVES);
+    }
+
+    #[test]
+    fn speed_dial_prefers_daemon_quick_dial_items_and_deduplicates() {
+        let lead = album("a1", "Lead Album", "Ado");
+        let recents = vec![track("t1", "Recent Song", "Ado", "a1")];
+        let quick_dial = vec![
+            QuickDialItem::Album(lead.clone()),
+            QuickDialItem::Track(Box::new(recents[0].clone())),
+        ];
+        let tiles = speed_dial(&quick_dial, &[], &recents, &[], &[lead], &[]);
+        assert_eq!(tiles.len(), 2);
+        assert_eq!(tiles[0].title, "Lead Album");
+        assert_eq!(tiles[1].title, "Recent Song");
     }
 
     #[test]

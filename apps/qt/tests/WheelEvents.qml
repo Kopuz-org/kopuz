@@ -72,6 +72,7 @@ TestCase {
         const list = shelf.viewport
         waitForRendering(page)
         const start = list.contentX
+        verify(page.wheel.step >= 120)
         mouseWheel(list, list.width / 2, list.height / 2, 0, -120, Qt.NoButton)
         compare(page.contentY, page.wheel.step)
         compare(list.contentX, start)

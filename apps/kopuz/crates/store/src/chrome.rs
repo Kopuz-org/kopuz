@@ -14,6 +14,7 @@ pub enum SidePanel {
 pub struct Chrome {
     panel: Option<SidePanel>,
     sheet: bool,
+    stage: bool,
     mini: bool,
     quick_search: bool,
     search: SharedString,
@@ -28,6 +29,7 @@ impl Chrome {
         Self {
             panel: None,
             sheet: false,
+            stage: false,
             mini: false,
             quick_search: false,
             search: SharedString::default(),
@@ -55,6 +57,19 @@ impl Chrome {
     /// Whether the now-playing sheet is up over the page.
     pub fn is_sheet_open(&self) -> bool {
         self.sheet
+    }
+
+    /// Whether the detached stage window is open on another display.
+    pub fn is_stage_open(&self) -> bool {
+        self.stage
+    }
+
+    pub fn set_stage(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.stage == open {
+            return;
+        }
+        self.stage = open;
+        crate::notify(cx);
     }
 
     /// Whether the mini player has taken over from the full window.

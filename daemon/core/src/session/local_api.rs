@@ -751,6 +751,71 @@ impl api::PlayerApi for LocalApi {
         });
         played.map_err(|refusal| refusal.error)
     }
+
+    async fn watch_spectrum(&self, bands: u32, fps: u32) -> Result<api::SpectrumStream, ApiError> {
+        const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(80);
+
+        struct SpectrumSubscription {
+            guard: player::spectrum::SpectrumGuard,
+            analyzer: player::spectrum::SpectrumAnalyzer,
+            ticker: tokio::time::Interval,
+            sent_idle: bool,
+            idle_pos: u64,
+        }
+
+        impl SpectrumSubscription {
+            async fn next(mut self) -> Option<(api::SpectrumFrame, Self)> {
+                loop {
+                    if self.sent_idle {
+                        tokio::time::sleep(IDLE_POLL).await;
+                        if self.guard.spectrum().write_pos() == self.idle_pos {
+                            continue;
+                        }
+                    } else {
+                        self.ticker.tick().await;
+                    }
+                    self.idle_pos = self.guard.spectrum().write_pos();
+                    let snap = self.analyzer.step(self.guard.spectrum());
+                    let was_idle = std::mem::replace(&mut self.sent_idle, !snap.active);
+                    if was_idle {
+                        if self.sent_idle {
+                            continue;
+                        }
+                        self.ticker.reset();
+                    }
+                    let frame = api::SpectrumFrame {
+                        bands: snap.bands,
+                        waveform: snap.waveform,
+                        active: snap.active,
+                    };
+                    return Some((frame, self));
+                }
+            }
+        }
+
+        let bands = if bands == 0 {
+            player::spectrum::DEFAULT_BANDS
+        } else {
+            bands as usize
+        };
+        let fps = if fps == 0 { 45 } else { fps.clamp(10, 60) };
+        let guard = self.session.audio_spectrum().watch();
+        let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
+            (1000 / u64::from(fps)).max(16),
+        ));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let subscription = SpectrumSubscription {
+            analyzer: player::spectrum::SpectrumAnalyzer::new(bands, guard.spectrum()),
+            guard,
+            ticker,
+            sent_idle: false,
+            idle_pos: 0,
+        };
+        Ok(Box::pin(futures_util::stream::unfold(
+            subscription,
+            |subscription| subscription.next(),
+        )))
+    }
 }
 
 #[async_trait::async_trait]

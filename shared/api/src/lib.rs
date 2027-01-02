@@ -62,7 +62,7 @@ pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
     OutputKind, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor, QueueSummary,
-    SleepAfter, SleepTimer, TrackKind, VideoChunk, VideoRequest,
+    SleepAfter, SleepTimer, SpectrumFrame, TrackKind, VideoChunk, VideoRequest,
 };
 pub use playlists::{
     ExternalPlaylist, PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistImport,
@@ -158,6 +158,8 @@ pub struct SponsorSegment {
 
 pub type EventStream = futures_util::stream::BoxStream<'static, ApiEvent>;
 
+pub type SpectrumStream = futures_util::stream::BoxStream<'static, SpectrumFrame>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobRef {
     pub job_id: String,
@@ -241,6 +243,9 @@ pub trait PlayerApi: Send + Sync {
 
     /// Play what a "Listen on Kopuz" link carries, on its own source; the outcome is also a notice, for the window that is open.
     async fn open_listen_link(&self, link: String) -> Result<(), ApiError>;
+
+    /// Stream real-time audio spectrum magnitudes and waveform points from the player engine.
+    async fn watch_spectrum(&self, bands: u32, fps: u32) -> Result<SpectrumStream, ApiError>;
 }
 
 /// Reading the library, and the per-track state that belongs to it.
