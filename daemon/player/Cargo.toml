@@ -65,6 +65,7 @@ tokio = { workspace = true, features = ["full"] }
 futures-util = { workspace = true }
 # `unstable` only exposes the server's connection, to take the bus name back.
 mpris-server = { workspace = true, features = ["unstable"] }
+zbus = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

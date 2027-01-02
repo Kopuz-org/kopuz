@@ -126,6 +126,10 @@ pub trait AudioSink: Send {
     fn play(&mut self) -> Result<(), String>;
     fn pause(&mut self);
     fn close(&mut self);
+    /// Close at the end of a track, when another may follow at once: a reserved card stays reserved.
+    fn close_between_tracks(&mut self) {
+        self.close();
+    }
     /// Drop audio queued ahead of the speakers, so what the callback hands over next is heard at once.
     fn flush(&mut self) {}
     /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
@@ -275,6 +279,9 @@ pub struct CpalSink {
     wasapi_cache_endpoint: Option<String>,
     #[cfg(target_os = "linux")]
     alsa_exclusive_fallback: bool,
+    /// Keeps the sound server off the card; outlives the stream between tracks.
+    #[cfg(target_os = "linux")]
+    reservation: Option<super::reserve::CardReservation>,
     #[cfg(target_os = "macos")]
     coreaudio_hog: Option<super::coreaudio_exclusive::CoreAudioExclusiveHold>,
     /// Whether the stream was last started, so a second start does not reach AAudio, which refuses it.
@@ -329,6 +336,8 @@ impl CpalSink {
             wasapi_cache_endpoint: None,
             #[cfg(target_os = "linux")]
             alsa_exclusive_fallback: false,
+            #[cfg(target_os = "linux")]
+            reservation: None,
             #[cfg(target_os = "macos")]
             coreaudio_hog: None,
             running: false,
@@ -418,6 +427,28 @@ impl CpalSink {
             && (self.config.is_none_or(|open| open.mode.is_exclusive())
                 || crate::output::pick_device(self.preferred.as_deref(), true)
                     .is_some_and(|(_, pick)| pick == crate::output::Pick::Exclusive))
+    }
+
+    /// Reserve the card an exclusive open needs, keeping one already held, and
+    /// give back any other. A refusal is left to the open and its fallback.
+    #[cfg(target_os = "linux")]
+    fn reserve_card(&mut self) {
+        let card = self
+            .preferred
+            .as_deref()
+            .filter(|_| self.exclusive)
+            .and_then(crate::output::alsa_card_number);
+        if card.is_some() && self.reservation.as_ref().map(|held| held.card) == card {
+            return;
+        }
+        self.reservation = None;
+        let Some(card) = card else {
+            return;
+        };
+        match super::reserve::CardReservation::acquire(card) {
+            Ok(reservation) => self.reservation = Some(reservation),
+            Err(error) => tracing::warn!(card, %error, "could not reserve the sound card"),
+        }
     }
 
     fn open_cpal_with_device(
@@ -1067,6 +1098,8 @@ impl AudioSink for CpalSink {
         }
         self.running = false;
         self.config = None;
+        #[cfg(target_os = "linux")]
+        self.reserve_card();
 
         #[cfg(target_os = "windows")]
         let (device, pick) = match resolved_device {
@@ -1093,6 +1126,8 @@ impl AudioSink for CpalSink {
                     "ALSA exclusive output unavailable; sharing the chosen output"
                 );
                 self.caps = None;
+                // Shared output must not keep the sound server off the card.
+                self.reservation = None;
                 let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), false)
                     .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
                 let config = self
@@ -1143,6 +1178,14 @@ impl AudioSink for CpalSink {
     }
 
     fn close(&mut self) {
+        self.close_between_tracks();
+        #[cfg(target_os = "linux")]
+        {
+            self.reservation = None;
+        }
+    }
+
+    fn close_between_tracks(&mut self) {
         self.stream_gen
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.stream = None;

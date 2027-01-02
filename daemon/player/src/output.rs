@@ -193,7 +193,7 @@ mod coreaudio {
 }
 
 /// Every output the default host offers. On ALSA this includes the raw
-/// `hw:` and `plughw:` devices, so a card PipeWire has released (`pw-reserve`)
+/// `hw:` and `plughw:` devices, so a card reserved from the sound server
 /// can be opened directly.
 /// `chosen` stays listed under its own id even when another alias of the same device would stand for it.
 pub fn output_devices(chosen: Option<&str>) -> Vec<OutputDevice> {
@@ -463,6 +463,13 @@ fn exclusive_target_candidates(id: &str) -> Vec<String> {
     std::iter::once(format!("alsa:hw:CARD={card},DEV={dev}"))
         .chain(alsa_card_index(card).map(|index| format!("alsa:hw:CARD={index},DEV={dev}")))
         .collect()
+}
+
+/// The number of the card behind a card-level ALSA id.
+#[cfg(target_os = "linux")]
+pub(crate) fn alsa_card_number(id: &str) -> Option<u32> {
+    let (card, _) = parse_alsa_card_dev(id)?;
+    card.parse().ok().or_else(|| alsa_card_index(card))
 }
 
 /// The number of the card named `card`; none when that is a number already.
@@ -787,6 +794,15 @@ mod tests {
         );
         let ids: Vec<&str> = devices.iter().map(|device| device.id.as_str()).collect();
         assert_eq!(ids, ["alsa:pipewire"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn card_numbers_come_from_card_level_ids_only() {
+        assert_eq!(alsa_card_number("alsa:hw:CARD=2,DEV=0"), Some(2));
+        assert_eq!(alsa_card_number("alsa:plughw:3,1"), Some(3));
+        assert_eq!(alsa_card_number("alsa:hw:CARD=NoSuchCard,DEV=0"), None);
+        assert_eq!(alsa_card_number("alsa:pipewire"), None);
     }
 
     #[test]

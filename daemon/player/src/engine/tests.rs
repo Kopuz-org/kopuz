@@ -28,6 +28,8 @@ struct FakeShared {
     /// The device the last open() landed on, as the real sink reports it.
     opened_on: Option<String>,
     exclusive: bool,
+    /// Whether an exclusive open's card is still reserved.
+    card_held: bool,
     flush_calls: usize,
     /// What the sink reports holding ahead of the speakers.
     latency_micros: Arc<std::sync::atomic::AtomicU64>,
@@ -57,6 +59,7 @@ impl Default for FakeShared {
             device: None,
             opened_on: None,
             exclusive: false,
+            card_held: false,
             flush_calls: 0,
             latency_micros: Arc::default(),
             output_drained: None,
@@ -148,6 +151,7 @@ impl AudioSink for FakeSink {
         shared.open_calls += 1;
         shared.last_open_request = Some(desired_sample_rate);
         shared.opened_on = shared.device.clone();
+        shared.card_held = shared.exclusive;
         Ok(config)
     }
 
@@ -169,6 +173,11 @@ impl AudioSink for FakeSink {
     }
 
     fn close(&mut self) {
+        self.close_between_tracks();
+        self.0.0.lock().unwrap().card_held = false;
+    }
+
+    fn close_between_tracks(&mut self) {
         let mut shared = self.0.0.lock().unwrap();
         shared.callback = None;
         shared.opened = None;
@@ -393,8 +402,12 @@ fn load_trimmed(
         .expect("load ok")
 }
 
-fn wait_until(what: &str, mut predicate: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+fn wait_until(what: &str, predicate: impl FnMut() -> bool) {
+    wait_until_within(Duration::from_secs(5), what, predicate);
+}
+
+fn wait_until_within(limit: Duration, what: &str, mut predicate: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if predicate() {
             return;
@@ -5063,4 +5076,143 @@ fn paused_seek_with_closed_output_clears_drift_and_rejects_stale_seeked() {
     );
 
     engine.shutdown();
+}
+
+fn is_closed(sink: &FakeSinkHandle) -> bool {
+    sink.0.lock().unwrap().opened.is_none()
+}
+
+#[test]
+fn pausing_an_exclusive_output_with_a_track_queued_closes_the_device() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(5.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(5.0);
+    assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+
+    engine.send(Command::Pause);
+    wait_until("device closed", || is_closed(&sink));
+    wait_until("queued track let go", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Unqueued { token: 2 })
+    });
+    assert_eq!(engine.status().phase, Phase::Paused);
+    assert_eq!(engine.status().token, 1);
+
+    engine.send(Command::Resume);
+    wait_until("audio after resume", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    assert_eq!(engine.status().token, 1);
+    engine.shutdown();
+}
+
+#[test]
+fn pausing_an_exclusive_output_mid_crossfade_closes_the_device() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(30.0);
+    let fade = Transition::Crossfade(Duration::from_secs(10));
+    assert!(load_with(&engine, 2, factory_b, duration_b, fade).crossfaded);
+
+    engine.send(Command::Pause);
+    wait_until("device closed", || is_closed(&sink));
+    wait_until("switched to the incoming track", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::TrackSwitched {
+            token: 2,
+            from_token: 1,
+        })
+    });
+    assert_eq!(engine.status().phase, Phase::Paused);
+
+    engine.send(Command::Resume);
+    wait_until("audio after resume", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    assert_eq!(engine.status().token, 2);
+    engine.shutdown();
+}
+
+fn holds_card(sink: &FakeSinkHandle) -> bool {
+    sink.0.lock().unwrap().card_held
+}
+
+/// An exclusive engine whose only track has just run out.
+fn exclusive_engine_after_a_track() -> (FakeSinkHandle, EngineHandle) {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    let (factory, duration) = wav_factory(0.3);
+    load(&engine, 1, factory, duration);
+    wait_until("track ended", || {
+        sink.pull(4096);
+        engine.status().phase == Phase::Ended
+    });
+    assert!(is_closed(&sink));
+    (sink, engine)
+}
+
+#[test]
+fn a_card_is_kept_for_a_next_track_that_loads_late() {
+    let (sink, engine) = exclusive_engine_after_a_track();
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(holds_card(&sink), "kept while the next track may load");
+
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 2, factory, duration);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(holds_card(&sink), "the earlier hold running out is ignored");
+    assert!(!is_closed(&sink));
+    engine.shutdown();
+}
+
+#[test]
+fn a_card_is_given_back_when_no_track_follows() {
+    let (sink, engine) = exclusive_engine_after_a_track();
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(holds_card(&sink));
+    wait_until("card given back", || !holds_card(&sink));
+    engine.shutdown();
+}
+
+#[test]
+fn skipping_keeps_the_card_for_the_next_track() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetExclusiveOutput(true));
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+
+    engine.send(Command::Stop {
+        pause_device: false,
+    });
+    engine.drain_barrier();
+    assert!(is_closed(&sink));
+    assert!(holds_card(&sink));
+    wait_until_within(Duration::from_secs(7), "card given back", || {
+        !holds_card(&sink)
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn pause_and_stop_give_a_kept_card_back_at_once() {
+    for command in [Command::Pause, Command::Stop { pause_device: true }] {
+        let (sink, engine) = exclusive_engine_after_a_track();
+        assert!(holds_card(&sink));
+        engine.send(command);
+        engine.drain_barrier();
+        assert!(!holds_card(&sink));
+        engine.shutdown();
+    }
 }
