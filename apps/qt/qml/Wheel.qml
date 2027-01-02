@@ -68,30 +68,91 @@ MouseArea {
         return Math.max(lowest, Math.min(highest, value))
     }
 
+    property bool coasting: false
+    property var samples: []
+    property bool sawMomentum: false
+    property double lastWheelAt: 0
+    property int wheelDir: 0
+    property int wheelBurst: 0
+    readonly property int wheelDuration: Theme.spatial ? Math.min(Theme.anim.normal, 150) : 0
+
     NumberAnimation {
         id: glide
         target: wheel.flick
         property: wheel.horizontal ? "contentX" : "contentY"
-        duration: Theme.spatial ? Math.min(Theme.anim.normal, 120) : 0
+        duration: wheel.wheelDuration
         easing.type: Easing.OutCubic
         onStopped: {
+            wheel.coasting = false
             if (!wheel.horizontal && !wheel.flick.moving && wheel.flick.contentY > wheel.highest + 0.5)
                 wheel.flick.contentY = wheel.highest
         }
     }
 
-    function move(delta, smooth) {
+    function stopGlide() {
+        coasting = false
+        glide.stop()
+    }
+
+    function move(delta, smooth, durationOverride = 0) {
         const now = horizontal ? flick.contentX : flick.contentY
-        const base = smooth && glide.running ? glide.to : now
+        const sameDir = (glide.to - now) * delta > 0
+        const base = smooth && glide.running && !coasting && sameDir ? glide.to : now
+        coasting = false
         glide.stop()
         const target = clamp(base + delta)
         if (smooth && Theme.spatial) {
+            glide.duration = durationOverride > 0 ? durationOverride : wheelDuration
             glide.to = target
             glide.start()
         } else if (horizontal)
             flick.contentX = target
         else
             flick.contentY = target
+    }
+
+    function recordSample(delta, now) {
+        const cutoff = now - 120
+        let keep = 0
+        while (keep < samples.length && samples[keep].t < cutoff)
+            ++keep
+        if (keep > 0)
+            samples = samples.slice(keep)
+        samples.push({ t: now, d: delta })
+    }
+
+    // Wayland touchpads end gestures with ScrollEnd and no ScrollMomentum; coast from recent swipe velocity.
+    function coast(now) {
+        const recent = samples.filter(sample => now - sample.t <= 120)
+        samples = []
+        if (!Theme.spatial || Qt.platform.os === "osx" || recent.length < 2)
+            return
+        if (now - recent[recent.length - 1].t > 70)
+            return
+        let sum = 0
+        for (const sample of recent)
+            sum += sample.d
+        const span = Math.max(25, now - recent[0].t)
+        let velocity = (sum / span) * 1000
+        if (Math.abs(velocity) < 160)
+            return
+        const maxVelocity = 5500
+        velocity = Math.max(-maxVelocity, Math.min(maxVelocity, velocity))
+        // OutCubic starts at slope 3 * distance / duration, so distance = v * t / 3 keeps release speed continuous.
+        const decel = 1200
+        const seconds = Math.max(0.28, Math.min(1.15, Math.abs(velocity) / decel))
+        const desired = velocity * seconds / 3
+        const current = horizontal ? flick.contentX : flick.contentY
+        const target = clamp(current + desired)
+        const actual = target - current
+        if (Math.abs(actual) < 1)
+            return
+        const ratio = Math.abs(desired) > 0 ? Math.min(1, Math.abs(actual / desired)) : 1
+        glide.stop()
+        coasting = true
+        glide.duration = Math.max(80, Math.round(seconds * 1000 * ratio))
+        glide.to = target
+        glide.start()
     }
 
     // The pointer can pass from one shelf to another while the page is moving.
@@ -123,6 +184,21 @@ MouseArea {
             return
         }
         Nav.scroller = owner
+        const now = Date.now()
+        if (event.phase === Qt.ScrollBegin) {
+            owner.sawMomentum = false
+            owner.samples = []
+            owner.stopGlide()
+            if (horizontal) {
+                samples = []
+                stopGlide()
+            }
+        } else if (event.phase === Qt.ScrollMomentum) {
+            owner.sawMomentum = true
+            owner.samples = []
+            if (horizontal)
+                samples = []
+        }
         const pixels = (event.pixelDelta.x || event.pixelDelta.y)
             && (phased || !event.angleDelta.x && !event.angleDelta.y
                 || event.device?.type === PointerDevice.TouchPad)
@@ -138,8 +214,33 @@ MouseArea {
         const target = lateral ? (horizontal ? wheel : null) : owner
         const distance = lateral && (!shifted || delta.x) ? delta.x
             : shifted && horizontal && LayoutMirroring.enabled ? -delta.y : delta.y
-        if (target && target.horizontal === lateral && distance)
-            target.move(pixels ? -distance : -distance * target.step / 120, !pixels && !phased)
+        if (target && target.horizontal === lateral && distance) {
+            if (pixels) {
+                const travel = -distance
+                target.move(travel, false)
+                if (phased && event.phase !== Qt.ScrollMomentum)
+                    target.recordSample(travel, now)
+            } else {
+                const dir = distance > 0 ? -1 : 1
+                let boost = 1
+                let dur = target.wheelDuration
+                if (!phased && Theme.spatial) {
+                    if (now - target.lastWheelAt <= 160 && target.wheelDir === dir)
+                        target.wheelBurst = Math.min(4, target.wheelBurst + 1)
+                    else
+                        target.wheelBurst = 0
+                    target.lastWheelAt = now
+                    target.wheelDir = dir
+                    boost = 1 + target.wheelBurst * 0.25
+                    dur = Math.min(Theme.anim.normal, target.wheelDuration + target.wheelBurst * 30)
+                } else {
+                    target.wheelBurst = 0
+                }
+                target.move(-distance * target.step * boost / 120, !phased, dur)
+            }
+        }
+        if (event.phase === Qt.ScrollEnd && !owner.sawMomentum && target && target.horizontal === lateral)
+            target.coast(now)
         if (gesture && event.phase !== Qt.ScrollEnd)
             owner.release.restart()
         else

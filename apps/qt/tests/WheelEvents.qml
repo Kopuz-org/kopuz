@@ -134,4 +134,34 @@ TestCase {
         mouseWheel(page, page.width / 2, page.height / 2, 0, -120, Qt.NoButton)
         verify(page.contentY > before)
     }
+
+    function test_waylandKineticCoast() {
+        if (Qt.platform.os === "osx")
+            return
+        Store.configView = { config: { reduceAnimations: false } }
+        const page = createTemporaryObject(sample, test)
+        waitForRendering(page)
+        // Wayland touchpads send ScrollBegin/ScrollUpdate/ScrollEnd with no native ScrollMomentum.
+        wheelInput.send(page, Qt.point(0, -24), Qt.point(0, -48), Qt.ScrollBegin, Qt.NoModifier)
+        for (let i = 0; i < 4; ++i) {
+            wait(16)
+            wheelInput.send(page, Qt.point(0, -24), Qt.point(0, -48), Qt.ScrollUpdate, Qt.NoModifier)
+        }
+        const atRelease = page.contentY
+        compare(atRelease, 120)
+        wait(16)
+        wheelInput.send(page, Qt.point(0, 0), Qt.point(0, 0), Qt.ScrollEnd, Qt.NoModifier)
+        tryVerify(() => page.contentY > atRelease + 80, 1200)
+
+        // A new ScrollBegin halts any active kinetic coast immediately.
+        const midCoast = page.contentY
+        wheelInput.send(page, Qt.point(0, -10), Qt.point(0, -20), Qt.ScrollBegin, Qt.NoModifier)
+        wait(120)
+        wheelInput.send(page, Qt.point(0, 0), Qt.point(0, 0), Qt.ScrollEnd, Qt.NoModifier)
+        // Waiting >70ms with fingers still before ScrollEnd must not coast.
+        const stoppedAt = page.contentY
+        compare(stoppedAt, midCoast + 10)
+        wait(200)
+        compare(page.contentY, stoppedAt)
+    }
 }
