@@ -1718,6 +1718,8 @@ audio_buffer_frames_count =
         [few] { $count } ramki
        *[other] { $count } ramek
     }
+device_warmup = Rozgrzewanie urządzenia
+device_warmup_description = Cisza odtwarzana najpierw, gdy urządzenie startuje lub zmienia częstotliwość próbkowania, dla przetwornika DAC, który ucina początek utworu.
 signal_path = Ścieżka sygnału
 signal_path_bit_perfect = Bit-perfect
 signal_path_lossless = Bezstratnie

@@ -1718,6 +1718,8 @@ audio_buffer_frames_count =
         [few] { $count } кадри
        *[other] { $count } кадрів
     }
+device_warmup = Прогрівання пристрою
+device_warmup_description = Тиша, що звучить першою під час запуску пристрою або зміни частоти дискретизації, для ЦАП, який обрізає початок треку.
 signal_path = Шлях сигналу
 signal_path_bit_perfect = Bit-perfect
 signal_path_lossless = Без втрат

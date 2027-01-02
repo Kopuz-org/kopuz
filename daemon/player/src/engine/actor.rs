@@ -401,6 +401,9 @@ struct Actor {
     sample_rate_mode: config::SampleRateMode,
     fixed_sample_rate: u32,
     audio_buffer_frames: u32,
+    device_warmup_ms: u32,
+    /// The rate the device last ran at for us, while it can still be locked to it.
+    warm_rate: Option<u32>,
     /// Last configured local output device/exclusivity, for rollback on failed manual switch.
     preferred_device: Option<String>,
     exclusive_output: bool,
@@ -476,6 +479,8 @@ impl Actor {
             sample_rate_mode: config::SampleRateMode::System,
             fixed_sample_rate: config::DEFAULT_FIXED_SAMPLE_RATE,
             audio_buffer_frames: 0,
+            device_warmup_ms: 0,
+            warm_rate: None,
             preferred_device,
             exclusive_output,
             rt_tx: None,
@@ -608,6 +613,7 @@ impl Actor {
             Command::Pause => {
                 self.paused.store(true, Ordering::Relaxed);
                 self.sink.pause();
+                self.warm_rate = None;
                 if (self.sample_rate_mode == config::SampleRateMode::Source
                     || self.sink.exclusive())
                     && self.fading.is_none()
@@ -796,6 +802,7 @@ impl Actor {
                     }
                 }
             }
+            Command::SetDeviceWarmupMs(ms) => self.device_warmup_ms = ms,
             Command::SetOutputDevice(device) => {
                 let prev_device = std::mem::replace(&mut self.preferred_device, device.clone());
                 let prev_exclusive = self.exclusive_output;
@@ -2122,7 +2129,11 @@ impl Actor {
         }
     }
 
-    fn handle_stop(&mut self, _pause_device: bool) {
+    fn handle_stop(&mut self, pause_device: bool) {
+        // A skip stops too, but its next track finds the device still warm.
+        if pause_device {
+            self.warm_rate = None;
+        }
         self.discard_pending();
         self.drop_queued();
         if let Some(current) = self.current.take() {
@@ -2244,6 +2255,7 @@ impl Actor {
         }
         self.pending_device_rebuild = None;
         self.last_output_rebuild = Some(Instant::now());
+        self.warm_rate = None;
 
         let was_playing = self.current.is_some() && !self.paused.load(Ordering::Relaxed);
         // A move silences the old output while the target opens: nothing it
@@ -2898,6 +2910,8 @@ impl Actor {
             .confirms_gapless_advance()
             .then(|| self.self_tx.clone());
 
+        let warm_rate = self.warm_rate;
+        let warmup_ms = self.device_warmup_ms;
         let make_cb: DataCallbackFactory = Box::new(move |config: SinkConfig| {
             let mut state = RtState::new(
                 rt_rx,
@@ -2911,10 +2925,14 @@ impl Actor {
                 meter,
             );
             state.set_advance_wake(wake_advance);
+            if warm_rate != Some(config.sample_rate) {
+                state.set_warmup(warmup_ms);
+            }
             Box::new(move |data: &mut [f32]| state.process(data))
         });
 
         let config = self.sink.open(desired_sample_rate, make_cb)?;
+        self.warm_rate = Some(config.sample_rate);
         self.rt_tx = Some(rt_tx);
         self.retire_rx = Some(retire_rx);
         // The old RT state (and any rings it still held) is dropped with the old

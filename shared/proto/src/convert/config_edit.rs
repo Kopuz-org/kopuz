@@ -26,6 +26,7 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             PlaybackKey::SampleRateMode => SettingKey::SampleRateMode,
             PlaybackKey::FixedSampleRate => SettingKey::FixedSampleRate,
             PlaybackKey::AudioBufferFrames => SettingKey::AudioBufferFrames,
+            PlaybackKey::DeviceWarmupMs => SettingKey::DeviceWarmupMs,
             PlaybackKey::OutputDevice => SettingKey::OutputDevice,
             PlaybackKey::ExclusiveOutput => SettingKey::ExclusiveOutput,
             PlaybackKey::StreamQuality => SettingKey::StreamQuality,
@@ -121,6 +122,7 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::SampleRateMode => K::Playback(PlaybackKey::SampleRateMode),
         SettingKey::FixedSampleRate => K::Playback(PlaybackKey::FixedSampleRate),
         SettingKey::AudioBufferFrames => K::Playback(PlaybackKey::AudioBufferFrames),
+        SettingKey::DeviceWarmupMs => K::Playback(PlaybackKey::DeviceWarmupMs),
         SettingKey::OutputDevice => K::Playback(PlaybackKey::OutputDevice),
         SettingKey::ExclusiveOutput => K::Playback(PlaybackKey::ExclusiveOutput),
         SettingKey::StreamQuality => K::Playback(PlaybackKey::StreamQuality),
@@ -205,6 +207,7 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             }
             Pb::FixedSampleRate(value) => Edit::FixedSampleRate(value),
             Pb::AudioBufferFrames(value) => Edit::AudioBufferFrames(value),
+            Pb::DeviceWarmupMs(value) => Edit::DeviceWarmupMs(value),
             Pb::OutputDevice(value) => Edit::OutputDevice(OptionalString { value }),
             Pb::ExclusiveOutput(value) => Edit::ExclusiveOutput(value),
             Pb::StreamQuality(value) => Edit::StreamQuality(stream_quality_to_proto(value) as i32),
@@ -348,6 +351,7 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         }
         Edit::FixedSampleRate(value) => Se::Playback(Pb::FixedSampleRate(value)),
         Edit::AudioBufferFrames(value) => Se::Playback(Pb::AudioBufferFrames(value)),
+        Edit::DeviceWarmupMs(value) => Se::Playback(Pb::DeviceWarmupMs(value)),
         Edit::OutputDevice(value) => Se::Playback(Pb::OutputDevice(value.value)),
         Edit::ExclusiveOutput(value) => Se::Playback(Pb::ExclusiveOutput(value)),
         Edit::StreamQuality(value) => {

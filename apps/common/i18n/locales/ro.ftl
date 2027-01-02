@@ -1702,6 +1702,8 @@ audio_buffer_frames_count =
         [few] { $count } cadre
        *[other] { $count } de cadre
     }
+device_warmup = Încălzirea dispozitivului
+device_warmup_description = Liniște redată mai întâi când dispozitivul pornește sau își schimbă rata de eșantionare, pentru un DAC care taie începutul pieselor.
 signal_path = Traseul semnalului
 signal_path_bit_perfect = Bit-perfect
 signal_path_lossless = Fără pierderi

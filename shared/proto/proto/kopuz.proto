@@ -2313,6 +2313,7 @@ message ConfigEdit {
     string log_collection_url = 99;
     uint32 fixed_sample_rate = 100;
     uint32 audio_buffer_frames = 101;
+    uint32 device_warmup_ms = 119;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2452,6 +2453,7 @@ enum SettingKey {
   SETTING_KEY_LOG_COLLECTION_URL = 99;
   SETTING_KEY_FIXED_SAMPLE_RATE = 100;
   SETTING_KEY_AUDIO_BUFFER_FRAMES = 101;
+  SETTING_KEY_DEVICE_WARMUP_MS = 119;
 }
 
 message GetFrontendPrefsRequest {
@@ -2795,6 +2797,7 @@ message Config {
   optional string log_collection_url = 99;
   optional uint32 fixed_sample_rate = 100;
   optional uint32 audio_buffer_frames = 101;
+  optional uint32 device_warmup_ms = 119;
 }
 
 message DownloaderOptions {

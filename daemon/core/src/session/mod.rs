@@ -562,6 +562,7 @@ impl SessionHandle {
         player.set_sample_rate_mode(services.settings.playback.sample_rate_mode);
         player.set_fixed_sample_rate(services.settings.playback.fixed_sample_rate);
         player.set_audio_buffer_frames(services.settings.playback.audio_buffer_frames);
+        player.set_device_warmup_ms(services.settings.playback.device_warmup_ms);
         let remote_synced = SyncedMark::default();
         let (remote_writer, remote_jobs) = mpsc::unbounded_channel();
         tokio::spawn(write_remote_queue(
@@ -3005,6 +3006,9 @@ impl Session {
                 SettingKey::Playback(PlaybackKey::AudioBufferFrames) => self
                     .player
                     .set_audio_buffer_frames(settings.playback.audio_buffer_frames),
+                SettingKey::Playback(PlaybackKey::DeviceWarmupMs) => self
+                    .player
+                    .set_device_warmup_ms(settings.playback.device_warmup_ms),
                 SettingKey::Playback(PlaybackKey::OutputDevice) => {
                     // A local output brings the output home, which a pick still connecting must not undo.
                     self.target_route.home();

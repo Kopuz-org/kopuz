@@ -357,6 +357,10 @@ impl Player {
         self.engine.send(Command::SetAudioBufferFrames(frames));
     }
 
+    pub fn set_device_warmup_ms(&self, ms: u32) {
+        self.engine.send(Command::SetDeviceWarmupMs(ms));
+    }
+
     pub fn update_metadata(&mut self, token: u64, meta: NowPlayingMeta) {
         if let Some((_, incoming)) = self
             .incoming

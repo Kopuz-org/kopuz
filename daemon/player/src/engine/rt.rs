@@ -197,6 +197,9 @@ pub(crate) struct RtState {
     scratch_fading: Vec<f32>,
     channels: usize,
     gain_ramp_frames: f32,
+    sample_rate: u32,
+    /// Silent frames still owed before the first one of music.
+    warmup_frames: usize,
     meter: MeterTap,
 }
 
@@ -245,12 +248,20 @@ impl RtState {
             scratch_fading: vec![0.0; SCRATCH_FRAMES * channels],
             channels,
             gain_ramp_frames: sample_rate as f32 * GAIN_RAMP_SECONDS,
+            sample_rate,
+            warmup_frames: 0,
             meter: MeterTap::new(meter, channels, sample_rate),
         }
     }
 
     pub(crate) fn set_advance_wake(&mut self, tx: Option<Sender<ActorMsg>>) {
         self.wake_advance = tx;
+    }
+
+    /// Run the device on silence this long first: a DAC mutes while it locks to
+    /// a new clock, and would swallow the start of the music.
+    pub(crate) fn set_warmup(&mut self, ms: u32) {
+        self.warmup_frames = (u64::from(self.sample_rate) * u64::from(ms) / 1000) as usize;
     }
 
     pub(crate) fn process(&mut self, data: &mut [f32]) -> CallbackOutput {
@@ -273,6 +284,15 @@ impl RtState {
         }
 
         let channels = self.channels;
+        if self.warmup_frames > 0 {
+            self.warmup_frames = self.warmup_frames.saturating_sub(data.len() / channels);
+            data.fill(0.0);
+            return CallbackOutput {
+                eof: self.eof(),
+                ..commands
+            };
+        }
+
         let ramp_frames = self.gain_ramp_frames;
         let read = if self.fade.is_some() && self.fading.is_some() {
             self.process_fade(data)
@@ -944,6 +964,29 @@ mod tests {
             })
             .unwrap();
         start
+    }
+
+    #[test]
+    fn warmup_plays_silence_without_using_up_the_music() {
+        let (cmd_tx, _retire_rx, mut state) = unity_state();
+        state.set_warmup(500); // 40 stereo frames at 80 Hz
+        let session = filled(0.5, 40);
+        let played = session.played.clone();
+        cmd_tx
+            .send(RtCmd::Swap {
+                session,
+                fade: None,
+            })
+            .unwrap();
+
+        let mut block = [1.0_f32; 40];
+        for _ in 0..2 {
+            state.process(&mut block);
+            assert!(block.iter().all(|sample| *sample == 0.0));
+        }
+        assert_eq!(played.load(Ordering::Relaxed), 0);
+        state.process(&mut block);
+        assert!(block.iter().all(|sample| *sample != 0.0));
     }
 
     #[test]
