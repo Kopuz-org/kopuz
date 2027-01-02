@@ -2674,3 +2674,12 @@ log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
 log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
 log_collection_enable = Enable log collection
 log_collection_keep_disabled = Keep disabled
+
+settings_scrobbling = تسجيل الاستماع
+scrobble_threshold = حد تسجيل الاستماع
+scrobble_threshold_help = أدنى نسبة تشغيل مطلوبة قبل التسجيل.
+scrobble_four_minute_rule = قاعدة 4 دقائق
+scrobble_four_minute_rule_help = تسجيل المقاطع الطويلة بعد 4 دقائق.
+scrobble_skip_source = عدم التسجيل الخارجي لـ { $name }
+scrobble_skip_source_help = عدم إرسال تشغيل هذا المصدر إلى المسجّلات الخارجية.
+listenbrainz_token_refused = رفض ListenBrainz رمزك. تُحفظ التشغيلات حتى تحفظ رمزاً جديداً في الإعدادات.

@@ -538,6 +538,7 @@ pub struct SessionHandle {
     queue_coord: Arc<QueueCoordinator>,
     /// Shared output-device selection counter enforced at external attach time.
     device_pick: Arc<AtomicU64>,
+    audible: Arc<AtomicU64>,
 }
 
 impl SessionHandle {
@@ -646,6 +647,7 @@ impl SessionHandle {
             remote_writer,
             recorder: services.recorder,
             published: None,
+            audible: Default::default(),
             scrobbler: services.scrobbler,
             last_recent_key: None,
             external: None,
@@ -680,6 +682,7 @@ impl SessionHandle {
         session.remote_loaded = Some(session.remote_mark());
         let (state_tx, state_rx) = watch::channel(session.build_state());
         let epoch = session.epoch;
+        let audible = session.audible.clone();
         tokio::spawn(session.run(cmd_rx, engine_events, state_tx));
         Self {
             cmd_tx,
@@ -696,6 +699,7 @@ impl SessionHandle {
             adopted_source_rx,
             queue_coord,
             device_pick,
+            audible,
         }
     }
 
@@ -726,6 +730,11 @@ impl SessionHandle {
         // A paused player can go minutes between snapshots.
         state.now_ms = self.epoch.elapsed().as_millis() as u64;
         state
+    }
+
+    /// Snapshot paired with the currently audible play token, which lags intent during preloads or crossfades.
+    pub(crate) fn heard(&self) -> (PlayerState, u64) {
+        (self.state(), self.audible.load(Ordering::Acquire))
     }
 
     /// Resolve a track the database has never seen: live search results live
@@ -1429,6 +1438,8 @@ struct Session {
     recorder: Option<Arc<dyn PlaybackRecorder>>,
     /// What the session last published, for listen watchers that outlive a command.
     published: Option<watch::Receiver<PlayerState>>,
+    /// Audible play token recorded as each state snapshot is built.
+    audible: Arc<AtomicU64>,
     scrobbler: Option<Arc<crate::scrobbler::Scrobbler>>,
     last_recent_key: Option<String>,
     /// Set while an integration the engine cannot drive owns playback.
@@ -3503,10 +3514,10 @@ impl Session {
         let threshold = crate::scrobbler::listen_threshold(track.duration);
         let events = self.events.clone();
         let source = self.active_source.clone();
+        let audible = self.audible.clone();
         tokio::spawn(async move {
-            let state = || published.borrow().clone();
-            let uid = track.id.uid();
-            if !crate::scrobbler::accumulate_playtime(state, threshold, token, &uid).await {
+            let heard = || (published.borrow().clone(), audible.load(Ordering::Acquire));
+            if !crate::scrobbler::accumulate_playtime(heard, threshold, token).await {
                 return;
             }
             recorder.bump_listen_count(source.as_ref(), &track).await;

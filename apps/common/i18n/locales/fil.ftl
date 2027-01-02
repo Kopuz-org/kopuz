@@ -2573,3 +2573,12 @@ log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
 log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
 log_collection_enable = Enable log collection
 log_collection_keep_disabled = Keep disabled
+
+settings_scrobbling = Scrobbling
+scrobble_threshold = Threshold ng scrobble
+scrobble_threshold_help = Pinakamababang bahagi ng kanta bago i-scrobble.
+scrobble_four_minute_rule = 4-minutong tuntunin
+scrobble_four_minute_rule_help = I-scrobble ang mahahabang kanta pagkatapos ng 4 minuto.
+scrobble_skip_source = Laktawan ang external scrobbling para sa { $name }
+scrobble_skip_source_help = Huwag magpadala ng mga play mula sa source na ito sa external scrobblers.
+listenbrainz_token_refused = Tinanggihan ng ListenBrainz ang token mo. Mananatili ang mga play hanggang mag-save ng bago sa Settings.

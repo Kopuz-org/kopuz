@@ -100,6 +100,9 @@ pub enum IntegrationsEdit {
     DiscordPresenceUploadCover(Option<bool>),
     DiscordPresenceListenButton(Option<bool>),
     RadioRegistries(RadioRegistryOp),
+    ScrobbleThresholdPercent(u8),
+    ScrobbleFourMinuteRule(bool),
+    ScrobbleSkipProviders(Vec<String>),
 }
 
 /// One member of `custom_themes`, by the name it is stored under.
@@ -266,7 +269,10 @@ impl SettingKey {
                 | IntegrationsKey::DiscordPresenceListenButton => {
                     Some("SourceApi::set_integration_settings")
                 }
-                IntegrationsKey::RadioRegistries => None,
+                IntegrationsKey::RadioRegistries
+                | IntegrationsKey::ScrobbleThresholdPercent
+                | IntegrationsKey::ScrobbleFourMinuteRule
+                | IntegrationsKey::ScrobbleSkipProviders => None,
             },
             Self::Downloads(_) => Some("JobApi::set_downloader_settings"),
             Self::Spotify(_) => Some("SourceApi::set_source_settings"),
@@ -487,6 +493,13 @@ impl Integrations {
             IntegrationsEdit::RadioRegistries(RadioRegistryOp::Remove { url }) => self
                 .radio_registries
                 .retain(|held| held.url != url || held.is_default),
+            IntegrationsEdit::ScrobbleThresholdPercent(value) => {
+                self.scrobble_threshold_percent = value
+            }
+            IntegrationsEdit::ScrobbleFourMinuteRule(value) => {
+                self.scrobble_four_minute_rule = value
+            }
+            IntegrationsEdit::ScrobbleSkipProviders(value) => self.scrobble_skip_providers = value,
         }
     }
 }
@@ -638,6 +651,11 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(RadioRegistryOp::Remove {
             url: "https://example.org/gone.json".into(),
         })),
+        SettingsEdit::Integrations(IntegrationsEdit::ScrobbleThresholdPercent(75)),
+        SettingsEdit::Integrations(IntegrationsEdit::ScrobbleFourMinuteRule(false)),
+        SettingsEdit::Integrations(IntegrationsEdit::ScrobbleSkipProviders(vec![
+            "subsonic".into(),
+        ])),
         SettingsEdit::Downloads(DownloadsEdit::DownloaderOutputDir("/downloads".into())),
         SettingsEdit::Downloads(DownloadsEdit::DownloaderOptions(DownloaderOptions {
             embed_metadata: false,
@@ -810,6 +828,12 @@ mod tests {
             )),
             SettingsEdit::Library(LibraryEdit::OfflineCacheMaxBytes(
                 crate::MAX_OFFLINE_CACHE_BYTES + 1,
+            )),
+            SettingsEdit::Integrations(IntegrationsEdit::ScrobbleThresholdPercent(
+                crate::MIN_SCROBBLE_THRESHOLD_PERCENT - 1,
+            )),
+            SettingsEdit::Integrations(IntegrationsEdit::ScrobbleThresholdPercent(
+                crate::MAX_SCROBBLE_THRESHOLD_PERCENT + 1,
             )),
             SettingsEdit::Hub(HubEdit::HubUrl("not-a-url".into())),
             SettingsEdit::System(SystemEdit::ConnectivityCheckUrls(vec![

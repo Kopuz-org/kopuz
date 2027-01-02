@@ -2583,3 +2583,12 @@ log_collection_prompt_title = Help improve Kopuz with diagnostic logs?
 log_collection_prompt_body = Kopuz can optionally send recent warning and error logs plus crash reports over HTTPS to help diagnose bugs. This is off by default, and credentials, tokens, emails, home-directory paths, and private LAN IPs are automatically redacted before anything leaves your device. You can change this anytime in Settings.
 log_collection_enable = Enable log collection
 log_collection_keep_disabled = Keep disabled
+
+settings_scrobbling = 听歌记录
+scrobble_threshold = 记录阈值
+scrobble_threshold_help = Scrobble 前需播放的最低曲目比例。
+scrobble_four_minute_rule = 4 分钟规则
+scrobble_four_minute_rule_help = 长曲目播放满 4 分钟后即 Scrobble。
+scrobble_skip_source = 不向外部服务提交 { $name } 的记录
+scrobble_skip_source_help = 不将此来源的播放记录发送到外部 Scrobble 服务。
+listenbrainz_token_refused = ListenBrainz 拒绝了你的令牌。在设置中保存新令牌前，播放记录将保留在本地。

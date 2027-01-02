@@ -198,6 +198,22 @@ impl MusicService {
         }
     }
 
+    /// Public web page for a song on this service, when one exists.
+    pub fn song_url(&self, item_id: &str) -> Option<String> {
+        let id = item_id.trim();
+        if id.is_empty() || id.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '\\')) {
+            return None;
+        }
+        match self {
+            Self::Spotify => Some(format!("https://open.spotify.com/track/{id}")),
+            Self::YtMusic => Some(format!("https://music.youtube.com/watch?v={id}")),
+            Self::AppleMusic if id.bytes().all(|b| b.is_ascii_digit()) => {
+                Some(format!("https://music.apple.com/song/{id}"))
+            }
+            _ => None,
+        }
+    }
+
     /// Backends that authenticate via a browser sign-in window (OAuth/cookies)
     /// rather than a URL + username/password form.
     pub fn uses_browser_signin(&self) -> bool {

@@ -2569,3 +2569,12 @@ log_collection_prompt_title = Tanılama günlükleriyle Kopuz'u geliştirmeye ya
 log_collection_prompt_body = Kopuz, hataları tespit etmeye yardımcı olmak için son uyarı ve hata günlüklerini ile çökme raporlarını HTTPS üzerinden isteğe bağlı olarak gönderebilir. Bu özellik varsayılan olarak kapalıdır ve kimlik bilgileri, belirteçler, e-postalar, kullanıcı dizini yolları ve özel yerel ağ IP adresleri cihazınızdan çıkmadan önce otomatik olarak sansürlenir. Bunu Ayarlar'dan istediğiniz zaman değiştirebilirsiniz.
 log_collection_enable = Günlük toplamayı etkinleştir
 log_collection_keep_disabled = Kapalı kalsın
+
+settings_scrobbling = Skroblama
+scrobble_threshold = Skroblama eşiği
+scrobble_threshold_help = Skroblama için parçanın en az ne kadarının çalınacağı.
+scrobble_four_minute_rule = 4 dakika kuralı
+scrobble_four_minute_rule_help = Uzun parçaları 4 dakika sonra skrobla.
+scrobble_skip_source = { $name } için harici skroblamayı atla
+scrobble_skip_source_help = Bu kaynaktaki çalmaları harici skroblayıcılara gönderme.
+listenbrainz_token_refused = ListenBrainz belirtecinizi reddetti. Ayarlarda yenisini kaydedene kadar dinlemeler saklanır.
