@@ -32,6 +32,9 @@ pub fn parse_ttml(ttml: &str) -> Option<Lyrics> {
         TimingMode::Word => parse_word_timed(ttml),
         TimingMode::None => parse_plain(ttml),
         TimingMode::Line => parse_line_timed(ttml),
+        TimingMode::Unstated => parse_word_timed(ttml)
+            .filter(super::has_word_timestamps)
+            .or_else(|| parse_line_timed(ttml)),
     }
 }
 
@@ -188,6 +191,7 @@ enum TimingMode {
     Word,
     Line,
     None,
+    Unstated,
 }
 
 fn detect_timing_mode(ttml: &str) -> TimingMode {
@@ -195,8 +199,10 @@ fn detect_timing_mode(ttml: &str) -> TimingMode {
         TimingMode::Word
     } else if ttml.contains("itunes:timing=\"None\"") || ttml.contains("timing=\"None\"") {
         TimingMode::None
-    } else {
+    } else if ttml.contains("timing=\"Line\"") {
         TimingMode::Line
+    } else {
+        TimingMode::Unstated
     }
 }
 
@@ -374,29 +380,47 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
     let mut lines = Vec::new();
 
     let mut in_p = false;
+    let mut p_begin: Option<f64> = None;
     let mut p_end: Option<f64> = None;
+    let mut singers: Vec<String> = Vec::new();
+    let mut opposite = false;
     let mut span_stack: Vec<SpanFrame> = Vec::new();
     let mut line_words: Vec<(f64, String)> = Vec::new();
     let mut line_text_parts: Vec<String> = Vec::new();
+    let mut line_raw_text = String::new();
     let mut pending_space = false;
     let mut bg_words: Vec<(f64, String)> = Vec::new();
     let mut bg_text_parts: Vec<String> = Vec::new();
+    let mut bg_raw_text = String::new();
     let mut bg_end: Option<f64> = None;
     let mut bg_pending_space = false;
     let mut buf = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
+                if qname_local_eq(e.name(), b"agent")
+                    && get_attr_value(e, b"type").as_deref() == Some("person") =>
+            {
+                singers.extend(get_attr_value(e, b"id"));
+            }
             Ok(Event::Start(ref e)) => {
                 if qname_local_eq(e.name(), b"p") {
                     in_p = true;
+                    p_begin = get_attr_value(e, b"begin")
+                        .as_deref()
+                        .and_then(parse_am_time);
                     p_end = get_attr_value(e, b"end").as_deref().and_then(parse_am_time);
+                    opposite = get_attr_value(e, b"agent")
+                        .is_some_and(|agent| singers.iter().skip(1).any(|other| *other == agent));
                     span_stack.clear();
                     line_words.clear();
                     line_text_parts.clear();
+                    line_raw_text.clear();
                     pending_space = false;
                     bg_words.clear();
                     bg_text_parts.clear();
+                    bg_raw_text.clear();
                     bg_end = None;
                     bg_pending_space = false;
                 } else if qname_local_eq(e.name(), b"span") && in_p {
@@ -413,9 +437,7 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     });
                 }
             }
-            Ok(Event::Empty(_)) => {
-                // Self-closing `<p/>` or `<span/>` has no matching `Event::End` and carries no text.
-            }
+            Ok(Event::Empty(_)) => {}
             Ok(Event::Text(ref e)) if in_p => {
                 let Ok(t) = e.unescape() else {
                     buf.clear();
@@ -428,10 +450,15 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                 let in_bg = span_stack
                     .iter()
                     .any(|frame| frame.role == SpanRole::Background);
+                if in_bg {
+                    bg_raw_text.push_str(&t);
+                } else {
+                    line_raw_text.push_str(&t);
+                }
                 if let Some(top) = span_stack.last_mut() {
                     let is_wrapper = top.begin.is_none() || top.has_child_span;
                     if is_wrapper && t.chars().all(char::is_whitespace) {
-                        if !t.is_empty() {
+                        if !t.is_empty() && !t.contains('\n') {
                             if in_bg {
                                 bg_pending_space = true;
                             } else {
@@ -441,7 +468,7 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     } else {
                         top.text.push_str(&t);
                     }
-                } else if t.chars().any(char::is_whitespace) {
+                } else if t.chars().any(char::is_whitespace) && !t.contains('\n') {
                     pending_space = true;
                 }
             }
@@ -459,37 +486,48 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                     }
                     let is_bg = frame.role == SpanRole::Background
                         || span_stack.iter().any(|f| f.role == SpanRole::Background);
-                    let text = frame.text.trim().to_string();
-                    if !text.is_empty()
-                        && let (Some(begin), Some(end)) = (&frame.begin, &frame.end)
+                    if let (Some(begin), Some(end)) = (&frame.begin, &frame.end)
                         && let Some(start) = parse_am_time(begin)
                     {
+                        let leading_ws = frame.text.starts_with(char::is_whitespace);
+                        let trailing_ws = frame.text.ends_with(char::is_whitespace);
+                        let text = frame.text.trim().to_string();
                         if is_bg {
-                            if let Some(end_time) = parse_am_time(end) {
-                                bg_end =
-                                    Some(bg_end.map_or(end_time, |prev: f64| prev.max(end_time)));
+                            bg_pending_space |= leading_ws;
+                            if !text.is_empty() {
+                                if let Some(end_time) = parse_am_time(end) {
+                                    bg_end = Some(
+                                        bg_end.map_or(end_time, |prev: f64| prev.max(end_time)),
+                                    );
+                                }
+                                let word = if bg_pending_space && !bg_words.is_empty() {
+                                    format!(" {text}")
+                                } else {
+                                    text
+                                };
+                                bg_pending_space = false;
+                                bg_words.push((start, word.clone()));
+                                bg_text_parts.push(word);
                             }
-                            let word = if bg_pending_space && !bg_words.is_empty() {
-                                format!(" {text}")
-                            } else {
-                                text
-                            };
-                            bg_pending_space = false;
-                            bg_words.push((start, word.clone()));
-                            bg_text_parts.push(word);
+                            bg_pending_space |= trailing_ws;
                         } else {
-                            if let Some(end_time) = parse_am_time(end) {
-                                p_end =
-                                    Some(p_end.map_or(end_time, |prev: f64| prev.max(end_time)));
+                            pending_space |= leading_ws;
+                            if !text.is_empty() {
+                                if let Some(end_time) = parse_am_time(end) {
+                                    p_end = Some(
+                                        p_end.map_or(end_time, |prev: f64| prev.max(end_time)),
+                                    );
+                                }
+                                let word = if pending_space && !line_words.is_empty() {
+                                    format!(" {text}")
+                                } else {
+                                    text
+                                };
+                                pending_space = false;
+                                line_words.push((start, word.clone()));
+                                line_text_parts.push(word);
                             }
-                            let word = if pending_space && !line_words.is_empty() {
-                                format!(" {text}")
-                            } else {
-                                text
-                            };
-                            pending_space = false;
-                            line_words.push((start, word.clone()));
-                            line_text_parts.push(word);
+                            pending_space |= trailing_ws;
                         }
                     }
                 } else if qname_local_eq(e.name(), b"p") && in_p {
@@ -511,7 +549,21 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                             chunks,
                             parent_line_index: None,
                             background: false,
-                            opposite_turn: false,
+                            opposite_turn: opposite,
+                        });
+                        Some(idx)
+                    } else if let Some(start_time) = p_begin
+                        && !line_raw_text.trim().is_empty()
+                    {
+                        let idx = lines.len();
+                        lines.push(LyricLine {
+                            start_time,
+                            end_time: p_end,
+                            text: line_raw_text.trim().to_string(),
+                            chunks: Vec::new(),
+                            parent_line_index: None,
+                            background: false,
+                            opposite_turn: opposite,
                         });
                         Some(idx)
                     } else {
@@ -534,7 +586,19 @@ fn parse_word_timed_impl(ttml: &str) -> Vec<LyricLine> {
                             chunks,
                             parent_line_index: parent_idx,
                             background: true,
-                            opposite_turn: false,
+                            opposite_turn: opposite,
+                        });
+                    } else if let Some(start_time) = p_begin
+                        && !bg_raw_text.trim().is_empty()
+                    {
+                        lines.push(LyricLine {
+                            start_time,
+                            end_time: bg_end,
+                            text: bg_raw_text.trim().to_string(),
+                            chunks: Vec::new(),
+                            parent_line_index: parent_idx,
+                            background: true,
+                            opposite_turn: opposite,
                         });
                     }
                     in_p = false;
@@ -833,5 +897,80 @@ mod tests {
         assert_eq!(lines[1].chunks.len(), 2);
         assert_eq!(lines[1].chunks[0].text, "back");
         assert_eq!(lines[1].chunks[1].text, " vocals");
+    }
+
+    #[test]
+    fn unstated_timing_infers_word_or_line_from_spans() {
+        let aside = r#"<span ttm:role="x-translation" xml:lang="es">Texto</span><span ttm:role="x-roman">sam</span>"#;
+        let read = |line: &str| match parse_ttml(&format!(
+            r#"<tt><body><div><p begin="1.0" end="3.0">{line}{aside}</p></div></body></tt>"#
+        )) {
+            Some(Lyrics::Synced(mut lines)) => lines.remove(0),
+            other => panic!("expected synced lyrics, got {other:?}"),
+        };
+        let words = read(
+            r#"<span begin="1.0" end="2.0">Sample</span> <span begin="2.0" end="3.0">text</span>"#,
+        );
+        assert_eq!(
+            (words.text.as_str(), words.chunks.len()),
+            ("Sample text", 2)
+        );
+        let line = read("Sample text");
+        assert_eq!((line.text.as_str(), line.chunks.len()), ("Sample text", 0));
+    }
+
+    #[test]
+    fn keeps_untimed_line_beside_word_timed_lines() {
+        let body = r#"<body><div><p begin="0:00.0" end="0:02.0">Line one<span ttm:role="x-bg">Echo<span ttm:role="x-roman">eko</span></span><span ttm:role="x-translation">Linea</span></p><p begin="0:02.0" end="0:04.0"><span begin="0:02.0" end="0:02.5">Line</span> <span begin="0:02.5" end="0:04.0">two</span></p></div></body></tt>"#;
+        for head in ["<tt>", r#"<tt itunes:timing="Word">"#] {
+            let Some(Lyrics::Synced(lines)) = parse_ttml(&format!("{head}{body}")) else {
+                panic!("expected synced lyrics");
+            };
+            let rows: Vec<_> = lines
+                .iter()
+                .map(|line| (line.text.as_str(), line.start_time, line.chunks.len()))
+                .collect();
+            assert_eq!(
+                rows,
+                [("Line one", 0.0, 0), ("Echo", 0.0, 0), ("Line two", 2.0, 2)]
+            );
+            assert_eq!(lines[0].end_time, Some(2.0));
+            assert_eq!(lines[1].parent_line_index, Some(0));
+        }
+    }
+
+    #[test]
+    fn spaces_inside_spans_count_while_indentation_newlines_do_not() {
+        let ttml = r#"<tt itunes:timing="Word"><body><div><p begin="1.0" end="4.0">
+            <span begin="1.0" end="1.5">Some </span>
+            <span begin="1.5" end="2.0">sam</span>
+            <span begin="2.0" end="2.5">ple</span><span begin="0.0" end="0.0"> </span>
+            <span begin="2.5" end="3.0">text</span> <span begin="3.0" end="4.0">here</span>
+        </p></div></body></tt>"#;
+        let Some(Lyrics::Synced(lines)) = parse_ttml(ttml) else {
+            panic!("expected synced lyrics");
+        };
+        assert_eq!(lines[0].text, "Some sample text here");
+        assert_eq!(lines[0].chunks.len(), 5);
+    }
+
+    #[test]
+    fn duet_second_singer_marks_opposite_turn() {
+        let line = |agent: &str, at: u32| {
+            format!(
+                r#"<p begin="{at}.0" end="{at}.9" ttm:agent="{agent}"><span begin="{at}.0" end="{at}.9">la</span><span ttm:role="x-bg"><span begin="{at}.5" end="{at}.9">oh</span></span></p>"#
+            )
+        };
+        let ttml = format!(
+            r#"<tt itunes:timing="Word"><head><metadata><ttm:agent type="person" xml:id="v1"/><ttm:agent type="other" xml:id="v2000"/><ttm:agent type="person" xml:id="v2"><ttm:name type="full">B</ttm:name></ttm:agent></metadata></head><body><div>{}{}{}</div></body></tt>"#,
+            line("v1", 1),
+            line("v2", 2),
+            line("v2000", 3)
+        );
+        let Some(Lyrics::Synced(lines)) = parse_ttml(&ttml) else {
+            panic!("expected synced lyrics");
+        };
+        let sides: Vec<_> = lines.iter().map(|line| line.opposite_turn).collect();
+        assert_eq!(sides, [false, false, true, true, false, false]);
     }
 }

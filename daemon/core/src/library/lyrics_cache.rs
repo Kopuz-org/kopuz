@@ -67,6 +67,7 @@ impl LibraryService {
             return;
         }
         let (db, cache_key) = (self.db.clone(), cache_key.to_string());
+        let session = self.session.get().cloned();
         tokio::spawn(async move {
             let fetched = server::lyrics::fetch_lyrics_for_request(&request.refresh()).await;
             match fetched.lyrics.filter(server::lyrics::has_word_timestamps) {
@@ -75,6 +76,9 @@ impl LibraryService {
                         tracing::debug!(%error, "storing upgraded lyrics failed");
                     }
                     server::lyrics::prime(&cache_key, Some(better));
+                    if let Some(session) = session {
+                        session.invalidate(api::Table::Lyrics);
+                    }
                 }
                 // The refresh cached what it found; the stored answer stands until a better one.
                 None => server::lyrics::prime(&cache_key, Some(held)),

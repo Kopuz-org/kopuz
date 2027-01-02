@@ -40,7 +40,7 @@ fun LyricsView(track: K.TrackInfo, player: K.PlayerState?, viewModel: KopuzViewM
         else config?.config?.lyricsOffsetMs?.toLong() ?: 0L
     key(track.key) {
         var revision by remember { mutableIntStateOf(0) }
-        val lyrics by produceState<K.Lyrics?>(null, revision, config?.config?.romanizeLyrics, config?.config?.preferWordSyncedLyrics) {
+        val lyrics by produceState<K.Lyrics?>(null, revision, viewModel.lyricsRevision.intValue, config?.config?.romanizeLyrics, config?.config?.preferWordSyncedLyrics) {
             val local = withContext(Dispatchers.IO) { prefs.getString(track.key, null)?.let(::parseLyrics) }
             value = local ?: viewModel.lyrics(track.key) ?: K.Lyrics.getDefaultInstance()
         }

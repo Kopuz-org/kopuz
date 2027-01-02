@@ -2335,6 +2335,8 @@ message ConfigEdit {
     uint32 scrobble_threshold_percent = 102;
     bool scrobble_four_minute_rule = 103;
     StringList scrobble_skip_providers = 104;
+    StringList lyrics_providers = 105;
+    RomanizeScripts romanize_scripts = 106;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2477,6 +2479,8 @@ enum SettingKey {
   SETTING_KEY_SCROBBLE_THRESHOLD_PERCENT = 102;
   SETTING_KEY_SCROBBLE_FOUR_MINUTE_RULE = 103;
   SETTING_KEY_SCROBBLE_SKIP_PROVIDERS = 104;
+  SETTING_KEY_LYRICS_PROVIDERS = 105;
+  SETTING_KEY_ROMANIZE_SCRIPTS = 106;
 }
 
 message GetFrontendPrefsRequest {
@@ -2823,6 +2827,18 @@ message Config {
   optional uint32 scrobble_threshold_percent = 102;
   optional bool scrobble_four_minute_rule = 103;
   StringList scrobble_skip_providers = 104;
+  StringList lyrics_providers = 105;
+  RomanizeScripts romanize_scripts = 106;
+}
+
+message RomanizeScripts {
+  bool japanese = 1;
+  bool chinese = 2;
+  bool korean = 3;
+  bool cyrillic = 4;
+  bool greek = 5;
+  bool arabic = 6;
+  bool other = 7;
 }
 
 message DownloaderOptions {
@@ -3149,6 +3165,7 @@ enum Table {
   TABLE_ARTISTS = 9;
   TABLE_PLUGINS = 10;
   TABLE_HUB = 11;
+  TABLE_LYRICS = 12;
 }
 
 enum JobKind {
