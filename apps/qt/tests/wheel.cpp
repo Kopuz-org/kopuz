@@ -1,5 +1,6 @@
 #include "../cpp/input_mode.h"
 #include <QtCore/QPointer>
+#include <QtGui/QPointingDevice>
 #include <QtGui/QWheelEvent>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
@@ -13,6 +14,9 @@
 class WheelInput final : public QObject {
     Q_OBJECT
     QPointer<InputMode> mode;
+    QPointingDevice touchpad { QStringLiteral("touchpad"), 1, QInputDevice::DeviceType::TouchPad,
+        QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position | QInputDevice::Capability::Scroll,
+        2, 0 };
 public slots:
     void qmlEngineAvailable(QQmlEngine *engine)
     {
@@ -31,6 +35,16 @@ public slots:
         const auto center = item->boundingRect().center();
         QWheelEvent event(item->mapToScene(center), item->mapToGlobal(center), pixels, angle,
                           Qt::NoButton, Qt::KeyboardModifiers(modifiers), Qt::ScrollPhase(phase), false);
+        QCoreApplication::sendEvent(item->window(), &event);
+    }
+
+    // Wayland laptops share a TouchPad-typed seat device across touchpad and external mouse wheels.
+    void sendWaylandMouse(QQuickItem *item, QPoint pixels, QPoint angle)
+    {
+        const auto center = item->boundingRect().center();
+        QWheelEvent event(item->mapToScene(center), item->mapToGlobal(center), pixels, angle,
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false,
+                          Qt::MouseEventNotSynthesized, &touchpad);
         QCoreApplication::sendEvent(item->window(), &event);
     }
 };

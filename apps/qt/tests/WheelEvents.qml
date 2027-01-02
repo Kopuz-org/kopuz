@@ -164,4 +164,14 @@ TestCase {
         wait(200)
         compare(page.contentY, stoppedAt)
     }
+
+    function test_waylandMouseOnTouchpadSeat() {
+        const page = createTemporaryObject(sample, test)
+        page.wheel.wayland = true
+        waitForRendering(page)
+        // On Wayland laptops, a physical mouse wheel arrives on the TouchPad-typed seat device with
+        // NoScrollPhase, pixelDelta=(0,-15), angleDelta=(0,-120). It must scroll by step, not 15px.
+        wheelInput.sendWaylandMouse(page, Qt.point(0, -15), Qt.point(0, -120))
+        compare(page.contentY, page.wheel.step)
+    }
 }

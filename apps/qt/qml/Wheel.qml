@@ -6,6 +6,7 @@ MouseArea {
     required property Flickable flick
     property bool horizontal: false
     property bool inPopup: false
+    property bool wayland: Qt.platform.pluginName.startsWith("wayland")
     function insideOverlay() {
         const overlay = Controls.Overlay.overlay
         if (!overlay)
@@ -199,9 +200,12 @@ MouseArea {
             if (horizontal)
                 samples = []
         }
+        // Wayland shares one seat pointing device across mouse and touchpad (often typed TouchPad on laptops),
+        // so unphased events carrying angleDelta must stay on the discrete wheel path there.
+        const onWayland = wheel.wayland || owner.wayland
         const pixels = (event.pixelDelta.x || event.pixelDelta.y)
             && (phased || !event.angleDelta.x && !event.angleDelta.y
-                || event.device?.type === PointerDevice.TouchPad)
+                || (!onWayland && event.device?.type === PointerDevice.TouchPad))
         const delta = pixels ? event.pixelDelta : event.angleDelta
         const shifted = !!(event.modifiers & Qt.ShiftModifier)
         const gesture = phased || pixels
