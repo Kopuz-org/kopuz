@@ -187,7 +187,9 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Choice<T> {
         let (current, options, write) = (self.current, self.options, self.write);
         trigger
             .icon(icons::icon(icons::CHEVRON_DOWN))
-            .dropdown_menu(move |mut menu, _, _| {
+            .dropdown_menu(move |menu, _, _| {
+                // A long list, such as the output devices, would run off the window.
+                let mut menu = menu.scrollable(true);
                 for (value, label) in &options {
                     let item = PopupMenuItem::new(label.clone()).checked(*value == current);
                     menu = menu.item(match write.clone() {
